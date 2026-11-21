@@ -45,3 +45,27 @@ Backend / Frontend (also in `proposals/de-12-analytics-events.md`)
 
 Owner
 8. Task 4 needs your go-ahead (see below). C: has 7.1 GB free and E: has 236.9 GB free right now.
+
+## نتيجة ai_real (21 November 2026)
+
+Run once, in a new venv `E:\claude-tmp\ai-venv` (outside the repo), with every cache and temp folder under `E:\claude-tmp\ai-env\` (`UV_CACHE_DIR`, `PIP_CACHE_DIR`, `HF_HOME`, `FASTEMBED_CACHE_PATH`, `SKILLFORGE_MODEL_CACHE`, `TMP`, `TEMP`) and `HF_HUB_OFFLINE=1` for the tests.
+Install as in `ai-install.md`: `pip install uv` into the venv (uv was not on the machine), `pip install -e ".[dev]"`, `uv export --locked --no-emit-project --format requirements-txt` from `ai/` (3,600 lines of pinned, hashed requirements), `pip install -r`, `pip install --no-deps -e ../ai`.
+`pip check`: **No broken requirements found.** No permission or network failure. Python 3.11.9.
+
+`pytest -m ai_real -rs -v`: **7 passed, 0 failed, 0 skipped** (24.5 s). No change to our code or to `ai/` was needed.
+
+| Test | Result |
+|---|---|
+| `test_normalise_url_is_ai_s_documented_example` | passed |
+| `test_the_default_config_has_the_pinned_fingerprint_and_the_chunking_we_read` (fingerprint `f33bf1b5...5483`, 180/40 words) | passed |
+| `test_the_pipeline_config_takes_size_and_overlap_from_ais_config` | passed |
+| `test_embedding_version_matches_models_yaml` | passed |
+| `test_embed_with_ais_fake_gateway_gives_384_unit_vectors` | passed |
+| `test_extract_page_through_the_adapter_gives_our_page` | passed |
+| `test_a_url_ai_refuses_is_a_pipeline_error` | passed |
+
+Default run in the data environment: `pytest -q -rs` = **338 passed, 0 skipped, 7 deselected** (`ai_real` still deselected by default). In the AI venv, `tests/test_ai_adapter.py` and `tests/test_datasets.py` also pass (33).
+
+Disk: C: free 7.1 GB before the session's work (5.25 GB when I started, 4.26 GB after creating the venv and exporting the requirements), then 2.84, 2.64, 2.32, 2.54, 1.65 and 1.36 GB. E: 236.9 GB before, 235.6 GB after (about 1.3 GB used there).
+The installs went to E: (E: lost only about 1.3 GB), but **C: kept falling while the install was idle and also during the tests, and went below 2 GB**. It is not our install (nothing of ours writes to C:); the likely cause is Docker Desktop, which I started for the database (its disk is on C:).
+I stopped all work after the tests. Nothing was deleted to free space.
