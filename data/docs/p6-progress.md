@@ -69,3 +69,9 @@ Default run in the data environment: `pytest -q -rs` = **338 passed, 0 skipped, 
 Disk: C: free 7.1 GB before the session's work (5.25 GB when I started, 4.26 GB after creating the venv and exporting the requirements), then 2.84, 2.64, 2.32, 2.54, 1.65 and 1.36 GB. E: 236.9 GB before, 235.6 GB after (about 1.3 GB used there).
 The installs went to E: (E: lost only about 1.3 GB), but **C: kept falling while the install was idle and also during the tests, and went below 2 GB**. It is not our install (nothing of ours writes to C:); the likely cause is Docker Desktop, which I started for the database (its disk is on C:).
 I stopped all work after the tests. Nothing was deleted to free space.
+
+## Stopped: C: below 2 GB (21 November 2026)
+
+Rule: stop when C: has less than 2 GB free. Measured before Task 1 (the self-review): **C: free 1.97 GB**, so I stopped **before starting Task 1** and did nothing else (no self-review, no learning notes from file 06 on, no status page).
+Earlier in the same session C: went 2.39 GB to 0.96 GB while I only wrote markdown files on E: (so something else is eating C:, probably Docker Desktop/WSL; not confirmed).
+State when stopped: the learning notes `00` to `04` are committed (`d7ce0c9`, `7c3be71`); `05-storage-dedup-cache-licensing.md` is written but **not committed**; `06` to `12` and `self-review.md` do not exist.
