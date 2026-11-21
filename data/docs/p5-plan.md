@@ -1,12 +1,33 @@
 # Plan for what is left of DE-08 to DE-16, aligned with the task plan
 
-Status: 17 November 2026 (rewritten the same day, after the text of `de-task-plan.pdf` was pasted in; I still cannot open the PDF itself).
+Status: 17 November 2026, refreshed 21 November 2026 (rewritten the same day, after the text of `de-task-plan.pdf` was pasted in; I still cannot open the PDF itself).
 A plan, not code. Estimates are mine (working days, one person, with tests and docs), so they are **assumptions**. Anything not from the PDF
 text, the code or the docs is marked "assumption".
 
 **Corrections to the first version of this file.** (1) The PDF's last phase is **P5 = DE-16 only**; this file used "P5" for DE-11 to DE-16, which was wrong.
 (2) **DE-16 needs AI-23, not DE-10.** DE-10 needs AI-04 (the seed benchmark). (3) The first version left out DE-08 (the collector) and DE-10.
 (4) Go-live checks of the PDF: crawler compliance tests pass and every chunk has provenance (DE-04, DE-06); backups restored and data deletion works (DE-13, DE-14).
+
+## Status of 21 November 2026 (this section replaces the "Our real state" column below where they differ)
+
+- **PR #32** (`Data-Engineering` into `main`, one big PR) is open. **CI is green**; it waits for approval from AI and Data Engineering. Because it is under review, nothing is pushed to the branch any more: new work stays in local commits.
+  The PR changes the contracts `db/knowledge_views.sql` and `db/schema-draft.sql`: label `contract-change`, review from Backend.
+- **The `ai_real` tests have still never run** (7 tests, deselected by default). They run before the merge (the P6 round prepares it).
+- **DE-10:** AI-04 is on main (seed benchmark 1.0.0, PR #25). Done: `skillforge_data/datasets/` (the loader that verifies `dataset_sha256` the way AI does, 17 tests, also on the real files). Proposal v2 written on the real shape; tables **not applied**.
+  Note: the 30 labelled requests are ground truth for the Request Analyzer, **not** human labels; human labels will be a later MINOR release (AI's data card).
+- **DE-12:** proposal v2 (events with typed fields, producers, privacy notes, tested SQL), marked as a **contract that needs FE and BE approval**. No table.
+- **DE-08, DE-11, DE-13, DE-14, DE-15:** done as planned in the 17 November round (collector with a fake client, monitoring checks, retention job, restore drill, capacity plan). The real GitHub client, the notifier, a scheduler and a production backup wait for DevOps.
+- **DE-05:** the adapter has no pip extra any more (dependency confusion), Python is `>=3.11.5`, and `docs/ai-install.md` says how to install AI's code from the path.
+
+What each department still has to give us:
+
+| Department | Needed |
+|---|---|
+| AI | approve PR #32; answers in `proposals/de-10-datasets.md` (who writes runs, storage of files, the human-label release) and de-05 and de-09; AI-23 for DE-16 |
+| Backend | review of the contract section of PR #32 (`chunk_config` CHECK, 4 view columns); answers on proposals de-04, de-05, de-09, de-10, de-12 and de-13 (what user data reaches DE, the deletion time); BE-18 for events |
+| Frontend | the events they send and the questions of the weekly review (DE-12) |
+| DevOps | OPS-09, OPS-10, OPS-12, a scheduler, production object storage, the model cache volume and the optional `ai_real` CI job, MLflow, a staging |
+| Owner | open one GitHub issue per task, decide on a type checker, and the agreed deletion time |
 
 ## The state of each task against its "Done when"
 
