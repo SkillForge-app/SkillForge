@@ -393,10 +393,13 @@ version in `active_config`. What differs from a real table:
 the domain filter touch one table and the view needs no subquery. A GIN index on `domains` serves
 `domains && ARRAY[...]`. It is a copy, so it can go stale:
 
-- When `source_domains` of a source changes, the pipeline updates `embeddings.domains` for that source's chunks in
-  the same transaction.
-- DE-11 should run a consistency check: any embedding whose `domains` differs from the sorted `source_domains` of its
-  source is a failure.
+- **What the code does today (22 November 2026):** when an unchanged page is asked for by a new domain, the pipeline adds
+  that domain to `embeddings.domains` of the page's chunks in the same transaction, without embedding again
+  (`_add_domains_to_embeddings` in `pipeline/process.py`). A new or changed version is embedded with the domains of the
+  request that brought it, not with all of `source_domains`; a domain removed from a source is not removed from its
+  embeddings. So the copy can still differ from `source_domains` in those two cases.
+- **Not built:** DE-11's consistency check (any embedding whose `domains` differs from the sorted `source_domains` of its
+  source is a failure). `monitoring/checks.py` does not have it.
 
 ### How AI filters by domain
 
