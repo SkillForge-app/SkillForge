@@ -1,9 +1,11 @@
-# Proposal: analytics event schema (DE-12), version 2
+# Proposal: analytics event schema (DE-12), version 4 (after Frontend's and Backend's replies)
+
+> **Backend asked to review these proposals before any pull request is opened** (from Backend's reply). Nothing is opened or applied until they have.
 
 > **THIS IS A CONTRACT. Producer: Data Engineering. Consumers: Frontend and Backend. It needs a pull request approved by Frontend and Backend (label `contract-change`, review requested from both) before anything is applied.**
 > Today it is a proposal: **nothing is applied**, `db/schema-draft.sql` and the views are not changed.
 
-Status: proposal v3, 22 November 2026 (v1: 17 November, v2: 21 November). **Frontend has answered** (the five events below come from their reply, as I understood it). Backend has not answered about the events yet. Nothing is agreed until the pull request is approved.
+Status: proposal v4, 22 November 2026 (v1: 17 November, v2: 21 November, v3: Frontend's reply). **Frontend and Backend have answered about the events** (Backend: events come from both sides, see "Who writes"). (the five events below come from their reply, as I understood it). Nothing is agreed until the pull request is approved by both.
 DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboard is used in the weekly review.** Needs: BE-18.
 
 ## Design
@@ -34,10 +36,12 @@ CREATE TABLE analytics.events (
     occurred_at    timestamptz NOT NULL,                       -- when it happened, by the producer's clock
     received_at    timestamptz NOT NULL DEFAULT now(),
     producer       text        NOT NULL CHECK (producer IN ('frontend', 'backend', 'worker', 'data')),
+    source         text        NOT NULL CHECK (source IN ('api', 'worker')),               -- which side wrote the row: user events from the API, execution events from the worker
     platform       text        NOT NULL CHECK (platform IN ('claude_code', 'codex')),   -- required in every event: the dashboard is split by it
     actor_key      text,                                        -- anonymous account or session key, or NULL (system events)
     properties     jsonb       NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(properties) = 'object'),
-    PRIMARY KEY (event_id, occurred_at),
+    PRIMARY KEY (event_id, occurred_at),     -- a partitioned table cannot have a unique key without the partition column, so uniqueness of event_id is (event_id, occurred_at);
+                                              -- the producer must send the same occurred_at when it retries (question B2)
     -- a safety net, not a guarantee: names that usually carry personal data or free text
     CHECK (NOT (properties ?| ARRAY['email', 'name', 'user_name', 'password', 'token', 'prompt', 'request_text', 'comment',
                                     'text', 'url', 'ip', 'ip_address', 'user_agent']))
@@ -52,6 +56,33 @@ CREATE TABLE analytics.events_2026_11 PARTITION OF analytics.events FOR VALUES F
 ```
 
 Monthly partitions are created by a small job (not part of this proposal).
+
+## Who writes: both sides, through one shared writer (**not tried**)
+
+Backend's reply: events are written **by both sides**: the **API** writes user events (`skill_request_started`, and the ones from the interface it relays: `skill_package_downloaded`, `skill_rated`), and the **worker** writes execution events (progress, `skill_request_completed`, `skill_request_failed`). Each row says which with `source` (`'api'` or `'worker'`).
+
+- **`event_id`** is a UUID made by the **producer**, never by the database. It is the key of idempotency: a unique constraint (the primary key above) and the write `INSERT ... ON CONFLICT (event_id, occurred_at) DO NOTHING`, so a retry or a second writer cannot make a duplicate.
+  (On a partitioned table the conflict target must contain the partition column. The producer therefore resends the **same** `occurred_at` on a retry. If that is not acceptable, the alternative is a small non-partitioned `analytics.event_ids` table with `event_id` as its key.)
+- **One shared writer, so the validation exists once.** My proposal: a SQL function that both sides call, not two copies of the insert:
+
+```sql
+-- NOT TRIED. The one place that writes an event. Both the API and the worker call it.
+CREATE FUNCTION analytics.record_event(
+    p_event_id uuid, p_event_name text, p_schema_version integer, p_occurred_at timestamptz,
+    p_producer text, p_source text, p_platform text, p_actor_key text, p_properties jsonb
+) RETURNS boolean LANGUAGE sql AS $$
+    WITH ins AS (
+        INSERT INTO analytics.events (event_id, event_name, schema_version, occurred_at, producer, source, platform, actor_key, properties)
+        VALUES (p_event_id, p_event_name, p_schema_version, p_occurred_at, p_producer, p_source, p_platform, p_actor_key, p_properties)
+        ON CONFLICT (event_id, occurred_at) DO NOTHING
+        RETURNING 1)
+    SELECT EXISTS (SELECT 1 FROM ins);          -- true: written; false: it was already there
+$$;
+```
+
+  The alternative is a Python interface (one function in a shared package) that does the same insert; both need the JSON Schema check of the properties, which a SQL function cannot do by itself. **Who owns the shared writer is Backend question 8.** My view: Backend owns it (they own the API and the worker), DE owns the table and the JSON Schemas.
+- **`actor_key`** (the pseudonymous key): either **(a)** a random UUID that Backend generates for an account, kept in a mapping table at Backend (no email or username in analytics), or **(b)** `hex(HMAC-SHA256(secret, internal_user_id))`, computed by Backend from an **internal** user id, never from an email or a username; the secret stays in Backend's secret store.
+  **Effect on DE-13 (deleting a user's data):** with **(b)** the key can be recomputed from the user id, so deleting is `DELETE FROM analytics.events WHERE actor_key = <computed>` with no mapping to keep; but whoever has the secret can link events to a user, and rotating the secret breaks the link to old events. With **(a)** nothing can be computed: Backend deletes the mapping row (user to key), after which the events are unlinkable (anonymous), and a hard delete of the events needs the key from that mapping **before** it is removed. Which one is Backend question 2.
 
 ## The five events (Frontend's reply; v1 of each; **each still needs its producer's yes**)
 
@@ -127,12 +158,14 @@ A note from the v2 test (which ran an older, simpler query on a throwaway databa
 ## Questions for Backend (BE-18)
 
 1. Do you already log requests and costs somewhere? Is analytics a copy of that or a new source? Two sources give two answers to the same question.
-2. What is `actor_key`: the account id, a hash of it, a session id? It must not lead to an email. Who creates it?
+2. **`actor_key`: (a) a random UUID you generate and keep a mapping for, or (b) HMAC-SHA256(secret, internal user id) in hex?** Which one, who holds the secret or the mapping, and is there an internal user id that is not an email or a username? Either way no email or username in analytics. (The effect on DE-13 is described in "Who writes".)
 3. Where do events go: your service inserts into `analytics.events` (a role with `INSERT` only), or into a queue that a DE job reads?
 4. Who produces `skill_request_completed` and `skill_request_failed`: the worker that runs AI's pipeline, or your service when the worker reports back?
 5. A new schema `analytics` in the shared database: acceptable? Who owns migrations (which tool) and who runs the monthly partition job?
 6. Retention of events (assumption: 13 months raw, 24 months aggregates; nobody has agreed a number) and the deletion path (question 3 of `de-13-user-data.md`).
 7. **Cost:** it comes from Backend, so how does it reach `skill_request_completed`: an event from the worker that already carries it, or does your service write it? In which currency and unit (USD or tokens, per request, how many decimals), and is it the model cost only?
+8. **The shared writer:** is a SQL function `analytics.record_event(...)` (above) acceptable, or do you prefer a Python interface in a shared package? **Who owns it?** And please confirm the API and the worker both call it (and with which database role).
+9. **Idempotency:** can a producer resend the same `occurred_at` for a retry (needed by `ON CONFLICT (event_id, occurred_at)` on a partitioned table)?
 
 ## Question for the owner
 

@@ -1,6 +1,8 @@
-# Proposal: versioned evaluation datasets and labels (DE-10), version 2 (after AI-04)
+# Proposal: versioned evaluation datasets and labels (DE-10), version 3 (after AI-04 and Backend's reply)
 
-Status: proposal, **not applied**. `db/schema-draft.sql` and the views were not changed. First version 17 November 2026; rewritten on the real shape of AI-04 (seed benchmark 1.0.0, PR #25) in the P6 round.
+> **Backend asked to review these proposals before any pull request is opened** (from Backend's reply). Nothing is opened or applied until they have.
+
+Status: proposal v3 (22 November 2026: Backend's reply, a separate `evaluation` schema accepted **on condition**, see "Who owns what"). **Not applied**. `db/schema-draft.sql` and the views were not changed. First version 17 November 2026; rewritten on the real shape of AI-04 (seed benchmark 1.0.0, PR #25) in the P6 round.
 DE-10 in the task plan: *versioned benchmark sets and human labels*. **Done when: every evaluation run records its dataset version.**
 
 **Who must approve: Backend** (a new schema is part of the shared database) **and AI** (they produce the releases and the runs).
@@ -90,17 +92,15 @@ CREATE TABLE evaluation.labels (
     superseded_by      uuid REFERENCES evaluation.labels (id)
 );
 
--- A run of AI's evaluation (analyzer, skill evaluation, ...). The result stays in `metrics`; AI decides its shape.
+-- The evaluation side of a run. The run itself (who, when, status, how long, the code version) is Backend's and stays in Backend's schema:
+-- this row points to it by ID and does not copy it. NO foreign key across schemas until Backend names its table (question B4).
 CREATE TABLE evaluation.runs (
-    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    run_kind    text        NOT NULL CHECK (btrim(run_kind) <> ''),
-    started_at  timestamptz NOT NULL DEFAULT now(),
-    finished_at timestamptz,
-    code_version text       NOT NULL,                             -- git commit of the evaluated code
-    settings    jsonb       NOT NULL DEFAULT '{}'::jsonb,         -- what AI needs to repeat the run
-    metrics     jsonb       NOT NULL DEFAULT '{}'::jsonb,
-    status      text        NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'succeeded', 'failed')),
-    CHECK (finished_at IS NULL OR finished_at >= started_at)
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    backend_run_id uuid        NOT NULL UNIQUE,                   -- the ID of the run in Backend's schema; its data is not repeated here
+    run_kind       text        NOT NULL CHECK (btrim(run_kind) <> ''),
+    settings       jsonb       NOT NULL DEFAULT '{}'::jsonb,      -- only what is specific to the evaluation (AI decides the keys)
+    metrics        jsonb       NOT NULL DEFAULT '{}'::jsonb,      -- the evaluation result; AI decides its shape
+    created_at     timestamptz NOT NULL DEFAULT now()
 );
 
 -- Which dataset versions a run used. AI's reports list several (the seed release plus the dev and test files), so it is a link table.
@@ -132,7 +132,21 @@ CREATE TRIGGER dataset_files_frozen BEFORE UPDATE ON evaluation.dataset_files
     FOR EACH ROW EXECUTE FUNCTION evaluation.forbid_change();
 ```
 
-## Tested (P6 round)
+## Who owns what, and who writes
+
+Backend accepted a separate `evaluation` schema **on one condition: the runs table points to Backend's run by ID, without repeating its data, and each schema is clearly responsible for its own data.** So:
+
+| Data | Owner (decides the shape) | Writes | Reads |
+|---|---|---|---|
+| The run itself (status, times, who started it, code version) | **Backend** (their schema) | Backend | everyone |
+| `evaluation.runs` (`backend_run_id`, `settings`, `metrics`) and `run_datasets` | **DE** owns the tables, **AI** owns the meaning of `settings` and `metrics` | AI's evaluation job (a role with `INSERT` only), question A1 | DE, AI, Backend |
+| `evaluation.datasets`, `dataset_versions`, `dataset_files` | **DE** | the DE loader only, after it verified the release | everyone |
+| The release files (`manifest.json`, `*.jsonl`) | **AI** (immutable releases) | AI, in git | DE loader |
+| `evaluation.labels` | **DE** owns the table, **AI** owns the label format | AI or DE import of the later release | everyone |
+
+The relation: `evaluation.runs.backend_run_id` = the ID of Backend's run (one to one, `UNIQUE`). `evaluation.runs` has no run status, no start or end time and no code version, because those are Backend's. **The changed `runs` table above was not run on any database**; the 'Tested' section below describes the v2 shape, where `runs` kept its own times and status.
+
+## Tested (P6 round, on the v2 shape of `runs`)
 
 On a throwaway database (created, used inside one transaction that was rolled back, then dropped; the real database was not touched), loading the **real** release 1.0.0 through the loader:
 9 files stored with their sha256; a second version with the same number is refused (unique); a bad sha256 and a path with `..` are refused (CHECK); updating a version or a file is refused (trigger);
@@ -149,6 +163,8 @@ The script is not in the repository (a scratch file); the loader has its own tes
 6. What else does a run record to be repeatable (model ids, prompt versions, seeds)? `settings jsonb` is open; tell us the keys so we can validate them.
 
 ## Questions for Backend
+
+0. **Which table is "the run" on your side, and what is its ID type?** I need it to write `backend_run_id` and to decide later whether a foreign key across schemas is acceptable to you (the draft has none).
 
 1. A new schema `evaluation` next to `knowledge`: acceptable, or somewhere else?
 2. Who owns migrations (which tool)? The draft is plain SQL.
