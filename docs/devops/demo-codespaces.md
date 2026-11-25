@@ -337,5 +337,14 @@ The first creation peaks higher while `next build` and the Python installs run.
 - **A UI banner for fake mode** (Frontend). Today the mode is shown in the script's output and the worker's
   log only.
 - **A Dependabot `devcontainers` entry**, to keep the feature pins in `.devcontainer/devcontainer.json` fresh.
+- **Next codespace run: check `devcontainer-lock.json`'s final newline.** In one codespace, Rebuild Container
+  rewrote `.devcontainer/devcontainer-lock.json`, and the only change was its final newline. The repo's file
+  ends with one newline, which is what the CI's dev container CLI (0.90.0) writes. The CLI in Codespaces may
+  write it without one. In the next codespace, after it is built or rebuilt, run:
+  ```
+  git diff .devcontainer/devcontainer-lock.json | tail -n 4; tail -c 3 .devcontainer/devcontainer-lock.json | od -c
+  ```
+  If the rebuilt file ends in `}` with no `\n` after it, remove the final newline in the repo, so rebuilds leave
+  the file unchanged. CLI 0.90.0 accepts either: it compares the parsed JSON.
 - **CI:** `.github/workflows/devcontainer.yml` checks the pins, builds the dev container and validates the
   demo's compose files. It runs only when these files change and is not a required check.
