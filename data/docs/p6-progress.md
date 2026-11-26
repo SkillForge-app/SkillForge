@@ -119,7 +119,7 @@ All work is local on `fix/selfreview-p4`. **Nothing was pushed, merged or fetche
 ### Open decisions
 
 **AI (Zaid)**
-- **Expired raw HTML:** the decision relayed on 26 November is "leaves search and is counted"; line 77 of PR #40's `extraction.md` says "re-fetched first". One of them has to change.
+- ~~Expired raw HTML~~ **Settled** (this line first recorded a conflict that is no longer one): Zaid decided that expired pages are **fetched again** before the rebuild, which agrees with line 77 of PR #40's `extraction.md`. A page leaves search only if it cannot be fetched (404 or blocked) or the new rules reject it.
 - "Not mixed in one index": the physical index, or only what search shows.
 - Is the staging table still wanted if the rebuild runs in a separate database?
 - Who confirms an injection; how long quarantined text is kept.
@@ -139,3 +139,13 @@ All work is local on `fix/selfreview-p4`. **Nothing was pushed, merged or fetche
 **Owner**
 - Merge #32 (after the data-engineering approval), then the trial merge.
 - Approve the cost before any Codespace is started.
+
+## 27 November 2026
+
+### PR #32 (DE-04/05/07/08/09)
+
+- **Not merged by this session.** The GitHub CLI (`gh`) is not installed on this machine, so the allowed command (`gh pr view` and `gh pr merge`) could not run. No other way and no token was tried.
+- Last read earlier on 27 November through the public API (not with `gh`): open, head `5e4e965`, `mergeable_state` clean.
+- After `git fetch origin`: `origin/main` is `2eb8c50` and **does not contain** `5e4e965`; `origin/Data-Engineering` is `5e4e965`.
+- Still not confirmed: an approval from the data-engineering team.
+- Because #32 is not merged, the logger rename (`skillforge_data.monitoring` to `skillforge.data.monitoring`) was not done.
