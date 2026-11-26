@@ -12,8 +12,10 @@ of DE-14 ("restore drill passed", with DevOps) is **not met yet**: no production
 | Compiled skill packages | `skillforge-packages` | belongs to Backend and DevOps | not ours |
 | Roles and passwords | the server | `db/roles-local.sql` is for local use only; production roles are DevOps's | not covered by the drill |
 
-What **can be rebuilt**: the HNSW index (rebuilt by the restore), and chunks and embeddings from the clean text (re-embedding). What **cannot**: the crawl history
-(`crawl_runs`), licence and robots flags, and documents whose raw page has expired (the clean text can stand in for the raw page).
+What **can be rebuilt**: the HNSW index (rebuilt by the restore), and embeddings (from the stored chunk texts). What **cannot**: the crawl history
+(`crawl_runs`), licence and robots flags, and, for a document whose raw page has expired, the chunks that other extraction rules would make.
+**The clean text replaces the raw page for re-embedding only.** It does not when AI's `EXTRACTION_VERSION` changes (PR #40, still open, raises it to 2):
+the clean text is the output of the old rules, and `extract_page()` takes the raw page. Such a page has to be fetched again, and may have changed or be gone.
 
 ## 2. The drill: `scripts/restore_drill.py`
 
