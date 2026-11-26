@@ -6,6 +6,7 @@
 > Today it is a proposal: **nothing is applied**, `db/schema-draft.sql` and the views are not changed.
 
 Status: proposal v4, 22 November 2026 (v1: 17 November, v2: 21 November, v3: Frontend's reply). **Frontend and Backend have answered about the events** (Backend: events come from both sides, see "Who writes"); the five events below come from Frontend's reply, as I understood it. Nothing is agreed until the pull request is approved by both.
+Updated 26 November 2026 with AI's reply of 25 November about the cost (see below the events table); who writes `skill_request_completed` and `skill_request_failed` is **open**.
 DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboard is used in the weekly review.** Needs: BE-18.
 
 ## Design
@@ -59,7 +60,7 @@ Monthly partitions are created by a small job (not part of this proposal).
 
 ## Who writes: both sides, through one shared writer (**not tried**)
 
-Backend's reply: events are written **by both sides**: the **API** writes user events (`skill_request_started`, and the ones from the interface it relays: `skill_package_downloaded`, `skill_rated`), and the **worker** writes execution events (progress, `skill_request_completed`, `skill_request_failed`). Each row says which with `source` (`'api'` or `'worker'`).
+Backend's reply: events are written **by both sides**: the **API** writes user events (`skill_request_started`, and the ones from the interface it relays: `skill_package_downloaded`, `skill_rated`), and execution events come from the execution side. **Open:** who writes `skill_request_completed` and `skill_request_failed` (the worker, or a shared service at Backend); an earlier version of this file said the worker, which is not agreed. Each row says which side wrote it with `source` (`'api'` or `'worker'`); if a shared service writes these two, the allowed values of `source` and `producer` must be checked again.
 
 - **`event_id`** is a UUID made by the **producer**, never by the database. It is the key of idempotency: a unique constraint (the primary key above) and the write `INSERT ... ON CONFLICT (event_id, occurred_at) DO NOTHING`, so a retry or a second writer cannot make a duplicate.
   (On a partitioned table the conflict target must contain the partition column. The producer therefore resends the **same** `occurred_at` on a retry. If that is not acceptable, the alternative is a small non-partitioned `analytics.event_ids` table with `event_id` as its key.)
@@ -93,14 +94,20 @@ $$;
 | Event | Producer | Properties (type) | Meaning |
 |---|---|---|---|
 | `skill_request_started` | backend (written by the API: `source = 'api'`) | `request_id` uuid **req**; `domain` text (AI's `area/sub` value, if known) | a user asked for a skill |
-| `skill_request_completed` | **open**: who writes it (the worker, or a shared service at Backend) | `request_id` uuid **req**; `duration_ms` int; `cost` numeric (**Backend is the source**, see below); `cost_currency` text; `input_tokens` int; `output_tokens` int; `model` text | the skill was generated |
-| `skill_request_failed` | **open**: who writes it (the worker, or a shared service at Backend) | `request_id` uuid **req**; `failure_code` enum **req** (a code, never an error text); `duration_ms` int | generation failed or was rejected |
+| `skill_request_completed` | **open**: who writes it (the worker, or a shared service at Backend) | `request_id` uuid **req**; `duration_ms` int; `cost_usd` numeric, 6 decimals (see below); `input_tokens` int; `output_tokens` int; `model` text | the skill was generated |
+| `skill_request_failed` | **open**: who writes it (the worker, or a shared service at Backend) | `request_id` uuid **req**; `failure_code` enum **req** (a code, never an error text); `duration_ms` int; a cost: **open** | generation failed or was rejected |
 | `skill_package_downloaded` | frontend (it is written through the API: `source = 'api'`) | `request_id` uuid **req** | the user downloaded the package |
 | `skill_rated` | frontend (it is written through the API: `source = 'api'`) | `request_id` uuid **req**; `rating` int **req**, **a whole number from 1 to 5** | the user rated the result |
 
 - **Names:** these five are the only names. The old names are gone: `skill_requested` is now `skill_request_started`; `skill_generated` is split into `skill_request_completed` and `skill_request_failed`; `skill_downloaded` is now `skill_package_downloaded`. `retrieval_called` and `crawl_run_finished` (data's own) are **not part of this contract**: crawl health stays in `knowledge.crawl_runs` (DE-11), and retrieval use is a separate question for later.
 - **`rating`** is a whole number from 1 to 5 (the JSON Schema and the writer refuse anything else). There is **no** `has_comment` and no feedback text: **no payload may carry personal data, the user's own text, or written feedback.**
-- **`cost` comes from Backend, not from the interface**, so it is recorded in `skill_request_completed` and nowhere else. How Backend gets it to the event, and in which currency and unit, is Backend question 7. Until they answer, `cost` is a number in `cost_currency` (my guess: USD, per request).
+- **`cost_usd`** (AI's reply, 25 November): the cost of the **LLM model calls only**, recorded **once per request**, in `skill_request_completed`, in **USD with 6 decimals**. It does not come from the interface. `cost_currency` is dropped: the unit is in the name.
+- **Budget** (AI's reply): 1.50 USD per skill; when it is used up, the answer is `budget_exceeded`.
+- **Open (not decided here):**
+  - Is `skill_request_failed` recorded for a failed request, and does it carry the cost already spent? Until then, the cost of failed requests is **not** in these events, so a total of `cost_usd` is not the total model spend.
+  - `budget_exceeded`: is it a `skill_request_failed` with `failure_code = 'budget_exceeded'` or something else, and is its cost recorded?
+  - How `cost_usd` reaches the event and who writes it (the same question as who writes the two events).
+  - What is sent when the price of a model is not known (AI's gateway then logs no cost): leave `cost_usd` out, or something else?
 - **Wiring Frontend to the events waits for the final schema.** The interface should not send these events before the pull request is approved and merged.
 - **This is a contract** (producer DE; consumers FE and BE): it needs a pull request approved by both before anything is applied.
 
@@ -113,7 +120,7 @@ Every indicator is per `platform` and per week. `finished = completed + failed`.
 | Requests | count of `skill_request_started` |
 | Success rate / failure rate | `completed / finished` and `failed / finished` (requests still running are not in the rate) |
 | Downloads and download rate | count of `skill_package_downloaded`; downloads / `completed` |
-| Total and average cost | `sum(cost)` and `sum(cost) / completed`, over `skill_request_completed` (per successful request) |
+| Total and average cost of successful requests | `sum(cost_usd)` and `sum(cost_usd) / completed`, over `skill_request_completed`; failed requests are not in it (open, above) |
 | Ratings | count of `skill_rated`; average of `rating`; distribution of 1 to 5 |
 
 ```sql
@@ -129,9 +136,9 @@ SELECT date_trunc('week', occurred_at) AS week, platform,
        count(*) FILTER (WHERE event_name = 'skill_package_downloaded')                               AS downloads,
        round(100.0 * count(*) FILTER (WHERE event_name = 'skill_package_downloaded')
              / NULLIF(count(*) FILTER (WHERE event_name = 'skill_request_completed'), 0), 1)         AS download_pct,
-       sum((properties->>'cost')::numeric) FILTER (WHERE event_name = 'skill_request_completed')     AS total_cost,
-       round(sum((properties->>'cost')::numeric) FILTER (WHERE event_name = 'skill_request_completed')
-             / NULLIF(count(*) FILTER (WHERE event_name = 'skill_request_completed'), 0), 4)         AS avg_cost_per_success,
+       sum((properties->>'cost_usd')::numeric) FILTER (WHERE event_name = 'skill_request_completed') AS total_cost_usd,
+       round(sum((properties->>'cost_usd')::numeric) FILTER (WHERE event_name = 'skill_request_completed')
+             / NULLIF(count(*) FILTER (WHERE event_name = 'skill_request_completed'), 0), 6)         AS avg_cost_usd_per_success,
        count(*) FILTER (WHERE event_name = 'skill_rated')                                            AS ratings,
        round(avg((properties->>'rating')::numeric) FILTER (WHERE event_name = 'skill_rated'), 2)    AS avg_rating
 FROM analytics.events
@@ -163,7 +170,7 @@ A note from the v2 test (which ran an older, simpler query on a throwaway databa
 4. Who produces `skill_request_completed` and `skill_request_failed`: the worker that runs AI's pipeline, or your service when the worker reports back?
 5. A new schema `analytics` in the shared database: acceptable? Who owns migrations (which tool) and who runs the monthly partition job?
 6. Retention of events (assumption: 13 months raw, 24 months aggregates; nobody has agreed a number) and the deletion path (question 3 of `de-13-user-data.md`).
-7. **Cost:** it comes from Backend, so how does it reach `skill_request_completed`: an event from the worker that already carries it, or does your service write it? In which currency and unit (USD or tokens, per request, how many decimals), and is it the model cost only?
+7. **Cost:** AI answered the unit (USD, 6 decimals, model calls only, once per request). **Open:** how does `cost_usd` reach `skill_request_completed`: the worker's event already carries it, or your service writes it? And is `skill_request_failed` (including `budget_exceeded`) recorded with its cost?
 8. **The shared writer:** is a SQL function `analytics.record_event(...)` (above) acceptable, or do you prefer a Python interface in a shared package? **Who owns it?** And please confirm the API and the worker both call it (and with which database role).
 9. **Idempotency:** can a producer resend the same `occurred_at` for a retry (needed by `ON CONFLICT (event_id, occurred_at)` on a partitioned table)?
 
