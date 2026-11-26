@@ -40,7 +40,7 @@ The re-fetch needs a running crawler and the copy needs a quiet database, so the
 
 **0. Prepare.** The merged AI code is installed in the second stack and its fingerprint equals the documented one. The restore drill passed.
 
-**1. Count.** Run `count-pages-without-raw.sql` with `as_of` set to the planned copy date: `needs_refetch` is the size of step 2.
+**1. Count.** Run `count-pages-without-raw.sql` with `as_of` set to the planned copy date: `needs_refetch` counts the visible pages of step 2's list; rejected pages without raw HTML come on top.
 
 **2. Re-fetch (the live crawler keeps running, old code).** The list: current documents, accepted or rejected, whose raw page is missing or will be 30 days old before the copy. Robots.txt, rate limits and the identified user agent apply as always. The request is **not conditional** (no ETag/Last-Modified), or the answer is 304 with no body.
 
