@@ -1,68 +1,78 @@
 # Design: rebuild stored pages after an extraction change
 
-Status: **draft, version 2, 26 November 2026. Design only: no code, no SQL, nothing applied.** It includes AI's decisions (Zaid, relayed on 26 November). Points that still depend on someone are marked **open**.
+Status: **draft, version 3, 26 November 2026. Design only: no code, nothing applied.** It includes AI's decisions (Zaid, relayed on 25 and 26 November). Points that still depend on someone are marked **open**.
 Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, still open), which changes `ExtractConfig.fingerprint()` and therefore `chunk_config_hash`. The same procedure serves any new `chunk_config` (a changed setting, a new `pipeline_version`) or `embedding_version`.
 
 ## Decisions (AI, Zaid)
 
-| # | Decision | Where in this design |
+| # | Decision | Where |
 |---|---|---|
-| D1 | A page whose raw HTML has expired **leaves search**, and the rebuild report **counts** it. v1 and v2 chunks are **not mixed in one index**. | "Pages with no raw HTML", "Where it runs" |
-| D2 | Pages **rejected under v1 are screened again** with the v2 rules. | "Rejected pages" |
-| D3 | The rebuild runs on a **Codespace with 8 cores and 32 GB**, or on one machine with a **different `COMPOSE_PROJECT_NAME`**, and needs a **tested backup and restore** (OPS-12). | "Where it runs" |
-| D4 | The **staging table needs the approval of Backend and Zaid**. | "The staging table" |
+| D1 | Pages whose raw HTML has expired (30 days) are **fetched again before the rebuild**. Only a page that **cannot be fetched (404 or blocked)** leaves search, and the rebuild report gives the **count and the URLs**. | steps 2 and 7, "The report" |
+| D2 | Search is served by **one version** (`active_config`). **Both versions may be in the database during the rebuild** (staging). | steps 5 and 7 |
+| D3 | Pages **rejected under v1 are screened again** with the v2 rules. | "Rejected pages" |
+| D4 | The rebuild runs on a **Codespace with 8 cores and 32 GB**, or on one machine with a **different `COMPOSE_PROJECT_NAME`**, and needs a **tested backup and restore** (OPS-12). | "Where it runs" |
+| D5 | The **staging table needs the approval of Backend and Zaid**. | "The staging table" |
 
-**How DE reads "not mixed in one index" (open: Zaid to confirm).** `embeddings_hnsw_cosine_idx` is one index over the whole `embeddings` table. So the v2 chunks are built in a **separate database** (the second stack of D3), not next to v1 in the live one. If only "search never shows both" was meant, `active_config` already gives that, and version 1 of this design (building in place) would be enough.
-
-**Difference from PR #40's text (open: Zaid).** `ai/docs/ai/extraction.md` in that PR says that documents whose raw HTML has expired are **fetched again before** the re-chunk. D1 replaces that: the rebuild does not fetch them. That file is AI's to change.
+D1 now agrees with `ai/docs/ai/extraction.md` of PR #40 (line 77 at head `2a00a70`: expired pages "are re-fetched first"). An earlier version of this design said that expired pages leave search without being fetched; that is replaced.
 
 ## What exists today
 
 - `knowledge.active_config`: one row (`chunk_config_hash`, `embedding_version`, `updated_at`). Both retrieval views join it. The pipeline inserts it on the first run; **nothing ever updates it, and there is no rebuild code**.
 - The verdict (`quality_ok`, `quality_reasons`, `screening`) is stored **once per document**, not per config, and the views filter on it.
-- Raw HTML lives 30 days from its first upload. A later fetch of unchanged content does not upload it again (`pipeline/process.py` returns before the upload).
-- The clean text cannot replace the raw HTML for an extraction change: it is the output of the old extraction. (`backup-restore.md` says it can stand in for the raw page; that holds for re-embedding only.)
+- Raw HTML lives 30 days from its first upload. **The normal pipeline does not upload raw again for unchanged content** (`pipeline/process.py` returns before the upload), so a normal re-crawl does not bring an expired raw page back.
+- The clean text cannot replace the raw HTML for an extraction change: it is the output of the old extraction.
 - `scripts/restore_drill.py` has run on small throwaway databases only. There is no production backup and no real restore (`backup-restore.md`).
 
-## Where it runs (D3)
+## Where it runs (D4)
 
-A second stack with its own database, loaded from a backup of the live one. The live stack keeps serving search from v1 the whole time.
+A second stack with its own database, loaded from a backup of the live one. The live stack keeps serving search from v1.
 
 | Option | Note |
 |---|---|
-| Codespace, 8 cores, 32 GB | A separate machine: no name or port clash. **May cost money: the owner approves before one is started.** It needs the dump and the raw objects; how they get there, and whether page content may be copied to it: **open (DevOps)** |
-| The same machine, another `COMPOSE_PROJECT_NAME` | Volumes get the new prefix, so the database is separate. **Not enough by itself:** `compose.yaml` fixes `container_name: skillforge-postgres`, so a second stack on the same machine cannot start; the ports (`POSTGRES_PORT`, `REDIS_PORT`) must also differ. The change is **open (DevOps)**. Two sets of data on one machine need the disk space |
+| Codespace, 8 cores, 32 GB | A separate machine: no name or port clash. **May cost money: the owner approves before one is started.** How the dump and the raw pages get there, and whether page content may be copied to it: **open (DevOps)** |
+| The same machine, another `COMPOSE_PROJECT_NAME` | Volumes get the new prefix, so the database is separate. **Not enough by itself:** `compose.yaml` fixes `container_name: skillforge-postgres`, so a second stack cannot start; the ports (`POSTGRES_PORT`, `REDIS_PORT`) must differ too. The change is **open (DevOps)** |
 
-Whether the capacity is enough was not measured. Embedding time and index build time decide it (`de-02-benchmark.md`).
-
-**Needed first:** a backup and a restore that were really tried on the real data layout, with DevOps (OPS-12). Until then the rebuild does not start.
+Capacity was not measured. **Needed first:** a backup and a restore really tried on the real data layout, with DevOps (OPS-12).
 
 ## Order of work
 
-**0. Prepare.** The merged AI code is installed in the second stack and its fingerprint equals the documented one. The restore drill passed. Count the pages that will leave search (below) and show the number to Zaid and the owner **before** going further.
+The re-fetch needs a running crawler and the copy needs a quiet database, so they come one after the other.
 
-**1. Freeze ingestion.** Stop the live crawler and pipeline workers. **Search keeps working.** From here until the switch nothing writes the live `knowledge` schema, so the copy cannot fall behind and no page changes under the rebuild (case 3 of the table below). How long this takes is not measured. Running ingestion during the rebuild and catching up afterwards: **open**, not designed.
+**0. Prepare.** The merged AI code is installed in the second stack and its fingerprint equals the documented one. The restore drill passed.
 
-**2. Copy.** Back up the live `knowledge` schema (including the staging table and any quarantine table), restore it into the second stack.
+**1. Count.** Run `count-pages-without-raw.sql` with `as_of` set to the planned copy date: `needs_refetch` is the size of step 2.
 
-**3. Empty the old set in the copy.** Delete all chunks (embeddings go with them) **in the copy only**, after checking that the connection is not the live database. The index of the copy then holds v2 only.
+**2. Re-fetch (the live crawler keeps running, old code).** The list: current documents, accepted or rejected, whose raw page is missing or will be 30 days old before the copy. Robots.txt, rate limits and the identified user agent apply as always. The request is **not conditional** (no ETag/Last-Modified), or the answer is 304 with no body.
 
-**4. Rebuild**, one document per transaction, for every current document: accepted, rejected and duplicates.
+| Fetch result | What happens |
+|---|---|
+| 200, same content hash | upload the raw page and record it on the document: `record_document_version()` with the raw key sets `raw_object_key` and clears `raw_deleted_at`. **The normal pipeline does not do this: a small DE job, not written** |
+| 200, other content | the normal old pipeline: a new version with v1 chunks, raw stored, visible as usual |
+| 404 (and 410), or `blocked` (robots.txt, deny-list) | **cannot be fetched**: recorded with URL and reason. It stays in search until the switch and leaves it then |
+| another failure (timeout, 5xx, 429, `too_large`) | not "404 or blocked", so not a reason to lose the page: retried; still failing, it **blocks the switch** until it succeeds or the owner accepts the URL (**open: Zaid**) |
 
-- Boilerplate first: compute `site_boilerplate` per host with the new code over the raw pages that still exist. Hosts with very few left: **open (AI)**.
-- Input is the raw HTML, the canonical URL and the document's own `fetched_at` as the retrieval date. A rebuild is not a fetch: it does not call `record_document_version()` and does not use the "unchanged" shortcut.
-- Verdicts, titles, signatures and clean-text keys are written to the staging table, then applied to `documents` in the copy; duplicate decisions are made again.
+Repeat until only the last two kinds remain. How long it takes depends on the number of pages per host and the rate limits; not measured.
 
-**5. Check** the report and a few searches in the copy. Someone says go.
+**3. Last pass, then freeze.** Run the list once more for pages that expired meanwhile. Then **stop the crawler and the pipeline workers**: from this moment until the switch nothing writes the live `knowledge` schema. **Search keeps working.** Also stop the daily storage job until the raw pages are copied, so none expires in between (a delay of the 30 day rule by hours: **open, owner**).
 
-**6. Put the new set into service**, `active_config` and chunks together in one step, so a reader sees the old set or the new set. How: **open (DevOps and Backend)**, and not tried:
+**4. Copy.** The live `knowledge` schema (staging table and quarantine tables included) and the raw pages it points to. The copy of the raw pages is deleted after the switch.
 
-- point search at the new database. It is shared: Backend's tables must move with it, or `knowledge` must live apart; or
-- restore only the `knowledge` schema into the live database in one transaction. Search then waits while the index is built (hours at large sizes).
+**5. Rebuild in the second stack,** one document per transaction, for every current document: accepted, rejected and duplicates. The old chunks stay; the new ones are stored beside them under the new hash, where the views do not show them (D2).
+
+- Boilerplate first: `site_boilerplate` per host with the new code over the host's raw pages.
+- Input is the raw HTML, the canonical URL and the document's own `fetched_at` as the retrieval date. A rebuild is not a fetch and does not use the "unchanged" shortcut.
+- The new verdicts, titles, signatures and clean-text keys go to the staging table, not to `documents` yet.
+
+**6. Check** the report and a few searches. Someone says go.
+
+**7. Switch.** In one transaction: apply the staged values to `documents`, make the duplicate decisions again, and update the `active_config` row. A reader sees the old set or the new set. How the rebuilt rows reach the database that serves search: **open (DevOps, Backend, Zaid)**, none tried:
+
+- **A.** load the new chunks, embeddings and staged values into the live database next to the old ones (invisible: their hash is not active), then switch there. Backend's tables are not touched. Both versions are then in the **live** index for a while: is that allowed by D2, and does filtered search suffer (**AI**)?
+- **B.** point search at the rebuilt database. It is shared with Backend, so their tables must move too, or `knowledge` must live apart.
 
 **Never** restore the whole database over the live one: Backend's rows written since the backup would be lost.
 
-**7. Start the workers with the new code only.** Keep the old database or dump 30 days for a rollback.
+**8. Start the workers with the new code only.** Keep the old chunks 30 days for a rollback, then delete them (that job does not exist), and delete the raw copy.
 
 **The guard (DE code, not written).** Inside its write transaction the pipeline reads `active_config` and writes nothing if its config or embedding version is not the active one. It stops a forgotten old worker after the switch.
 
@@ -70,61 +80,62 @@ Whether the capacity is enough was not measured. Embedding time and index build 
 
 | # | Today | Handled by |
 |---|---|---|
-| 1 | Nothing reprocesses stored pages after the fingerprint changes | step 4 |
-| 2 | An accepted page crawled again gets new chunks that stay invisible | nothing is crawled between the freeze and the switch; afterwards the new set is the active one |
-| 3 | A page whose content changed under the new config loses its old chunks and shows none | the freeze (step 1) and the guard |
-| 4 | A rejected page with the same content counts as "unchanged" | step 4 for the rebuild; the fix below for the normal pipeline |
+| 1 | Nothing reprocesses stored pages after the fingerprint changes | step 5 |
+| 2 | An accepted page crawled again gets new chunks that stay invisible | live workers keep the old code until the freeze; after the switch the new set is the active one |
+| 3 | A page whose content changed under the new config loses its old chunks and shows none | old code only before the freeze, nothing written during it, and the guard after |
+| 4 | A rejected page with the same content counts as "unchanged" | step 5 for the rebuild; the fix below for the normal pipeline |
 
-## Pages with no raw HTML (D1)
+## Rejected pages (D3)
 
-An accepted, visible document whose raw object is expired or missing gets **no v2 chunks**. Its old chunks are not copied under the new fingerprint. After the switch it is not in search.
-
-- The report gives the **count**, and DE proposes the list of URLs and hosts with it.
-- **This can be a large share:** every page first uploaded more than 30 days ago, however often it was re-crawled since. That is why the count is taken in step 0.
-- A page comes back when the normal crawler, with the new code, fetches it again with a full response (no ETag/Last-Modified for these URLs, or the answer is 304): it has no chunks under the new config, so the pipeline processes it. Scheduling that crawl after the switch: DE, not designed.
-
-## Rejected pages (D2)
-
-- In the rebuild, every rejected document with raw HTML is screened again, whatever the reason (`injection`, `extraction_error`, the rest).
-- Rejected documents without raw HTML stay rejected until fetched again. They are counted separately.
-- **The normal pipeline needs a fix for this** (`skillforge_data/pipeline/process.py`, `_find_document`, lines 227-242). A rejected page counts as done when `status = 'cleaned'` and `pipeline_version` matches; the chunk config is not looked at, and a rejected page has no chunk that would record it.
+- Step 2 fetches rejected documents without raw HTML too, and step 5 screens every rejected document again, whatever the reason.
+- A rejected document that cannot be fetched stays rejected. It is counted separately.
+- **The normal pipeline needs a fix** (`skillforge_data/pipeline/process.py`, `_find_document`, lines 227-242). A rejected page counts as done when `status = 'cleaned'` and `pipeline_version` matches; the chunk config is not looked at, and a rejected page has no chunk that would record it.
   - Shown by `tests/test_rebuild_gaps.py::test_a_rejected_page_is_screened_again_under_a_new_config` (`xfail`).
-  - Workaround without a schema change: raise `pipeline_version` together with the AI upgrade. It is part of the comparison. It is not tested, and `record_document_version()` does not update `pipeline_version` of an unchanged document, so a page still rejected would then be screened on **every** crawl.
-  - A real fix records the config that gave the verdict. Where (a new column, or the staging table): **open (Backend)** if it is a column.
+  - Workaround without a schema change, not tested: raise `pipeline_version` with the AI upgrade. `record_document_version()` does not update it for an unchanged document, so a page still rejected would be screened on every crawl.
+  - A real fix records the config that gave the verdict: a column is **open (Backend)**.
 
-## The staging table (D4)
+## The staging table (D5)
 
-One row per `(document_id, target chunk_config_hash)`: state (done, failed, no raw), the new verdict and other values, the previous verdict, error, attempts. It lives in `knowledge` and is the source of the report and of resuming.
+One row per `(document_id, target chunk_config_hash)`: fetch result, state (done, failed), the new and the previous verdict and values, error, attempts. It is the source of the report and of resuming.
 
-**Not built until Backend and Zaid approve it.** It changes neither `knowledge_views.sql` nor the `chunk_config` CHECK. With a separate database it is no longer needed to hide verdicts from search; whether a file or log would then do instead of a table: **open (Zaid)**.
+**Not built until Backend and Zaid approve it.** It changes neither `knowledge_views.sql` nor the `chunk_config` CHECK.
 
 ## The report
 
 | Number | Meaning |
 |---|---|
 | target | current documents |
-| done, pending, failed | failed grouped by reason |
-| **visible now, no raw HTML** | **leave search at the switch (D1)**, with the URL list |
-| rejected, no raw HTML | stay rejected until crawled again |
-| accepted to rejected | leave search at the switch, by URL and reason |
+| needed re-fetch; fetched same, fetched changed | step 2 |
+| **cannot be fetched (404 or blocked)** | **leave search at the switch: count and URLs** (D1), by reason |
+| still failing for another reason | must be **0**, or each accepted by the owner |
+| processing done, pending, failed | failed must be **0** before the switch |
+| accepted to rejected | leave search at the switch, by URL and reason: a real verdict of the new code |
 | rejected to accepted | appear |
-| visible now, failed | must be **0** before the switch: a processing error is not a reason to lose a page |
 | chunk count, old and new | a large difference is a reason to stop and look |
 
 ## If it fails in the middle
 
-- The live database is not written until step 6, so search keeps working.
-- One document, one transaction: running the job again does only what is pending.
+- The served version changes only in step 7, so search keeps working before it.
+- Step 2 can be repeated: pages already stored are skipped.
+- One document, one transaction in step 5: running it again does only what is pending.
 - A failing document is retried a limited number of times, then stays failed and blocks the switch.
-- Abort: drop the second stack's database and start the live workers again with the old code.
-- Rollback after the switch: return to the kept database or dump. Whatever was written after the switch is lost from it: freeze ingestion first.
+- Abort: drop the second stack and start the live workers again with the old code.
+- Rollback after the switch: restore the previous verdicts and point `active_config` back, within the 30 days. Pages stored after the switch have only new chunks: freeze and rebuild them with the old code first.
+
+## Assumptions (change any of them)
+
+- "Both versions may be in the database (staging)" means the database the rebuild writes to. Whether the live database may hold both is the question of step 7.
+- 410 is treated like 404.
+- The embedding model does not change in this rebuild.
+- Ingestion may stop from the copy to the switch. Its length is not measured.
 
 ## Open points
 
-**Zaid:** the reading of "one index"; fetched again or not (PR #40's text); whether the staging table is still wanted; deadline; boilerplate for hosts with little raw HTML; removing a newly found real attack before the switch (see `de-quarantine-injection-chunks.md`).
-**Backend:** the staging table; how the new set is put into service next to your tables; whether any shared environment holds real data today.
-**DevOps:** OPS-12 backup and restore; Codespace or second stack, cost, data transfer; `container_name`; who schedules and watches the job.
+**Zaid:** the other fetch failures; whether both versions may be in the live database (step 7); the staging table; boilerplate for hosts with few pages; a deadline.
+**Backend:** the staging table; how the new set reaches the database next to your tables; whether any shared environment holds real data today.
+**DevOps:** OPS-12; Codespace or second stack, cost, data transfer; `container_name`; who schedules and watches the jobs.
+**Owner:** the Codespace cost; stopping the storage job for the copy.
 
 ## Before this can be built
 
-OPS-12, the approvals of D4, the guard, the fix of `_find_document`, the rebuild job and its report. Tests of cases 3 and 4 exist (`tests/test_rebuild_gaps.py`, `xfail`).
+OPS-12, the approval of D5, the re-fetch job, the guard, the fix of `_find_document`, the rebuild job and its report. Tests of cases 3 and 4 exist (`tests/test_rebuild_gaps.py`, `xfail`).
