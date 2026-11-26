@@ -1,5 +1,8 @@
--- Read only. How many pages visible in search now would have no raw HTML at the rebuild (decision D1 of
--- de-rebuild-after-extraction-change.md: they leave search). It changes nothing: one SELECT in a READ ONLY transaction.
+-- Read only. How many pages visible in search now need a re-fetch before the rebuild, because they would have no raw HTML
+-- (decision D1 of de-rebuild-after-extraction-change.md). Needing a re-fetch does NOT mean leaving search: only a page that
+-- then cannot be fetched (404 or blocked) leaves it, and that number is only known after the re-fetch.
+-- Rejected pages are re-fetched too (D3) but are not visible, so they are not in these numbers.
+-- It changes nothing: one SELECT in a READ ONLY transaction.
 --
 -- Run it (from the repo root, PowerShell, the local container running):
 --   Get-Content -Raw data/docs/proposals/count-pages-without-raw.sql | docker exec -i skillforge-postgres psql -U skillforge -d skillforge -v ON_ERROR_STOP=1
@@ -11,7 +14,7 @@
 -- raw_deleted      the expiry (or repair) job already removed the raw page (raw_deleted_at is set)
 -- raw_never_stored no raw key and no deletion time: processed without object storage
 -- raw_over_30_days a raw key is still there, but 30 days or more have passed since the first upload: due for deletion
--- no_raw           the three above together: the pages that would leave search
+-- needs_refetch    the three above together: visible pages that need a re-fetch before the rebuild
 -- raw_usable       the rest
 --
 -- LIMITS. The database does not record the first upload (the job uses the object's LastModified in object storage).
@@ -58,11 +61,11 @@ SELECT (SELECT as_of FROM params)                                       AS as_of
        count(*) FILTER (WHERE raw_state = 'raw_deleted')                AS raw_deleted,
        count(*) FILTER (WHERE raw_state = 'raw_never_stored')           AS raw_never_stored,
        count(*) FILTER (WHERE raw_state = 'raw_over_30_days')           AS raw_over_30_days,
-       count(*) FILTER (WHERE raw_state <> 'raw_usable')                AS no_raw,
+       count(*) FILTER (WHERE raw_state <> 'raw_usable')                AS needs_refetch,
        count(*) FILTER (WHERE raw_state = 'raw_usable')                 AS raw_usable,
-       round(100.0 * count(*) FILTER (WHERE raw_state <> 'raw_usable') / NULLIF(count(*), 0), 1) AS no_raw_pct,
+       round(100.0 * count(*) FILTER (WHERE raw_state <> 'raw_usable') / NULLIF(count(*), 0), 1) AS needs_refetch_pct,
        COALESCE(sum(chunks), 0)                                         AS visible_chunks,
-       COALESCE(sum(chunks) FILTER (WHERE raw_state <> 'raw_usable'), 0) AS no_raw_chunks
+       COALESCE(sum(chunks) FILTER (WHERE raw_state <> 'raw_usable'), 0) AS needs_refetch_chunks
 FROM classified;
 -- query:end
 
