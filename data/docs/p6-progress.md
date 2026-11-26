@@ -75,3 +75,7 @@ I stopped all work after the tests. Nothing was deleted to free space.
 Rule: stop when C: has less than 2 GB free. Measured before Task 1 (the self-review): **C: free 1.97 GB**, so I stopped **before starting Task 1** and did nothing else (no self-review, no learning notes from file 06 on, no status page).
 Earlier in the same session C: went 2.39 GB to 0.96 GB while I only wrote markdown files on E: (so something else is eating C:, probably Docker Desktop/WSL; not confirmed).
 State when stopped: the learning notes `00` to `04` are committed (`d7ce0c9`, `7c3be71`); `05-storage-dedup-cache-licensing.md` is written but **not committed**; `06` to `12` and `self-review.md` do not exist.
+
+## Stopped on the disk rule (22 November 2026)
+
+C: was **1.86 GB** (under 2 GB) at the start of the task "fix stale references in the analytics proposal". I stopped as the rule says. The doc edit to `docs/proposals/de-12-analytics-events.md` had already been applied in the same command that measured C: (my mistake: I should have checked first); it is **not committed**. Waiting for the user to free space.
