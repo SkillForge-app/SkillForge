@@ -20,6 +20,7 @@ from typing import Any, TypedDict, Union, get_args, get_origin
 
 from pydantic import BaseModel, StringConstraints
 
+from core.agents.spec_draft import SkillSpecDraft
 from core.analysis import AnalyzedRequest
 from core.analysis.safety import CONDITION_DESCRIPTIONS
 from core.analysis.types import SafetyCondition
@@ -67,6 +68,10 @@ GENERATE = "architect/generate"
 REPAIR = "architect/repair"
 MAX_ATTEMPTS = 3
 DEFAULT_TARGETS = ["claude", "codex"]
+# The schema the model is asked to answer in (sent as response_format). FALLBACK branch: the
+# relaxed SkillSpecDraft instead of the full SkillSpec (see core/agents/spec_draft.py); the full
+# SkillSpec is still enforced by validate_spec in `check`.
+RESPONSE_MODEL = SkillSpecDraft
 
 Progress = Callable[[str, int], None]  # (stage, attempt): stage is attempt|repairing|done|failed
 
@@ -288,10 +293,10 @@ async def _write(state: _State) -> _State:
         if repairing:
             assert previous is not None
             inputs = _repair_inputs(analyzed, previous, state.get("issues", []), attempt)
-            spec = await complete(REPAIR, inputs, SkillSpec)
+            spec = await complete(REPAIR, inputs, RESPONSE_MODEL)
         else:
             inputs = _generate_inputs(analyzed, state.get("existing_names", ()))
-            spec = await complete(GENERATE, inputs, SkillSpec)
+            spec = await complete(GENERATE, inputs, RESPONSE_MODEL)
     except LLMRefused as exc:  # LLMRefused is a subclass of LLMOutputInvalid: check it first
         raise ArchitectRefused("the model refused to design this skill") from exc
     except LLMOutputInvalid:
