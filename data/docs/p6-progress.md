@@ -79,3 +79,63 @@ State when stopped: the learning notes `00` to `04` are committed (`d7ce0c9`, `7
 ## Stopped on the disk rule (22 November 2026)
 
 C: was **1.86 GB** (under 2 GB) at the start of the task "fix stale references in the analytics proposal". I stopped as the rule says. The doc edit to `docs/proposals/de-12-analytics-events.md` had already been applied in the same command that measured C: (my mistake: I should have checked first); it is **not committed**. Waiting for the user to free space.
+
+## 26 November 2026
+
+All work is local on `fix/selfreview-p4`. **Nothing was pushed, merged or fetched.** Nothing under `ai/`, `.github/`, `compose.yaml` or `db/` was changed. `gh` is not installed here, so pull requests were read with the public GitHub API.
+
+### Done
+
+| Task | Result | Commit |
+|---|---|---|
+| T0 repository state | matches the notes, except: #33 was merged into `Backend` and #43 into `DevOps` (neither into `main`); #33 has five tables, not three | - |
+| T1 PR #40 | `EXTRACTION_VERSION` is inside `fingerprint()`; new reason `extraction_error` (in `quality_reasons`, not in `screening`); the shape the adapter reads did not change | - |
+| T2 PR #33 | no dataset table, no `run_datasets`, no `role`; `evaluation_scores` cannot hold the human labels | - |
+| T3 PR #41 and #43 | #41 does not change the report's `dataset`, `dataset_version`, `dataset_sha256` (read at head `208b5bb`; **the head is now `2cfacc9`, not read again**); #43 has an alert channel, how DE would send to it is open | - |
+| T4 PR #32 | open, head `5e4e965`, approved by two reviewers; a data-engineering approval is not confirmed | - |
+| T5 DE-12 | the writer of `completed` and `failed` is marked open | `e719e39`, `3638b55` |
+| T6 DE-12 | AI's `cost_usd` answer recorded | `449a446` |
+| T7 DE-10 | draft amendment linking to #33, SQL tried on a throwaway database | `41674e3` |
+| T8 trial merge with `main` | **not done: #32 is not merged** | - |
+| N1 `active_config` | one row, inserted by the first run, **never updated; there is no rebuild code** | - |
+| N2 PR #32 | still open | - |
+| N3 rebuild design | first version | `954d553` |
+| N4 tests | 374 passed, 7 deselected; two `xfail` tests for the gaps. C: fell below 2 GB after Docker stopped, so the commit waited for the next round | `6c5ec91` |
+| N5 this section | waited for disk space | this commit |
+| N6 trial merge | **not done: #32 is not merged** | - |
+| Rebuild design, version 2 | AI's four decisions (Zaid) | `9473357` |
+| Quarantine proposal | no table or column exists for it today; the proposed SQL was tried on a throwaway database | `530df21` |
+| Tests and lint (at `9473357`) | 374 passed, 7 deselected, 2 xfailed; `ruff check` passed. Not run again after the later documents and SQL | - |
+| PR #40's `extraction.md`, line 77 (head `2a00a70`) | expired raw HTML: **fetched again before** the re-chunk | - |
+| Count of visible pages without raw HTML | `proposals/count-pages-without-raw.sql`, tried on a throwaway database only, **not run on real data** | `0f9a6fe` |
+
+### Found
+
+- A new fingerprint alone changes nothing for stored pages. A page whose content changes before `active_config` is switched leaves search; a rejected page with the same content is not screened again (`tests/test_rebuild_gaps.py`).
+- A re-fetch of unchanged content does not upload the raw HTML again, and the clean text cannot replace it for an extraction change.
+- `compose.yaml` fixes `container_name: skillforge-postgres`: another `COMPOSE_PROJECT_NAME` alone does not give a second stack on the same machine.
+- The database does not record the first upload of a raw page; the count query uses a stand-in and says so.
+
+### Open decisions
+
+**AI (Zaid)**
+- **Expired raw HTML:** the decision relayed on 26 November is "leaves search and is counted"; line 77 of PR #40's `extraction.md` says "re-fetched first". One of them has to change.
+- "Not mixed in one index": the physical index, or only what search shows.
+- Is the staging table still wanted if the rebuild runs in a separate database?
+- Who confirms an injection; how long quarantined text is kept.
+- Boilerplate for hosts with little raw HTML; a deadline for the re-chunk.
+- DE-10: the role of the dev files; `path`, commit and role in the report.
+- DE-12: is `skill_request_failed` recorded with a cost; how `budget_exceeded` is recorded.
+
+**Backend**
+- DE-12: who writes `skill_request_completed` and `skill_request_failed` (the worker or a shared service).
+- DE-10: where the dataset tables live, the foreign key to `evaluation_runs`, the report's status values against the CHECK, two models and prompts against one column each.
+- Approval of the staging table and of `knowledge.chunk_quarantine`; how a rebuilt set is put into service next to Backend's tables.
+
+**DevOps**
+- OPS-12 (tested backup and restore) before any rebuild; the second stack (`container_name`, Codespace cost, data transfer).
+- How DE sends its alerts (DE-11).
+
+**Owner**
+- Merge #32 (after the data-engineering approval), then the trial merge.
+- Approve the cost before any Codespace is started.
