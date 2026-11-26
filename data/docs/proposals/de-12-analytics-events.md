@@ -5,7 +5,7 @@
 > **THIS IS A CONTRACT. Producer: Data Engineering. Consumers: Frontend and Backend. It needs a pull request approved by Frontend and Backend (label `contract-change`, review requested from both) before anything is applied.**
 > Today it is a proposal: **nothing is applied**, `db/schema-draft.sql` and the views are not changed.
 
-Status: proposal v4, 22 November 2026 (v1: 17 November, v2: 21 November, v3: Frontend's reply). **Frontend and Backend have answered about the events** (Backend: events come from both sides, see "Who writes"). (the five events below come from their reply, as I understood it). Nothing is agreed until the pull request is approved by both.
+Status: proposal v4, 22 November 2026 (v1: 17 November, v2: 21 November, v3: Frontend's reply). **Frontend and Backend have answered about the events** (Backend: events come from both sides, see "Who writes"); the five events below come from Frontend's reply, as I understood it. Nothing is agreed until the pull request is approved by both.
 DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboard is used in the weekly review.** Needs: BE-18.
 
 ## Design
@@ -41,7 +41,7 @@ CREATE TABLE analytics.events (
     actor_key      text,                                        -- anonymous account or session key, or NULL (system events)
     properties     jsonb       NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(properties) = 'object'),
     PRIMARY KEY (event_id, occurred_at),     -- a partitioned table cannot have a unique key without the partition column, so uniqueness of event_id is (event_id, occurred_at);
-                                              -- the producer must send the same occurred_at when it retries (question B2)
+                                              -- the producer must send the same occurred_at when it retries (Backend question 9)
     -- a safety net, not a guarantee: names that usually carry personal data or free text
     CHECK (NOT (properties ?| ARRAY['email', 'name', 'user_name', 'password', 'token', 'prompt', 'request_text', 'comment',
                                     'text', 'url', 'ip', 'ip_address', 'user_agent']))
@@ -92,11 +92,11 @@ $$;
 
 | Event | Producer | Properties (type) | Meaning |
 |---|---|---|---|
-| `skill_request_started` | backend (API) | `request_id` uuid **req**; `domain` text (AI's `area/sub` value, if known) | a user asked for a skill |
-| `skill_request_completed` | worker | `request_id` uuid **req**; `duration_ms` int; `cost` numeric (**Backend is the source**, see below); `cost_currency` text; `input_tokens` int; `output_tokens` int; `model` text | the skill was generated |
-| `skill_request_failed` | worker | `request_id` uuid **req**; `failure_code` enum **req** (a code, never an error text); `duration_ms` int | generation failed or was rejected |
-| `skill_package_downloaded` | frontend | `request_id` uuid **req** | the user downloaded the package |
-| `skill_rated` | frontend | `request_id` uuid **req**; `rating` int **req**, **a whole number from 1 to 5** | the user rated the result |
+| `skill_request_started` | backend (written by the API: `source = 'api'`) | `request_id` uuid **req**; `domain` text (AI's `area/sub` value, if known) | a user asked for a skill |
+| `skill_request_completed` | **open**: who writes it (the worker, or a shared service at Backend) | `request_id` uuid **req**; `duration_ms` int; `cost` numeric (**Backend is the source**, see below); `cost_currency` text; `input_tokens` int; `output_tokens` int; `model` text | the skill was generated |
+| `skill_request_failed` | **open**: who writes it (the worker, or a shared service at Backend) | `request_id` uuid **req**; `failure_code` enum **req** (a code, never an error text); `duration_ms` int | generation failed or was rejected |
+| `skill_package_downloaded` | frontend (it is written through the API: `source = 'api'`) | `request_id` uuid **req** | the user downloaded the package |
+| `skill_rated` | frontend (it is written through the API: `source = 'api'`) | `request_id` uuid **req**; `rating` int **req**, **a whole number from 1 to 5** | the user rated the result |
 
 - **Names:** these five are the only names. The old names are gone: `skill_requested` is now `skill_request_started`; `skill_generated` is split into `skill_request_completed` and `skill_request_failed`; `skill_downloaded` is now `skill_package_downloaded`. `retrieval_called` and `crawl_run_finished` (data's own) are **not part of this contract**: crawl health stays in `knowledge.crawl_runs` (DE-11), and retrieval use is a separate question for later.
 - **`rating`** is a whole number from 1 to 5 (the JSON Schema and the writer refuse anything else). There is **no** `has_comment` and no feedback text: **no payload may carry personal data, the user's own text, or written feedback.**
