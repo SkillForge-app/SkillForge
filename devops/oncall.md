@@ -90,10 +90,11 @@ The pinned GitHub issue **"SkillForge status"** tells people outside the on-call
 whether SkillForge works. The on-call keeps it current. The live view, for the on-call, is the *SkillForge status*
 dashboard in Grafana.
 
-- **The title** starts with the state: `Operational`, `Degraded` (it works, but slowly, or partly) or `Outage`
-  (it doesn't work). For example: `Degraded: SkillForge status`.
-- **Update it** when an incident is declared, when the state changes, and when it's resolved: one comment each.
-  Never put secrets, user data, log dumps or chat ids in it.
+- **The title stays `SkillForge status`.** The state is the first sentence of the issue's body,
+  `Current state: <state>.`, one of `Operational`, `Degraded` (it works, but slowly, or partly) or `Outage`
+  (it doesn't work). Change only that sentence; the rest of the body stays as it is.
+- **Update it** when an incident is declared, when the state changes, and when it's resolved: set the body's
+  state, and add one comment each time. Never put names, secrets, user data, log dumps or chat ids in it.
 
   ```
   <UTC time>: <Operational | Degraded | Outage>
@@ -104,7 +105,9 @@ dashboard in Grafana.
 - **With the GitHub CLI:**
 
   ```
-  gh issue edit <number> --title "Outage: SkillForge status"
-  gh issue comment <number> --body-file update.md
-  gh issue edit <number> --title "Operational: SkillForge status"   # when resolved
+  gh issue view <number> --json body --jq .body > body.md       # then edit its first sentence
+  gh issue edit <number> --body-file body.md                    # e.g. "Current state: Outage."
+  gh issue comment <number> --body-file update.md               # the update above
   ```
+
+  When it's resolved, set `Current state: Operational.` again and add a last comment.
