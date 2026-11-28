@@ -26,9 +26,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from core.agents.architect import GENERATE, MAX_ATTEMPTS, REPAIR, _generate_inputs, _repair_inputs
+from core.agents.architect import (
+    GENERATE,
+    MAX_ATTEMPTS,
+    REPAIR,
+    RESPONSE_MODEL,
+    _generate_inputs,
+    _repair_inputs,
+)
 from core.llm import load_config, load_prompt
-from core.spec import SkillSpec, load_spec
+from core.spec import load_spec
 from evaluation.architect.data import ArchitectItem
 from evaluation.common import AI_ROOT
 
@@ -86,7 +93,8 @@ class Estimate:
 def schema_chars() -> int:
     from litellm.utils import type_to_response_format_param
 
-    return len(json.dumps(type_to_response_format_param(SkillSpec)))
+    # the schema the Architect actually sends (the relaxed draft on the fallback branch)
+    return len(json.dumps(type_to_response_format_param(RESPONSE_MODEL)))
 
 
 def spec_chars() -> float:
