@@ -25,7 +25,9 @@ places (listed below).
 | `demo/` | The demo in GitHub Codespaces or on a laptop: `demo.sh` (one command: DB, migrations, seed, api, worker, web, health table), `post-create.sh`, `fetch-sources.sh`, `seed.py`, `compose.demo.yaml`. Guide: [docs/devops/demo-codespaces.md](../docs/devops/demo-codespaces.md) |
 | `docker/s3tools.Dockerfile` (+ `.dockerignore`), `objectstore/` | The S3 tools image (`objectstore-init`): `s3tool.py` on boto3 (pinned by hash in `requirements.txt`) creates the buckets and the lifecycle rule, runs the smoke test, and backs up and restores buckets |
 | `backup/` | Backup, restore and the restore drill (OPS-12): `backup.sh`, `restore.sh`, `drill.sh`, `lib.sh` (shared, with the safety rules), `fingerprint.sql`, and the compose overrides for scratch projects |
-| `runbooks/backup-restore.md` | How to back up and restore the local stack, the drill, and its recorded results |
+| `runbooks/` | What to do when something breaks (OPS-18): `README.md` indexes every alert's runbook; `alerts/` has one per DevOps alert; the demo on Codespaces, a leaked secret, the LLM budget, and `backup-restore.md` (OPS-12) |
+| `oncall.md` | Who is on call, severities, response times, escalation, handover, and the status issue (OPS-18) |
+| `incidents/` | The incident flow and the blameless postmortem template; postmortems go here (OPS-18) |
 
 ## Demo (Codespaces)
 

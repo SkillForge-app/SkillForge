@@ -6,7 +6,10 @@
 #   - the Prometheus and Alertmanager configs are valid, and the Telegram template renders;
 #   - promtool unit tests: the test alert, spend, budget, demo key, service and queue alerts;
 #   - the ai-metrics exporter gives exactly the numbers of AI's own aggregator
-#     (ai/core/ops/metrics.py, which it imports: hence ai/core/ops/** below).
+#     (ai/core/ops/metrics.py, which it imports: hence ai/core/ops/** below);
+#   - every alert has a runbook, the runbook index lists it, and the on-call documents' links work
+#     (OPS-18, check_runbooks.py: hence devops/runbooks/**, devops/oncall.md, devops/incidents/**
+#     and AI's ai/docs/ai/runbook.md below).
 # No secret is used: nothing here talks to Telegram.
 name: monitoring
 
@@ -16,14 +19,22 @@ on:
     paths:
       - ai/ops/**
       - ai/core/ops/**
+      - ai/docs/ai/runbook.md
       - devops/monitoring/**
+      - devops/runbooks/**
+      - devops/oncall.md
+      - devops/incidents/**
       - .github/workflows/monitoring.yml
   push:
     branches: [main]
     paths:
       - ai/ops/**
       - ai/core/ops/**
+      - ai/docs/ai/runbook.md
       - devops/monitoring/**
+      - devops/runbooks/**
+      - devops/oncall.md
+      - devops/incidents/**
       - .github/workflows/monitoring.yml
   workflow_dispatch:
 
