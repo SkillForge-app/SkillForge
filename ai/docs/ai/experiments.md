@@ -142,9 +142,18 @@ cd ai
 - **`not_recomputable`:** the same two metrics as E7: the 24 Nov raw runs predate 25 Nov and never saved predicted targets or questions.
 - **Next:** the 28 Nov dev run and gate rerun, same prompt and data. Their raw rows keep targets and `question_rule_kept`, so they need no `not_recomputable`.
 
+### E13, AI-07 Skill Architect (live)
+- **Invalid:** `architect-dev-2026-11-28`, the pilot before the gate. See Invalid below.
+- **Next:** the pilot again with the relaxed `SkillSpecDraft` response schema, then the gate (`--set all`).
+
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun.
   - The INVALID notice is a declared `md_addendum` at the end of its `.md`. Until 27 Nov it was a hand-added line at the top of the `.md` and an `invalid` key in the `.json`. Both were removed so the generated part is exactly what the `.json` renders to at `recorded_at`; nothing else in the report changed.
+- **E13, `architect-dev-2026-11-28`** (architect/generate v3, the 8-request dev pilot).
+  - **What happened:** every call was refused with HTTP 400 by every host (Google, Anthropic, Azure), on Sonnet 5.5 and the Opus 5.5 fallback. The compiled grammar of the strict `SkillSpec` response schema is too large.
+  - **What the harness did:** the pause rule stopped the run after 5 requests in a row; the other 2 never started. There were no tokens and no cost.
+  - **Recorded at** the code commit that ran it (85a287b). Its tracked run holds the 6 provider-error lines. The `.md` is exactly what the `.json` renders to; architect reports are now in the twin check.
+  - **Use:** never used for any decision.
 
 ## Pending merge
 These are checked once their branch merges:

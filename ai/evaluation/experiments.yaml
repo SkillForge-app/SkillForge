@@ -586,3 +586,25 @@ experiments:
     prompt: analysis/request v3
     cost_usd: 0.5742
     command: ["python", "-m", "evaluation.analyzer", "run", "--set", "gate", "--live", "--budget-usd", "1.30", "--concurrency", "2", "--retry-errors"]
+  - id: E13:architect-dev-pilot-2026-11-28
+    experiment: E13
+    task: AI-07
+    question: "AI-07 pilot before the gate (8 dev requests): INVALID (every call HTTP 400, the response schema is too large), not a measurement"
+    kind: live
+    status: active
+    role: invalid
+    report: ai/evaluation/architect/reports/architect-dev-2026-11-28.json
+    recorded_at: 85a287b67b16689bcb059f1667a5ab92084a0e2f
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run: the dev set metrics match (6 requests, all provider errors)."
+    tracked_run:
+      path: ai/evaluation/architect/reports/runs/20261128T233456Z/predictions.jsonl
+      source_sha256: 1daabd10fd120dcd140352d6a733909c48c4e36788c24087a25affb406647ef8
+      sha256: b423fc73be8472b74189251e4d22fa6f5acaf51c09d2bf1764e74289b660ee41
+      lines: 6
+    limitations:
+      - "Every call was refused with HTTP 400 invalid_request_error by every host (Google, Anthropic, Azure) on Sonnet 5.5 and the Opus 5.5 fallback: the compiled grammar of the strict SkillSpec response schema is too large. Paused after 5 requests in a row (2 never started); no tokens, no cost. Never used for any decision; the pilot is repeated with the relaxed SkillSpecDraft response schema."
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: architect/generate v3, architect/repair v1
+    cost_usd: 0.0
+    command: ["python", "-m", "evaluation.architect", "run", "--set", "dev", "--ids", "d-02,d-03,d-06,d-07,d-10,d-13,d-17,d-20", "--live", "--budget-usd", "2", "--retry-errors", "--concurrency", "2"]
