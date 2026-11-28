@@ -9,8 +9,8 @@ services:
   postgres:
     # The same image as .github/workflows/data.yml.
     image: pgvector/pgvector:0.8.6-pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
-    # A fixed name, so `docker exec skillforge-postgres ...` (as in data/CLAUDE.md) works from anywhere.
-    container_name: skillforge-postgres
+    # No container_name: Compose names it (skillforge-postgres-1), so a second project (`-p`, as the backup
+    # drill uses) can run next to this one. Reach it with `docker compose exec postgres ...`.
     environment:
       POSTGRES_USER: skillforge
       POSTGRES_DB: skillforge
@@ -169,9 +169,64 @@ services:
       start_period: 20s
     # No depends_on: api, so `--profile web` works alone. Both: --profile api --profile web.
 
+  # ---------------------------------------------------------------- object storage
+  # S3-compatible object storage (SeaweedFS, Apache-2.0) with Data Engineering's three buckets. Only with the
+  # `objectstore` profile:
+  #   docker compose --profile objectstore up -d --build
+  # Not MinIO: its community edition is source-only and unmaintained (devops/compose.md, "Object storage").
+  objectstore:
+    profiles: [objectstore]
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    # `weed mini`: master, volume, filer, S3 gateway and the maintenance worker that runs the lifecycle
+    # (expiry) jobs, in one process. Without credentials SeaweedFS lets anyone in, so it refuses to start.
+    # `:-` and not `:?`: Compose checks `:?` even when this profile is off, which would break a plain
+    # `docker compose up` for every .env made before these settings existed.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        if [ -z "$$AWS_ACCESS_KEY_ID" ] || [ -z "$$AWS_SECRET_ACCESS_KEY" ];
+        then echo "objectstore: S3_ACCESS_KEY and S3_SECRET_KEY must be set: copy them from .env.example to .env" >&2;
+        exit 1; fi;
+        exec /entrypoint.sh mini -dir=/data
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-}
+    ports:
+      # S3 only. The admin UI (12535), master (9333) and filer (8888) stay inside the container.
+      - "127.0.0.1:${S3_PORT:-9000}:8333"
+    volumes:
+      - objectdata:/data
+    healthcheck:
+      # Any HTTP answer from the S3 port (an unsigned request gets 403), so the gateway is up.
+      test: ["CMD-SHELL", "wget -q -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q 'HTTP/'"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+
+  # One-shot: creates skillforge-raw, skillforge-clean and skillforge-packages, sets the raw bucket's
+  # 35-day expiry and reads it back (devops/objectstore/s3tool.py). Idempotent: safe on every `up`.
+  objectstore-init:
+    profiles: [objectstore]
+    build:
+      context: ./devops/objectstore
+      dockerfile: ../docker/s3tools.Dockerfile
+    image: skillforge-s3tools:local
+    command: ["init"]
+    environment:
+      S3_ENDPOINT: http://objectstore:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+    depends_on:
+      objectstore:
+        condition: service_healthy
+    restart: "no"
+
 volumes:
   pgdata:
   redisdata:
   # The pinned embedding model (about 66 MB). Written only by model-init; every worker (AI's and
   # DE's) mounts it read-only with HF_HUB_OFFLINE=1.
   models:
+  # The object store's data (profile objectstore).
+  objectdata:

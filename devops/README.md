@@ -23,6 +23,9 @@ places (listed below).
 | `docker/api.Dockerfile` (+ `.dockerignore`) | The API image (also used by `migrate`), built from `backend/` (Backend's code). DevOps-owned |
 | `docker/worker.Dockerfile` (+ `.dockerignore`), `docker/worker_check.py` | The worker image (also used by `model-init`): AI's code from `ai/`, installed from `ai/uv.lock`; the model check and placeholder worker. DevOps-owned |
 | `demo/` | The demo in GitHub Codespaces or on a laptop: `demo.sh` (one command: DB, migrations, seed, api, worker, web, health table), `post-create.sh`, `fetch-sources.sh`, `seed.py`, `compose.demo.yaml`. Guide: [docs/devops/demo-codespaces.md](../docs/devops/demo-codespaces.md) |
+| `docker/s3tools.Dockerfile` (+ `.dockerignore`), `objectstore/` | The S3 tools image (`objectstore-init`): `s3tool.py` on boto3 (pinned by hash in `requirements.txt`) creates the buckets and the lifecycle rule, runs the smoke test, and backs up and restores buckets |
+| `backup/` | Backup, restore and the restore drill (OPS-12): `backup.sh`, `restore.sh`, `drill.sh`, `lib.sh` (shared, with the safety rules), `fingerprint.sql`, and the compose overrides for scratch projects |
+| `runbooks/backup-restore.md` | How to back up and restore the local stack, the drill, and its recorded results |
 
 ## Demo (Codespaces)
 
@@ -35,7 +38,9 @@ secret it runs in fake LLM mode. Every port is Private; only port 3000 may be ma
 
 See [compose.md](compose.md). In short: `cp .env.example .env`, then `docker compose up -d` from the repo root
 starts postgres + pgvector (`127.0.0.1:5433`) and redis (`127.0.0.1:6379`); add `--profile web --build` for the
-web app (`127.0.0.1:3000`), or `--profile api --build` for the API (`127.0.0.1:8000`, after `migrate`).
+web app (`127.0.0.1:3000`), `--profile api --build` for the API (`127.0.0.1:8000`, after `migrate`), or
+`--profile objectstore --build` for S3-compatible object storage (`127.0.0.1:9000`). Backups:
+[runbooks/backup-restore.md](runbooks/backup-restore.md).
 `.github/workflows/compose.yml` checks the stack (`stack`), the web image (`web`) and the API image (`api`);
 none is a required check. `frontend.yml` runs Frontend's `npm ci`, checks and build.
 
