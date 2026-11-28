@@ -1,7 +1,8 @@
 {{/*
   The on-call message (Telegram, parse_mode HTML). Every value from an alert is HTML-escaped.
-  runbook_url is relative to the repository (ai/docs/ai/runbook.md#..., devops/monitoring.md#...),
-  as AI-21's ai/ops/alerts.yaml asks: the link prefixes it with the repository URL.
+  runbook_url is relative to the repository (ai/docs/ai/runbook.md#..., devops/runbooks/alerts/...),
+  as AI-21's ai/ops/alerts.yaml asks: the link prefixes it with the repository URL, on main, so a
+  runbook added on a branch opens from here once it is merged (devops/runbooks/README.md).
 */}}
 {{ define "skillforge.telegram.title" -}}
 {{- if eq .Status "resolved" }}[RESOLVED]

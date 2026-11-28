@@ -67,4 +67,13 @@ read -r -a python <<< "${PYTHON:-python3}"
 PYTHONPATH="${ROOT}/ai" "${python[@]}" devops/monitoring/exporter/ai_log_exporter.py \
   --selftest devops/monitoring/tests/fixture.jsonl
 
+step "every alert has a runbook (check_runbooks.py, OPS-18), and the check fails when one is missing"
+"${python[@]}" devops/monitoring/check_runbooks.py
+"${python[@]}" devops/monitoring/check_runbooks.py --selftest
+
+step "Grafana dashboards are valid JSON"
+for dashboard in devops/monitoring/grafana/dashboards/*.json; do
+  "${python[@]}" -m json.tool "${dashboard}" > /dev/null || fail "${dashboard} is not valid JSON"
+done
+
 printf '\nmonitoring-ci: all checks passed\n'

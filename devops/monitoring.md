@@ -8,7 +8,7 @@ inside our compose: no cloud service, no paid service. It loads AI-21's alerts (
 |---|---|---|
 | `prometheus` | Metrics and alert rules: AI-21's and DevOps' (`devops/monitoring/rules/ops.yaml`) | `http://127.0.0.1:9090` |
 | `alertmanager` | Sends the alerts to the on-call Telegram chat | `http://127.0.0.1:9093` |
-| `grafana` | Two dashboards: *SkillForge AI: models and cost* and *SkillForge services* | `http://127.0.0.1:3001` |
+| `grafana` | Three dashboards: *SkillForge AI: models and cost*, *SkillForge services* and *SkillForge status* (OPS-18) | `http://127.0.0.1:3001` |
 | `ai-metrics` | Turns the AI services' logs into AI-21's metrics (below) | (no port) |
 | `docker-socket-proxy` | Lets `ai-metrics`, and only it, read container logs | (no port) |
 | `redis-exporter` | RQ queue lengths | (no port) |
@@ -118,7 +118,8 @@ done outside it:
 | `ticket` | Silent `[ticket]` message | every 12 hours |
 | `test` | Loud `[TEST]` message (`AIAlertPipelineTest`) | only while `monitor.sh test` lifts its silence |
 
-DevOps' rules (`devops/monitoring/rules/ops.yaml`), each with a runbook section below:
+DevOps' rules (`devops/monitoring/rules/ops.yaml`), each with its runbook in `devops/runbooks/alerts/` (all alerts:
+[runbooks/README.md](runbooks/README.md)):
 - `ServiceDown` (page)
 - `QueueBacklog` (ticket)
 - `AIMetricsExporterDown` (ticket)
@@ -173,72 +174,24 @@ never in the demo codespace.**
 
 Run by hand, with the token and chat id in the shell only (`read -rs`), as described above.
 
-## Runbooks (DevOps' alerts)
-AI-21's alerts have theirs in [ai/docs/ai/runbook.md](../ai/docs/ai/runbook.md).
+## Runbooks and on-call (OPS-18)
+Every alert's runbook, DevOps' and AI-21's, is listed in [runbooks/README.md](runbooks/README.md). DevOps' are in
+[runbooks/alerts/](runbooks/alerts/), one file per alert. AI-21's stay in AI's
+[ai/docs/ai/runbook.md](../ai/docs/ai/runbook.md). `devops/monitoring/check_runbooks.py` (in `ci-checks.sh`) fails
+when an alert has none.
+- Who is on call, severities, response times, handover: [oncall.md](oncall.md).
+- The incident flow and the postmortem template: [incidents/README.md](incidents/README.md).
+- The live status view: the *SkillForge status* dashboard in Grafana: each service, each monitoring target, and the
+  alerts firing now. The public one is the pinned GitHub issue "SkillForge status" ([oncall.md, Status issue](oncall.md#status-issue)).
 
-### ServiceDown
-- **Means:** `api` or `web` runs but its health probe has failed for 2 minutes (`/health`, `/`).
-- **Do:**
-  1. `bash devops/demo/demo.sh status`, then `demo.sh logs api` (or `web`).
-  2. Restart it with `docker compose ... restart api`, or rerun `demo.sh`.
-  3. In the demo, if it keeps failing, switch to the laptop fallback (demo guide, section 7).
-- **Note:** a **stopped** service isn't probed, so it doesn't fire this; `demo.sh status` shows it.
+**`AIAlertPipelineTest` outside `monitor.sh test`:** its silence was lost (for example after `demo.sh reset`).
+`monitor.sh up` silences it again.
 
-### QueueBacklog
-- **Means:** more than 20 jobs have waited in an RQ queue for 10 minutes. The workers are down, stuck, or too
-  few. The threshold is provisional until Backend's real load is known.
-- **Do:**
-  1. Check the worker (`demo.sh status`, `demo.sh logs worker`).
-  2. Look at AI's latency and error panels in Grafana: slow model calls back the queue up.
-  3. Start more worker processes if the load is real. AI's rate limits are per process.
-
-### AIMetricsExporterDown
-- **Means:** Prometheus can't scrape `ai-metrics` for 5 minutes, so **every AI alert is blind** (errors, spend,
-  budget).
-- **Do:**
-  1. `bash devops/monitoring/monitor.sh logs ai-metrics docker-socket-proxy`, then `monitor.sh up`.
-  2. A restart loses the events logged while it was down, and re-counts nothing.
-
-### OpsScrapeTargetDown
-- **Means:** another target (Alertmanager, redis-exporter, blackbox, Prometheus itself) has been down for 5
-  minutes. Its alerts are blind.
-- **Do:** `monitor.sh status`, `monitor.sh logs <service>`, `monitor.sh up`.
-
-### OpsDemoKeySpendHigh
-- **Means:** real model spend over the last 7 days is above 80% of `DEMO_KEY_LIMIT_USD`. The demo key is close
-  to its credit limit, after which every live call fails.
-- **Do:**
-  1. Check the spend panels (by model) in *SkillForge AI: models and cost*.
-  2. Before the demo, raise the key's limit in OpenRouter (and `DEMO_KEY_LIMIT_USD` in `.env`), or run the demo
-     in fake mode (`DEMO_LLM_MODE=fake`).
-  3. Spend lost while `ai-metrics` was down isn't counted. OpenRouter's own usage page is the truth.
-
-### AIAlertPipelineTest
-Not a failure. See AI's runbook. If it arrives outside `monitor.sh test`, its silence was lost (for example
-after `demo.sh reset`): `monitor.sh up` silences it again.
-
-## OPS-18: which runbooks this covers
-OPS-18's done-when is "runbooks for the top 5 failure cases". OPS-18 still has to choose those 5. Here is what
-this work gives it:
-
-| Candidate failure case | Alert | Runbook |
-|---|---|---|
-| Every model in the chain fails (provider outage) | `AILLMAllModelsFailing`, `AILLMErrorRateCritical` (page) | AI's runbook |
-| Model spend runs away | `AILLMSpendRateHigh` (page), `OpsDemoKeySpendHigh` | AI's runbook, above |
-| Skills stop on their budget | `AIBudgetExceeded` | AI's runbook |
-| The safety screen fails, so no request proceeds | `AISafetyUnavailable` (page) | AI's runbook |
-| The API or web app stops answering | `ServiceDown` (page) | above |
-| Jobs pile up in the queue | `QueueBacklog` | above |
-| Monitoring itself is blind | `AIMetricsExporterDown`, `OpsScrapeTargetDown` | above |
-
-**Still OPS-18's:**
-- choosing the top 5;
-- the on-call rotation: who is in the Telegram group, and when;
-- a status page;
+**Still missing** (not alerted on today):
 - an **external dead-man's switch**: if Alertmanager or Telegram delivery breaks, nothing here alerts. A free
-  heartbeat service could watch for a periodic message.
-
-Also missing: the database (no postgres exporter yet) and the API's error rate (waiting for Backend).
+  heartbeat service could watch for a periodic message. Until then, see [oncall.md, Known gaps](oncall.md#known-gaps);
+- the database: there is no postgres exporter yet;
+- the API's error rate: waiting for Backend's `/metrics`.
 
 ## Measured
 On a laptop (Docker Desktop, WSL 2), with the whole demo running, from `docker stats --no-stream`: idle = 11 minutes
@@ -272,8 +225,9 @@ after a start; "after `test-cost`" was taken with Grafana still capped at 256 MB
 - `prometheus.yml`, `rules/ops.yaml`, `blackbox.yml`.
 - `alertmanager/`: the Telegram routes, the "off" variant, and the message template.
 - `exporter/ai_log_exporter.py`, `metrics.extra.yaml`.
-- `grafana/`: the data source and the two dashboards (change the JSON by pull request; the UI can't save).
+- `grafana/`: the data source and the three dashboards (change the JSON by pull request; the UI can't save).
 - `monitor.sh`, `monitor_query.py`, `synthetic_ai_events.py`.
+- `check_runbooks.py`: every alert has a runbook, and the index lists it (OPS-18; `--selftest` proves it fails).
 - `ci-checks.sh`, `tests/`: run by `.github/workflows/monitoring.yml`, and by you:
   `PYTHON=<ai/.venv's python> bash devops/monitoring/ci-checks.sh`.
 

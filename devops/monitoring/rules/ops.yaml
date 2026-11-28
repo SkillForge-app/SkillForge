@@ -1,6 +1,7 @@
 # DevOps' alerting rules (OPS-10, OPS-17), next to AI-21's ai/ops/alerts.yaml. Same conventions:
-# `page` wakes the on-call, `ticket` arrives silently; every rule links its runbook section in
-# devops/monitoring.md (prefixed with the repository URL in the Telegram message).
+# `page` wakes the on-call, `ticket` arrives silently; every rule links its runbook in
+# devops/runbooks/alerts/ (prefixed with the repository URL in the Telegram message; index:
+# devops/runbooks/README.md, checked by devops/monitoring/check_runbooks.py).
 # Check: promtool check rules + promtool test rules (devops/monitoring/ci-checks.sh).
 groups:
   - name: skillforge-ops-services
@@ -11,7 +12,7 @@ groups:
         labels: {severity: page, team: ops}
         annotations:
           summary: "{{ $labels.service }} runs but does not answer its health check"
-          runbook_url: devops/monitoring.md#servicedown
+          runbook_url: devops/runbooks/alerts/servicedown.md
 
       - alert: QueueBacklog
         expr: max by (key) (redis_key_size{key=~"rq:queue:.*"}) > 20
@@ -20,7 +21,7 @@ groups:
         annotations:
           summary: "More than 20 jobs wait in {{ $labels.key }} (provisional threshold)"
           threshold: "20"
-          runbook_url: devops/monitoring.md#queuebacklog
+          runbook_url: devops/runbooks/alerts/queuebacklog.md
 
       - alert: AIMetricsExporterDown
         expr: up{job="ai-metrics"} == 0
@@ -28,7 +29,7 @@ groups:
         labels: {severity: ticket, team: ops}
         annotations:
           summary: "ai-metrics is down: every AI alert (errors, spend, budget) is blind"
-          runbook_url: devops/monitoring.md#aimetricsexporterdown
+          runbook_url: devops/runbooks/alerts/aimetricsexporterdown.md
 
       - alert: OpsScrapeTargetDown
         expr: up{job!="ai-metrics"} == 0
@@ -36,7 +37,7 @@ groups:
         labels: {severity: ticket, team: ops}
         annotations:
           summary: "Prometheus can't scrape {{ $labels.job }}: its alerts are blind"
-          runbook_url: devops/monitoring.md#opsscrapetargetdown
+          runbook_url: devops/runbooks/alerts/opsscrapetargetdown.md
 
       # When Backend exposes /metrics (prometheus.yml's commented `api` job), for example:
       # - alert: APIErrorRateHigh
@@ -57,4 +58,4 @@ groups:
         annotations:
           summary: "Model spend in 7 days is over 80% of the demo key's credit limit"
           threshold: "0.8"
-          runbook_url: devops/monitoring.md#opsdemokeyspendhigh
+          runbook_url: devops/runbooks/alerts/opsdemokeyspendhigh.md

@@ -82,7 +82,7 @@ tests:
             exp_annotations:
               summary: "Model spend in 7 days is over 80% of the demo key's credit limit"
               threshold: "0.8"
-              runbook_url: devops/monitoring.md#opsdemokeyspendhigh
+              runbook_url: devops/runbooks/alerts/opsdemokeyspendhigh.md
 
   # A running service that stops answering pages after 2 minutes.
   - interval: 1m
@@ -99,7 +99,7 @@ tests:
           - exp_labels: {severity: page, team: ops, job: probe, service: api, instance: api}
             exp_annotations:
               summary: "api runs but does not answer its health check"
-              runbook_url: devops/monitoring.md#servicedown
+              runbook_url: devops/runbooks/alerts/servicedown.md
 
   - interval: 1m
     input_series:
@@ -113,4 +113,4 @@ tests:
             exp_annotations:
               summary: "More than 20 jobs wait in rq:queue:skills (provisional threshold)"
               threshold: "20"
-              runbook_url: devops/monitoring.md#queuebacklog
+              runbook_url: devops/runbooks/alerts/queuebacklog.md
