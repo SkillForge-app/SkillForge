@@ -10,11 +10,16 @@ One command starts the shared services every department develops against. It's d
 | `web` (only with `--profile web`) | The Next.js app from `frontend/` | `http://127.0.0.1:3000` | `web:3000` |
 | `api` (only with `--profile api`) | The FastAPI app from `backend/`, after `migrate` | `http://127.0.0.1:8000` | `api:8000` |
 | `model-init`, `worker` (only with `--profile worker`) | The embedding-model cache, and a placeholder worker | (no ports) | (no ports) |
+| `objectstore`, `objectstore-init` (only with `--profile objectstore`) | S3-compatible object storage (SeaweedFS) with Data Engineering's three buckets | `http://127.0.0.1:9000` | `http://objectstore:8333` |
 | Monitoring (`devops/monitoring/compose.monitoring.yaml`, via `monitor.sh up`) | Prometheus with AI-21's alerts, Alertmanager to the on-call Telegram chat, Grafana | `http://127.0.0.1:3001` (Grafana), `:9090`, `:9093` | `prometheus:9090`, `alertmanager:9093` |
 
 `web` is described in [Web app](#web-app), `api` and `migrate` in [API](#api), and `model-init` and `worker` in
 [Worker and model cache](#worker-and-model-cache). The worker is a placeholder until Backend's worker exists.
-Monitoring has its own guide: [monitoring.md](monitoring.md).
+`objectstore` is in [Object storage](#object-storage). Monitoring has its own guide: [monitoring.md](monitoring.md).
+Backups and restores: [runbooks/backup-restore.md](runbooks/backup-restore.md).
+
+**Containers have no fixed names** (since OPS-12): Compose calls them `skillforge-<service>-1`. Use the service
+name, from the repo root: `docker compose exec postgres ...`, `docker compose logs postgres`, `docker compose ps`.
 
 The ports listen on `127.0.0.1` only, so nothing is reachable from your network. All values in `.env.example`
 are for local development only; staging and production get theirs from the secret store.
@@ -83,9 +88,10 @@ docker compose exec redis redis-cli
 ```
 
 ## Troubleshooting
-- **`container name "/skillforge-postgres" is already in use`:** another container has that name. Find it with
-  `docker ps -a --filter name=skillforge-postgres`, remove it with `docker rm -f skillforge-postgres` (this
-  deletes the container, not the `skillforge_pgdata` volume), then run `docker compose up -d` again.
+- **`docker exec skillforge-postgres ...` says `No such container`:** the container has had no fixed name since
+  OPS-12; it is `skillforge-postgres-1`. Use `docker compose exec postgres ...` from the repo root instead. Your
+  first `docker compose up -d` after the update replaces the old `skillforge-postgres` container with
+  `skillforge-postgres-1`; the data stays (it is in the `skillforge_pgdata` volume, not in the container).
 - **Port 5433, 6379 or 3000 is already allocated:** something else on your machine uses it, e.g. a local
   PostgreSQL. Stop it, or pick another port in `.env` (`POSTGRES_PORT`, `REDIS_PORT`, `WEB_PORT`).
 - **postgres keeps restarting or never becomes healthy:** read `docker compose logs postgres`. A `skillforge:`
@@ -191,6 +197,44 @@ docker compose --profile worker run --rm model-init  # check (or fill) the cache
 - **Reset the cache:** `docker compose --profile worker down`, `docker volume rm skillforge_models`, then `up`
   again.
 
+## Object storage
+S3-compatible object storage for Data Engineering's pipeline (`data/docs/object-storage.md`): the buckets
+`skillforge-raw`, `skillforge-clean` and `skillforge-packages`. It's in the `objectstore` profile, so a plain
+`docker compose up` doesn't start it.
+
+```
+docker compose --profile objectstore up -d --build      # the store, then objectstore-init (plus postgres and redis)
+docker compose --profile objectstore logs objectstore-init
+docker compose --profile objectstore run --rm objectstore-init smoke   # the boto3 calls DE's storage/s3.py makes
+```
+
+- **Settings** (`.env`, from `.env.example`): `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PORT`. Data Engineering's
+  code reads `S3_ENDPOINT=http://127.0.0.1:9000` (`http://objectstore:8333` from another compose service) and
+  the same two keys. **The store refuses to start while either key is empty**: SeaweedFS without credentials lets
+  anyone in. An `.env` made before OPS-12 lacks them; copy the three lines from `.env.example`.
+- **`objectstore-init`** runs on every `up` and changes nothing when everything is already there:
+  - it creates the three buckets if they are missing;
+  - it sets one lifecycle rule on `skillforge-raw`: objects expire **35 days** after upload. That's the safety net
+    behind Data Engineering's daily job, which deletes raw pages at 30 days and clears their database rows first
+    (`data/docs/object-storage.md`, section 4);
+  - it reads the rule back from the store, and fails if it isn't the one it set.
+- **Expiry is not on time.** The store's maintenance worker runs the lifecycle job once a day, so an object can
+  outlive its 35 days by up to a day. To run it now:
+  `echo 's3.lifecycle.run-shard -shards 0-15 -s3 localhost:18333 -refresh 1s -runtime 30s' | docker compose exec -T objectstore weed shell -master=localhost:9333`
+- **Only the S3 port is published**, on `127.0.0.1`. The store's admin UI (12535, no password), master (9333) and
+  filer (8888) stay inside the container.
+- **Data** is in the `skillforge_objectdata` volume. `docker compose down -v` without the profile leaves the
+  store and this volume alone; `docker compose --profile objectstore down -v` removes them too (the buckets are
+  then gone).
+
+**Why SeaweedFS, not MinIO** (OPS-12, 28 November 2026): MinIO's community edition has been source-only since
+October 2025: no binaries, no images. Its repository was archived on 25 April 2026, and its last release
+(`RELEASE.2025-10-15T17-29-55Z`) gets no more fixes. SeaweedFS is Apache-2.0, maintained, publishes official
+images, and implements the S3 calls and lifecycle expiry we use. Image: `chrislusf/seaweedfs:4.53`, pinned by
+digest. Trivy (0.76.0, HIGH and CRITICAL) found one HIGH on it: CVE-2026-78661, in `golang.org/x/net` v0.61.0
+inside `weed` (an HTML-parsing denial of service, fixed in 0.62.0); acceptable for a store bound to
+`127.0.0.1`, and a reason to move to the next release that is two weeks old and clean.
+
 ## The demo
 `bash devops/demo/demo.sh` runs this stack with every profile for a demo, in GitHub Codespaces or on a laptop. It
 adds `devops/demo/compose.demo.yaml`: `backend/` and `frontend/` from their branches while `main` doesn't have
@@ -198,14 +242,15 @@ them yet, the LLM mode (fake without a key), and a seeded project. It uses the s
 the local stack. Guide: [docs/devops/demo-codespaces.md](../docs/devops/demo-codespaces.md).
 
 ## Images
-The postgres and redis images, the web image's Node base and the api image's Python base are pinned by digest (the multi-arch index,
-amd64 + arm64), each to a release at least two weeks old. To update one:
+The postgres, redis and objectstore images, the web image's Node base and the api image's Python base are pinned by digest (the multi-arch index,
+amd64 + arm64), each to a release at least two weeks old. The S3 tools image (`devops/docker/s3tools.Dockerfile`)
+uses the same Python base; its boto3 is pinned by hash in `devops/objectstore/requirements.txt`. To update one:
 1. Pick a tag at least 14 days old.
 2. Take its digest from Docker Hub (`docker buildx imagetools inspect <image>:<tag>`).
 3. Change `compose.yaml`; for pgvector, change `.github/workflows/data.yml` too. For Node, change
    `NODE_IMAGE` in `devops/docker/web.Dockerfile`, in step with `frontend/.nvmrc`. For Python, change
    `PYTHON_IMAGE` in `devops/docker/api.Dockerfile` **and** `devops/docker/worker.Dockerfile` (the two must be
-   equal; uv's version and sha256s are in both).
+   equal; uv's version and sha256s are in both), and in `devops/docker/s3tools.Dockerfile`.
 4. Open a PR. The `compose` workflow (`.github/workflows/compose.yml`) starts the stack and checks it. It isn't
    a required check.
 
