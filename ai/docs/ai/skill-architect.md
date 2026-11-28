@@ -65,6 +65,11 @@ Version 3 (after review on #44) states the reserved-words rule only when the val
 
 `tests/agents/test_architect_prompt.py` checks each value against the code. For every combination of targets, it also checks that the prompt states the rule exactly when the validator applies it. Their example spec is a synthetic `meeting-minutes` skill, not one of the test requests, and a test checks that it is valid. The model role is `architect`: Claude Sonnet 5.5, `max_tokens` 24000, timeout 300 s.
 
+**The response schema is relaxed (`SkillSpecDraft`).** The model is asked to answer in `core/agents/spec_draft.py`'s `SkillSpecDraft`, not the full `SkillSpec`.
+- **Why:** on 2026-11-28 the dev pilot (E13, invalid) sent the full strict schema. Every host refused every call with HTTP 400: "the compiled grammar is too large".
+- **What the draft is:** it is generated from `SkillSpec`, with the same fields, nesting, types, enums and required fields, but without any value constraint: no patterns, lengths, item counts, formats, `const`, defaults or uniqueness. It only uses `enum`, `$ref` and `anyOf`, which the analyzer's live schema also uses.
+- **Nothing is lost:** `enforce` and the full `validate_spec` still run on every reply. A broken constraint comes back through the repair loop as a coded issue.
+
 **Tracing is off.** LangGraph comes with LangSmith tracing, which the Architect switches off by default (`LANGSMITH_TRACING=false`), because traces would contain users' requests.
 
 ## Measuring it
