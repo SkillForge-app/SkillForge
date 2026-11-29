@@ -245,6 +245,10 @@ class ArchitectReport:
     writers: bool = False  # AI-13/AI-14 ran after each valid spec (--writers)
     references: dict[str, Any] | None = None  # AI-13's verdict (seed set + writers)
     spot_check: list[dict[str, Any]] = field(default_factory=list)  # claims to check by hand
+    spot_check_rule: str | None = None  # writers.SPOT_CHECK_RULE, in every --writers report
+    # The AI Lead's review of spot_check, recorded with `review-spot-check`: {"reviewer", "date",
+    # "supported": [bool per claim, in order], "notes": {claim number: text}}.
+    human_review: dict[str, Any] | None = None
 
     @property
     def passed(self) -> bool | None:
@@ -459,6 +463,7 @@ def score(log: RunLog, sets: Mapping[str, Sequence[ArchitectItem]]) -> Architect
         provider_errors=log.provider_errors(),
         knowledge=m.get("knowledge") or {},
         writers=bool(m.get("writers")),
+        spot_check_rule=writer_eval.SPOT_CHECK_RULE if m.get("writers") else None,
     )
     outcomes = log.outcomes(sets)
     for name in sets:
@@ -483,6 +488,9 @@ def _verdicts(report: ArchitectReport) -> None:
         if report.writers:
             report.references = writer_eval.references_verdict(
                 report.sets["seed"], live=report.live
+            )
+            report.references["reasons"] += writer_eval.spot_check_reasons(
+                report.human_review, len(report.spot_check)
             )
     for verdict in (report.gate, report.seed, report.references):
         if verdict is None:
@@ -538,6 +546,38 @@ def _retries(log: RunLog) -> list[dict[str, Any]]:
                 }
             )
     return out
+
+
+def record_review(
+    path: Path, *, reviewer: str, date: str, supported: Sequence[int], notes: Mapping[int, str]
+) -> ArchitectReport:
+    """Write the AI Lead's spot-check review into a --writers report (`supported`: the 1-based
+    numbers of the sampled claims judged supported; every other one is judged not supported),
+    recompute its verdicts and render its .md again from the .json, so the pair still match."""
+    import json
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    run = data.pop("run")
+    report = ArchitectReport(**data)
+    n = len(report.spot_check)
+    if not report.writers or not n:
+        raise ValueError("this report has no spot-check to review")
+    if any(not 1 <= k <= n for k in supported) or any(not 1 <= k <= n for k in notes):
+        raise ValueError(f"claim numbers run from 1 to {n}")
+    report.human_review = {
+        "reviewer": reviewer,
+        "date": date,
+        "supported": [k in set(supported) for k in range(1, n + 1)],
+        "notes": {str(k): v for k, v in sorted(notes.items())},
+    }
+    report.gate = report.seed = report.references = None
+    _verdicts(report)
+    path.write_text(
+        json.dumps({**asdict(report), "run": run}, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    path.with_suffix(".md").write_text(render_markdown(report), encoding="utf-8")
+    return report
 
 
 def write_report(
@@ -641,8 +681,15 @@ def render_markdown(report: ArchitectReport) -> str:
             )
     if report.writers:
         lines += [""]
+        if report.spot_check_rule:
+            lines += [
+                f"**Spot-check rule (decided before this run):** {report.spot_check_rule}",
+                "",
+            ]
         for m in report.sets.values():
-            lines += writer_eval.render(report.references, m, report.spot_check)
+            lines += writer_eval.render(
+                report.references, m, report.spot_check, report.human_review
+            )
     if report.provider_errors:
         lines += ["", "Failed call attempts (from the call log; no messages):", ""]
         lines += [

@@ -176,6 +176,35 @@ def calibrate_support_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def review_command(args: argparse.Namespace) -> int:
+    """AI-13: record the AI Lead's spot-check of a --writers report (no model call)."""
+    from datetime import date
+
+    from evaluation.architect.evaluate import record_review
+
+    supported = [int(x) for x in args.supported.split(",") if x.strip()]
+    notes = {}
+    for note in args.note:
+        number, _, text = note.partition(":")
+        notes[int(number)] = text.strip()
+    try:
+        report = record_review(
+            args.report,
+            reviewer=args.reviewer,
+            date=args.date or date.today().isoformat(),
+            supported=supported,
+            notes=notes,
+        )
+    except (ValueError, KeyError, TypeError) as exc:
+        print(f"not recorded: {exc}", file=sys.stderr)
+        return 2
+    verdict = report.references or {}
+    print(f"AI-13: {'PASSED' if verdict.get('passed') else 'FAILED'}")
+    for reason in verdict.get("reasons", []):
+        print(f"- {reason}")
+    return 0 if verdict.get("passed") else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m evaluation.architect")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -184,6 +213,18 @@ def main(argv: list[str] | None = None) -> int:
         "calibrate-support", help="AI-13: pick the support threshold on the fixture passages"
     )
     calib.add_argument("--out", type=Path, default=None, help="report folder (default: reports/)")
+    review = commands.add_parser(
+        "review-spot-check", help="AI-13: record the human spot-check of a --writers report"
+    )
+    review.add_argument("report", type=Path, help="the report's .json")
+    review.add_argument("--reviewer", required=True)
+    review.add_argument(
+        "--supported",
+        required=True,
+        help="the numbers of the claims judged supported, e.g. 1,2,3,5,6,7,8,9,10 (others: not)",
+    )
+    review.add_argument("--note", action="append", default=[], help='e.g. "4: paraphrase too far"')
+    review.add_argument("--date", default="", help="YYYY-MM-DD (default: today)")
     which = argparse.ArgumentParser(add_help=False)  # the requests, for run and estimate
     which.add_argument(
         "--set",
@@ -243,6 +284,8 @@ def main(argv: list[str] | None = None) -> int:
         return check_data_command()
     if args.command == "calibrate-support":
         return calibrate_support_command(args)
+    if args.command == "review-spot-check":
+        return review_command(args)
     if args.command == "estimate":
         return estimate_command(args)
     return run_command(args)

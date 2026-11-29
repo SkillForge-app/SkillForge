@@ -223,3 +223,42 @@ def test_cli_fake_seed_run_with_writers(monkeypatch: pytest.MonkeyPatch, tmp_pat
     assert list((run / "references").glob("*ai-engineer*/*.md"))
     assert len(json.loads((run / "descriptions.json").read_text(encoding="utf-8"))) == 10
     assert "does NOT count for AI-13" in report.with_suffix(".md").read_text(encoding="utf-8")
+
+
+def test_the_spot_check_rule_needs_9_of_10_judged_supported() -> None:
+    from evaluation.architect.writers import spot_check_reasons
+
+    assert spot_check_reasons(None, 10) == ["the human spot-check is pending (review-spot-check)"]
+    assert spot_check_reasons({"supported": [True] * 9 + [False]}, 10) == []
+    assert spot_check_reasons({"supported": [True] * 8 + [False] * 2}, 10)
+    assert spot_check_reasons({"supported": [True] * 9}, 10)  # every claim must be judged
+    assert spot_check_reasons({"supported": [True] * 9}, 9)  # fewer than 10 could be sampled
+
+
+def test_a_recorded_review_updates_the_verdict_and_keeps_the_md_twin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from evaluation.architect.evaluate import ArchitectReport, render_markdown
+    from evaluation.architect.writers import SPOT_CHECK_RULE
+
+    monkeypatch.setenv(BACKEND_ENV, "fake")
+    assert main(["run", "--set", "seed", "--writers", "--runs", str(tmp_path / "runs")]) == 1
+    [path] = list((tmp_path / "runs").glob("*/architect-seed-*.json"))
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["spot_check_rule"] == SPOT_CHECK_RULE and saved["human_review"] is None
+    pending = "the human spot-check is pending (review-spot-check)"
+    assert pending in saved["references"]["reasons"]
+    n = len(saved["spot_check"])
+    args = ["review-spot-check", str(path), "--reviewer", "ziad", "--date", "2026-12-01"]
+    supported = ",".join(str(k) for k in range(1, n + 1))
+    # fake mode: the automatic AI-13 checks fail, so the verdict stays FAILED (exit 1)
+    assert main([*args, "--supported", supported, "--note", "1: fine"]) == 1
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["human_review"]["supported"] == [True] * n
+    assert saved["human_review"]["notes"] == {"1": "fine"}
+    assert pending not in saved["references"]["reasons"]
+    data = {k: v for k, v in saved.items() if k != "run"}
+    md = path.with_suffix(".md").read_text(encoding="utf-8")
+    assert md == render_markdown(ArchitectReport(**data))  # the .md is the .json's rendering
+    assert "Reviewed by ziad on 2026-12-01" in md and "[x] supported" in md
+    assert main([*args, "--supported", f"{n + 1}"]) == 2  # no such claim: nothing written

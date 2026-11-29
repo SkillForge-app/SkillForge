@@ -9,8 +9,10 @@ files under references/<id>/), never into Git; the report gets their counts, the
 and a human spot-check list.
 
 AI-13 verdict (done-when "no uncited claims in reference files"): all 10 seed specs valid, a
-file for every reference, 0 uncited claims. The weakly-supported rate is reported with no gate
-yet (one is set after the first live run). A fake run never counts.
+file for every reference, 0 uncited claims, and the human spot-check (SPOT_CHECK_RULE): at least
+SPOT_CHECK_PASS of the SPOT_CHECK_SIZE sampled claims judged supported. Until the review is
+recorded (`review-spot-check`) the verdict is pending, so not passed. The weakly-supported rate is
+reported with no gate. A fake run never counts.
 """
 
 import dataclasses
@@ -37,6 +39,12 @@ from evaluation.common import Outcome
 
 SPOT_CHECK_SIZE = 10
 SPOT_CHECK_SEED = 20261119
+SPOT_CHECK_PASS = 9
+SPOT_CHECK_RULE = (
+    f"AI-13 is met only if, besides the automatic checks, the AI Lead judges at least "
+    f"{SPOT_CHECK_PASS} of the {SPOT_CHECK_SIZE} sampled claims supported: the cited chunk text "
+    "states the claim or directly implies it. (Decided 2026-11-30, before the live seed run.)"
+)
 
 Result = Outcome[ArchitectItem, ArchitectResult]
 
@@ -231,6 +239,21 @@ def references_verdict(metrics: dict[str, Any], *, live: bool) -> dict[str, Any]
     }
 
 
+def spot_check_reasons(human_review: Mapping[str, Any] | None, sampled: int) -> list[str]:
+    """Why the spot-check does not pass yet (SPOT_CHECK_RULE); empty when it passes."""
+    if human_review is None:
+        return ["the human spot-check is pending (review-spot-check)"]
+    judged = list(human_review.get("supported") or [])
+    if len(judged) != sampled or not all(isinstance(x, bool) for x in judged):
+        return [f"the spot-check review must judge each of the {sampled} sampled claims"]
+    if sampled < SPOT_CHECK_SIZE:
+        return [f"only {sampled} claims could be sampled (need {SPOT_CHECK_SIZE})"]
+    supported = sum(judged)
+    if supported < SPOT_CHECK_PASS:
+        return [f"spot-check: {supported} of {sampled} claims supported (need {SPOT_CHECK_PASS})"]
+    return []
+
+
 def spot_check(
     outcomes: Sequence[Result], written: Mapping[str, Written], *, n: int = SPOT_CHECK_SIZE
 ) -> list[dict[str, Any]]:
@@ -265,7 +288,10 @@ def descriptions_file(written: Mapping[str, Written]) -> dict[str, Any]:
 
 
 def render(
-    references: dict[str, Any] | None, metrics: dict[str, Any], spot: Sequence[Any]
+    references: dict[str, Any] | None,
+    metrics: dict[str, Any],
+    spot: Sequence[Any],
+    human_review: Mapping[str, Any] | None = None,
 ) -> list[str]:
     lines = []
     if references is not None:
@@ -294,6 +320,13 @@ def render(
             "For each claim: does the cited text support it? Tick it, or note what is wrong.",
             "",
         ]
+        judged = list((human_review or {}).get("supported") or [])
+        if human_review is not None:
+            lines += [
+                f"Reviewed by {human_review.get('reviewer')} on {human_review.get('date')}: "
+                f"{sum(bool(x) for x in judged)} of {len(judged)} supported.",
+                "",
+            ]
         for n, row in enumerate(spot, 1):
             weak = " **(weakly supported)**" if row["weak"] else ""
             lines += [
@@ -301,7 +334,17 @@ def render(
                 f"   - Claim: {row['claim']}",
             ]
             lines += [f"   - Cited `{c['chunk_id']}`: {c['text']}" for c in row["cited"]]
-            lines += ["   - [ ] supported", ""]
+            if n <= len(judged):
+                lines += [f"   - [{'x' if judged[n - 1] else ' '}] supported", ""]
+            else:
+                lines += ["   - [ ] supported", ""]
+        notes = (human_review or {}).get("notes") or {}
+        if notes:
+            lines += ["Review notes:", ""]
+            lines += [
+                f"- claim {k}: {v}" for k, v in sorted(notes.items(), key=lambda kv: int(kv[0]))
+            ]
+            lines += [""]
     return lines
 
 
@@ -310,9 +353,12 @@ __all__ = [
     "Written",
     "descriptions_file",
     "designed",
+    "SPOT_CHECK_PASS",
+    "SPOT_CHECK_RULE",
     "references_verdict",
     "render",
     "spot_check",
+    "spot_check_reasons",
     "with_writers",
     "write_for",
     "writer_metrics",

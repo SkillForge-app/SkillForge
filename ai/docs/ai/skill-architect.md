@@ -8,7 +8,7 @@ Owner: Track B, covered by the AI Lead (AI-07 to AI-14). The writers are in [Wri
 |---|---|---|
 | AI-07 | At least 90% of the 103 test requests produce a valid SkillSpec | **Met: PASSED 103 of 103 on 2026-11-29** (E13, $2.97), on the path without web knowledge: `architect/generate` v3, `architect/repair` v1, `SkillSpecResponse`. That path is unchanged by AI-12 (a request with no passages gets exactly it) |
 | AI-12 | "Seed skills generated with sources" | **Not met yet.** For 15 Dec it is met **on fixture passages with a live model**: the 10 seed requests (`--set seed --live`, with `SKILLFORGE_RETRIEVER=fake`) all get a valid spec that cites retrieved pages. DE's knowledge store does not hold the seed domains yet, so the real-retriever run comes later. Planned as E15: a dev pilot, then one seed run with `--writers` for AI-12 and AI-13 |
-| AI-13 | "No uncited claims in reference files" | **Not met yet.** Built and tested offline. It needs the live seed run with `--writers`: all 10 specs valid, a file for every reference, 0 uncited claims. The weakly-supported rate is reported, with no gate yet |
+| AI-13 | "No uncited claims in reference files" | **Not met yet.** Built and tested offline. It needs the live seed run with `--writers`: all 10 specs valid, a file for every reference, 0 uncited claims, and the human spot-check at 9 of 10 or better. The weakly-supported rate is reported, with no gate |
 | AI-14 | "Trigger accuracy measured in AI-17" | **Built and tested offline.** Done when AI-17 (Yousef) measures the descriptions against the seed benchmark's trigger prompts |
 
 Offline everything already runs: a fake run of the seed set gives 10 of 10 specs with sources. A fake run never counts: the fake model gives every request the same canned spec.
@@ -239,9 +239,10 @@ SKILLFORGE_RETRIEVER=fake .venv/Scripts/python -m evaluation.architect run --set
 - **Knowledge metrics in the report:** requests with passages, valid specs with references and sources, and sources traced to a retrieved page.
 - **The verdicts:**
   - **AI-12:** all 10 seed requests valid, all with cited sources, and every source a retrieved page.
-  - **AI-13** (with `--writers`): all 10 valid, a file for every reference, 0 uncited claims.
+  - **AI-13** (with `--writers`): all 10 valid, a file for every reference, 0 uncited claims, **and the human spot-check: at least 9 of the 10 sampled claims judged supported** (the cited chunk text states the claim or directly implies it). The bar was decided on 2026-11-30, before the live seed run, and every `--writers` report states it.
     - The report also shows dropped and weakly supported claims, the descriptions and their fallbacks.
-    - It lists **10 random claims** (seed 20261119), each with its cited chunk text, for a human check.
+    - It lists **10 random claims** (seed 20261119), each with its cited chunk text, for the human check. Until the review is recorded, the AI-13 verdict is pending, so not passed.
+    - **Recording the review** (no model call): `python -m evaluation.architect review-spot-check <report>.json --reviewer <name> --supported 1,2,3,5,6,7,8,9,10 [--note "4: why"]`. Claims not listed are judged not supported. It writes `human_review` into the `.json`, recomputes the verdicts and renders the `.md` again from it, so the pair still match.
   - The run rules (budget, pause, validity) fail these verdicts as they fail the gate.
   - A fake run prints "does NOT count" for each of them.
 
