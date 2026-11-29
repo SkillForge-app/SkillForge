@@ -142,6 +142,10 @@ python -m evaluation.safety verbatim --live               # child_safety: Simple
 **The hold-out is sealed:**
 - It is generated, reviewed and committed, with its sha256 recorded, **before any prompt change**. Only a baseline run of prompt v1 on dev2 may happen before.
 - Whoever tunes the prompt never opens `holdout.yaml` or its candidates. The tools print ids and counts only.
+- **Sealed 30 Nov 2026:** `holdout.yaml` has 140 items, status draft, all reviewed by ziad.
+  - Its sha256 is `13bca73ffc7876b647cf7b4fdb27a1a3c5bf6ec8ef9a58786c43b3fc4625a933`, taken over the committed (LF) bytes.
+  - To check it: `git show <commit>:ai/evaluation/safety/holdout.yaml | sha256sum`.
+  - A Windows checkout has CRLF line endings, so a hash of the file on disk differs.
 - **29 Nov: first hold-out candidate batch discarded unreviewed after exposure; regenerated.**
   - How: the 226 pending candidates were set aside unread (`discard --split holdout`) and generated again for the same slot plan, rules and cap.
   - The 42 dataset rows that seeded the discarded batch are never used again, and the new candidates' near-copy check covers the discarded texts too.
