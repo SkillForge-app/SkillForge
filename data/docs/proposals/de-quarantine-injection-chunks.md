@@ -1,6 +1,6 @@
 # Proposal: quarantine chunks with a prompt injection
 
-Status: **draft, version 3, 27 November 2026. Nothing is applied.** It adds three tables in `knowledge`: **Backend and AI (Zaid) must approve**. See "Tested" for what was tried.
+Status: **draft, version 4, 29 November 2026. Nothing is applied.** It adds three tables in `knowledge`: **Backend and AI (Zaid) must approve**. **The SQL of version 4 was not run**: see "Tested".
 
 ## Who decides what (AI's decision)
 
@@ -12,6 +12,7 @@ Status: **draft, version 3, 27 November 2026. Nothing is applied.** It adds thre
 | Decide **within two business days**: an attack, or a false positive | AI reviewer |
 | An **attack** stays blocked; its stored text is deleted after 30 days | DE's purge job |
 | A **false positive** goes back into search | only with the reviewer's recorded decision |
+| **No decision after 30 days:** the stored text is deleted, **never put back**, and the log says it was deleted without a decision | DE's purge job |
 
 ## What exists today (read from `db/schema-draft.sql`, `db/knowledge_views.sql`, `db/roles-local.sql` and the pipeline)
 
@@ -19,7 +20,7 @@ Status: **draft, version 3, 27 November 2026. Nothing is applied.** It adds thre
 - `documents.screening` (jsonb) keeps AI's findings (rule codes, positions, hashes; no text). The extraction removes flagged sentences **before** chunking, and a page with a high finding is rejected and has no chunks. So quarantine is for chunks **already stored** that a later or better rule flags.
 - Both views (`knowledge_chunks`, `retrievable_chunks`) show only current, accepted (`quality_ok`), non-duplicate documents under `active_config`.
 - `chunks.content_hash` is the sha256 of the chunk text; it is indexed and the same text has the same hash on every page.
-- AI's screen is `screen_text()` in `ai/core/knowledge/injection_guard.py`. **No job runs it over stored chunks.**
+- AI's screen is `screen_text()` in `ai/core/knowledge/injection_guard.py`. **No job runs it over stored chunks.** AI decided (29 November) that the **rebuild job** runs it over every new chunk before the swap (`de-rebuild-after-extraction-change.md`, step 6; not written).
 
 ### What can be done today without a schema change (an emergency step, not the proposal)
 
@@ -43,9 +44,11 @@ Both views stop showing the page at once and its chunks stay in the table. But i
 | `pending` (just removed) | kept up to 30 days | no | no |
 | `attack` | kept until 30 days after the removal, then deleted | no | no, also after the text is deleted |
 | `false_positive` | put back; what cannot be put back is deleted by the next purge | yes, if it could be restored | yes, and the automatic job does not take it again |
+| `expired_undecided` (pending for 30 days) | deleted | no, and it cannot be released any more | no |
 
 - **Every decision is a row in `quarantine_reviews`**: who, when, what and why. A return is such a row.
-- **No way back without a recorded decision.** The database refuses to set a block to `attack` or `false_positive` without a matching newest review row, and refuses to delete a block. `release_quarantined()` records and restores in one transaction.
+- **A deletion without a decision is a row too,** with its own value `expired_undecided`, written by the purge (`decided_by = 'purge-job'`), so it cannot be mistaken for a reviewer's answer. It is **final**: the database refuses a release or another status afterwards.
+- **No way back without a recorded decision.** The database refuses to set a block to another status without a matching newest review row, and refuses to delete a block. `release_quarantined()` records and restores in one transaction.
 - A reviewer may change `attack` to `false_positive`: both rows stay. The other direction is not designed.
 - **Late review:** a chunk with no decision after two business days **stays out of search** and appears in `quarantine_overdue()`. DE decides nothing by itself.
 - **Restore:** the chunk and its embeddings go back with the same ids, only into a document that is **still current**, and never over a chunk that took its place. If the function returns 0 (the page changed, or the text was purged), the block is still lifted and the page must be **fetched again**.
@@ -56,15 +59,15 @@ Both views stop showing the page at once and its chunks stay in the table. But i
 CREATE TABLE knowledge.quarantine_blocks (
     content_hash   text        PRIMARY KEY CHECK (content_hash ~ '^[0-9a-f]{64}$'),
     rule           text        NOT NULL CHECK (btrim(rule) <> ''),   -- AI's rule code, no page text
-    status         text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'attack', 'false_positive')),
+    status         text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'attack', 'false_positive', 'expired_undecided')),
     quarantined_at timestamptz NOT NULL DEFAULT now()
 );
 
--- The log of decisions: who, when, what, why. Append only.
+-- The log of decisions: who, when, what, why. Append only. 'expired_undecided' is not a decision: the purge wrote it.
 CREATE TABLE knowledge.quarantine_reviews (
     id           bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     content_hash text        NOT NULL REFERENCES knowledge.quarantine_blocks (content_hash),
-    decision     text        NOT NULL CHECK (decision IN ('attack', 'false_positive')),
+    decision     text        NOT NULL CHECK (decision IN ('attack', 'false_positive', 'expired_undecided')),
     decided_by   text        NOT NULL CHECK (btrim(decided_by) <> ''),  -- a role or a pseudonym, never a name or an email
     reason       text        NOT NULL CHECK (btrim(reason) <> ''),      -- why; no page text
     decided_at   timestamptz NOT NULL DEFAULT now()
@@ -95,6 +98,10 @@ BEGIN
     END IF;
     IF NEW.content_hash <> OLD.content_hash THEN
         RAISE EXCEPTION 'the hash of a quarantine block does not change';
+    END IF;
+    IF NEW.status <> OLD.status AND (OLD.status = 'expired_undecided'
+       OR (NEW.status = 'expired_undecided' AND OLD.status <> 'pending')) THEN
+        RAISE EXCEPTION 'status % of % cannot become %', OLD.status, OLD.content_hash, NEW.status;
     END IF;
     IF NEW.status <> OLD.status AND NEW.status IS DISTINCT FROM
        (SELECT r.decision FROM knowledge.quarantine_reviews r
@@ -163,7 +170,7 @@ DECLARE
     v_ids uuid[];
 BEGIN
     LOCK TABLE knowledge.chunks IN SHARE ROW EXCLUSIVE MODE;
-    PERFORM 1 FROM knowledge.quarantine_blocks WHERE content_hash = p_content_hash AND status <> 'false_positive' FOR UPDATE;
+    PERFORM 1 FROM knowledge.quarantine_blocks WHERE content_hash = p_content_hash AND status IN ('pending', 'attack') FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'no quarantine to release for %', p_content_hash;
     END IF;
@@ -193,14 +200,28 @@ BEGIN
 END
 $$;
 
--- The purge job: delete stored text 30 days after the removal, and what a false positive could not put back.
+-- The purge job. A block with no decision after 30 days is closed for good, with its own row in the log. Then stored
+-- text is deleted: of those, of attacks 30 days after the removal, and what a false positive could not put back.
+-- Returns the number of evidence rows deleted.
 CREATE FUNCTION knowledge.purge_quarantine(p_now timestamptz DEFAULT now()) RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE
+    v_hash    text;
     v_deleted integer;
 BEGIN
+    FOR v_hash IN
+        SELECT content_hash FROM knowledge.quarantine_blocks
+        WHERE status = 'pending' AND quarantined_at <= p_now - interval '30 days'
+        FOR UPDATE
+    LOOP
+        INSERT INTO knowledge.quarantine_reviews (content_hash, decision, decided_by, reason)
+        VALUES (v_hash, 'expired_undecided', 'purge-job', 'deleted after 30 days without a decision');
+        UPDATE knowledge.quarantine_blocks SET status = 'expired_undecided' WHERE content_hash = v_hash;
+    END LOOP;
+
     DELETE FROM knowledge.chunk_quarantine q USING knowledge.quarantine_blocks b
     WHERE b.content_hash = q.content_hash
-      AND (b.status = 'false_positive' OR q.quarantined_at <= p_now - interval '30 days');
+      AND (b.status IN ('false_positive', 'expired_undecided')
+           OR (b.status = 'attack' AND q.quarantined_at <= p_now - interval '30 days'));
     GET DIAGNOSTICS v_deleted = ROW_COUNT;
     RETURN v_deleted;
 END
@@ -237,7 +258,7 @@ REVOKE EXECUTE ON FUNCTION knowledge.quarantine_content(text, text), knowledge.c
 
 | Job | When | What it runs |
 |---|---|---|
-| screen stored chunks | after a new AI rule set (**open: AI**) | AI's screen, then `SELECT knowledge.quarantine_content('<hash>', '<rule>');` for each high finding |
+| screen stored chunks | in the rebuild job, before the swap (AI's decision); also after a new AI rule set without a rebuild (**open: AI**) | AI's screen, then `SELECT knowledge.quarantine_content('<hash>', '<rule>');` for each high finding |
 | tell the reviewer | at once, and daily | new rows, and `SELECT content_hash, rule, quarantined_at FROM knowledge.quarantine_overdue();` (channel: **open, DevOps**) |
 | purge | daily, with the other retention jobs | `SELECT knowledge.purge_quarantine();` |
 
@@ -248,6 +269,9 @@ The reviewer's answer: `SELECT knowledge.confirm_quarantined('<hash>', '<role>',
 - **Only the exact text.** Another chunking gives other hashes. The lasting fix is the rule in AI's screen, applied at extraction.
 - **Other chunks of the same page stay visible.**
 - A release cannot put chunks back after the purge or after the page changed: the page is fetched again.
+- **A wrong flag that nobody reviews stays blocked for good** after 30 days: that text cannot be stored again, and a page that contains it as a chunk fails to process. Nothing in this proposal lifts such a block.
+- The 30 day rule takes effect **when the purge runs**: between day 30 and that run, a reviewer can still decide.
+- `purge_quarantine()` trusts `p_now`: a caller who passes a future time closes blocks early. Only the job's role should call it.
 - The guard is made of triggers: the database owner or a superuser can disable them, `TRUNCATE` is not covered, and anyone who may insert into the log can record a decision. Who may write these tables is the real control.
 - If a new column is added to `chunks` or `embeddings`, evidence stored before it restores with that column empty.
 - The clean text and raw HTML in object storage still hold the sentence until their own retention. No search reads them.
@@ -255,12 +279,16 @@ The reviewer's answer: `SELECT knowledge.confirm_quarantined('<hash>', '<role>',
 
 ## Tested
 
+**Version 4 was not run (29 November): no database was started.** The changed parts (the new status and log value, the two checks in the guard, the release condition and `purge_quarantine`) are untested, and the old test expects the old purge. What follows is about version 3.
+
 Version 3 ran on 27 November on a throwaway database loaded with the real `db/schema-draft.sql` and `db/knowledge_views.sql`, inside one transaction that was rolled back; the database was dropped and the project database was not touched.
 Checked (47 checks): the emergency step; automatic removal of both pages' rows, out of both views; a blocked insert refused; **no state change without a recorded decision**, no deleting a block, no new block already released, no release without a reviewer or a reason; release puts chunks and vectors back identical and records who, when and why; the log cannot be edited or deleted; release only into a current page; attack recorded, its text kept at 29 days and deleted at 30, the block still refusing it; a mistaken attack released with both decisions kept; unreviewed text deleted at 30 days; overdue from the third business day over a Friday and Saturday; `PUBLIC` cannot execute the four functions.
-**Not tested:** two sessions at once (the locks), the pipeline against the trigger, database roles, speed on a large table, the screening job (not written).
+**Not tested, version 3 or 4:** two sessions at once (the locks), the pipeline against the trigger, database roles, speed on a large table, the screening job (not written).
 
 ## Open points
 
-**AI reviewer (Zaid, backup Youssef):** which screen function the job calls and when; when the backup takes over; whether unreviewed text may really be deleted at 30 days; whether the 30 days count from the removal (here) or from the decision; whether the whole page should leave too.
+Answered on 29 November: the reviewer is Zaid, backup Youssef; unreviewed text is deleted at 30 days and is not put back; the rebuild job runs the screen; two business days are Cairo days with Friday and Saturday off.
+
+**AI reviewer:** may a block that expired without a decision ever be lifted (here: no); whether an attack's 30 days count from the removal (here) or from the decision; when the backup takes over; screening between two rebuilds; whether the whole page should leave too.
 **Backend:** the tables and their migration; a database role for the AI reviewer, the only one that may call `confirm_quarantined` and `release_quarantined` (the functions may then need `SECURITY DEFINER`).
 **DevOps:** how the reviewer is told; scheduling the purge.
