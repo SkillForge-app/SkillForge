@@ -670,3 +670,23 @@ experiments:
     prompt: architect/generate v3, architect/repair v1
     cost_usd: 0.0
     command: ["python", "-m", "evaluation.architect", "run", "--set", "dev", "--ids", "d-02,d-03,d-06,d-07,d-10,d-13,d-17,d-20", "--live", "--budget-usd", "2", "--retry-errors", "--concurrency", "2"]
+  - id: E13:architect-dev-pilot-2026-11-29
+    experiment: E13
+    task: AI-07
+    question: "AI-07 dev pilot before the gate (8 dev requests), with the trimmed strict response schema SkillSpecResponse"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/architect/reports/architect-dev-2026-11-29.json
+    recorded_at: 19ae08005854e328631f959407a3485ae535db57
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run: the dev set metrics match (8 of 8 valid, first try)."
+    tracked_run:
+      path: ai/evaluation/architect/reports/runs/20261129T003353Z/predictions.jsonl
+      source_sha256: 675cb2d2d7cf74ca543923b7cb0746db40180b1ce7eb8e96c4dca93732be553f
+      sha256: 7da86ccde8a2fc9efb361a03ae3737a2ae8555ce32f560477d52cd158a30e6b0
+      lines: 8
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: architect/generate v3, architect/repair v1
+    cost_usd: 0.2362
+    command: ["python", "-m", "evaluation.architect", "run", "--set", "dev", "--ids", "d-02,d-03,d-06,d-07,d-10,d-13,d-17,d-20", "--live", "--budget-usd", "2", "--retry-errors", "--concurrency", "2"]

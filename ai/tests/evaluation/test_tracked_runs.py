@@ -225,7 +225,7 @@ def test_the_committed_tracked_runs_are_clean() -> None:
         assert bad_fields(lines, known) == [], entry.id
         assert all(set(line) <= set(FIELDS) for line in lines)
         files.add(entry.tracked_run.path)
-    assert len(files) == 14  # E12 x2 more (AI-05, 28 Nov) + E13's two architect pilots (AI-07)
+    assert len(files) == 15  # E12 x2 more (AI-05, 28 Nov) + E13's three architect pilots (AI-07)
 
 
 # ------------------------------------------------------------------ `reproduce check`

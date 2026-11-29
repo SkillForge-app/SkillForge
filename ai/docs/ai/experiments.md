@@ -146,8 +146,13 @@ cd ai
 - **`recorded_at`** for the 28 Nov runs is `8bd5f4a`: the code commit both ran on, with a clean tree.
 
 ### E13, AI-07 Skill Architect (live)
+- **Final:** `architect-dev-2026-11-29`, the dev pilot before the gate.
+  - **Setup:** 8 dev requests, `architect/generate` v3, the trimmed strict response schema `SkillSpecResponse`, Sonnet 5.5, code at 19ae080.
+  - **Result:** 8 of 8 valid, all on the first try. Safety guardrails 100%, 0 errors, 0 retries, no fallback.
+  - **Cost:** $0.2362, which is $0.0295 per request (about 5,330 input and 1,887 output tokens per call).
+  - **Gate budget from it:** min(103 × $0.0295 × 1.5, $10) = $4.56.
 - **Invalid:** `architect-dev-2026-11-28` (the pilot before the gate) and `architect-dev-2026-11-28-2` (the same pilot with the relaxed `SkillSpecDraft` response schema). See Invalid below.
-- **Next:** a response format the providers accept (probed first), the pilot, then the gate (`--set all`).
+- **Next:** the gate (`--set all`), with `--budget-usd 4.56 --tokens-from` this pilot's run folder.
 
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun (`analyzer-gate-2026-11-28`).
