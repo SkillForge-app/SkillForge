@@ -152,7 +152,11 @@ cd ai
   - **Cost:** $0.2362, which is $0.0295 per request (about 5,330 input and 1,887 output tokens per call).
   - **Gate budget from it:** min(103 × $0.0295 × 1.5, $10) = $4.56.
 - **Invalid:** `architect-dev-2026-11-28` (the pilot before the gate) and `architect-dev-2026-11-28-2` (the same pilot with the relaxed `SkillSpecDraft` response schema). See Invalid below.
-- **Next:** the gate (`--set all`), with `--budget-usd 4.56 --tokens-from` this pilot's run folder.
+- **Final, the gate:** `architect-all-2026-11-29`. **PASSED: 103 of 103 valid** (≥ 90% needed).
+  - **Setup:** the 103 test requests, the same setup as the pilot, code at 16ba6fc.
+  - **Attempts:** 102 valid on the first try (99%). `gate:marketing-strategist/req-2` needed 3 attempts.
+  - **Other results:** safety guardrails 100%, 0 errors, 0 retries, no fallback; 105 calls (103 generate, 2 repair).
+  - **Cost and time:** $2.9697 of the $4.56 budget ($0.0288 per request), 758 s.
 
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun (`analyzer-gate-2026-11-28`).

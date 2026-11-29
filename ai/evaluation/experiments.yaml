@@ -690,3 +690,23 @@ experiments:
     prompt: architect/generate v3, architect/repair v1
     cost_usd: 0.2362
     command: ["python", "-m", "evaluation.architect", "run", "--set", "dev", "--ids", "d-02,d-03,d-06,d-07,d-10,d-13,d-17,d-20", "--live", "--budget-usd", "2", "--retry-errors", "--concurrency", "2"]
+  - id: E13:architect-all-2026-11-29
+    experiment: E13
+    task: AI-07
+    question: "AI-07 gate: >= 90% of the 103 test requests get a valid SkillSpec (trimmed strict response schema SkillSpecResponse)"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/architect/reports/architect-all-2026-11-29.json
+    recorded_at: 16ba6fc47c8ac8ef9be5e2c042bd137b08de0ad0
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run: every set metric and the gate verdict match (103 of 103 valid, PASSED)."
+    tracked_run:
+      path: ai/evaluation/architect/reports/runs/20261129T130032Z/predictions.jsonl
+      source_sha256: a35967746f58c30fa0f4e3e3b0b017ba70ef1976d2305ce850969eb21c9806ba
+      sha256: 187942f504710dd82520b5b4c405178643fa3dd45c5210728fb793e7e0ef7865
+      lines: 103
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: architect/generate v3, architect/repair v1
+    cost_usd: 2.9697
+    command: ["python", "-m", "evaluation.architect", "run", "--set", "all", "--live", "--budget-usd", "4.56", "--retry-errors", "--concurrency", "2", "--tokens-from", "evaluation/architect/runs/20261129T003353Z"]
