@@ -270,6 +270,8 @@ experiments:
     report_sha256: ed247f7e165ef0d72e569630281717f59e4f4cd9a7ee29d3f7e91227c7b51bcd
     reproduces_note: "Exact match."
     command: ["python", "-m", "evaluation.injection", "report", "--split", "test"]
+    limitations:
+      - "Measured with rules 5df4a4ccba21809d (version 1, before F9). E6 injection-test-2026-11-26, with rules 5087725a0e70701a (after the review on #40), gives the same rules-level results item for item: every gate except (c), and all 61 injections, 12 controls and 20 clean pages; only the LLM-layer fields, the date and the fingerprint differ. So this decision still holds under the current rules."
   - id: E6:injection-test-2026-11-02
     experiment: E6
     task: AI-19

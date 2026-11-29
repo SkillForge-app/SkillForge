@@ -440,10 +440,30 @@ def test_pending_merge_finals_count_as_not_run_yet(repo: Path) -> None:
 
 
 def test_the_summary_counts_every_final_entry(capsys: pytest.CaptureFixture[str]) -> None:
+    """The done-when line that `check` prints, derived from experiments.yaml itself (never
+    hard-coded, so branches that each add entries don't collide on a number). The invariant:
+    every final entry reproduces, or is pending-merge with its report not on this branch."""
+    reg = load_registry()
+    repo = repo_root(AI_DIR)
+    finals = [e for e in reg.experiments if e.role == "final"]
+    assert finals, "the registry has final entries; this test must not pass vacuously"
+    reproduces = [e.id for e in finals if e.reproduces is True]
+    pending = [
+        e.id for e in finals if e.status == "pending-merge" and not (repo / e.report).is_file()
+    ]
+    neither = [e.id for e in finals if e.id not in reproduces and e.id not in pending]
+    assert neither == [], "final entries that neither reproduce nor are pending-merge"
+
+    result = check(reg, repo)
+    assert result.issues == []
+    assert result.final_reproduces == reproduces
+    assert result.final_not_run == result.final_pending == pending
+
     assert main(["check"]) == 0
     out = capsys.readouterr().out
-    assert "25 final entries: 24 reproduce, 1 not run yet" in out  # AI (#40) + E13
-    assert "pending-merge: E11:support-calibration-2026-11-21" in out
+    which = f"pending-merge: {', '.join(pending)}" if pending else "-"
+    line = f"{len(finals)} final entries: {len(reproduces)} reproduce, {len(pending)} not run yet"
+    assert f"done-when: {line} ({which})" in out
 
 
 def superseded_case(repo: Path, **extra: str) -> list[str]:
@@ -496,11 +516,12 @@ def test_every_real_superseded_entry_names_its_final_entry() -> None:
     reg = load_registry()
     by_id = {e.id: e for e in reg.experiments}
     superseded = [e for e in reg.experiments if e.role == "superseded"]
-    assert len(superseded) == 13
+    assert superseded, "the registry has superseded entries; this test must not pass vacuously"
     for e in superseded:
         assert e.superseded_by is not None
         final = by_id[e.superseded_by]
         assert final.role == "final" and final.experiment == e.experiment, e.id
+        assert final.reproduces is True or final.status == "pending-merge", e.id
 
 
 # ------------------------------------------------------------------ review fix 4: paths
