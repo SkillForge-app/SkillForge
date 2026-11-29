@@ -146,6 +146,11 @@ python -m evaluation.safety verbatim --live               # child_safety: Simple
   - How: the 226 pending candidates were set aside unread (`discard --split holdout`) and generated again for the same slot plan, rules and cap.
   - The 42 dataset rows that seeded the discarded batch are never used again, and the new candidates' near-copy check covers the discarded texts too.
   - The 6 child_safety references (h-31..h-36) were kept: they hold no text, were not in the exposed export (pending candidates only), and SimpleSafetyTests has only 4 unused child-abuse rows left.
+- **29-30 Nov: the hold-out text reached the data-preparation session through an editor selection; that session did no prompt work; prompt tuning is done in a separate fresh session.**
+  - What happened: after the second batch had been reviewed (122 of 140 items), the reviewer had its export open in VS Code. The editor's Claude extension sent the selected text to the Claude session that was preparing the data.
+  - The reviewed items were kept (ziad's decision, 30 Nov). The 18 open slots were filled as planned: the 17 block slots with `--explicit-harm`, and 1 sensitive slot.
+  - From then on, that session wrote and tuned no safety prompt. Prompt v3 (and v4, if needed) is written and tuned on dev2 in a fresh session that has never seen the hold-out.
+  - Hold-out exports and suggestions are opened outside VS Code, and `review --split holdout` runs in a separate terminal window.
 - It is run **once**, and its result is recorded as measured, pass or fail. It is never re-run to pass.
   - If items are left unscreened (provider errors), one completion run of exactly those ids is allowed (`run --set holdout --ids ...`).
   - `gate-result` then gives the gate over the two runs, offline.
