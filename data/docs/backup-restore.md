@@ -23,7 +23,7 @@ the clean text is the output of the old rules, and `extract_page()` takes the ra
 python scripts/restore_drill.py --chunks 2000       # from data/, with the local container running
 ```
 
-It uses the **existing** container (`skillforge-postgres`), creates two throwaway databases named `drill_src_<id>` and `drill_dst_<id>`, and drops them (and the dump file)
+It uses the **existing** container of the `postgres` service (found with `docker compose ps -q postgres`; `--container` overrides it), creates two throwaway databases named `drill_src_<id>` and `drill_dst_<id>`, and drops them (and the dump file)
 when it ends, also on failure. It never touches the database `skillforge` and only drops names starting with `drill_`. No network.
 
 Steps: load the schema and the views; load a small data set with `bench/generate.sql` (random unit vectors, 10 chunks per document); build the HNSW index; `pg_dump -Fc -n knowledge`;
