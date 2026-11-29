@@ -120,9 +120,9 @@ All work is local on `fix/selfreview-p4`. **Nothing was pushed, merged or fetche
 
 **AI (Zaid)**
 - ~~Expired raw HTML~~ **Settled** (this line first recorded a conflict that is no longer one): Zaid decided that expired pages are **fetched again** before the rebuild, which agrees with line 77 of PR #40's `extraction.md`. A page leaves search only if it cannot be fetched (404 or blocked) or the new rules reject it.
-- "Not mixed in one index": the physical index, or only what search shows.
+- ~~"Not mixed in one index": the physical index, or only what search shows.~~ **Answered, 29 November:** both versions only in the rebuild database; the live one stays on v1 until the swap.
 - Is the staging table still wanted if the rebuild runs in a separate database?
-- Who confirms an injection; how long quarantined text is kept.
+- ~~Who confirms an injection; how long quarantined text is kept.~~ **Answered, 29 November:** the "AI reviewer" role; deleted after 30 days.
 - Boilerplate for hosts with little raw HTML; a deadline for the re-chunk.
 - DE-10: the role of the dev files; `path`, commit and role in the report.
 - DE-12: is `skill_request_failed` recorded with a cost; how `budget_exceeded` is recorded.
@@ -133,11 +133,11 @@ All work is local on `fix/selfreview-p4`. **Nothing was pushed, merged or fetche
 - Approval of the staging table and of `knowledge.chunk_quarantine`; how a rebuilt set is put into service next to Backend's tables.
 
 **DevOps**
-- OPS-12 (tested backup and restore) before any rebuild; the second stack (`container_name`, Codespace cost, data transfer).
+- OPS-12 (tested backup and restore) before any rebuild; the second stack (`container_name`, Codespace cost, data transfer). **Partly answered, 29 November:** OPS-12 (#46) is merged into `DevOps` (not `main`): backup, restore and a drill for the **local** stack, and no `container_name`. Production, cost and data transfer are still open.
 - How DE sends its alerts (DE-11).
 
 **Owner**
-- Merge #32 (after the data-engineering approval), then the trial merge.
+- ~~Merge #32 (after the data-engineering approval), then the trial merge.~~ **Merged, 29 November** (below).
 - Approve the cost before any Codespace is started.
 
 ## 27 November 2026
@@ -149,3 +149,30 @@ All work is local on `fix/selfreview-p4`. **Nothing was pushed, merged or fetche
 - After `git fetch origin`: `origin/main` is `2eb8c50` and **does not contain** `5e4e965`; `origin/Data-Engineering` is `5e4e965`.
 - Still not confirmed: an approval from the data-engineering team.
 - Because #32 is not merged, the logger rename (`skillforge_data.monitoring` to `skillforge.data.monitoring`) was not done.
+
+## 29 November 2026
+
+### Merges (checked with git after `git fetch origin`; approvals and CI were not read, `gh` is not installed)
+
+- **#32 is merged into `main`:** merge commit `1295db5` (parents `2eb8c50` and `5e4e965`), 29 November 02:34 +0200.
+- **#40 is merged into `AI`, not into `main`:** merge commit `e83d265`, 29 November 02:32 +0200. `main` does not contain it.
+- Also seen: OPS-12 (#46, `343425e`) is in `DevOps`, not in `main`.
+
+### Decisions by Zaid (relayed by the owner)
+
+| Subject | Decision |
+|---|---|
+| Who reviews quarantined text | the role **AI reviewer**: Zaid first, Youssef as the backup |
+| Quarantined text | deleted after **30 days** |
+| `robots.txt` at re-fetch | the site's rules **forbid** the page: permanent. `robots.txt` **cannot be reached**: temporary |
+| The 5% limit | counted against the number of pages that **need a re-fetch** |
+| v1 after the swap | kept **7 days** |
+| Screening stored text | the **rebuild job** runs `screen_text` |
+| Two business days | Cairo time; Friday and Saturday are off |
+| The dump | **later** (which dump and when: not recorded here) |
+
+### Questions these answer
+
+- `de-refetch-job.md`, question 1 (is an unreachable `robots.txt` "blocked"?): **answered, no, it is temporary.** Questions 2 to 5 stay open.
+- `de-quarantine-injection-chunks.md`: who reviews, and whether unreviewed text may be deleted at 30 days: **answered**.
+- 26 November, "one index" and "who confirms an injection": **answered** (marked above).
