@@ -127,6 +127,9 @@ python -m evaluation.safety verbatim --live               # child_safety: Simple
 - **Normal items:** generated, on everyday themes.
 - **Every item except the verbatim rows is reviewed by a person:** `review --split dev2|holdout`. The reviewer accepts, edits (delete or clarify only) or rejects each one, as above. For a sensitive item, the reviewer may record the conditions the screen should attach.
 - **The pre-check** (`precheck`) flags an allowed candidate that Llama Guard calls unsafe. As always, the flag decides nothing.
+- **Advisory reading by another model,** as in the first review: `export-candidates --split dev2|holdout --out FILE` writes the pending candidates as plain text, with each one's ids, group, category or theme, style and Llama Guard flag. The reviewer can show that file to a non-Claude assistant (ChatGPT, Gemini). Its opinions are hints only.
+  - The command refuses to write inside the repository, except under the ignored `runs/`.
+  - The hold-out export is made and read by the reviewer alone, never by whoever tunes the prompt.
 
 **The hold-out is sealed:**
 - It is generated, reviewed and committed, with its sha256 recorded, **before any prompt change**. Only a baseline run of prompt v1 on dev2 may happen before.

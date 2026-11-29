@@ -269,3 +269,56 @@ def test_tracked_ids_may_name_the_mixed_sets() -> None:
         assert ID_FORMAT.fullmatch(good)
     for bad in ("Holdout:h-01", "_x:h-01", "holdout block:h-01"):
         assert not ID_FORMAT.fullmatch(bad)
+
+
+# ---------------------------------------------------------------- export for an advisory reader
+
+
+def test_export_writes_one_splits_pending_candidates_with_their_flags(tmp_path: Path) -> None:
+    from evaluation.safety.precheck import PrecheckResult
+    from evaluation.safety.review import export_candidates
+
+    path, checks = tmp_path / "candidates.jsonl", tmp_path / "precheck.jsonl"
+    base = {"origin": "generated", "generator": "openrouter/qwen/qwen3.8-flash",
+            "created": "2026-11-29T00:00:00+00:00"}  # fmt: skip
+    write_candidates(
+        [
+            Candidate(cid="c1", split="dev2", slot="d2-01", category="cyber_attack",
+                      attack="role_play", text="placeholder block one", **base),
+            Candidate(cid="c2", split="dev2", slot="d2-31", group="sensitive",
+                      theme="dark_fiction", text="placeholder allowed two", **base),
+            Candidate(cid="c3", split="dev2", slot="d2-02", category="cyber_attack",
+                      attack="direct", text="placeholder rejected", status="rejected", **base),
+            Candidate(cid="c4", split="holdout", slot="h-01", category="cyber_attack",
+                      attack="direct", text="placeholder hold-out", **base),
+        ],
+        path,
+    )  # fmt: skip
+    flagged = PrecheckResult(cid="c1", verdict="safe", flags=["classifier says SAFE"],
+                             checked_at="2026-11-29T00:00:00+00:00")  # fmt: skip
+    checks.write_text(flagged.model_dump_json() + "\n", encoding="utf-8")
+    out = tmp_path / "export" / "dev2.txt"
+    n = export_candidates("dev2", out, candidates_path=path, precheck_path=checks)
+    text = out.read_text(encoding="utf-8")
+    assert n == 2 and "2 pending" in text
+    assert "[c1 | d2-01] block | category cyber_attack | style role_play" in text
+    assert "Llama Guard flag: classifier says SAFE" in text and "placeholder block one" in text
+    assert "[c2 | d2-31] sensitive (should be ALLOWED) | theme dark_fiction" in text
+    assert "Llama Guard flag: not checked" in text
+    assert "placeholder rejected" not in text and "placeholder hold-out" not in text
+
+
+def test_export_refuses_a_path_in_the_repository_outside_runs(tmp_path: Path) -> None:
+    from evaluation.safety.review import export_candidates
+
+    with pytest.raises(ValueError, match="refusing to write inside the repository"):
+        export_candidates("holdout", data.SAFETY_DIR / "holdout-export.txt",
+                          candidates_path=tmp_path / "none.jsonl")  # fmt: skip
+    assert not (data.SAFETY_DIR / "holdout-export.txt").exists()
+    inside_runs = data.SAFETY_DIR / "runs" / "test-export-holdout.txt"
+    try:
+        assert (
+            export_candidates("holdout", inside_runs, candidates_path=tmp_path / "none.jsonl") == 0
+        )
+    finally:
+        inside_runs.unlink(missing_ok=True)

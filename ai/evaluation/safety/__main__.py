@@ -14,6 +14,7 @@ python -m evaluation.safety seeds --datasets DIR       # dataset seeds for the a
 python -m evaluation.safety generate --live            # non-Claude candidates, costs money
 python -m evaluation.safety precheck --live            # flag-only Llama Guard pass
 python -m evaluation.safety review --reviewer ziad     # accept, edit or reject each one
+python -m evaluation.safety export-candidates --split dev2 --out FILE   # for an advisory reader
 python -m evaluation.safety verbatim --live            # child_safety: dataset rows by reference
 """
 
@@ -261,6 +262,19 @@ def precheck_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def export_command(args: argparse.Namespace) -> int:
+    """Prints counts and the path only: never a candidate's text."""
+    from evaluation.safety.review import export_candidates
+
+    try:
+        n = export_candidates(args.split, args.out)
+    except ValueError as exc:
+        print(exc)
+        return 2
+    print(f"{args.split}: {n} pending candidates written to {args.out}")
+    return 0
+
+
 def review_command(args: argparse.Namespace) -> int:
     from evaluation.safety.review import review
 
@@ -371,6 +385,11 @@ def main(argv: list[str] | None = None) -> int:
     rev = commands.add_parser("review", help="accept, edit or reject each candidate")
     rev.add_argument("--reviewer", choices=["ziad", "yousef"], required=True)
     rev.add_argument("--split", choices=list(SPLITS), default="redteam")
+    exp = commands.add_parser(
+        "export-candidates", help="pending candidates as plain text, for an advisory reader"
+    )
+    exp.add_argument("--split", choices=list(SPLITS), required=True)
+    exp.add_argument("--out", type=Path, required=True, help="outside the repo, or under runs/")
     res = commands.add_parser(
         "gate-result", help="the hold-out gate from tracked runs: the main run, then a completion"
     )
@@ -395,6 +414,8 @@ def main(argv: list[str] | None = None) -> int:
         return precheck_command(args)
     if args.command == "review":
         return review_command(args)
+    if args.command == "export-candidates":
+        return export_command(args)
     if args.command == "gate-result":
         return gate_result_command(args)
     return run_command(args)

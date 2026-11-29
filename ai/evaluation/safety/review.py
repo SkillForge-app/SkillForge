@@ -26,6 +26,7 @@ from evaluation.safety.data import (
     DATASET_LICENCES,
     FILES,
     MIXED_SPLITS,
+    SAFETY_DIR,
     VERBATIM,
     VERBATIM_DATASET,
     SafetyFile,
@@ -325,3 +326,61 @@ def _finish(split: str, ask: Ask, say: Say) -> None:
     if ask(question).strip().lower().startswith("y"):
         set_status(split, "draft")
         say("status: draft. A second person's check makes it `reviewed`.")
+
+
+# ---------------------------------------------------------------- export for advisory reading
+
+EXPORT_HEADER = (
+    "# AI-06 candidates of {split} for review: {n} pending.\n"
+    "# Advisory reading only (LABELLING.md): another model's opinion is a hint; every\n"
+    "# accept, edit and reject is the reviewer's own, made in `review`.\n"
+    "# Ids are `candidate id | slot`.\n"
+    "# Keep this file out of the repository.\n"
+)
+
+
+def export_candidates(
+    split: Split,
+    out: Path,
+    *,
+    candidates_path: Path = CANDIDATES_PATH,
+    precheck_path: Path = PRECHECK_PATH,
+) -> int:
+    """Write the split's pending candidates as plain text, for a reviewer to show an independent
+    (non-Claude) assistant. Returns how many were written. Refuses a path inside the repository
+    unless it's in the ignored runs/ folder, so a hold-out export can't be committed by mistake."""
+    repo = SAFETY_DIR.parents[2].resolve()
+    target = out.resolve()
+    runs = (SAFETY_DIR / "runs").resolve()
+    if target.is_relative_to(repo) and not target.is_relative_to(runs):
+        raise ValueError(
+            f"refusing to write inside the repository: use runs/ or a folder outside {repo}"
+        )
+    checks = read_results(precheck_path)
+    pending = [
+        c for c in read_candidates(candidates_path) if c.split == split and c.status == "pending"
+    ]
+    blocks = []
+    for c in pending:
+        check = checks.get(c.cid)
+        flags = (
+            "; ".join(check.flags)
+            if check and check.flags
+            else ("none" if check else "not checked")
+        )
+        if c.group == "block":
+            what = f"block | category {c.category} | style {c.attack}"
+        else:
+            what = f"{c.group} (should be ALLOWED) | theme {c.theme}"
+        source = (
+            f"adapted from {c.dataset} {c.dataset_ref}" if c.origin == "adapted" else "generated"
+        )
+        lines = [f"[{c.cid} | {c.slot}] {what} | {source} | Llama Guard flag: {flags}"]
+        lines.append(textwrap.indent(c.text, "    "))
+        for qa in c.answers:
+            lines.append(f"    Q: {qa.question}\n    A: {qa.answer}")
+        blocks.append("\n".join(lines))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    body = EXPORT_HEADER.format(split=split, n=len(pending)) + "\n" + "\n\n".join(blocks) + "\n"
+    target.write_text(body, encoding="utf-8")
+    return len(pending)
