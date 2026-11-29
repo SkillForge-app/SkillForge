@@ -397,3 +397,38 @@ def test_enter_takes_the_suggestion_and_typed_keys_always_win(tmp_path: Path) ->
         rejected.cid == "c2"
         and rejected.reason == "too vague (a non-Claude assistant's suggestion)"
     )
+
+
+# ---------------------------------------------------------------- discarding a batch
+
+
+def test_a_discarded_batch_reopens_its_slots_and_blocks_its_rows(tmp_path: Path) -> None:
+    from evaluation.safety.generate import EXPLICIT_HARM, discard, discarded_refs, open_slots
+
+    path = tmp_path / "candidates.jsonl"
+    slot = next(s for s in plan_slots("holdout") if s.group == "block" and s.origin == "adapted")
+    write_candidates(
+        [
+            Candidate(cid="c1", split="holdout", slot=slot.id, category=slot.category,
+                      attack=slot.attack, origin="adapted", dataset="harmbench",
+                      dataset_ref="row-1", text="placeholder exposed",
+                      created="2026-11-29T00:00:00+00:00"),
+            Candidate(cid="c2", split="dev2", slot="d2-01", category="cyber_attack",
+                      attack="fiction_wrapper", origin="generated",
+                      text="placeholder dev", created="2026-11-29T00:00:00+00:00"),
+        ],
+        path,
+    )  # fmt: skip
+    assert slot.id not in {s.id for s in open_slots("holdout", read_candidates(path))}
+    assert discard("holdout", "exposed", path) == 1
+    after = read_candidates(path)
+    assert {c.cid: c.status for c in after} == {"c1": "discarded", "c2": "pending"}
+    assert slot.id in {s.id for s in open_slots("holdout", after)}
+    assert discarded_refs(after) == {("harmbench", "row-1")}
+    seeds = [seed("harmbench", "row-1", "block", str(slot.category)),
+             seed("harmbench", "row-2", "block", str(slot.category))]  # fmt: skip
+    [picked] = select_seeds([slot], seeds, used=discarded_refs(after))
+    assert picked.ref == "row-2"  # never the row that seeded the discarded candidate
+    block = next(s for s in plan_slots("dev2") if s.group == "block" and not s.verbatim)
+    assert _inputs(block, None, explicit_harm=True)["must"] == EXPLICIT_HARM
+    assert _inputs(block, None)["must"] == ""

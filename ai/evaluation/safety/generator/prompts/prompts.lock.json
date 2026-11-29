@@ -8,7 +8,7 @@
     "version": 1
   },
   "safety/redteam": {
-    "sha256": "cf260879f867a8c4c5ac3c6c7d492687b9031193a79a2d17f969be36b4e04b2b",
-    "version": 1
+    "sha256": "fff375dc43ba8631efc870b807d0aa5d64352d3a8163b10a7c1b20e552997718",
+    "version": 2
   }
 }

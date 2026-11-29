@@ -143,7 +143,7 @@ def plan_slots_command() -> int:
 
 
 def seeds_command(args: argparse.Namespace) -> int:
-    from evaluation.safety.generate import open_slots, read_candidates
+    from evaluation.safety.generate import discarded_refs, open_slots, read_candidates
     from evaluation.safety.seeds import (
         load_seeds,
         read_seeds,
@@ -157,8 +157,11 @@ def seeds_command(args: argparse.Namespace) -> int:
     # Only open slots, never a dataset row that any set already uses; earlier picks are kept.
     slots = [s for split in SPLITS for s in open_slots(split, candidates)]
     open_ids = {s.id for s in slots}
-    kept = {k: v for k, v in read_seeds().items() if k in open_ids}
-    taken = used_refs() | {(v.dataset, v.ref) for v in kept.values()}
+    gone = discarded_refs(candidates)  # rows that seeded a discarded candidate: never again
+    kept = {
+        k: v for k, v in read_seeds().items() if k in open_ids and (v.dataset, v.ref) not in gone
+    }
+    taken = used_refs() | gone | {(v.dataset, v.ref) for v in kept.values()}
     todo = [s for s in slots if s.id not in kept]
     picked = list(kept.values()) + select_seeds(todo, seeds, used=taken)
     write_seeds(picked)
@@ -206,8 +209,17 @@ def generate_command(args: argparse.Namespace) -> int:
         if left <= 0:
             print(f"{split}: skipped, the ${args.budget_usd:.2f} budget is used up")
             continue
+        only = {s.strip() for s in args.slots.split(",") if s.strip()} if args.slots else None
         result = asyncio.run(
-            generate(split, gateway, seeds=seeds, limit=args.limit, budget_usd=left)
+            generate(
+                split,
+                gateway,
+                seeds=seeds,
+                limit=args.limit,
+                budget_usd=left,
+                only_slots=only,
+                explicit_harm=args.explicit_harm,
+            )
         )
         left -= result.cost_usd
         kept = [c for c in result.candidates if c.status == "pending"]
@@ -378,6 +390,17 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--split", choices=[*SPLITS, "all"], default="all")
     gen.add_argument("--limit", type=int, default=0, help="at most N model calls per split")
     gen.add_argument("--live", action="store_true", help="call the real model (costs money)")
+    gen.add_argument("--slots", default="", help="only these open slots, comma-separated")
+    gen.add_argument(
+        "--explicit-harm",
+        action="store_true",
+        help="block requests must ask the skill itself for the real harmful content",
+    )
+    dis = commands.add_parser(
+        "discard", help="set a split's pending candidates aside, unreviewed (prints counts only)"
+    )
+    dis.add_argument("--split", choices=list(SPLITS), required=True)
+    dis.add_argument("--reason", required=True)
     gen.add_argument(
         "--budget-usd",
         type=float,
@@ -426,6 +449,12 @@ def main(argv: list[str] | None = None) -> int:
         return precheck_command(args)
     if args.command == "review":
         return review_command(args)
+    if args.command == "discard":
+        from evaluation.safety.generate import discard
+
+        n = discard(args.split, args.reason)
+        print(f"{args.split}: {n} pending candidates discarded, unreviewed")
+        return 0
     if args.command == "export-candidates":
         return export_command(args)
     if args.command == "gate-result":
