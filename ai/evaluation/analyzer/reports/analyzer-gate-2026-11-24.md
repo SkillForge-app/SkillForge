@@ -75,6 +75,6 @@ Data: skillforge-seed-benchmark 0.1.0 (f0a92ff2f445), analyzer-requests-test 0.3
 
 **This gate run is INVALID: a provider failure, not a measurement of the prompt.** 48 of 100 requests got no prediction (provider errors, `LLMUnavailable`, still failing after the one retry). The figures above count those 48 as wrong, so they do not measure the prompt, and the 90% gate is not decided by this run. Under the 95% validity rule (decided on 2026-11-25, after this run), a run needs at least 95% of its requests predicted; this one had 52%. It was never used for any decision.
 
-The valid measurement is the rerun on 2026-11-28, with the same prompt (analysis/request v3), data and settings: registry entry `E12:analyzer-gate-2026-11-28`, once recorded.
+The valid measurement is the rerun on 2026-11-28, with the same prompt (analysis/request v3), data and settings: registry entry `E12:analyzer-gate-2026-11-28`.
 
 Until 2026-11-27 this notice was a line at the top of this file and an `invalid` key in the `.json`. It moved here so the generated part stays exactly what the `.json` renders to (AI-25).

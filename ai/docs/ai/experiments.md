@@ -1,6 +1,6 @@
 # Experiments: the log, and how each result is reproduced (AI-25)
 
-**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **21 final entries: 19 reproduce, 2 not run yet** (pending merge: their reports are on other branches). Every final entry on this branch reproduces (27 Nov 2026).
+**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **23 final entries: 21 reproduce, 2 not run yet** (pending merge: their reports are on other branches). Every final entry on this branch reproduces (29 Nov 2026).
 
 ```bash
 cd ai
@@ -136,18 +136,21 @@ cd ai
 - **Final:** releases 0.1.0 and 1.0.0. `validate seed` passes: every file has its byte hash.
 
 ### E12, AI-05 request analyzer, prompt v3 (live)
-- **Final:** `analyzer-dev-2026-11-24` (v3, dev 50, run 1 of 3): kind 92%, domain 88%, risk 92%. Sonnet 5.5, $0.44.
+- **Final:** `analyzer-gate-2026-11-28` (v3, gate 100, the rerun of the invalid 24 Nov gate): **Gate FAILED**, kind 86% (< 90%); domain 95% and risk 96% pass; joint 78%, clarify 99%.
+  - Valid: 100 of 100 predicted, 0 provider errors, 0 retries. 14 replies broke `summary:string_too_long`, and each was fixed by the one repair call (114 calls).
+  - Sonnet 5.5, $1.01 (budget $1.05). Recorded as measured; not re-run.
+- **Final:** `analyzer-dev-2026-11-24` (dev 50, run 1 of 3): kind 92%, domain 88%, risk 92%, $0.44, 3 provider errors. `analyzer-dev-2026-11-28` (run 2 of 3): kind 98%, domain 94%, risk 96%, joint 88%, $0.45, 0 errors.
 - **Invalid:** `analyzer-gate-2026-11-24`, see Invalid below.
-- **Re-scored** from tracked runs (`runs/20261124T233621Z`, `runs/20261124T234253Z`); every recomputable metric matches.
-- **`not_recomputable`:** the same two metrics as E7: the 24 Nov raw runs predate 25 Nov and never saved predicted targets or questions.
-- **Next:** the 28 Nov dev run and gate rerun, same prompt and data. Their raw rows keep targets and `question_rule_kept`, so they need no `not_recomputable`.
+- **Re-scored** from tracked runs (`runs/20261124T233621Z`, `runs/20261124T234253Z`, `runs/20261128T234946Z`, `runs/20261128T235433Z`); every recomputable metric and the gate verdict match.
+- **`not_recomputable`** (24 Nov runs only): the same two metrics as E7, because the 24 Nov raw runs predate 25 Nov and never saved predicted targets or questions. The 28 Nov runs keep both, so they are re-scored in full.
+- **`recorded_at`** for the 28 Nov runs is `8bd5f4a`: the code commit both ran on, with a clean tree.
 
 ### E13, AI-07 Skill Architect (live)
 - **Invalid:** `architect-dev-2026-11-28` (the pilot before the gate) and `architect-dev-2026-11-28-2` (the same pilot with the relaxed `SkillSpecDraft` response schema). See Invalid below.
 - **Next:** a response format the providers accept (probed first), the pilot, then the gate (`--set all`).
 
 ## Invalid
-- **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun.
+- **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun (`analyzer-gate-2026-11-28`).
   - The INVALID notice is a declared `md_addendum` at the end of its `.md`. Until 27 Nov it was a hand-added line at the top of the `.md` and an `invalid` key in the `.json`. Both were removed so the generated part is exactly what the `.json` renders to at `recorded_at`; nothing else in the report changed.
 - **E13, `architect-dev-2026-11-28`** (architect/generate v3, the 8-request dev pilot).
   - **What happened:** every call was refused with HTTP 400 by every host (Google, Anthropic, Azure), on Sonnet 5.5 and the Opus 5.5 fallback. The compiled grammar of the strict `SkillSpec` response schema is too large.
