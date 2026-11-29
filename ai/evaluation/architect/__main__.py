@@ -54,9 +54,11 @@ def check_data_command() -> int:
     return 0 if ok else 1
 
 
-def estimate_cost(items: Sequence[ArchitectItem], tokens_from: Path | None) -> Estimate | None:
+def estimate_cost(
+    items: Sequence[ArchitectItem], tokens_from: Path | None, *, writers: bool = False
+) -> Estimate | None:
     try:
-        return estimate(items, tokens_from=tokens_from)
+        return estimate(items, tokens_from=tokens_from, writers=writers)
     except LookupError as exc:
         print(f"no estimate: {exc}", file=sys.stderr)
         return None
@@ -77,7 +79,7 @@ def estimate_command(args: argparse.Namespace) -> int:
     items = items_for(args)
     if items is None:
         return 2
-    cost = estimate_cost(items, args.tokens_from)
+    cost = estimate_cost(items, args.tokens_from, writers=args.writers)
     if cost is None:
         return 2
     print("\n".join(cost.lines()))
@@ -112,7 +114,7 @@ def run_command(args: argparse.Namespace) -> int:
     if args.live:
         # As AI-05: refuse when the expected cost is over the budget. The high and worst cases
         # are shown; the budget cap is what bounds them during the run.
-        cost = estimate_cost(items, args.tokens_from)
+        cost = estimate_cost(items, args.tokens_from, writers=args.writers)
         print(f"about to design {len(items)} skills with live calls, budget ${args.budget_usd}")
         if cost is not None:
             print("\n".join("  " + line for line in cost.lines()))
@@ -198,13 +200,13 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="a pilot's run folder: estimate from its measured tokens per call (calls.jsonl)",
     )
+    which.add_argument(
+        "--writers", action="store_true", help="AI-13/AI-14: write references and descriptions"
+    )
     commands.add_parser("estimate", parents=[which], help="what a run would cost (no model call)")
     run = commands.add_parser("run", parents=[which], help="evaluate the Skill Architect")
     run.add_argument("--concurrency", type=int, default=2)
     run.add_argument("--end-to-end", action="store_true", help="run analyzer + screen first")
-    run.add_argument(
-        "--writers", action="store_true", help="AI-13/AI-14: write references and descriptions"
-    )
     run.add_argument("--live", action="store_true", help="call the real model (costs money)")
     run.add_argument(
         "--out", type=Path, default=None, help="report folder (default: reports/ for --live runs)"
