@@ -1,7 +1,7 @@
 """DE-15: the capacity model of docs/capacity-plan.md. Pure arithmetic, no database, no network.
 
-Run: python bench/capacity_model.py   (prints the three scenarios as a Markdown table)
-Every constant is either MEASURED (docs/de-02-benchmark.md) or an ASSUMPTION; the comments say which. Change them and re-run.
+Run: python bench/capacity_model.py   (prints the three scenarios as Markdown tables: the base case and the high chunks-per-page case)
+Every constant is MEASURED (docs/de-02-benchmark.md), from AI (a small sample, see the comment) or an ASSUMPTION. Change them and re-run.
 """
 from dataclasses import dataclass
 
@@ -15,12 +15,15 @@ VECTOR_BYTES = 384 * 4                        # vector(384) of float4 (contract)
 REAL_TEXT_EXTRA = 0.7 * KB                    # real chunks (about 180 words, 1,100 chars) have about 700 more chars than the benchmark's
 RAW_PAGE = 100 * KB                           # average raw HTML of a page
 CLEAN_PAGE = 20 * KB                          # clean text of a page
-CHUNKS_PER_PAGE = 10                          # the benchmark used 10; real value comes from AI (see the input list)
+# from AI-10 (2026-10-25): 8 real pages chosen by hand, target 180 words, 214 chunks (median 14.5, mean 26.75 per page). A small sample.
+CHUNKS_PER_PAGE = 15
+CHUNKS_PER_PAGE_HIGH = 27                     # sensitivity
 CHANGED_PER_MONTH = 0.10                      # share of pages whose content changes in a month
 RAW_KEEP_DAYS, REFRESH_DAYS = 30, 30          # raw retention and web freshness window (documents: retention and freshness.py)
 DOC_ROW = 2 * KB                              # a documents + sources row set per page version (assumption)
 SUPERSEDED_DAYS = 90                          # superseded documents rows are kept 90 days (retention table)
-EMBED_CHUNKS_PER_SECOND = 30                  # CPU speed of the local embedding model on one worker
+# from AI-11 (2026-11-01): bge-small-en-v1.5 ONNX on a laptop CPU, 222 chunks in 24.3 s, extraction included. One worker.
+EMBED_CHUNKS_PER_SECOND = 9
 DUMP_RATIO = 0.5                              # compressed dump size / table size
 MONTHS = 6
 
@@ -31,8 +34,8 @@ class Scenario:
     pages: int                                 # current pages (sources) at the end of month 6
 
 
-def model(s: Scenario) -> dict[str, float]:
-    chunks = s.pages * CHUNKS_PER_PAGE
+def model(s: Scenario, chunks_per_page: int = CHUNKS_PER_PAGE) -> dict[str, float]:
+    chunks = s.pages * chunks_per_page
     tables = chunks * (TABLES_PER_CHUNK + REAL_TEXT_EXTRA)
     hnsw = chunks * HNSW_PER_VECTOR
     new_per_month = s.pages / MONTHS                       # linear growth
@@ -50,17 +53,24 @@ def model(s: Scenario) -> dict[str, float]:
         "raw_gb": raw / GB, "clean_gb": clean / GB, "objects_gb": (raw + clean) / GB,
         "requests_per_day": requests_per_day, "download_gb_month": download_per_month / GB,
         "embed_first_load_h": chunks / EMBED_CHUNKS_PER_SECOND / 3600,
-        "embed_month_h": fetched_new_content * CHUNKS_PER_PAGE / EMBED_CHUNKS_PER_SECOND / 3600,
+        "embed_month_h": fetched_new_content * chunks_per_page / EMBED_CHUNKS_PER_SECOND / 3600,
         "dump_gb": tables * DUMP_RATIO / GB,
     }
 
 
 SCENARIOS = [Scenario("small", 5_000), Scenario("medium", 50_000), Scenario("large", 500_000)]
 
-if __name__ == "__main__":
-    rows = [model(s) for s in SCENARIOS]
+def table(chunks_per_page: int) -> None:
+    rows = [model(s, chunks_per_page) for s in SCENARIOS]
     keys = list(rows[0])
+    print(f"{chunks_per_page} chunks per page, {EMBED_CHUNKS_PER_SECOND} chunks per second per worker\n")
     print("| | " + " | ".join(s.name for s in SCENARIOS) + " |")
     print("|---|" + "---|" * len(SCENARIOS))
     for k in keys:
         print(f"| {k} | " + " | ".join(f"{r[k]:,.1f}" if r[k] < 1000 else f"{r[k]:,.0f}" for r in rows) + " |")
+
+
+if __name__ == "__main__":
+    table(CHUNKS_PER_PAGE)
+    print()
+    table(CHUNKS_PER_PAGE_HIGH)
