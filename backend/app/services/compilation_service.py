@@ -34,8 +34,32 @@ def _safe_output_path(base_dir: Path, filename: str) -> Path:
     return output_path
 
 
+def _write_generated_files(
+    base_dir: Path,
+    generated_files: dict[str, str],
+) -> None:
+    """Write generated files safely and deterministically."""
+
+    for filename in sorted(generated_files):
+        content = generated_files[filename]
+
+        if not isinstance(filename, str) or not isinstance(content, str):
+            raise ValueError("Compiler returned an invalid output file.")
+
+        output_path = _safe_output_path(base_dir, filename)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(content.encode("utf-8"))
+
+
 def compile_job(db: Session, job_id: UUID) -> None:
-    """Compile a claimed job and persist its generated artifacts."""
+    """Compile a claimed job and persist its generated artifacts.
+
+    Generated files are stored in both:
+    - ARTIFACTS_DIR/<compilation_id>
+    - ARTIFACTS_DIR/workspaces/<compilation_id>
+
+    The workspace is local and requires no network access.
+    """
 
     job = db.get(Job, job_id)
 
@@ -48,8 +72,12 @@ def compile_job(db: Session, job_id: UUID) -> None:
         raise ValueError("Associated compilation was not found.")
 
     compilation_id = compilation.id
+
     artifacts_root = Path(settings.ARTIFACTS_DIR).resolve()
     compilation_dir = artifacts_root / str(compilation_id)
+    workspace_dir = (
+        artifacts_root / "workspaces" / str(compilation_id)
+    )
 
     try:
         spec_version = db.get(SpecVersion, compilation.spec_version_id)
@@ -69,17 +97,26 @@ def compile_job(db: Session, job_id: UUID) -> None:
         if not generated_files:
             raise ValueError("Compiler returned no output files.")
 
-        artifacts_root.mkdir(parents=True, exist_ok=True)
-
-        # Generate all output files before changing database artifact records.
+        # Validate all generated files before writing anything.
         for filename, content in generated_files.items():
             if not isinstance(filename, str) or not isinstance(content, str):
                 raise ValueError("Compiler returned an invalid output file.")
 
-            output_path = _safe_output_path(compilation_dir, filename)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            content_bytes = content.encode("utf-8")
-            output_path.write_bytes(content_bytes)
+            _safe_output_path(compilation_dir, filename)
+            _safe_output_path(workspace_dir, filename)
+
+        artifacts_root.mkdir(parents=True, exist_ok=True)
+
+        # Remove previous output to prevent stale files.
+        if compilation_dir.exists():
+            shutil.rmtree(compilation_dir)
+
+        if workspace_dir.exists():
+            shutil.rmtree(workspace_dir)
+
+        # Write identical output to the artifact store and task workspace.
+        _write_generated_files(compilation_dir, generated_files)
+        _write_generated_files(workspace_dir, generated_files)
 
         existing_artifacts = db.execute(
             select(Artifact).where(
@@ -92,8 +129,17 @@ def compile_job(db: Session, job_id: UUID) -> None:
             for artifact in existing_artifacts
         }
 
-        for filename, content in generated_files.items():
+        # Remove database records for files no longer generated.
+        for filename, artifact in artifacts_by_path.items():
+            if filename not in generated_files:
+                db.delete(artifact)
+
+        # Create or update records for generated files.
+        for filename in sorted(generated_files):
+            content = generated_files[filename]
+
             output_path = _safe_output_path(compilation_dir, filename)
+
             relative_path = output_path.relative_to(
                 artifacts_root
             ).as_posix()
@@ -107,12 +153,17 @@ def compile_job(db: Session, job_id: UUID) -> None:
                 )
                 db.add(artifact)
 
+            content_bytes = content.encode("utf-8")
+
             artifact.file_type = (
                 mimetypes.guess_type(filename)[0]
                 or "application/octet-stream"
             )
-            content_bytes = content.encode("utf-8")
-            artifact.content_hash = hashlib.sha256(content_bytes).hexdigest()
+
+            artifact.content_hash = hashlib.sha256(
+                content_bytes
+            ).hexdigest()
+
             artifact.storage_url = relative_path
 
         now = datetime.now(timezone.utc)
@@ -132,6 +183,9 @@ def compile_job(db: Session, job_id: UUID) -> None:
 
         if compilation_dir.exists():
             shutil.rmtree(compilation_dir)
+
+        if workspace_dir.exists():
+            shutil.rmtree(workspace_dir)
 
         job = db.get(Job, job_id)
         compilation = db.get(Compilation, compilation_id)

@@ -1,5 +1,6 @@
-﻿import json
+import json
 import os
+import socket
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -14,7 +15,11 @@ if not DATABASE_URL.endswith("/skillforge_test"):
     )
 
 from backend.app.db.models import (
-    Project, SpecVersion, Compilation, Job, Artifact
+    Project,
+    SpecVersion,
+    Compilation,
+    Job,
+    Artifact,
 )
 from backend.app.services.compilation_service import compile_job
 from backend.tests.skillspec_fixtures import load_valid_spec
@@ -27,10 +32,12 @@ engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 def db():
     connection = engine.connect()
     transaction = connection.begin()
+
     session = Session(
         bind=connection,
         join_transaction_mode="create_savepoint",
     )
+
     try:
         yield session
     finally:
@@ -47,8 +54,11 @@ def create_running_job(db, platform="claude_code"):
     spec_version = SpecVersion(
         project_id=project.id,
         version_number=1,
-        spec_data=json.loads(json.dumps(load_valid_spec(), default=str)),
+        spec_data=json.loads(
+            json.dumps(load_valid_spec(), default=str)
+        ),
     )
+
     db.add(spec_version)
     db.flush()
 
@@ -58,6 +68,7 @@ def create_running_job(db, platform="claude_code"):
         target_platform=platform,
         status="running",
     )
+
     db.add(compilation)
     db.flush()
 
@@ -67,19 +78,40 @@ def create_running_job(db, platform="claude_code"):
         status="running",
         attempts=1,
     )
+
     db.add(job)
     db.commit()
 
     return job.id, compilation.id
 
 
+def _read_workspace_files(workspace_dir):
+    return {
+        path.relative_to(workspace_dir): path.read_bytes()
+        for path in workspace_dir.rglob("*")
+        if path.is_file()
+    }
+
+
 @pytest.mark.parametrize("platform", ["claude_code", "codex"])
-def test_compile_job_saves_artifacts(db, tmp_path, monkeypatch, platform):
+def test_compile_job_saves_artifacts_and_workspace(
+    db,
+    tmp_path,
+    monkeypatch,
+    platform,
+):
     from backend.app.core.config import settings
 
     monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
 
     job_id, compilation_id = create_running_job(db, platform)
+
+    # Compilation must not make network connections.
+    def fail_network(*args, **kwargs):
+        raise AssertionError("Compilation attempted a network connection.")
+
+    monkeypatch.setattr(socket, "create_connection", fail_network)
+    monkeypatch.setattr(socket.socket, "connect", fail_network)
 
     compile_job(db, job_id)
 
@@ -110,7 +142,9 @@ def test_compile_job_saves_artifacts(db, tmp_path, monkeypatch, platform):
         },
     }
 
-    assert {artifact.file_path for artifact in artifacts} == expected_files[platform]
+    assert {
+        artifact.file_path for artifact in artifacts
+    } == expected_files[platform]
 
     for artifact in artifacts:
         assert artifact.content_hash
@@ -118,16 +152,91 @@ def test_compile_job_saves_artifacts(db, tmp_path, monkeypatch, platform):
         assert artifact.storage_url
         assert (tmp_path / artifact.storage_url).is_file()
 
+    # Verify the workspace exists and contains the same files.
+    workspace_dir = (
+        tmp_path / "workspaces" / str(compilation_id)
+    )
+
+    assert workspace_dir.is_dir()
+
+    first_output = _read_workspace_files(workspace_dir)
+
+    assert {
+        path.as_posix() for path in first_output
+    } == expected_files[platform]
+
+    artifact_output = {
+        artifact.file_path: (
+            tmp_path / artifact.storage_url
+        ).read_bytes()
+        for artifact in artifacts
+    }
+
+    workspace_output = {
+        path.as_posix(): content
+        for path, content in first_output.items()
+    }
+
+    assert artifact_output == workspace_output
+
+    # Simulate an old artifact record that is no longer generated.
+    old_artifact = artifacts[0]
+    original_file_path = old_artifact.file_path
+    old_artifact.file_path = "stale-file.txt"
+
+    # Add a stale file to verify that recompilation cleans old output.
+    stale_file = workspace_dir / "stale-file.txt"
+    stale_file.write_text("stale", encoding="utf-8")
+
+    db.commit()
+
+    # Run the same compilation again.
+    job.status = "running"
+    compilation.status = "running"
+    db.commit()
+
+    compile_job(db, job_id)
+
+    second_output = _read_workspace_files(workspace_dir)
+
+    # Same spec must produce byte-identical output.
+    assert first_output == second_output
+
+    # Old files must not remain.
+    assert not stale_file.exists()
+
+    # Old artifact database records must be removed.
+    updated_artifacts = db.execute(
+        select(Artifact).where(
+            Artifact.compilation_id == compilation_id
+        )
+    ).scalars().all()
+
+    assert {
+        artifact.file_path for artifact in updated_artifacts
+    } == expected_files[platform]
+
+    assert all(
+        artifact.file_path != "stale-file.txt"
+        for artifact in updated_artifacts
+    )
+
+    assert db.get(Job, job_id).status == "completed"
+    assert db.get(Compilation, compilation_id).status == "completed"
+
 
 def test_compile_job_marks_unsupported_platform_failed(
-    db, tmp_path, monkeypatch
+    db,
+    tmp_path,
+    monkeypatch,
 ):
     from backend.app.core.config import settings
 
     monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
 
     job_id, compilation_id = create_running_job(
-        db, platform="unsupported"
+        db,
+        platform="unsupported",
     )
 
     compile_job(db, job_id)
@@ -137,6 +246,7 @@ def test_compile_job_marks_unsupported_platform_failed(
 
     assert job.status == "failed"
     assert compilation.status == "failed"
+
     assert "Unsupported target platform" in job.error_message
 
     artifacts = db.execute(
@@ -146,3 +256,9 @@ def test_compile_job_marks_unsupported_platform_failed(
     ).scalars().all()
 
     assert artifacts == []
+
+    workspace_dir = (
+        tmp_path / "workspaces" / str(compilation_id)
+    )
+
+    assert not workspace_dir.exists()
