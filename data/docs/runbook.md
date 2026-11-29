@@ -25,14 +25,14 @@ store or the scheduler; to AI when the error comes out of `extract_page()` or th
 
 ## How to look
 
-**The log.** Logger `skillforge_data.monitoring`; the message is one JSON object. Events: `monitoring.alert`,
+**The log.** Logger `skillforge.data.monitoring` (the other loggers of DE are still `skillforge_data.*`, so a logging setting for `skillforge_data` does not cover this one); the message is one JSON object. Events: `monitoring.alert`,
 `monitoring.check` (one per check, with the **function** name, for example `failed_runs`) and `monitoring.run`.
 The two last ones are `INFO`: they show only if the process logs `INFO`.
 
 ```
-ERROR skillforge_data.monitoring {"check": "failed_run", "details": {"error": "<text>", "finished_at": "...", "pages_failed": 3, "run_id": "<id>"}, "event": "monitoring.alert", "key": "failed_run:<id>", "message": "crawl run <id> failed", "raised_at": "...", "severity": "critical"}
-INFO skillforge_data.monitoring {"alerts": 1, "check": "failed_runs", "event": "monitoring.check"}
-INFO skillforge_data.monitoring {"alerts": 1, "checks": 7, "critical": 1, "event": "monitoring.run", "notify_errors": 0}
+ERROR skillforge.data.monitoring {"check": "failed_run", "details": {"error": "<text>", "finished_at": "...", "pages_failed": 3, "run_id": "<id>"}, "event": "monitoring.alert", "key": "failed_run:<id>", "message": "crawl run <id> failed", "raised_at": "...", "severity": "critical"}
+INFO skillforge.data.monitoring {"alerts": 1, "check": "failed_runs", "event": "monitoring.check"}
+INFO skillforge.data.monitoring {"alerts": 1, "checks": 7, "critical": 1, "event": "monitoring.run", "notify_errors": 0}
 ```
 
 (The level and logger prefix depend on how the process formats its logs.) The details can hold URLs from the run's
