@@ -160,6 +160,24 @@ def test_claim_issues_names_paths_not_text(designed: ArchitectResult) -> None:
     assert [(i.path, i.code) for i in issues] == [("/sections/0/claims/0", "uncited")]
 
 
+def test_claims_are_screened_with_their_passages_pages(
+    designed: ArchitectResult, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#40 (F8b): like check_spec, the claim screen gets the pages it may name as safe."""
+    from core.agents.writers import references
+
+    seen: list[tuple[str, ...]] = []
+
+    def screen(text: str, *, source_hosts: Any = ()) -> list[Any]:
+        seen.append(tuple(source_hosts))
+        return []
+
+    monkeypatch.setattr(references, "screen_text", screen)
+    passages = list(designed.passages)
+    claim_issues(ReferenceDraft.model_validate(draft((GOOD, [passages[0].chunk_id]))), passages)
+    assert seen == [tuple(sorted({str(p.source_url) for p in passages}))]
+
+
 # ---------------------------------------------------------------- the support check
 
 

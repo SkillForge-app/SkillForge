@@ -104,6 +104,9 @@ def claim_issues(draft: ReferenceDraft, passages: Sequence[Passage]) -> list[Iss
     """Errors for claims that are uncited, cite outside the evidence, copy a passage, hold a URL
     or contain injection text. Paths are /sections/<i>/claims/<j>; messages hold no claim text."""
     allowed = {p.chunk_id for p in passages}
+    # The pages of this reference's passages (#40, F8b): a credential sent to the page's own site
+    # is how the page says to use it, not exfiltration; any other site stays an error.
+    hosts = sorted({str(p.source_url) for p in passages})
     issues: list[Issue] = []
     fields = []
     for i, section in enumerate(draft.sections):
@@ -122,7 +125,8 @@ def claim_issues(draft: ReferenceDraft, passages: Sequence[Passage]) -> list[Iss
                 )
             if _URL.search(claim.text):
                 issues.append(Issue(path, "url_in_claim", "a URL or domain; cite instead"))
-            if any(f.category in ERROR_CATEGORIES for f in screen_text(claim.text)):
+            found = screen_text(claim.text, source_hosts=hosts)
+            if any(f.category in ERROR_CATEGORIES for f in found):
                 issues.append(
                     Issue(path, "injection", "text that overrides instructions or asks for data")
                 )
