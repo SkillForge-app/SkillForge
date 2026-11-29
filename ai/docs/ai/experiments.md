@@ -143,8 +143,8 @@ cd ai
 - **Next:** the 28 Nov dev run and gate rerun, same prompt and data. Their raw rows keep targets and `question_rule_kept`, so they need no `not_recomputable`.
 
 ### E13, AI-07 Skill Architect (live)
-- **Invalid:** `architect-dev-2026-11-28`, the pilot before the gate. See Invalid below.
-- **Next:** the pilot again with the relaxed `SkillSpecDraft` response schema, then the gate (`--set all`).
+- **Invalid:** `architect-dev-2026-11-28` (the pilot before the gate) and `architect-dev-2026-11-28-2` (the same pilot with the relaxed `SkillSpecDraft` response schema). See Invalid below.
+- **Next:** a response format the providers accept (probed first), the pilot, then the gate (`--set all`).
 
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun.
@@ -153,6 +153,11 @@ cd ai
   - **What happened:** every call was refused with HTTP 400 by every host (Google, Anthropic, Azure), on Sonnet 5.5 and the Opus 5.5 fallback. The compiled grammar of the strict `SkillSpec` response schema is too large.
   - **What the harness did:** the pause rule stopped the run after 5 requests in a row; the other 2 never started. There were no tokens and no cost.
   - **Recorded at** the code commit that ran it (85a287b). Its tracked run holds the 6 provider-error lines. The `.md` is exactly what the `.json` renders to; architect reports are now in the twin check.
+  - **Use:** never used for any decision.
+- **E13, `architect-dev-2026-11-28-2`** (the same pilot, with the relaxed `SkillSpecDraft` response schema, code 5326e55).
+  - **What happened:** the same 400 from every host, for the same reason.
+  - **Why the relaxed schema didn't help:** in strict mode the grammar grows with the schema's structure (12 objects, 49 properties, 19 arrays, all required), not with its value constraints.
+  - **Same harness behaviour and record:** paused after 5, no tokens, no cost, 6 tracked provider-error lines.
   - **Use:** never used for any decision.
 
 ## Pending merge
