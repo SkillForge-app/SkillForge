@@ -1,19 +1,33 @@
-"""SkillSpecDraft: the response schema the Skill Architect asks the model for (AI-07 fallback).
+"""The response schema the Skill Architect asks the model for (AI-07): SkillSpecResponse.
 
-FALLBACK, prepared before the 28 Nov pilot and used only if the provider rejects the full
-SkillSpec schema (an HTTP 400 on the pilot's first call). The full schema, sent as a strict
-`response_format`, carries constraints the live analyzer schema never used (const, a default,
-format date/uri, minItems, a \\d regex) and is about 3.5x its size; a rejection would fail every
-link of the model chain and look like a provider outage.
+Why not the full SkillSpec: a strict `response_format` is compiled into a grammar by the
+provider, and the full SkillSpec schema is too large for it. In the E13 dev pilots of
+2026-11-28 every host (Google, Anthropic, Azure) refused every call with HTTP 400 "the compiled
+grammar is too large", first for SkillSpec and then for SkillSpecDraft. The grammar grows with
+the schema's structure (in strict mode every field is required), not only its constraints.
 
-The draft has the same structure, field names, types and enums as SkillSpec, generated from it
-(so it cannot drift), but no value constraints: no patterns, lengths, item counts, formats,
-const, defaults or uniqueness. Nothing is lost: the Architect still applies `enforce` and then
-the full `validate_spec`, and every constraint the model breaks comes back through the repair
-loop as a coded issue (path, code, message), instead of as a schema error inside the gateway.
+Two steps, both generated from SkillSpec so they cannot drift from it:
+- SkillSpecDraft: the same structure, field names, types and enums, with no value constraints
+  (no patterns, lengths, item counts, formats, const, defaults or uniqueness).
+- SkillSpecResponse: SkillSpecDraft without the fields the model never has to write.
+  `enforce` sets spec_version, targets, skill.kind and skill.domain from the analysis, and v0
+  leaves knowledge and sources empty (SkillSpec's defaults). This is what is sent: 9 objects,
+  33 properties and 15 arrays, accepted live in the probe of 2026-11-29 (E13), where the draft
+  (12 objects, 49 properties, 19 arrays) was refused. tests/agents/test_spec_draft.py pins that
+  shape so it cannot silently grow back.
+
+Nothing is lost: the Architect applies `enforce` and then the full `validate_spec` to every
+reply, and every constraint the model breaks comes back through the repair loop as a coded
+issue (path, code, message).
+
+Fallback if a host ever refuses SkillSpecResponse too (documented, not built): JSON mode
+(`response_format={"type": "json_object"}`, no schema, so no grammar) plus the gateway's
+existing one-shot schema repair. Probed on 2026-11-29: accepted (HTTP 200), but its first reply
+had one unknown field, so it needs that repair more often than a strict schema.
 """
 
 import types
+from collections.abc import Mapping
 from datetime import date
 from functools import cache
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
@@ -23,6 +37,11 @@ from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 
 from core.spec import SkillSpec
+from core.spec.models import SkillMeta
+
+# The fields the model is not asked for (see the module docstring).
+NOT_ASKED = ("spec_version", "targets", "knowledge", "sources")
+NOT_ASKED_SKILL = ("kind", "domain")
 
 
 def relax(annotation: Any) -> Any:
@@ -70,6 +89,43 @@ def draft_model(model: type[BaseModel]) -> type[BaseModel]:
     return created
 
 
-SkillSpecDraft = draft_model(SkillSpec)
+def _without(
+    model: type[BaseModel], drop: tuple[str, ...], name: str, **replace: Any
+) -> type[BaseModel]:
+    fields: dict[str, Any] = {
+        n: (f.annotation, f) for n, f in model.model_fields.items() if n not in drop
+    }
+    fields.update(replace)
+    created: type[BaseModel] = create_model(
+        name, __config__=ConfigDict(extra="forbid", title=name), **fields
+    )
+    return created
 
-__all__ = ["SkillSpecDraft", "draft_model", "relax"]
+
+SkillSpecDraft = draft_model(SkillSpec)
+SkillMetaResponse = _without(draft_model(SkillMeta), NOT_ASKED_SKILL, "SkillMetaResponse")
+SkillSpecResponse = _without(
+    SkillSpecDraft,
+    NOT_ASKED,
+    "SkillSpecResponse",
+    skill=(SkillMetaResponse, Field(description=SkillSpecDraft.model_fields["skill"].description)),
+)
+
+
+def as_response(spec: Mapping[str, Any]) -> dict[str, Any]:
+    """A spec (e.g. from YAML or a test) as the model answers: without the NOT_ASKED fields."""
+    out = {k: v for k, v in spec.items() if k not in NOT_ASKED}
+    if isinstance(out.get("skill"), Mapping):
+        out["skill"] = {k: v for k, v in out["skill"].items() if k not in NOT_ASKED_SKILL}
+    return out
+
+
+__all__ = [
+    "NOT_ASKED",
+    "NOT_ASKED_SKILL",
+    "SkillSpecDraft",
+    "SkillSpecResponse",
+    "as_response",
+    "draft_model",
+    "relax",
+]

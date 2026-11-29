@@ -20,7 +20,7 @@ from typing import Any, TypedDict, Union, get_args, get_origin
 
 from pydantic import BaseModel, StringConstraints
 
-from core.agents.spec_draft import SkillSpecDraft
+from core.agents.spec_draft import SkillSpecResponse
 from core.analysis import AnalyzedRequest
 from core.analysis.safety import CONDITION_DESCRIPTIONS
 from core.analysis.types import SafetyCondition
@@ -68,10 +68,11 @@ GENERATE = "architect/generate"
 REPAIR = "architect/repair"
 MAX_ATTEMPTS = 3
 DEFAULT_TARGETS = ["claude", "codex"]
-# The schema the model is asked to answer in (sent as response_format). FALLBACK branch: the
-# relaxed SkillSpecDraft instead of the full SkillSpec (see core/agents/spec_draft.py); the full
-# SkillSpec is still enforced by validate_spec in `check`.
-RESPONSE_MODEL = SkillSpecDraft
+# The schema the model is asked to answer in (sent as a strict response_format): the trimmed
+# SkillSpecResponse, because providers refuse the full SkillSpec's grammar as too large (E13;
+# core/agents/spec_draft.py). `enforce` fills the fields it leaves out, and the full SkillSpec
+# is still enforced by validate_spec in `check`.
+RESPONSE_MODEL = SkillSpecResponse
 
 Progress = Callable[[str, int], None]  # (stage, attempt): stage is attempt|repairing|done|failed
 

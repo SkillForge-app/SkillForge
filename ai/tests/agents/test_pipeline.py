@@ -208,7 +208,7 @@ async def test_design_failed_after_three_attempts() -> None:
     with use_fake(gateway):  # type: ignore[arg-type]
         result = await RealPipeline().design(screened(), on_progress=events.append)
     assert result.status == "failed" and result.error_code == "invalid_spec"
-    assert [i.code for i in result.issues] == ["unknown_source"]
+    assert [i.code for i in result.issues] == ["unknown_output"]
     assert [e.stage for e in events] == ["started", "attempt", "repairing", "repairing", "failed"]
 
 

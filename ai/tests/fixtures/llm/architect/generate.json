@@ -1,11 +1,8 @@
 {
-  "spec_version": "0.2",
   "skill": {
     "name": "review-nda",
     "version": "1.0",
     "title": "Review an NDA",
-    "kind": "task",
-    "domain": "legal/contracts",
     "summary": "Reviews a non-disclosure agreement under US law for a non-lawyer: flags unusual, one-sided or missing clauses and explains them in plain language. Not legal advice."
   },
   "triggers": {
@@ -45,10 +42,7 @@
       "produces": [
         "nda-review"
       ],
-      "uses": [
-        "confidentiality-basics",
-        "whistleblower-carve-outs"
-      ]
+      "uses": []
     },
     {
       "id": "explain-for-signer",
@@ -60,9 +54,7 @@
       "produces": [
         "signer-summary"
       ],
-      "uses": [
-        "confidentiality-basics"
-      ]
+      "uses": []
     }
   ],
   "outputs": [
@@ -121,47 +113,6 @@
       "filesystem_read"
     ]
   },
-  "knowledge": {
-    "references": [
-      {
-        "id": "confidentiality-basics",
-        "file": "references/confidentiality-basics.md",
-        "title": "Trade secrets and confidentiality basics",
-        "sources": [
-          "src-uspto-trade-secrets"
-        ]
-      },
-      {
-        "id": "whistleblower-carve-outs",
-        "file": "references/whistleblower-carve-outs.md",
-        "title": "Required whistleblower carve-outs in US confidentiality agreements",
-        "sources": [
-          "src-dtsa-immunity",
-          "src-sec-21f-17"
-        ]
-      }
-    ]
-  },
-  "sources": [
-    {
-      "id": "src-uspto-trade-secrets",
-      "url": "https://www.uspto.gov/ip-policy/trade-secret-policy",
-      "retrieved": "2026-10-23",
-      "title": "Trade secret policy | USPTO"
-    },
-    {
-      "id": "src-dtsa-immunity",
-      "url": "https://www.law.cornell.edu/uscode/text/18/1833",
-      "retrieved": "2026-10-23",
-      "title": "18 U.S. Code § 1833 - Exceptions to prohibitions"
-    },
-    {
-      "id": "src-sec-21f-17",
-      "url": "https://www.law.cornell.edu/cfr/text/17/240.21F-17",
-      "retrieved": "2026-10-23",
-      "title": "17 CFR § 240.21F-17 - Staff communications with individuals reporting possible securities law violations."
-    }
-  ],
   "evaluation": {
     "test_prompts": [
       "Here is the NDA a potential investor sent us. What should I worry about before signing?",
@@ -179,9 +130,5 @@
       "Draft an employment contract for a new engineer",
       "We are being sued for breach of an NDA. What is our defence?"
     ]
-  },
-  "targets": [
-    "claude",
-    "codex"
-  ]
+  }
 }

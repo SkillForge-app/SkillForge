@@ -1,20 +1,30 @@
-"""The relaxed response schema (FALLBACK for a provider 400 on the full SkillSpec schema).
+"""The Architect's response schema (AI-07, E13): SkillSpecResponse, the trimmed strict schema.
 
-The draft asks the model for the same structure with no value constraints; validate_spec
-still enforces all of them, and a broken one is repaired through the Architect's loop.
+Providers refuse the full SkillSpec's grammar as too large (E13 pilots, 2026-11-28). The model
+is asked for SkillSpecResponse: SkillSpec's structure without value constraints and without
+the fields `enforce` fills; validate_spec still enforces the full SkillSpec on every reply.
+These tests pin the schema's shape, so it cannot silently grow back over the limit.
 """
 
 import json
-from typing import Any
+from typing import Any, get_args
 
+import pytest
 from litellm.utils import type_to_response_format_param
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from core.agents import build_spec
 from core.agents.architect import GENERATE, REPAIR, RESPONSE_MODEL, enforce
-from core.agents.spec_draft import SkillSpecDraft
+from core.agents.spec_draft import (
+    NOT_ASKED,
+    NOT_ASKED_SKILL,
+    SkillSpecDraft,
+    SkillSpecResponse,
+    as_response,
+)
 from core.analysis import RequestAnalysis
 from core.llm import use_fake
+from core.pipeline import example_spec
 from core.spec import SkillSpec, validate_spec
 from tests.agents.helpers import ScriptedGateway, good_spec, screened
 
@@ -31,6 +41,9 @@ CONSTRAINTS = (
     "minimum",
     "maximum",
 )
+# The shape that was accepted live (probe of 2026-11-29, E13): every host had refused the draft
+# (12 objects, 49 properties, 19 arrays) and SkillSpec (the same). Growing it needs a new probe.
+ACCEPTED_SHAPE = {"objects": 9, "properties": 33, "arrays": 15}
 
 
 def keywords(node: Any, found: set[str]) -> set[str]:
@@ -54,12 +67,36 @@ def schema(model: type[BaseModel]) -> dict[str, Any]:
     return result
 
 
-def test_the_architect_asks_for_the_draft() -> None:
-    assert RESPONSE_MODEL is SkillSpecDraft
+def shape(model: type[BaseModel]) -> dict[str, int]:
+    """Objects, properties and arrays in the schema LiteLLM sends for `model`."""
+    root = schema(model)["json_schema"]["schema"]
+    nodes: list[Any] = [root, *root.get("$defs", {}).values()]
+    out = {"objects": 0, "properties": 0, "arrays": 0}
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, dict):
+            if node.get("type") == "object" and "properties" in node:
+                out["objects"] += 1
+                out["properties"] += len(node["properties"])
+            out["arrays"] += node.get("type") == "array"
+            nodes += [v for k, v in node.items() if k != "$defs"]
+        elif isinstance(node, list):
+            nodes += node
+    return out
 
 
-def test_the_draft_schema_has_no_value_constraints() -> None:
-    found = keywords(schema(SkillSpecDraft), set())
+def test_the_architect_asks_for_the_trimmed_response() -> None:
+    assert RESPONSE_MODEL is SkillSpecResponse
+    assert schema(SkillSpecResponse)["json_schema"]["strict"] is True
+
+
+def test_the_response_schema_keeps_the_shape_that_was_accepted() -> None:
+    assert shape(SkillSpecResponse) == ACCEPTED_SHAPE
+    assert shape(SkillSpecDraft) == {"objects": 12, "properties": 49, "arrays": 19}  # refused
+
+
+def test_the_response_schema_has_no_value_constraints() -> None:
+    found = keywords(schema(SkillSpecResponse), set())
     assert not found & set(CONSTRAINTS)
     # and only keywords the live analyzer schema (RequestAnalysis) already sends
     live = keywords(schema(RequestAnalysis), set())
@@ -78,8 +115,6 @@ def fields(model: type[BaseModel]) -> dict[str, Any]:
 
 
 def _leaves(annotation: Any) -> list[Any]:
-    from typing import get_args
-
     args = get_args(annotation)
     return [annotation] if not args else [x for a in args for x in _leaves(a)]
 
@@ -88,30 +123,49 @@ def test_the_draft_has_the_same_structure_as_skillspec() -> None:
     assert fields(SkillSpecDraft) == fields(SkillSpec)
 
 
-def test_a_valid_draft_gives_exactly_the_strict_spec() -> None:
-    data = good_spec()
-    via_draft = SkillSpecDraft.model_validate_json(json.dumps(data)).model_dump(mode="json")
-    result = validate_spec(via_draft)
-    assert result.ok and result.spec == SkillSpec.model_validate_json(json.dumps(data))
+def test_the_response_leaves_out_exactly_the_fields_enforce_fills() -> None:
+    draft, response = fields(SkillSpecDraft), fields(SkillSpecResponse)
+    assert set(draft) - set(response) == set(NOT_ASKED)
+    skill_draft = draft["skill"][1][0]
+    skill_response = response["skill"][1][0]
+    assert set(skill_draft) - set(skill_response) == set(NOT_ASKED_SKILL)
+    assert {k: v for k, v in draft.items() if k not in NOT_ASKED and k != "skill"} == {
+        k: v for k, v in response.items() if k != "skill"
+    }
+    # enforce gives every left-out field its value; knowledge and sources keep their defaults
     analyzed = screened()
-    assert (
-        validate_spec(enforce(analyzed, via_draft)).spec
-        == validate_spec(enforce(analyzed, data)).spec
-    )
+    spec = enforce(analyzed, good_spec())
+    assert {"spec_version", "targets"} <= set(spec)
+    assert spec["skill"]["kind"] == analyzed.kind and spec["skill"]["domain"] == analyzed.domain
+    result = validate_spec(spec)
+    assert result.ok and result.spec is not None
+    assert result.spec.knowledge.references == [] and result.spec.sources == []
 
 
-def test_unknown_fields_are_still_refused_by_the_draft() -> None:
-    data = {**good_spec(), "invented": 1}
-    try:
-        SkillSpecDraft.model_validate_json(json.dumps(data))
-    except ValueError:
-        return
-    raise AssertionError("an unknown field passed the draft")
+def test_a_valid_reply_gives_exactly_the_strict_spec() -> None:
+    """A full v0 spec, sent through the response model and enforce, is the same SkillSpec as
+    the full spec through enforce."""
+    analyzed = screened()
+    full = json.loads(example_spec("ai-engineer").model_dump_json())
+    full.update(knowledge={"references": []}, sources=[])  # v0: no web knowledge
+    for procedure in full["procedures"]:
+        procedure["uses"] = []
+    reply = SkillSpecResponse.model_validate_json(json.dumps(as_response(full)))
+    via_reply = validate_spec(enforce(analyzed, reply.model_dump(mode="json")))
+    direct = validate_spec(enforce(analyzed, full))
+    assert via_reply.ok and direct.ok and via_reply.spec == direct.spec
+
+
+@pytest.mark.parametrize("field", [*NOT_ASKED, "invented"])
+def test_fields_outside_the_response_are_refused(field: str) -> None:
+    data = {**good_spec(), field: [] if field != "spec_version" else "0.2"}
+    with pytest.raises(ValidationError):
+        SkillSpecResponse.model_validate_json(json.dumps(data))
 
 
 async def test_a_broken_constraint_is_repaired_by_the_architect_loop() -> None:
-    """A 600-character step passes the draft schema (so the gateway accepts the reply), fails
-    validate_spec with a coded issue, and the repair prompt fixes it on attempt 2."""
+    """A 600-character step passes the response schema (so the gateway accepts the reply),
+    fails validate_spec with a coded issue, and the repair prompt fixes it on attempt 2."""
     long_step = good_spec()
     long_step["procedures"][0]["steps"][0] = "x" * 600
     gateway = ScriptedGateway({GENERATE: [long_step], REPAIR: [good_spec()]})

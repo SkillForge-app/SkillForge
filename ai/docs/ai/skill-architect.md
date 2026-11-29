@@ -65,10 +65,14 @@ Version 3 (after review on #44) states the reserved-words rule only when the val
 
 `tests/agents/test_architect_prompt.py` checks each value against the code. For every combination of targets, it also checks that the prompt states the rule exactly when the validator applies it. Their example spec is a synthetic `meeting-minutes` skill, not one of the test requests, and a test checks that it is valid. The model role is `architect`: Claude Sonnet 5.5, `max_tokens` 24000, timeout 300 s.
 
-**The response schema is relaxed (`SkillSpecDraft`).** The model is asked to answer in `core/agents/spec_draft.py`'s `SkillSpecDraft`, not the full `SkillSpec`.
-- **Why:** on 2026-11-28 the dev pilot (E13, invalid) sent the full strict schema. Every host refused every call with HTTP 400: "the compiled grammar is too large".
-- **What the draft is:** it is generated from `SkillSpec`, with the same fields, nesting, types, enums and required fields, but without any value constraint: no patterns, lengths, item counts, formats, `const`, defaults or uniqueness. It only uses `enum`, `$ref` and `anyOf`, which the analyzer's live schema also uses.
+**The response schema is trimmed (`SkillSpecResponse`).** The model answers in `core/agents/spec_draft.py`'s `SkillSpecResponse`, sent as a strict schema, not the full `SkillSpec`.
+- **Why:** providers compile a strict schema into a grammar, and the full one is too large. In the two E13 dev pilots of 2026-11-28 (both invalid), every host refused every call with HTTP 400, "the compiled grammar is too large". That happened first with `SkillSpec`, and then with the relaxed `SkillSpecDraft`. In strict mode the grammar grows with the schema's structure, because every field is required, not with its value constraints.
+- **What it is:** two steps, both generated from `SkillSpec`, so neither can drift from it.
+  - `SkillSpecDraft` keeps the fields, nesting, types and enums but drops every value constraint: patterns, lengths, item counts, formats, `const`, defaults and uniqueness.
+  - `SkillSpecResponse` then also leaves out the fields the model never writes. `enforce` sets `spec_version`, `targets`, `skill.kind` and `skill.domain`, and v0 leaves `knowledge` and `sources` empty.
+- **Its shape is pinned.** It has 9 objects, 33 properties and 15 arrays. A one-request probe on 2026-11-29 got it accepted live, where the draft (12 objects, 49 properties, 19 arrays) was refused. `tests/agents/test_spec_draft.py` pins that shape, so the schema can't silently grow back; growing it needs a new probe.
 - **Nothing is lost:** `enforce` and the full `validate_spec` still run on every reply. A broken constraint comes back through the repair loop as a coded issue.
+- **Fallback, documented but not built:** if a host ever refuses `SkillSpecResponse`, use JSON mode (`response_format={"type": "json_object"}`). It sends no schema, so there is no grammar, and the gateway's existing schema repair still applies. The same probe got HTTP 200 for it, but its first reply had one unknown field, so it needs that repair more often than a strict schema does.
 
 **Tracing is off.** LangGraph comes with LangSmith tracing, which the Architect switches off by default (`LANGSMITH_TRACING=false`), because traces would contain users' requests.
 

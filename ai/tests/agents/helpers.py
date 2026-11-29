@@ -4,6 +4,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
+from core.agents.spec_draft import as_response
 from core.analysis import AnalyzedRequest
 from core.llm import load_prompt
 from core.pipeline import example_request, example_spec
@@ -12,17 +13,18 @@ T = TypeVar("T", bound=BaseModel)
 
 
 def good_spec() -> dict[str, Any]:
-    """A valid SkillSpec (the ai-engineer example) as JSON-ready data."""
-    data: dict[str, Any] = json.loads(example_spec("ai-engineer").model_dump_json())
+    """A valid model reply (SkillSpecResponse) built from the ai-engineer example: without the
+    fields `enforce` fills, and as v0 has no knowledge, no procedure `uses` a reference."""
+    data = as_response(json.loads(example_spec("ai-engineer").model_dump_json()))
+    for procedure in data["procedures"]:
+        procedure["uses"] = []
     return data
 
 
 def bad_spec() -> dict[str, Any]:
-    """Valid per field, but cites a source that does not exist (cross-field error)."""
+    """Valid per field, but a procedure produces an output that does not exist (cross-field)."""
     data = good_spec()
-    data["knowledge"]["references"].append(
-        {"id": "extra", "file": "references/extra.md", "sources": ["src-missing"]}
-    )
+    data["procedures"][0]["produces"].append("out-missing")
     return data
 
 

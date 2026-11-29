@@ -70,8 +70,8 @@ async def test_issues_are_sent_back_and_repaired() -> None:
     assert result.ok and result.attempts == 2
     assert gateway.prompts() == [GENERATE, REPAIR]
     repair_inputs = gateway.calls[1][1]
-    assert any("unknown_source" in issue for issue in repair_inputs["issues"])
-    assert '"src-missing"' in repair_inputs["previous_spec"]
+    assert any("unknown_output" in issue for issue in repair_inputs["issues"])
+    assert '"out-missing"' in repair_inputs["previous_spec"]
     assert repair_inputs["attempt"] == 2 and repair_inputs["max_attempts"] == MAX_ATTEMPTS
     assert events == [("attempt", 1), ("repairing", 2), ("done", 2)]
 
@@ -83,7 +83,7 @@ async def test_gives_up_after_three_attempts() -> None:
         result = await build_spec(screened(), on_progress=lambda s, n: events.append((s, n)))
     assert not result.ok and result.spec is None and result.attempts == MAX_ATTEMPTS == 3
     assert gateway.prompts() == [GENERATE, REPAIR, REPAIR]
-    assert [i.code for i in result.issues] == ["unknown_source"]
+    assert [i.code for i in result.issues] == ["unknown_output"]
     assert events[-1] == ("failed", 3)
 
 
