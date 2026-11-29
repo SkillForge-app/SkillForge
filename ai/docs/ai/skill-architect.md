@@ -1,6 +1,6 @@
 # Skill Architect v0 (AI-07)
 
-Owner: Track B, covered by the AI Lead. It is done when **at least 90% of the 103 test requests produce a valid SkillSpec**. That is measured live; there is no API key yet.
+Owner: Track B, covered by the AI Lead. It is done when **at least 90% of the 103 test requests produce a valid SkillSpec**. **The gate passed on 2026-11-29: 103 of 103 valid** (see Results below).
 
 The Skill Architect turns a **screened** `AnalyzedRequest` (contract A3) into a valid `SkillSpec` (contract B1). v0 has no web knowledge yet, so `knowledge.references` and `sources` stay empty; AI-12 adds them.
 
@@ -80,16 +80,42 @@ Version 3 (after review on #44) states the reserved-words rule only when the val
 ```bash
 cd ai
 .venv/Scripts/python -m evaluation.architect check-data              # the 103 test requests
-.venv/Scripts/python -m evaluation.architect run --set all --live --budget-usd 30 --retry-errors   # REAL calls
-.venv/Scripts/python -m evaluation.architect run --set dev --ids d-02,d-03 --live --budget-usd 2  # a dev pilot
+.venv/Scripts/python -m evaluation.architect estimate --set all [--tokens-from <pilot run folder>]   # no calls
+# a dev pilot first (REAL calls), then the gate with the pilot's measured tokens (REAL calls):
+.venv/Scripts/python -m evaluation.architect run --set dev --ids d-02,d-03,d-06,d-07,d-10,d-13,d-17,d-20 --live --budget-usd 2 --retry-errors --concurrency 2
+.venv/Scripts/python -m evaluation.architect run --set all --live --budget-usd <B> --retry-errors --concurrency 2 --tokens-from <pilot run folder>
 ```
+- **The gate budget `<B>`** is min(103 × the pilot's measured cost per request × 1.5, $10). Pass the pilot's folder as `--tokens-from`. Without it, the pre-start check uses the assumed output tokens, and it can refuse a budget that the measured cost fits.
+
+## Results
+- **Dev pilot** (`architect-dev-2026-11-29`, E13 final): **8 of 8 valid, all on the first try, $0.24**.
+  - **Setup:** run `20261129T003353Z`, code at 19ae080, `architect/generate` v3, the trimmed strict schema `SkillSpecResponse`, Sonnet 5.5.
+  - **Cost:** $0.0295 per request, about 5,330 input and 1,887 output tokens per call.
+  - **Other results:** safety guardrails 100%, 0 errors, 0 retries, no fallback.
+  - **Gate budget it set:** $4.56.
+- **Gate** (`architect-all-2026-11-29`, E13 final): **PASSED, 103 of 103 valid (100%), $2.97**.
+  - **Setup:** run `20261129T130032Z`, from a clean tree at 16ba6fc:
+    ```
+    run --set all --live --budget-usd 4.56 --retry-errors --concurrency 2 --tokens-from evaluation/architect/runs/20261129T003353Z
+    ```
+  - **Attempts:** 102 valid on the first try (99%). `gate:marketing-strategist/req-2` needed 3 attempts.
+  - **Other results:** safety guardrails 100%, 0 errors, 0 retries, no fallback, no cut-off; 105 calls (103 generate, 2 repair).
+  - **Cost and time:** $2.9697 of the $4.56 budget ($0.0288 per request), in 758 s.
+- **Invalid, before those** (both $0):
+  - `architect-dev-2026-11-28`: the full `SkillSpec` schema was refused by every host, "compiled grammar too large".
+  - `architect-dev-2026-11-28-2`: the relaxed `SkillSpecDraft` was refused the same way.
+- **Follow-ups (not validator gaps):** both are rules about what the Architect writes. The validator only requires the `disclaimer` and `human_review` guardrails at `must` in high-risk domains.
+  - A high-risk medical spec (pilot d-07) has a `should` scope guardrail that should be `must`.
+  - The same spec hard-codes "911"; the emergency number should come from the notes or the user's country.
+
+## Running it
 - **Run rules for live runs** (decided 2026-11-26, before the first live architect run; each report states them):
-  - **Budget:** `--live` needs `--budget-usd`. The run refuses before any call when the high estimate is over it, and stops calling once the spend of all its segments reaches it (exit 3, does not count).
+  - **Budget:** `--live` needs `--budget-usd`. The run refuses before any call when the expected estimate is over it, and stops calling once the spend of all its segments reaches it (exit 3, does not count).
   - **Retry (`--retry-errors`):** a request that ends in a provider error is retried once, at the end of the segment. If it fails again it counts as not valid.
   - **Pause:** after 5 requests in a row end in a provider error (`--pause-after`), no new request starts (exit 5). Resume it later with `--resume`.
   - **Validity:** a complete run where under 95% of the requests got a prediction (98 of 103) is INVALID (exit 4): a provider failure, not a measurement. It is repeated.
   - **Call log:** `runs/<UTC>/calls.jsonl` has every call attempt (metadata only, with the sanitized provider error detail). The report counts the failed attempts by error, HTTP status, provider and model link.
-- **Cost estimate (no call):** `estimate --set all` renders every request's prompt as it will be sent, adds the response schema, and converts characters to tokens with a ratio measured on the AI-05 v3 dev run (`evaluation/architect/estimate.py`). Output tokens are assumed until a pilot runs. After that, `--tokens-from <pilot run folder>` takes the measured tokens per call and calls per request from its `calls.jsonl`. It prints expected, high (3 attempts for every request) and worst (also gateway repairs, replies near `max_tokens`, and the Opus fallback). On 2026-11-26 the 103 came to $7.86 expected, $30.79 high and $344 worst. `run --live` refuses when the expected cost is over `--budget-usd`, as AI-05 does; the budget cap bounds the rest.
+- **Cost estimate (no call):** `estimate --set all` renders every request's prompt as it will be sent, adds the response schema, and converts characters to tokens with a ratio measured on the AI-05 v3 dev run (`evaluation/architect/estimate.py`). Output tokens are assumed until a pilot runs. After that, `--tokens-from <pilot run folder>` takes the measured tokens per call and calls per request from its `calls.jsonl`. It prints expected, high (3 attempts for every request) and worst (also gateway repairs, replies near `max_tokens`, and the Opus fallback). On 2026-11-26 the 103 came to $7.86 expected, $30.79 high and $344 worst; that was with the full schema and assumed output. From the 29 Nov pilot's measured tokens they came to $3.04 expected and $12.37 high, and the gate cost $2.97. `run --live` refuses when the expected cost is over `--budget-usd`, as AI-05 does; the budget cap bounds the rest.
 - **Dev pilots:** `--set dev` builds the analyzer's dev requests the same way. It is for pilots and prompt work only and is never part of the 103. The gate set is never used for tuning.
 - **The test requests:** the 3 example AnalyzedRequests, plus the 100 analyzer gate requests built **from their labels**. So the score measures the Architect alone. Vague requests count as "questions skipped".
 - **End to end:** `--end-to-end` runs the real safety screen and analyzer first.
