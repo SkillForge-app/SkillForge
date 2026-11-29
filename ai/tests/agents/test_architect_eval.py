@@ -81,13 +81,9 @@ async def test_report_writes_specs(tmp_path: Path) -> None:
         return ArchitectResult(ok=True, spec=SPEC, attempts=1, issues=())
 
     sets: dict[str, Sequence[ArchitectItem]] = {"examples": load_items("examples")}
-    report, results = await run_eval(sets, live=False, build=build)
+    report, _ = await run_eval(sets, live=False, build=build, run_dir=tmp_path / "run")
     files = write_report(
-        report,
-        results,
-        label="examples",
-        reports_dir=tmp_path / "reports",
-        run_dir=tmp_path / "run",
+        report, label="examples", reports_dir=tmp_path / "reports", run_dir=tmp_path / "run"
     )
     assert files.md.name == f"architect-examples-{report.created[:10]}.md"
     assert len(list((tmp_path / "run" / "specs").glob("*.json"))) == 3  # specs stay out of Git
@@ -190,6 +186,8 @@ def writers_metrics(**changes: Any) -> dict[str, Any]:
         "reference_files_ok": 20,
         "uncited_claims": 0,
         "weakly_supported_rate": 0.1,
+        "specs_written": 10,
+        "refused": [],
     }
     return {"n": 10, "valid": 10, "writers": {**w, **changes}}
 
@@ -202,6 +200,8 @@ def test_references_verdict_needs_files_and_zero_uncited_claims() -> None:
     assert not references_verdict(writers_metrics(uncited_claims=1), live=True)["passed"]
     assert not references_verdict(writers_metrics(reference_files_ok=19), live=True)["passed"]
     assert references_verdict(writers_metrics(weakly_supported_rate=0.9), live=True)["passed"]
+    assert not references_verdict(writers_metrics(refused=["seed:x"]), live=True)["passed"]
+    assert not references_verdict(writers_metrics(specs_written=9), live=True)["passed"]
 
 
 def test_cli_fake_seed_run_with_writers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

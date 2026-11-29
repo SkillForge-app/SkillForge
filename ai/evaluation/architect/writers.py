@@ -1,24 +1,37 @@
 """AI-13 and AI-14 in the Architect evaluation: `run --set seed --writers`.
 
-After each valid spec the reference writer (AI-13) and the trigger writer (AI-14) run. The
-report gets their counts, the AI-13 verdict and a human spot-check list; the generated files go
-to the run folder (references/<request>/<file>.md, descriptions.json), never into Git.
+After each valid spec the reference writer (AI-13) and the trigger writer (AI-14) run, in the
+same request as the Architect (`with_writers`): one unit for the run rules, so the budget covers
+the writers' calls, a provider failure of a writer (WriterUnavailable) is a provider error of the
+request (retried once, counted towards a pause), and a resumed run never has half a request.
+The run log saves each request's writer outputs as it finishes (written/<id>.json, and the
+files under references/<id>/), never into Git; the report gets their counts, the AI-13 verdict
+and a human spot-check list.
 
 AI-13 verdict (done-when "no uncited claims in reference files"): all 10 seed specs valid, a
 file for every reference, 0 uncited claims. The weakly-supported rate is reported with no gate
 yet (one is set after the first live run). A fake run never counts.
 """
 
-import json
+import dataclasses
 import random
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from core.agents import ArchitectResult
-from core.agents.writers import Descriptions, ReferenceFile, describe, summarise, write_references
+from core.agents.writers import (
+    Claim,
+    Descriptions,
+    ReferenceFile,
+    WriterRefused,
+    describe,
+    summarise,
+    write_references,
+)
 from core.agents.writers.support import SUPPORT_THRESHOLD
+from core.spec import Issue
 from evaluation.architect.data import SEED_SET_SIZE, ArchitectItem
 from evaluation.common import Outcome
 
@@ -32,18 +45,146 @@ Result = Outcome[ArchitectItem, ArchitectResult]
 class Written:
     files: list[ReferenceFile] = field(default_factory=list)
     descriptions: Descriptions | None = None
+    refused: str | None = None  # a writer refused (WriterRefused): its outputs are missing
 
 
-async def write_all(outcomes: Sequence[Result]) -> dict[str, Written]:
-    """Both writers for every valid spec, one request at a time."""
+@dataclass(frozen=True)
+class DesignedResult(ArchitectResult):
+    """The Architect's result plus, with --writers, what the writers made of its spec."""
+
+    written: Written | None = None
+
+
+def written_of(outcomes: Sequence[Result]) -> dict[str, Written]:
+    """{item id: Written} for the requests the writers ran on."""
     out = {}
     for o in outcomes:
         r = o.result
-        if r is None or not r.ok or r.spec is None:
-            continue
-        files = await write_references(r.spec, r.passages, r.evidence)
-        out[o.item.id] = Written(files, await describe(r.spec))
+        if isinstance(r, DesignedResult) and r.written is not None:
+            out[o.item.id] = r.written
     return out
+
+
+async def write_for(result: ArchitectResult) -> Written | None:
+    """Both writers for one valid spec (None when the spec is not valid). WriterUnavailable is
+    raised: the provider failed, and the run rules retry the whole request."""
+    if not result.ok or result.spec is None:
+        return None
+    try:
+        files = await write_references(result.spec, result.passages, result.evidence)
+    except WriterRefused:
+        return Written(refused="references")
+    try:
+        descriptions = await describe(result.spec)
+    except WriterRefused:
+        return Written(files, refused="triggers")
+    return Written(files, descriptions)
+
+
+Build = Callable[[ArchitectItem], Awaitable[ArchitectResult]]
+
+
+def designed(result: ArchitectResult, written: Written | None) -> DesignedResult:
+    fields = {f.name: getattr(result, f.name) for f in dataclasses.fields(ArchitectResult)}
+    return DesignedResult(**fields, written=written)
+
+
+def with_writers(build: Build) -> Build:
+    """`build`, then both writers on its spec, as one request."""
+
+    async def run(item: ArchitectItem) -> ArchitectResult:
+        result = await build(item)
+        return designed(result, await write_for(result))
+
+    return run
+
+
+# ------------------------------------------------------------------ run folder (de)serialising
+
+
+def _issue(issue: Issue) -> dict[str, str]:
+    return {
+        "path": issue.path,
+        "code": issue.code,
+        "message": issue.message,
+        "severity": issue.severity,
+    }
+
+
+def written_to_json(written: Written) -> dict[str, Any]:
+    d = written.descriptions
+    descriptions = None
+    if d is not None:
+        descriptions = {
+            "by_target": d.by_target,
+            "fallback": list(d.fallback),
+            "calls": d.calls,
+            "issues": [_issue(i) for i in d.issues],
+        }
+    files = [
+        {
+            "reference_id": f.reference_id,
+            "path": f.path,
+            "title": f.title,
+            "markdown": f.markdown,
+            "claims": [dataclasses.asdict(c) for c in f.claims],
+            "dropped": [_issue(i) for i in f.dropped],
+            "calls": f.calls,
+            "issues": [_issue(i) for i in f.issues],
+        }
+        for f in written.files
+    ]
+    return {"files": files, "descriptions": descriptions, "refused": written.refused}
+
+
+def written_from_json(data: Mapping[str, Any]) -> Written:
+    files = [
+        ReferenceFile(
+            reference_id=f["reference_id"],
+            path=f["path"],
+            title=f["title"],
+            markdown=f["markdown"],
+            claims=tuple(
+                Claim(c["section"], c["text"], tuple(c["chunk_ids"]), c["support"], c["weak"])
+                for c in f["claims"]
+            ),
+            dropped=tuple(Issue(**i) for i in f["dropped"]),
+            calls=f["calls"],
+            issues=tuple(Issue(**i) for i in f["issues"]),
+        )
+        for f in data["files"]
+    ]
+    d = data.get("descriptions")
+    descriptions = None
+    if d is not None:
+        descriptions = Descriptions(
+            dict(d["by_target"]),
+            tuple(d["fallback"]),
+            d["calls"],
+            tuple(Issue(**i) for i in d["issues"]),
+        )
+    return Written(files, descriptions, data.get("refused"))
+
+
+def written_counts(written: Written | None) -> dict[str, Any] | None:
+    """The writer outputs of one request as counts only, for its id-only tracked line (AI-25):
+    no claim, title or description text."""
+    if written is None:
+        return None
+    s = summarise(written.files)
+    d = written.descriptions
+    dropped = Counter(i.code for f in written.files for i in f.dropped)
+    return {
+        "files": s.files,
+        "files_ok": s.files_ok,
+        "claims": s.claims,
+        "uncited": s.uncited,
+        "weak": s.weak,
+        "dropped": dict(sorted(dropped.items())),
+        "descriptions": len(d.by_target) if d is not None else 0,
+        "fallbacks": len(d.fallback) if d is not None else 0,
+        "refused": written.refused is not None,
+    }
 
 
 def writer_metrics(written: Mapping[str, Written]) -> dict[str, Any]:
@@ -52,6 +193,7 @@ def writer_metrics(written: Mapping[str, Written]) -> dict[str, Any]:
     descriptions = [w.descriptions for w in written.values() if w.descriptions is not None]
     return {
         "specs_written": len(written),
+        "refused": sorted(k for k, w in written.items() if w.refused),
         "reference_files": s.files,
         "reference_files_ok": s.files_ok,
         "claims": s.claims,
@@ -77,6 +219,10 @@ def references_verdict(metrics: dict[str, Any], *, live: bool) -> dict[str, Any]
         reasons.append(f"{missing} references have no file")
     if w["uncited_claims"]:
         reasons.append(f"{w['uncited_claims']} uncited claims (must be 0)")
+    if w["refused"]:
+        reasons.append(f"a writer refused on {len(w['refused'])} specs")
+    if w["specs_written"] != metrics["valid"]:
+        reasons.append(f"the writers ran on {w['specs_written']} of {metrics['valid']} valid specs")
     return {
         "passed": not reasons,
         "counts": live,
@@ -109,24 +255,13 @@ def spot_check(
     return random.Random(SPOT_CHECK_SEED).sample(rows, min(n, len(rows)))
 
 
-def save_outputs(written: Mapping[str, Written], run_dir: Path) -> None:
-    """Every reference file and the descriptions, for review by hand (the run folder only)."""
-    descriptions: dict[str, Any] = {}
-    for item_id, w in written.items():
-        safe = item_id.replace(":", "_").replace("/", "_")
-        for f in w.files:
-            if f.markdown:
-                path = run_dir / "references" / safe / Path(f.path).name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(f.markdown, encoding="utf-8")
-        if w.descriptions is not None:
-            descriptions[item_id] = {
-                "by_target": w.descriptions.by_target,
-                "fallback": list(w.descriptions.fallback),
-            }
-    (run_dir / "descriptions.json").write_text(
-        json.dumps(descriptions, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+def descriptions_file(written: Mapping[str, Written]) -> dict[str, Any]:
+    """descriptions.json of a run folder: every request's descriptions, for review by hand."""
+    return {
+        item_id: {"by_target": w.descriptions.by_target, "fallback": list(w.descriptions.fallback)}
+        for item_id, w in sorted(written.items())
+        if w.descriptions is not None
+    }
 
 
 def render(
@@ -171,11 +306,18 @@ def render(
 
 
 __all__ = [
+    "DesignedResult",
     "Written",
+    "descriptions_file",
+    "designed",
     "references_verdict",
     "render",
-    "save_outputs",
     "spot_check",
-    "write_all",
+    "with_writers",
+    "write_for",
     "writer_metrics",
+    "written_counts",
+    "written_from_json",
+    "written_of",
+    "written_to_json",
 ]

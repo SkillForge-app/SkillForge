@@ -32,6 +32,9 @@ from core.llm.prompts import PROMPTS_DIR
 from core.spec import validate_spec
 from tests.agents.helpers import ScriptedGateway, bad_spec, good_spec, screened
 
+# The loop, the run rules and the pipeline without web knowledge: the path AI-07 measured.
+pytestmark = pytest.mark.usefixtures("no_passages")
+
 # ---------------------------------------------------------------- refusals
 
 
@@ -54,12 +57,15 @@ async def test_refuses_requests_with_open_questions(fake: FakeGateway) -> None:
 async def test_valid_spec_on_the_first_try(fake: FakeGateway) -> None:
     analyzed = screened("ai-engineer")
     events: list[tuple[str, int]] = []
-    result = await build_spec(analyzed, on_progress=lambda s, n: events.append((s, n)))
+    result = await build_spec(
+        analyzed, on_progress=lambda s, n: events.append((s, n)), knowledge=False
+    )
     assert result.ok and result.attempts == 1 and result.spec is not None
     assert result.spec.skill.kind == analyzed.kind and result.spec.skill.domain == analyzed.domain
     assert result.spec.targets == ["codex"]  # from the analysis
     assert events == [("attempt", 1), ("done", 1)]
-    assert result.prompt_versions == {GENERATE: 2, REPAIR: 2}
+    # no knowledge: exactly the prompts AI-07's gate measured (E13)
+    assert result.prompt_versions == {GENERATE: 3, REPAIR: 1}
 
 
 async def test_issues_are_sent_back_and_repaired() -> None:
@@ -70,8 +76,8 @@ async def test_issues_are_sent_back_and_repaired() -> None:
     assert result.ok and result.attempts == 2
     assert gateway.prompts() == [GENERATE, REPAIR]
     repair_inputs = gateway.calls[1][1]
-    assert any("unknown_source" in issue for issue in repair_inputs["issues"])
-    assert '"src-missing"' in repair_inputs["previous_spec"]
+    assert any("unknown_output" in issue for issue in repair_inputs["issues"])
+    assert '"out-missing"' in repair_inputs["previous_spec"]
     assert repair_inputs["attempt"] == 2 and repair_inputs["max_attempts"] == MAX_ATTEMPTS
     assert events == [("attempt", 1), ("repairing", 2), ("done", 2)]
 
@@ -83,7 +89,7 @@ async def test_gives_up_after_three_attempts() -> None:
         result = await build_spec(screened(), on_progress=lambda s, n: events.append((s, n)))
     assert not result.ok and result.spec is None and result.attempts == MAX_ATTEMPTS == 3
     assert gateway.prompts() == [GENERATE, REPAIR, REPAIR]
-    assert [i.code for i in result.issues] == ["unknown_source"]
+    assert [i.code for i in result.issues] == ["unknown_output"]
     assert events[-1] == ("failed", 3)
 
 

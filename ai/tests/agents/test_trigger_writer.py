@@ -10,13 +10,13 @@ from core.agents.writers import WriterUnavailable, describe, description_issues,
 from core.agents.writers.triggers import PROMPT, limit_for
 from core.llm import FakeGateway, LLMOutputInvalid, LLMUnavailable, use_fake
 from core.spec import PLATFORM_LIMITS, SkillSpec, draft_description
-from tests.agents.helpers import ScriptedGateway, good_spec
+from tests.agents.helpers import ScriptedGateway, full_cited_spec
 
 GOOD = "Designs evaluation sets for LLM features. Use when testing a chatbot. Not for training."
 
 
 def spec() -> SkillSpec:
-    return SkillSpec.model_validate_json(json.dumps(good_spec()))
+    return SkillSpec.model_validate_json(json.dumps(full_cited_spec()))
 
 
 def reply(text: str) -> dict[str, Any]:

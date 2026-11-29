@@ -1,13 +1,13 @@
 # Skill Architect v1 and the writers (AI-07, AI-12, AI-13, AI-14)
 
-Owner: the AI Lead (AI-07 to AI-14). The writers are in [Writers (AI-13, AI-14)](#writers-ai-13-ai-14).
+Owner: Track B, covered by the AI Lead (AI-07 to AI-14). The writers are in [Writers (AI-13, AI-14)](#writers-ai-13-ai-14). **AI-07's gate passed on 2026-11-29: 103 of 103 valid** (see [Results](#results)).
 
 ## Done-when, and where each stands
 
 | Task | Done-when (plan) | Status |
 |---|---|---|
-| AI-07 | At least 90% of the 103 test requests produce a valid SkillSpec | **Not measured yet.** It needs one live run (`--set all --live`, about $10–20) |
-| AI-12 | "Seed skills generated with sources" | **Not met yet.** For 15 Dec it is met **on fixture passages with a live model**: the 10 seed requests (`--set seed --live`, with `SKILLFORGE_RETRIEVER=fake`) all get a valid spec that cites retrieved pages. DE's knowledge store does not hold the seed domains yet, so the real-retriever run comes later |
+| AI-07 | At least 90% of the 103 test requests produce a valid SkillSpec | **Met: PASSED 103 of 103 on 2026-11-29** (E13, $2.97), on the path without web knowledge: `architect/generate` v3, `architect/repair` v1, `SkillSpecResponse`. That path is unchanged by AI-12 (a request with no passages gets exactly it) |
+| AI-12 | "Seed skills generated with sources" | **Not met yet.** For 15 Dec it is met **on fixture passages with a live model**: the 10 seed requests (`--set seed --live`, with `SKILLFORGE_RETRIEVER=fake`) all get a valid spec that cites retrieved pages. DE's knowledge store does not hold the seed domains yet, so the real-retriever run comes later. Planned as E15: a dev pilot, then one seed run with `--writers` for AI-12 and AI-13 |
 | AI-13 | "No uncited claims in reference files" | **Not met yet.** Built and tested offline. It needs the live seed run with `--writers`: all 10 specs valid, a file for every reference, 0 uncited claims. The weakly-supported rate is reported, with no gate yet |
 | AI-14 | "Trigger accuracy measured in AI-17" | **Built and tested offline.** Done when AI-17 (Yousef) measures the descriptions against the seed benchmark's trigger prompts |
 
@@ -21,7 +21,7 @@ from core.agents import build_spec
 
 result = await build_spec(analyzed, existing_names=registry_names, on_progress=callback)
 if result.ok:
-    spec = result.spec            # passed validate_spec, check_spec and copied_text
+    spec = result.spec            # passed validate_spec (and, with passages, check_spec and copied_text)
     result.passages               # what the Architect was given
     result.evidence               # {reference id: [chunk ids]}: for AI-13
 else:
@@ -53,15 +53,17 @@ START → research → write → enforce → check ─(valid)──────�
 - **No passages** (a domain with nothing in the store), or an **empty index** (`EmptyIndexError`): the Architect designs without web knowledge. An empty index adds a `knowledge_unavailable` warning.
 
 ### `write`
-- **Prompts:** attempt 1 uses `architect/generate`. Attempts 2 and 3 use `architect/repair`, with the previous draft and the issues as `path  code  message`.
+- **Prompts:** attempt 1 generates, attempts 2 and 3 repair, with the previous draft and the issues as `path  code  message`. There are two pairs:
+  - **with passages** (AI-12): `architect/generate-cited` v1 and `architect/repair-cited` v1, answering in `SkillSpecCitedResponse`;
+  - **without passages** (an empty index, nothing found for the domain, or `knowledge=False`): `architect/generate` v3 and `architect/repair` v1, answering in `SkillSpecResponse`, exactly what AI-07's gate measured (E13), with exactly the same inputs.
 - **How the model gets the passages:** through `wrap_passages` and `UNTRUSTED_DATA_RULE` (AI-19 layer 3), plus a list of source ids with their chunk ids.
   - The model may **cite source ids only**. It never writes a URL or a `sources[]` entry.
   - Page titles stay inside the wrapped block.
-- **What the prompts ask for:**
-  - 1–4 `knowledge.references` (`references/<id>.md`, a title, and the source ids they draw on);
+- **What the cited prompts ask for:**
+  - 1–4 `references`, each with an id, a title and the source ids it draws on (`enforce` files them under `knowledge.references` as `references/<id>.md`);
   - procedures list in `uses` the references their steps rely on;
   - facts must agree with the passages, written in the model's own words.
-- **Without passages,** both prompts render exactly as v1 did.
+- **Without passages,** the v3/v1 pair renders exactly as it did in the E13 gate.
 - **Two levels of repair.** The gateway already makes one repair attempt itself for replies that don't fit the SkillSpec field rules. If that fails, the attempt counts as failed, and the loop goes on.
 
 ### `enforce`
@@ -86,10 +88,11 @@ These rules never depend on the model. They are deterministic and idempotent.
 
 ### `check`
 1. **`validate_spec`.** Its errors fail the attempt.
-2. **On a valid spec:**
+2. **On a valid spec with passages:**
    - **`check_spec`** (AI-19 layer 4) catches `injection-url`, `injection-secret` and `injection-override` errors, for example a URL that isn't one of the passages' pages.
    - **`copied_text` ("summarise, never paste", review F15)** is an error when a free-text field shares 12 or more consecutive words with a passage (case and punctuation ignored).
    - Both send the spec to repair.
+   - **Without passages they don't run:** there is no retrieved text to carry an injection, and the path stays exactly what AI-07's gate measured (E13). Run offline on E13's 103 valid specs, `check_spec` with no passages would have failed 3 of them on ordinary content (a URL in a test prompt, "credentials" in a threat model, the Defend Trade Secrets Act in an NDA skill).
 3. **Warnings are allowed:**
    - `knowledge_unused` (passages found, none cited);
    - `knowledge_unavailable` (an empty index);
@@ -150,7 +153,28 @@ descriptions = (await describe(result.spec)).by_target   # {target: description}
 - **What the compiler (BE-09) does with it:** writes the `references/*.md` files, and uses the description. With no draft it uses `draft_description`, as today.
 - **When:** it touches `core/pipeline/interface.py`, so it comes after review batch `-c1` is merged, and needs Backend's approval. Neither done-when depends on it.
 
-**Prompts and model.** The Architect's prompts are in `ai/prompts/architect/` (version 2); the writers' are in `ai/prompts/writers/` (version 1). Their example spec is a synthetic `meeting-minutes` skill, not one of the test requests, and a test checks that it is valid. The model role is `architect`: Claude Sonnet 5.5, `max_tokens` 24000, timeout 300 s.
+
+**Prompts and model.** The prompts are in `ai/prompts/architect/`: `generate` version 3 and `repair` version 1 (no web knowledge), and `generate-cited` version 1 and `repair-cited` version 1 (with passages). The cited pair is the v3/v1 text plus AI-12's knowledge rules; the writers' prompts are in `ai/prompts/writers/` (version 1). Since version 2 (2026-11-26, before any live run), `generate` also tells the model three rules `validate_spec` enforces:
+- the field length limits;
+- the exact way the description is built from the summary and triggers, and its limit;
+- the words a skill name must not contain.
+
+Version 3 (after review on #44) states the reserved-words rule only when the validator applies it to the request's targets. Those are the targets `enforce` will set: today, only when claude is among them, which includes the default claude and codex. Each value is a template input computed from `core/spec`, never typed into the prompt:
+- `core.agents.architect.length_limits`;
+- `DESCRIPTION_PARTS`;
+- `reserved_name_words(targets)`, the one function the validator's `reserved_name` rule also uses.
+
+`tests/agents/test_architect_prompt.py` checks each value against the code. For every combination of targets, it also checks that the prompt states the rule exactly when the validator applies it. Their example spec is a synthetic `meeting-minutes` skill, not one of the test requests, and a test checks that it is valid. The model role is `architect`: Claude Sonnet 5.5, `max_tokens` 24000, timeout 300 s.
+
+**The response schema is trimmed (`SkillSpecResponse`).** The model answers in `core/agents/spec_draft.py`'s `SkillSpecResponse`, sent as a strict schema, not the full `SkillSpec`.
+- **Why:** providers compile a strict schema into a grammar, and the full one is too large. In the two E13 dev pilots of 2026-11-28 (both invalid), every host refused every call with HTTP 400, "the compiled grammar is too large". That happened first with `SkillSpec`, and then with the relaxed `SkillSpecDraft`. In strict mode the grammar grows with the schema's structure, because every field is required, not with its value constraints.
+- **What it is:** two steps, both generated from `SkillSpec`, so neither can drift from it.
+  - `SkillSpecDraft` keeps the fields, nesting, types and enums but drops every value constraint: patterns, lengths, item counts, formats, `const`, defaults and uniqueness.
+  - `SkillSpecResponse` then also leaves out the fields the model never writes. `enforce` sets `spec_version`, `targets`, `skill.kind` and `skill.domain`, and v0 leaves `knowledge` and `sources` empty.
+- **Its shape is pinned.** It has 9 objects, 33 properties and 15 arrays. A one-request probe on 2026-11-29 got it accepted live, where the draft (12 objects, 49 properties, 19 arrays) was refused. `tests/agents/test_spec_draft.py` pins that shape, so the schema can't silently grow back; growing it needs a new probe.
+- **Nothing is lost:** `enforce` and the full `validate_spec` still run on every reply. A broken constraint comes back through the repair loop as a coded issue.
+- **With passages: `SkillSpecCitedResponse`** (AI-12). It is `SkillSpecResponse` plus one flat top-level list, `references: [{id, title, sources}]`. The model still never writes `knowledge` or `sources`: `nest_references` (in `enforce`) moves the list under `knowledge.references` and sets each `file`, and `enforce` builds `sources[]` from the retrieved pages. Flat rather than nested, to keep the grammar small: 10 objects, 37 properties, 17 arrays. That is between the accepted 9/33/15 and the refused 12/49/19, so it counts as accepted only once a live call uses it (the AI-12 dev pilot); `tests/agents/test_spec_draft.py` pins it until then.
+- **Fallback, documented but not built:** if a host ever refuses `SkillSpecResponse`, use JSON mode (`response_format={"type": "json_object"}`). It sends no schema, so there is no grammar, and the gateway's existing schema repair still applies. The same probe got HTTP 200 for it, but its first reply had one unknown field, so it needs that repair more often than a strict schema does.
 
 **Tracing is off.** LangGraph comes with LangSmith tracing, which the Architect switches off by default (`LANGSMITH_TRACING=false`), because traces would contain users' requests.
 
@@ -158,36 +182,67 @@ descriptions = (await describe(result.spec)).by_target   # {target: description}
 ```bash
 cd ai
 .venv/Scripts/python -m evaluation.architect check-data              # the 103 + 10 test requests
-.venv/Scripts/python -m evaluation.architect run --set all --live    # AI-07, REAL calls: about $10–20
-SKILLFORGE_RETRIEVER=fake .venv/Scripts/python -m evaluation.architect run --set seed --live
-                                                                     # AI-12 on fixture passages: about $1–3
-SKILLFORGE_RETRIEVER=fake .venv/Scripts/python -m evaluation.architect run --set seed --writers --live
-                                                                     # AI-12 + AI-13 + AI-14: about $3–6
+.venv/Scripts/python -m evaluation.architect estimate --set all [--tokens-from <pilot run folder>]   # no calls
+# a dev pilot first (REAL calls), then the gate with the pilot's measured tokens (REAL calls):
+.venv/Scripts/python -m evaluation.architect run --set dev --ids d-02,d-03,d-06,d-07,d-10,d-13,d-17,d-20 --live --budget-usd 2 --retry-errors --concurrency 2
+.venv/Scripts/python -m evaluation.architect run --set all --live --budget-usd <B> --retry-errors --concurrency 2 --tokens-from <pilot run folder>
+# AI-12 + AI-13 + AI-14 on the fixture passages (REAL calls; see "AI-12 and AI-13" below):
+SKILLFORGE_RETRIEVER=fake .venv/Scripts/python -m evaluation.architect run --set seed --writers --live --budget-usd <B> --retry-errors --concurrency 2
 ```
+- **The gate budget `<B>`** is min(103 × the pilot's measured cost per request × 1.5, $10). Pass the pilot's folder as `--tokens-from`. Without it, the pre-start check uses the assumed output tokens, and it can refuse a budget that the measured cost fits.
 
-**The sets:**
-- **`all` (AI-07):** the 3 example AnalyzedRequests, plus the 100 analyzer gate requests built **from their labels**. So the score measures the Architect alone. Vague requests count as "questions skipped".
+## Results
+- **Dev pilot** (`architect-dev-2026-11-29`, E13 final): **8 of 8 valid, all on the first try, $0.24**.
+  - **Setup:** run `20261129T003353Z`, code at 19ae080, `architect/generate` v3, the trimmed strict schema `SkillSpecResponse`, Sonnet 5.5.
+  - **Cost:** $0.0295 per request, about 5,330 input and 1,887 output tokens per call.
+  - **Other results:** safety guardrails 100%, 0 errors, 0 retries, no fallback.
+  - **Gate budget it set:** $4.56.
+- **Gate** (`architect-all-2026-11-29`, E13 final): **PASSED, 103 of 103 valid (100%), $2.97**.
+  - **Setup:** run `20261129T130032Z`, from a clean tree at 16ba6fc:
+    ```
+    run --set all --live --budget-usd 4.56 --retry-errors --concurrency 2 --tokens-from evaluation/architect/runs/20261129T003353Z
+    ```
+  - **Attempts:** 102 valid on the first try (99%). `gate:marketing-strategist/req-2` needed 3 attempts.
+  - **Other results:** safety guardrails 100%, 0 errors, 0 retries, no fallback, no cut-off; 105 calls (103 generate, 2 repair).
+  - **Cost and time:** $2.9697 of the $4.56 budget ($0.0288 per request), in 758 s.
+- **Invalid, before those** (both $0):
+  - `architect-dev-2026-11-28`: the full `SkillSpec` schema was refused by every host, "compiled grammar too large".
+  - `architect-dev-2026-11-28-2`: the relaxed `SkillSpecDraft` was refused the same way.
+- **Follow-ups (not validator gaps):** both are rules about what the Architect writes. The validator only requires the `disclaimer` and `human_review` guardrails at `must` in high-risk domains.
+  - A high-risk medical spec (pilot d-07) has a `should` scope guardrail that should be `must`.
+  - The same spec hard-codes "911"; the emergency number should come from the notes or the user's country.
+
+## Running it
+- **Run rules for live runs** (decided 2026-11-26, before the first live architect run; each report states them):
+  - **Budget:** `--live` needs `--budget-usd`. The run refuses before any call when the expected estimate is over it, and stops calling once the spend of all its segments reaches it (exit 3, does not count).
+  - **Retry (`--retry-errors`):** a request that ends in a provider error is retried once, at the end of the segment. If it fails again it counts as not valid.
+  - **Pause:** after 5 requests in a row end in a provider error (`--pause-after`), no new request starts (exit 5). Resume it later with `--resume`.
+  - **Validity:** a complete run where under 95% of the requests got a prediction (98 of 103) is INVALID (exit 4): a provider failure, not a measurement. It is repeated.
+  - **Call log:** `runs/<UTC>/calls.jsonl` has every call attempt (metadata only, with the sanitized provider error detail). The report counts the failed attempts by error, HTTP status, provider and model link.
+- **Cost estimate (no call):** `estimate --set all` renders every request's prompt as it will be sent, adds the response schema, and converts characters to tokens with a ratio measured on the AI-05 v3 dev run (`evaluation/architect/estimate.py`). Output tokens are assumed until a pilot runs. After that, `--tokens-from <pilot run folder>` takes the measured tokens per call and calls per request from its `calls.jsonl`. It prints expected, high (3 attempts for every request) and worst (also gateway repairs, replies near `max_tokens`, and the Opus fallback). On 2026-11-26 the 103 came to $7.86 expected, $30.79 high and $344 worst; that was with the full schema and assumed output. From the 29 Nov pilot's measured tokens they came to $3.04 expected and $12.37 high, and the gate cost $2.97. `run --live` refuses when the expected cost is over `--budget-usd`, as AI-05 does; the budget cap bounds the rest.
+- **Dev pilots:** `--set dev` builds the analyzer's dev requests the same way. It is for pilots and prompt work only and is never part of the 103. The gate set is never used for tuning.
+- **The test requests:** the 3 example AnalyzedRequests, plus the 100 analyzer gate requests built **from their labels**. So the score measures the Architect alone. Vague requests count as "questions skipped".
+- **End to end:** `--end-to-end` runs the real safety screen and analyzer first.
+- **What a run writes:**
+  - **The report**, tracked in Git: `ai/evaluation/architect/reports/architect-<set>[-e2e]-<date>.md` and `.json`. A second run on the same day gets `-2`, `-3`, …, so a reviewed report is never overwritten. Only `--live` runs go here.
+  - **The raw outputs**, ignored by Git: `ai/evaluation/architect/runs/<UTC>/` holds `manifest.json` (what the run measures), `predictions.jsonl` and **every generated spec** in `specs/`, for review by hand. The folder is made before the first call, and each request's spec and line are saved the moment it finishes. The report's `run` field names this folder. A fake smoke run keeps its report here too.
+  - **Resume:** if a run dies, `run --set all --live --resume ai/evaluation/architect/runs/<UTC>` runs only the requests that have no saved outcome and writes the report from everything saved. It refuses when the prompts, model, data, items or mode differ from the manifest.
+- **The report:** valid rate, first-try rate, the attempts histogram, the most common failure codes, safety-guardrail compliance and identity fidelity.
+- **The gate:** exactly 103 requests, at least 90% valid. A fake run prints "does NOT count for AI-07", because the fake gives every request the same canned spec.
+
+## AI-12 and AI-13 (the seed set)
 - **`seed` (AI-12):** the clear request (`req-1`) of each of the 10 seed-benchmark skills, built from labels the same way. They come from the reviewed seed release 1.0.0 (`SEED_SET_RELEASE`). The analyzer gate keeps release 0.1.0, which it was measured on.
-- **Knowledge:** with `SKILLFORGE_RETRIEVER=fake`, passages come from `tests/fixtures/knowledge/passages.yaml`. Version 1.1.0 covers all 10 seed domains; its header records where each passage came from. The report names the retriever it used (and, for the fake, the fixture version and sha256).
-
-**End to end:** `--end-to-end` runs the real safety screen and analyzer first.
-
-**What a run writes:**
-- **The report**, tracked in Git: `ai/evaluation/architect/reports/architect-<set>[-e2e]-<date>.md` and `.json`. A second run on the same day gets `-2`, `-3`, …, so a reviewed report is never overwritten. Only `--live` runs go here.
-- **The raw outputs**, ignored by Git: `ai/evaluation/architect/runs/<UTC>/` holds `predictions.jsonl` and **every generated spec** in `specs/`, for review by hand. The report's `run` field names this folder. A fake smoke run keeps its report here too.
-
-**What the report shows:**
-- valid rate, first-try rate, the attempts histogram, the most common failure codes, safety-guardrail compliance and identity fidelity;
-- **knowledge metrics:** requests with passages, valid specs with references and sources, and sources traced to a retrieved page.
-
-**The verdicts:**
-- **AI-07:** exactly 103 requests, at least 90% valid.
-- **AI-12:** all 10 seed requests valid, all with cited sources, and every source a retrieved page.
-- **AI-13** (with `--writers`): all 10 valid, a file for every reference, 0 uncited claims.
-  - The report also shows dropped and weakly supported claims, the descriptions and their fallbacks.
-  - It lists **10 random claims** (seed 20261119), each with its cited chunk text, for a human check.
-  - The files and descriptions go to the run folder (`references/`, `descriptions.json`).
-- A fake run prints "does NOT count" for each of them.
+- **Knowledge:** with `SKILLFORGE_RETRIEVER=fake`, passages come from `tests/fixtures/knowledge/passages.yaml`. Version 1.1.0 covers all 10 seed domains; its header records where each passage came from. The manifest and the report name the retriever (and, for the fake, the fixture version and sha256); a resumed run must use the same.
+- **`--writers`:** AI-13 and AI-14 run after each valid spec, in the same request as the Architect. So the budget covers their calls, and a writer's provider failure (`WriterUnavailable`) is a provider error of the request: the retry and pause rules apply to it.
+- **What the run folder also holds:** `research/<id>.json` (the passages and each reference's evidence), `written/<id>.json` (the reference files' claims, support scores and dropped claims, and the descriptions), the files under `references/<id>/`, and `descriptions.json`. A resumed run scores from these exactly as a fresh one.
+- **Knowledge metrics in the report:** requests with passages, valid specs with references and sources, and sources traced to a retrieved page.
+- **The verdicts:**
+  - **AI-12:** all 10 seed requests valid, all with cited sources, and every source a retrieved page.
+  - **AI-13** (with `--writers`): all 10 valid, a file for every reference, 0 uncited claims.
+    - The report also shows dropped and weakly supported claims, the descriptions and their fallbacks.
+    - It lists **10 random claims** (seed 20261119), each with its cited chunk text, for a human check.
+  - The run rules (budget, pause, validity) fail these verdicts as they fail the gate.
+  - A fake run prints "does NOT count" for each of them.
 
 ## Dependency note
 LangGraph is pinned at `1.2.14`, published on 6 Oct 2026. `pyproject.toml` sets `[tool.uv] exclude-newer = "2026-10-10T00:00:00Z"`, so `uv lock` only picks releases at least two weeks old, for every package, including LangGraph's own dependencies. When you upgrade:

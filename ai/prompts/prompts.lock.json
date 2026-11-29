@@ -1,19 +1,39 @@
 {
   "analysis/request": {
-    "sha256": "9703ecce02392c18a5f7f3e82c66e73f4917fa91b97299e4991198e408867964",
-    "version": 1
+    "sha256": "5c7d1a70ec0530a952dca242c042ebf0adf5b638bc281e6df8309ea163748260",
+    "version": 3
   },
   "analysis/safety": {
     "sha256": "dfa42e383ae2e1a3d29bafa95ede6011b83991b4a29e7c4701b057cbe0223a0e",
     "version": 1
   },
   "architect/generate": {
-    "sha256": "b7a266d95c0e5ef36dba64f083015edd68b200e44749e48cf0cfa43ddd8c910a",
-    "version": 2
+    "sha256": "0b8581b16cecb583b6d2b58ab8c0a285d185dd03b13a9125e01d183265831800",
+    "version": 3
+  },
+  "architect/generate-cited": {
+    "sha256": "8aec1cc1567a66eb58875182c4d588056a5b8dae7ef5782f07a909e5880351b1",
+    "version": 1
   },
   "architect/repair": {
-    "sha256": "ca6400a243844ffb6b4bae7a14b83e6becbf3dba1e16557301ab27db53958f7b",
+    "sha256": "2d959799967f284e829ebc5f00f5b3c2e3acf3cee9a36abf07699fef7bc13019",
+    "version": 1
+  },
+  "architect/repair-cited": {
+    "sha256": "bdbd5b34cd70a2e1a76ddfbe616add4fbe38f68dfb613536a8d65a07282bb0f4",
+    "version": 1
+  },
+  "evaluation/ai15_refine": {
+    "sha256": "779c8d65bd21b86ddd0999b803a941e5fdc0207e0efc7b37890dcaea6ddc7dec",
     "version": 2
+  },
+  "evaluation/answer": {
+    "sha256": "7c62cc0335d720a68b96168af87f0173f8e2b2ee39224611f995aba28c9cf4f8",
+    "version": 2
+  },
+  "evaluation/judge": {
+    "sha256": "5bf2e14c8b5602c2813e2dfdf2942eb29e75bbfe5280c15e9bf0c04870a5ff1d",
+    "version": 1
   },
   "knowledge/injection": {
     "sha256": "d08a14e85de926b9e0e5db6fdf07fd293c2403eedc27dfec955b236d3cdc1e50",

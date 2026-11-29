@@ -8,8 +8,13 @@ A LangGraph flow:  research -> write -> enforce -> check -> (valid: done | error
 at most MAX_ATTEMPTS model calls.
 - `research` retrieves passages for the request (contract A4) and numbers their pages src-1,
   src-2, ... It makes no model call.
-- `write` asks the model for a SkillSpec (architect/generate, then architect/repair with the
-  issues), with the passages wrapped as untrusted data (AI-19 layer 3).
+- `write` asks the model for a SkillSpec in a trimmed strict schema (core/agents/spec_draft.py;
+  the full SkillSpec's grammar is too large for the providers, E13), then repairs it with the
+  issues. Two prompt pairs:
+  - with passages: architect/generate-cited and architect/repair-cited, schema
+    SkillSpecCitedResponse; the passages are wrapped as untrusted data (AI-19 layer 3);
+  - without (empty index, nothing found, knowledge=False): architect/generate v3 and
+    architect/repair v1, schema SkillSpecResponse, exactly what AI-07's gate measured (E13).
 - `enforce` applies the rules that must never depend on the model: identity from the analysis,
   one `must` guardrail per safety condition, and `sources[]` built from the passages the spec
   cites (the model only cites ids; it never writes a URL or a source).
@@ -22,8 +27,12 @@ import os
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from types import NoneType, UnionType
+from typing import Any, TypedDict, Union, get_args, get_origin
 
+from pydantic import BaseModel, StringConstraints
+
+from core.agents.spec_draft import SkillSpecCitedResponse, SkillSpecResponse, nest_references
 from core.analysis import AnalyzedRequest
 from core.analysis.safety import CONDITION_DESCRIPTIONS
 from core.analysis.types import SafetyCondition
@@ -50,6 +59,7 @@ from core.llm import (
 from core.llm.errors import ConfigError
 from core.spec import (
     CAPABILITIES,
+    DESCRIPTION_PARTS,
     GUARDRAIL_CATEGORIES,
     HIGH_RISK_AREAS,
     PLATFORM_LIMITS,
@@ -58,9 +68,19 @@ from core.spec import (
     TARGETS,
     Issue,
     SkillSpec,
+    reserved_name_words,
     validate_spec,
 )
-from core.spec.models import Source
+from core.spec.models import (
+    Evaluation,
+    Expertise,
+    Guardrail,
+    Output,
+    Procedure,
+    SkillMeta,
+    Source,
+    Triggers,
+)
 
 # LangGraph ships with LangSmith tracing support. Keep it off unless someone turns it on on
 # purpose: traces would contain users' requests.
@@ -71,8 +91,20 @@ from langgraph.graph import END, START, StateGraph  # noqa: E402
 
 GENERATE = "architect/generate"
 REPAIR = "architect/repair"
+# With retrieved passages (AI-12) the Architect uses its own pair of prompts and the cited
+# response schema. GENERATE/REPAIR and RESPONSE_MODEL stay exactly what AI-07's gate (E13)
+# measured, and are what a request with no passages gets.
+GENERATE_CITED = "architect/generate-cited"
+REPAIR_CITED = "architect/repair-cited"
 MAX_ATTEMPTS = 3
 DEFAULT_TARGETS = ["claude", "codex"]
+# The schema the model is asked to answer in (sent as a strict response_format): the trimmed
+# SkillSpecResponse, because providers refuse the full SkillSpec's grammar as too large (E13;
+# core/agents/spec_draft.py). `enforce` fills the fields it leaves out, and the full SkillSpec
+# is still enforced by validate_spec in `check`.
+RESPONSE_MODEL = SkillSpecResponse
+# With passages: SkillSpecResponse plus a flat `references` list (core/agents/spec_draft.py).
+CITED_RESPONSE_MODEL = SkillSpecCitedResponse
 
 # Research (AI-12): up to MAX_QUERIES queries, RESEARCH_K passages each, MAX_PASSAGES kept.
 MAX_QUERIES = 3
@@ -360,6 +392,11 @@ def required_guardrails(analyzed: AnalyzedRequest) -> list[dict[str, str]]:
     return guardrails
 
 
+def spec_targets(analyzed: AnalyzedRequest) -> list[str]:
+    """The targets every spec for this request gets (`enforce` sets them)."""
+    return list(analyzed.targets) or list(DEFAULT_TARGETS)
+
+
 def enforce(
     analyzed: AnalyzedRequest,
     draft: Mapping[str, Any],
@@ -375,14 +412,14 @@ def enforce(
     sources (no passages), references, sources and `uses` are emptied: never an invented
     source. None (direct callers) leaves knowledge as it is.
     """
-    spec = copy.deepcopy(dict(draft))
+    spec = copy.deepcopy(nest_references(draft))  # a cited reply's references, as SkillSpec
     spec["spec_version"] = SPEC_VERSION
     skill = spec.setdefault("skill", {})
     skill["kind"] = analyzed.kind
     skill["domain"] = analyzed.domain
     if analyzed.skill_name and analyzed.skill_name not in existing_names:
         skill["name"] = analyzed.skill_name
-    spec["targets"] = list(analyzed.targets) or list(DEFAULT_TARGETS)
+    spec["targets"] = spec_targets(analyzed)
     required = required_guardrails(analyzed)
     ours = {g["id"] for g in required}
     theirs = [g for g in spec.get("guardrails", []) if g.get("id") not in ours]
@@ -410,12 +447,65 @@ def enforce(
 
 # ------------------------------------------------------------------ prompt inputs
 
+# The text fields the prompt states a length limit for, in the order it lists them. The limits
+# themselves are read from the SkillSpec models (core/spec/models.py), never typed here, so the
+# prompt cannot drift from what validate_spec enforces.
+LIMITED_FIELDS: tuple[tuple[str, type[BaseModel], str], ...] = (
+    ("skill.name", SkillMeta, "name"),
+    ("every id", Procedure, "id"),
+    ("skill.title, procedure and output titles", SkillMeta, "title"),
+    ("skill.summary", SkillMeta, "summary"),
+    ("each triggers.use_when / avoid_when item", Triggers, "use_when"),
+    ("each expertise principle", Expertise, "principles"),
+    ("each procedure step", Procedure, "steps"),
+    ("each output section heading", Output, "sections"),
+    ("each guardrail rule", Guardrail, "rule"),
+    ("each evaluation test_prompt and should_not_trigger prompt", Evaluation, "test_prompts"),
+    ("each evaluation rubric item", Evaluation, "rubric"),
+)
 
-def _knowledge_inputs(found: Research) -> dict[str, Any]:
+
+def max_length(model: type[BaseModel], name: str) -> int:
+    """The max_length of a string field, or of the strings in a list field."""
+    info = model.model_fields[name]
+    annotation: Any = info.annotation
+    found = list(info.metadata)
+    while True:
+        origin = get_origin(annotation)
+        if origin in (Union, UnionType):
+            annotation = next(a for a in get_args(annotation) if a is not NoneType)
+        elif origin is list:
+            annotation = get_args(annotation)[0]
+        else:
+            break
+    found += list(get_args(annotation)[1:])  # Annotated[str, StringConstraints(...)]
+    for meta in found:
+        if isinstance(meta, StringConstraints) and meta.max_length is not None:
+            return meta.max_length
+    raise ValueError(f"{model.__name__}.{name} has no max_length")
+
+
+def length_limits() -> list[dict[str, Any]]:
+    return [{"field": label, "max": max_length(m, f)} for label, m, f in LIMITED_FIELDS]
+
+
+def prompts_for(found: Research | None) -> tuple[str, str]:
+    """(generate, repair) prompt ids: the cited pair when research found passages."""
+    if found is not None and found.passages:
+        return GENERATE_CITED, REPAIR_CITED
+    return GENERATE, REPAIR
+
+
+def response_model_for(found: Research | None) -> type[BaseModel]:
+    return CITED_RESPONSE_MODEL if found is not None and found.passages else RESPONSE_MODEL
+
+
+def _knowledge_inputs(found: Research | None) -> dict[str, Any]:
     """The passages as untrusted data (AI-19 layer 3) and the source ids the model may cite.
-    Page titles stay inside the wrapped block; the id list names chunk ids only."""
-    if not found.passages:
-        return {"knowledge": "", "knowledge_rule": "", "source_ids": []}
+    Page titles stay inside the wrapped block; the id list names chunk ids only. Without
+    passages: nothing, so GENERATE/REPAIR get exactly the inputs they were measured with."""
+    if found is None or not found.passages:
+        return {}
     return {
         "knowledge": wrap_passages(found.passages),
         "knowledge_rule": UNTRUSTED_DATA_RULE,
@@ -438,9 +528,16 @@ def _generate_inputs(
         "severities": list(SEVERITIES),
         "guardrail_categories": list(GUARDRAIL_CATEGORIES),
         "description_limit": min(PLATFORM_LIMITS[t].description for t in TARGETS),
+        "description_parts": dict(DESCRIPTION_PARTS),
+        "length_limits": length_limits(),
+        # Only the words validate_spec will apply to this request's targets: none for a request
+        # whose targets have no reserved words, and then the prompt does not state the rule.
+        "reserved_name_words": sorted(
+            {w for words in reserved_name_words(spec_targets(analyzed)).values() for w in words}
+        ),
         "required_guardrails": required_guardrails(analyzed),
         "name_hint": name_hint,
-        **_knowledge_inputs(found or Research()),
+        **_knowledge_inputs(found),
     }
 
 
@@ -459,7 +556,7 @@ def _repair_inputs(
         "issues": [str(i) for i in issues],
         "attempt": attempt,
         "max_attempts": MAX_ATTEMPTS,
-        **_knowledge_inputs(found or Research()),
+        **_knowledge_inputs(found),
     }
 
 
@@ -481,14 +578,16 @@ async def _write(state: _State) -> _State:
         progress("repairing" if repairing else "attempt", attempt)
     analyzed = state["analyzed"]
     found = state.get("research") or Research()
+    generate, repair = prompts_for(found)
+    model = response_model_for(found)
     try:
         if repairing:
             assert previous is not None
             inputs = _repair_inputs(analyzed, previous, state.get("issues", []), attempt, found)
-            spec = await complete(REPAIR, inputs, SkillSpec)
+            spec = await complete(repair, inputs, model)
         else:
             inputs = _generate_inputs(analyzed, state.get("existing_names", ()), found)
-            spec = await complete(GENERATE, inputs, SkillSpec)
+            spec = await complete(generate, inputs, model)
     except LLMRefused as exc:  # LLMRefused is a subclass of LLMOutputInvalid: check it first
         raise ArchitectRefused("the model refused to design this skill") from exc
     except LLMOutputInvalid:
@@ -510,10 +609,17 @@ async def _enforce(state: _State) -> _State:
 
 
 def knowledge_issues(spec: SkillSpec, analyzed: AnalyzedRequest, found: Research) -> list[Issue]:
-    """After validate_spec: AI-19's check_spec (layer 4) and copied_text (errors), plus a
-    `knowledge_unused` warning when passages were found but no reference cites them."""
-    issues = check_spec(spec, request=analyzed, passages=found.passages)
-    issues += copied_text(spec, found.passages)
+    """After validate_spec, with passages: AI-19's check_spec (layer 4) and copied_text (errors),
+    plus a `knowledge_unused` warning when no reference cites them.
+
+    Without passages there is no retrieved text to carry an injection, and these checks do not
+    run: that path stays exactly what AI-07's gate measured (E13). Run on E13's 103 valid specs,
+    check_spec with no passages would have failed 3 on ordinary content (a URL in a test prompt,
+    "credentials" in a threat model, the Defend Trade Secrets Act in an NDA skill)."""
+    issues: list[Issue] = []
+    if found.passages:
+        issues += check_spec(spec, request=analyzed, passages=found.passages)
+        issues += copied_text(spec, found.passages)
     if found.index_empty:
         issues.append(
             Issue(
@@ -610,7 +716,7 @@ async def build_spec(
         spec=spec,
         attempts=final.get("attempt", 0),
         issues=tuple(final.get("issues", [])),
-        prompt_versions={p: load_prompt(p).version for p in (GENERATE, REPAIR)},
+        prompt_versions={p: load_prompt(p).version for p in prompts_for(found)},
         passages=found.passages,
         evidence=evidence_for(spec, found) if spec is not None else {},
     )

@@ -31,7 +31,7 @@ LABELS = AnalyzerInfo(prompt_id="labels", prompt_version=1)
 @dataclass(frozen=True)
 class ArchitectItem:
     id: str
-    source: str  # "example" or "gate"
+    source: str  # "example", "gate", "seed" or "dev"
     text: str  # the original request text (for --end-to-end)
     analyzed: AnalyzedRequest
 
@@ -86,6 +86,15 @@ def seed_items() -> list[ArchitectItem]:
     ]
 
 
+def dev_items() -> list[ArchitectItem]:
+    """The analyzer's dev requests, built the same way. For pilot runs and prompt work only:
+    never part of the 103 or the seed set, and neither of those is ever used for tuning."""
+    return [
+        ArchitectItem(f"dev:{i.id}", "dev", i.text, from_labels(i))
+        for i in analyzer_data.load_set("dev")
+    ]
+
+
 def load_items(name: str) -> list[ArchitectItem]:
     if name == "examples":
         return example_items()
@@ -93,6 +102,8 @@ def load_items(name: str) -> list[ArchitectItem]:
         return gate_items()
     if name == "seed":
         return seed_items()
+    if name == "dev":
+        return dev_items()
     return example_items() + gate_items()
 
 
@@ -117,7 +128,7 @@ def _examples_hash() -> str:
 
     digest = hashlib.sha256()
     for path in sorted(EXAMPLES_DIR.glob("*.json")):
-        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+        digest.update(path.name.encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n"))
     return digest.hexdigest()
 
 
