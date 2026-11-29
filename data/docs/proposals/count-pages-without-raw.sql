@@ -5,7 +5,7 @@
 -- It changes nothing: one SELECT in a READ ONLY transaction.
 --
 -- Run it (from the repo root, PowerShell, the local container running):
---   Get-Content -Raw data/docs/proposals/count-pages-without-raw.sql | docker exec -i skillforge-postgres psql -U skillforge -d skillforge -v ON_ERROR_STOP=1
+--   Get-Content -Raw data/docs/proposals/count-pages-without-raw.sql | docker compose exec -T postgres psql -U skillforge -d skillforge -v ON_ERROR_STOP=1
 --
 -- as_of: the date to count for. now() = today. For the planned rebuild date, replace now() in the first CTE with
 -- for example timestamptz '2027-01-15 00:00+00': raw pages that are still there today may be too old by then.
