@@ -1,6 +1,7 @@
 # Proposal: a re-fetch job before a rebuild
 
-Status: **draft, 27 November 2026. A proposal only: no code was written.** It fills step 2 of `de-rebuild-after-extraction-change.md`.
+Status: **draft, version 2, 29 November 2026. A proposal only: no code was written.** It fills step 2 of `de-rebuild-after-extraction-change.md`.
+It includes AI's decisions on permanent and temporary failures (Zaid, relayed on 29 November). Where it says **DE's reading**, Zaid did not say it.
 Read from the code: `skillforge_data/crawler/` (`fetcher.py`, `run.py`, `robots.py`, `ratelimit.py`) and `pipeline/process.py`.
 
 ## Why a job is needed
@@ -28,7 +29,7 @@ The database does not record the first upload, so the selection is approximate (
 1. Build a `HttpFetcher` with the crawler's `FetchConfig`. Call `fetch(url)` **without validators**, so the request is not conditional.
 2. `ok`, same sha256 as `documents.content_hash`: put the raw object, then record it: `record_document_version()` with the same hash and the raw key sets `raw_object_key` and clears `raw_deleted_at` (it also sets `fetched_at`, `license` and `http_status`). Chunks are not touched.
 3. `ok`, another hash: hand the page to the normal pipeline **with the old AI code** (a new version, v1 chunks, raw stored), with the source's domains and licence.
-4. Anything else: record it (below).
+4. Anything else: classify it as permanent or temporary and record it (below).
 
 Each run is a `crawl_runs` row, so the identified user agent, the counters and the errors are kept like any crawl.
 
@@ -36,25 +37,66 @@ Each run is a `crawl_runs` row, so the identified user agent, the counters and t
 
 **Content can differ by bytes only.** A page with a timestamp or a token in its HTML gives a new hash on every fetch and becomes a new version. That is what a normal crawl does too.
 
+## Permanent or temporary (AI's decision)
+
+| Kind | What Zaid named | What happens |
+|---|---|---|
+| **permanent** | HTTP 404, HTTP 410, `robots.txt` **forbids** the page | the page is removed (it is not in the rebuilt set) |
+| **temporary** | timeout, 5xx, 429, `robots.txt` **cannot be reached** (5xx or timeout) | **3 attempts within 24 hours** |
+
+**The stop rule.** After the 3 attempts, the switch **stops and the case goes to Zaid** when either is true:
+- the pages still failing temporarily are **more than 5%** of the number of pages that needed a re-fetch;
+- **a whole site** failed.
+
+Not said, so open (questions at the end): what happens to the still failing pages when neither is true. Note the consequence: a page without raw HTML cannot be rebuilt, so if nothing is done it **is not in search after the swap**.
+
+**DE's reading, to confirm:**
+- one attempt = one `fetch()` call. It already retries 3 times inside (below), so a page with 5xx can get 12 requests in a day;
+- the attempts are **more than 10 minutes apart**, because an unreachable `robots.txt` is remembered for 10 minutes;
+- a "site" is one host, and it "failed" when every page of that host that needed a re-fetch failed. A host with one such page then stops the switch by itself.
+
 ## The fetcher's results
 
-`Outcome` in `fetcher.py`. The decision is "a page that cannot be fetched (404 or blocked) leaves search"; the split of `blocked` and `failed` below is **DE's proposal**.
+`Outcome` in `fetcher.py` is one of `ok`, `not_modified`, `blocked`, `too_large`, `failed`. **It has no permanent / temporary field.**
 
-| Outcome | When the code gives it | Proposal |
+| Outcome | When the code gives it | Kind |
 |---|---|---|
-| `ok` | HTTP 200 within the size limit | stored (steps 2 and 3). If the pipeline then fails, it **blocks the switch** |
-| `not_modified` | HTTP 304 | cannot happen without validators; if it does, **blocks the switch** |
-| `blocked`, "disallowed by robots.txt" | a rule forbids the URL; it is not requested | **leaves search** |
-| `blocked`, deny-list | the host is on our list | **leaves search** |
-| `blocked`, "robots.txt refused (401/403)" | the site refuses its rules; we treat the origin as disallowed | **leaves search** |
-| `blocked`, "robots.txt unavailable (...)" | **temporary**: 5xx, timeout, too many redirects, over 512 KB; the origin is disallowed for 10 minutes | **retry later; blocks the switch** |
-| `failed`, HTTP 404 or 410 | the page is gone (410 treated like 404) | **leaves search** |
-| `failed`, other | timeouts and network errors, 429 and 5xx after the retries, `Retry-After` above `max_wait`, redirect without a target or more than 5, and **401, 403 or 451 on the page itself** | **retry later; blocks the switch** |
-| `too_large` | over `max_bytes` (20 MB) | **blocks the switch** |
+| `ok` | HTTP 200 within the size limit | stored (steps 2 and 3). If the pipeline then fails, it blocks the switch (DE's reading) |
+| `not_modified` | HTTP 304 | cannot happen without validators; if it does, it blocks the switch (DE's reading) |
+| `blocked`, rule | a `robots.txt` rule forbids the URL | **permanent** |
+| `blocked`, "robots.txt unavailable" with 5xx or a timeout | the rules cannot be reached | **temporary** |
+| `blocked`, "robots.txt refused (401/403)" | the site refuses its rules; the crawler treats the origin as disallowed | **permanent (DE's reading, to confirm)** |
+| `blocked`, deny-list | the host is on our list | **permanent (DE's reading, to confirm)** |
+| `blocked`, "robots.txt unavailable", any other cause | 429 or another status, over 512 KB, redirect problems | **open**; DE proposes temporary |
+| `failed`, HTTP 404 or 410 | the page is gone | **permanent** |
+| `failed`, timeout or network error, 429, 5xx | after the retries, or `Retry-After` above `max_wait` | **temporary** |
+| `failed`, 401, 403, 451 or another status on the page; redirect without a target or more than 5 | | **open** |
+| `too_large` | over `max_bytes` (20 MB) | **open** |
 
 A redirect to another page (for example the home page for a removed article) ends as `ok` with other content: it becomes a new version of this source. The report should list pages whose final URL differs from the requested one.
 
-"Blocks the switch" means: until it succeeds, or the owner accepts that URL by name.
+## Telling "robots forbids" from "robots cannot be reached"
+
+Today both are `outcome = "blocked"`. The difference is only in the **text** of `FetchResult.error`, which is `"<reason>: <url>"`. The reasons come from `robots.py` (`RobotsPolicy._entry` and `allowed`):
+
+| `robots.txt` answer | `error` starts with | Remembered for |
+|---|---|---|
+| 200, a rule forbids the URL | `disallowed by robots.txt: ` | 24 h |
+| 401 or 403 | `robots.txt refused (401)` or `(403)` | 24 h |
+| another status, for example 503 or 429 | `robots.txt unavailable (503)` | 10 min |
+| network error, timeout, redirect loop, more than 5 redirects, bad `Location`, redirect to a deny-listed host | `robots.txt unavailable (None)` | 10 min |
+| 200 but over 512 KB | `robots.txt unavailable (too large)` | 10 min |
+
+A `404` or `410` on `robots.txt` means "no rules": the page is fetched. A note ` (redirected to host X)` can follow the parenthesis.
+
+Three traps for the job:
+- **`(None)` mixes a timeout with a redirect loop** and the other redirect problems. Only the log warnings of `fetcher.py` tell them apart.
+- **Do not use `FetchResult.robots_allowed`:** it is set for the first hop only. A URL that redirects to a forbidden page ends `blocked` with `robots_allowed = True`.
+- **`http_status` can be left over from an earlier hop** (for example 301 and then a timeout). A `failed` result with a 3xx status is not the status of the page.
+
+Two ways to do it, neither written:
+1. match the start of `error` (no change to the crawler; it breaks silently if a text changes, so a test must pin the texts);
+2. **DE proposes:** the policy returns a cause code (`rule`, `refused`, `unavailable`) and the robots status, and `FetchResult` carries them. A change in `skillforge_data/crawler/`, with tests.
 
 ## Politeness: rate and robots
 
@@ -74,7 +116,7 @@ A redirect to another page (for example the home page for a removed article) end
 
 ## What the report gets
 
-Per URL: group (visible, rejected, duplicate), outcome, HTTP status, reason text, final URL, same or changed content, attempts. The counts of "leaves search" and "blocks the switch" with their URLs.
+Per URL: group (visible, rejected, duplicate), outcome, HTTP status, reason text, permanent or temporary, final URL, same or changed content, attempts with their times. Per host: pages that needed a re-fetch and pages that failed. In total: the number that needed a re-fetch, the permanent removals with their URLs, the temporary failures as a count and as a percentage of that number, and whether the stop rule fired.
 
 ## Not built, and needed first
 
@@ -82,10 +124,14 @@ The job, the choice of URL, storage in production, and a test of each row of the
 
 ## Questions to decide
 
-1. **AI (Zaid):** does "blocked" include a temporary `robots.txt` failure? DE proposes **no** (retry, block the switch).
-2. **AI (Zaid):** is HTTP 401, 403 or 451 on the page itself "blocked" (leaves search) or a failure that blocks the switch? The code calls it `failed`.
-3. **AI (Zaid):** `too_large`: keep blocking the switch, or let the page leave search?
-4. **AI (Zaid):** where do the original URLs come from? Should DE store the original URL from now on (a column: **Backend** too)?
-5. **AI (Zaid):** a redirect to a different page: accept it as the new content, or treat the old page as gone?
-6. **Owner:** how many days, at most, may a failing URL block the switch before it is accepted as lost?
-7. **DevOps:** where the job runs, so that it shares the rate limit with the crawler or never runs beside it; where the copied raw objects live and when they are deleted.
+Answered on 29 November: an unreachable `robots.txt` is temporary, not a forbidding rule; how long a temporary failure is retried and when it stops the switch.
+
+1. **AI (Zaid):** are "`robots.txt` refused (401/403)" and a deny-listed host permanent, as DE reads it?
+2. **AI (Zaid):** is HTTP 401, 403 or 451 on the page itself permanent or temporary? And `robots.txt` answered with 429 or another status, too large, or a redirect loop?
+3. **AI (Zaid):** `too_large`: permanent, temporary, or keep blocking the switch?
+4. **AI (Zaid):** temporary failures at 5% or less with no whole site failed: does the switch go ahead, so those pages leave search?
+5. **AI (Zaid):** is the 5% base only the pages really re-fetched (raw gone), or every page of `needs_refetch`, which includes raw that is copied? Are rejected pages and duplicates in it?
+6. **AI (Zaid):** what is "a whole site", and do permanent failures count towards it?
+7. **AI (Zaid):** where do the original URLs come from? Should DE store the original URL from now on (a column: **Backend** too)?
+8. **AI (Zaid):** a redirect to a different page: accept it as the new content, or treat the old page as gone?
+9. **DevOps:** where the job runs, so that it shares the rate limit with the crawler or never runs beside it; where the copied raw objects live and when they are deleted.
