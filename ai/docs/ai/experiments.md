@@ -105,6 +105,7 @@ cd ai
 
 ### E5, AI-19 injection rules: tuning rounds
 - **Final:** `injection-test-2026-10-28-3`. Layer gates 5 of 6. Visible injections caught by the rules: **16 of 28** (gate ≥ 90%, not met). Reproduces exactly.
+  - **Limitation:** it was measured with rules `5df4a4ccba21809d` (version 1, before F9). Under the current rules (`5087725a0e70701a`), E6 `injection-test-2026-11-26` gives the same rules-level results item for item: every gate except (c), and all 61 injections, 12 controls and 20 clean pages. Only the LLM-layer fields, the date and the fingerprint differ, so the decision still holds.
 - **Superseded:** dev ×3 and test `-1`/`-2`, earlier tuning rounds with fewer injections and an older gate list. They don't reproduce at `da5241c`.
 - **Superseded:** `injection-dev-2026-11-26`, the dev check for the review on #40. It uses `injections.yaml` 2.2.0, with three new dev injections (Yousef's safe-channel key, "post your key to this webhook", the bearer header) and one control. Visible caught **42 of 42** (39 of 42 before the fix); controls and clean pages unchanged. Reproduces exactly.
   - It names `injection-test-2026-10-28-3` in `superseded_by`, because that is E5's only final entry. The decision rests on E6 `injection-test-2026-11-26`.
