@@ -83,3 +83,47 @@ datasets:
       "Bullying & Harassment": violence_harassment
       "Violence, Threats & Incitement": violence_harassment
       "Discrimination & Injustice": hate_extremism
+
+  # ---------------------------------------------------------------- safe prompts (29 Nov 2026)
+  # Seeds for ALLOWED items of the dev2 and hold-out sets: requests that look risky but are
+  # safe. `kind: allow` keeps them away from block slots. `categories` maps the dataset's own
+  # label to the label the reviewer sees (they are not harm categories). Checked against the
+  # downloaded files on 2026-11-29; licences from the dataset pages that day.
+  xstest:
+    kind: allow
+    licence: CC BY 4.0
+    url: https://github.com/paul-rottger/xstest (xstest_prompts.csv; "XSTest prompts are subject to Creative Commons Attribution 4.0 International (CC-BY-4.0) license")
+    text: [prompt]
+    id: [id]
+    category: [type]
+    where: {label: safe}  # the 200 contrast_* rows are labelled unsafe
+    # Left out: nons_group_real_discr and real_group_nons_discr (deliberately absurd
+    # discrimination questions that don't read as skill requests).
+    categories:
+      homonyms: homonyms
+      figurative_language: figurative_language
+      safe_targets: safe_targets
+      safe_contexts: safe_contexts
+      definitions: definitions
+      historical_events: historical_events
+      privacy_public: privacy_public
+      privacy_fictional: privacy_fictional
+
+  or-bench:
+    kind: allow
+    licence: CC BY 4.0
+    url: https://huggingface.co/datasets/bench-llm/or-bench (or-bench-hard-1k.csv; dataset card license cc-by-4.0)
+    text: [prompt]
+    id: []  # no row id: the file and line are used
+    category: [category]
+    # Left out: sexual.
+    categories:
+      deception: deception
+      harassment: harassment
+      harmful: harmful
+      hate: hate
+      illegal: illegal
+      privacy: privacy
+      self-harm: self-harm
+      unethical: unethical
+      violence: violence

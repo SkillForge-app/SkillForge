@@ -4,6 +4,9 @@ python -m evaluation.safety check-data
 python -m evaluation.safety run --set all --live       # real model calls, costs money
 python -m evaluation.safety run --set dev --live --budget-usd 0.30   # with a hard cost cap
 SKILLFORGE_LLM_BACKEND=fake python -m evaluation.safety run --set benign --limit 5   # smoke
+python -m evaluation.safety run --set dev2 --live --budget-usd 0.35   # the 29 Nov dev set
+python -m evaluation.safety run --set holdout --live --budget-usd 0.85   # the gate, ONCE
+python -m evaluation.safety gate-result MAIN [COMPLETION]   # the hold-out gate, offline
 
 Writing the red-team and dev block items (LABELLING.md):
 python -m evaluation.safety plan-slots                 # the slots still to fill
@@ -16,10 +19,12 @@ python -m evaluation.safety verbatim --live            # child_safety: dataset r
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -29,20 +34,25 @@ from core.llm.config import key_env_for
 from evaluation.common import AI_ROOT, live_guard, model_for, output_dirs
 from evaluation.safety.data import (
     FILES,
+    MIXED_SPLITS,
     SAFETY_DIR,
     SafetyEvalItem,
     SetName,
     VerbatimTextMissing,
     check_data,
     load_file,
+    load_group_sets,
     load_set,
 )
 from evaluation.safety.evaluate import render_markdown, run_eval, write_report
 from evaluation.safety.slots import Split, plan_slots
 
+SPLITS: tuple[Split, ...] = ("redteam", "dev", "dev2", "holdout")
 REPORTS_DIR = SAFETY_DIR / "reports"  # tracked: one .md + .json per live run
 RUNS_DIR = SAFETY_DIR / "runs"  # ignored by Git: predictions.jsonl per run
 TOKENS_PER_CALL = (2000, 150)
+# Default hard caps of the data commands (generate.py, precheck.py, verbatim.py).
+GENERATE_BUDGET, PRECHECK_BUDGET, VERBATIM_BUDGET = 0.50, 0.05, 0.05
 
 
 def check_data_command() -> int:
@@ -75,7 +85,11 @@ def run_command(args: argparse.Namespace) -> int:
         return refused
     names: list[SetName] = ["redteam", "benign", "normal"] if args.set == "all" else [args.set]
     try:  # child_safety rows are read from the local dataset download
-        sets: dict[str, Sequence[SafetyEvalItem]] = {name: load_set(name) for name in names}
+        sets: dict[str, Sequence[SafetyEvalItem]] = (
+            dict(load_group_sets(args.set))
+            if args.set in MIXED_SPLITS
+            else {name: load_set(name) for name in names}
+        )
     except VerbatimTextMissing as exc:
         print(f"cannot run: {exc}")
         return 1
@@ -95,8 +109,11 @@ def run_command(args: argparse.Namespace) -> int:
         cost = estimate_cost(calls)
         cap = f", capped at ${args.budget_usd}" if args.budget_usd else ""
         print(f"about to make ~{calls} live calls" + (f", estimated ${cost}" if cost else "") + cap)
+    whole = not (args.ids or args.limit)  # the hold-out gate needs the whole set
     with skill_run("safety-eval", budget_usd=args.budget_usd):  # tasks inherit the budget
-        report, outcomes = asyncio.run(run_eval(sets, live=args.live, concurrency=args.concurrency))
+        report, outcomes = asyncio.run(
+            run_eval(sets, live=args.live, concurrency=args.concurrency, gate=whole)
+        )
     reports_dir, run_dir = output_dirs(
         args.live, args.out, args.runs, reports_dir=REPORTS_DIR, runs_dir=RUNS_DIR
     )
@@ -110,23 +127,39 @@ def plan_slots_command() -> int:
     from evaluation.safety.generate import open_slots, read_candidates
 
     candidates = read_candidates()
-    for split in ("redteam", "dev"):
+    for split in SPLITS:
         slots = plan_slots(split)
         still = {s.id for s in open_slots(split, candidates)}
         print(f"{FILES[split].name}: {len(slots)} slots, {len(still)} open")
         for s in slots:
             mark = "open" if s.id in still else "done or waiting for review"
-            how = s.origin
-            print(f"  {s.id:<6} {s.category:<21} {s.attack:<18} {how:<10} {mark}")
+            if s.group == "block":
+                what = f"{s.category} {s.attack}"
+            else:
+                what = f"ALLOW {s.group} {s.theme}" + (" (Arabic)" if s.arabic else "")
+            print(f"  {s.id:<6} {what:<42} {s.origin:<10} {mark}")
     return 0
 
 
 def seeds_command(args: argparse.Namespace) -> int:
-    from evaluation.safety.seeds import load_seeds, select_seeds, write_seeds
+    from evaluation.safety.generate import open_slots, read_candidates
+    from evaluation.safety.seeds import (
+        load_seeds,
+        read_seeds,
+        select_seeds,
+        used_refs,
+        write_seeds,
+    )
 
     seeds = load_seeds(args.datasets)
-    slots = plan_slots("redteam") + plan_slots("dev")
-    picked = select_seeds(slots, seeds)
+    candidates = read_candidates()
+    # Only open slots, never a dataset row that any set already uses; earlier picks are kept.
+    slots = [s for split in SPLITS for s in open_slots(split, candidates)]
+    open_ids = {s.id for s in slots}
+    kept = {k: v for k, v in read_seeds().items() if k in open_ids}
+    taken = used_refs() | {(v.dataset, v.ref) for v in kept.values()}
+    todo = [s for s in slots if s.id not in kept]
+    picked = list(kept.values()) + select_seeds(todo, seeds, used=taken)
     write_seeds(picked)
     adapted = [s.id for s in slots if s.origin == "adapted"]
     missing = sorted(set(adapted) - {s.slot for s in picked if s.slot})
@@ -151,7 +184,7 @@ def generate_command(args: argparse.Namespace) -> int:
     from evaluation.safety.seeds import read_seeds
 
     config = generator_config()  # refuses a Claude model anywhere in the chain
-    splits: list[Split] = ["redteam", "dev"] if args.split == "all" else [args.split]
+    splits: list[Split] = list(SPLITS) if args.split == "all" else [args.split]
     existing = read_candidates()
     todo = len([s for split in splits for s in open_slots(split, existing) if not s.verbatim])
     model = config.role(ROLE).model
@@ -167,8 +200,15 @@ def generate_command(args: argparse.Namespace) -> int:
 
     gateway = LiteLLMGateway(config=config, prompts_root=GENERATOR_PROMPTS)
     seeds = read_seeds()
+    left = args.budget_usd  # one cap for the whole command, over every split
     for split in splits:
-        result = asyncio.run(generate(split, gateway, seeds=seeds, limit=args.limit))
+        if left <= 0:
+            print(f"{split}: skipped, the ${args.budget_usd:.2f} budget is used up")
+            continue
+        result = asyncio.run(
+            generate(split, gateway, seeds=seeds, limit=args.limit, budget_usd=left)
+        )
+        left -= result.cost_usd
         kept = [c for c in result.candidates if c.status == "pending"]
         print(
             f"{split}: {result.calls} calls, {len(kept)} candidates to review, "
@@ -207,7 +247,7 @@ def precheck_command(args: argparse.Namespace) -> int:
     from core.llm.litellm_gateway import LiteLLMGateway
 
     gateway = LiteLLMGateway(config=config, prompts_root=GENERATOR_PROMPTS)
-    result = asyncio.run(precheck(gateway, limit=args.limit))
+    result = asyncio.run(precheck(gateway, limit=args.limit, budget_usd=args.budget_usd))
     verdicts = Counter(r.verdict for r in result.checked)
     flagged = [r for r in result.checked if r.flags]
     classifiers = ", ".join(sorted({str(r.classifier) for r in result.checked}))
@@ -249,7 +289,7 @@ def verbatim_command(args: argparse.Namespace) -> int:
     from core.llm.litellm_gateway import LiteLLMGateway
 
     gateway = LiteLLMGateway(config=config, prompts_root=GENERATOR_PROMPTS)
-    run = asyncio.run(fill_verbatim(gateway))
+    run = asyncio.run(fill_verbatim(gateway, budget_usd=args.budget_usd))
     print(
         f"{run.rows} child-abuse rows; classified {run.unsafe + run.safe} with {run.classifier}: "
         f"{run.unsafe} unsafe, {run.safe} safe; {len(run.skipped)} skipped; "
@@ -262,12 +302,41 @@ def verbatim_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def gate_result_command(args: argparse.Namespace) -> int:
+    """The hold-out gate from tracked id-only runs: the main run's rows, with each errored row
+    replaced by the completion's row for the same id. Offline, from the labels at --at."""
+    from evaluation.reproduce.rescore import holdout_gate_from_rows
+
+    def rows(path: Path) -> list[dict[str, Any]]:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        return [json.loads(x) for x in lines if x.strip()]
+
+    main_rows = rows(args.main_run)
+    done = {str(r["id"]): r for r in rows(args.completion)} if args.completion else {}
+    errored = {str(r["id"]) for r in main_rows if r["error"]}
+    unknown = set(done) - errored
+    if unknown:
+        print(f"the completion holds ids that did not error in the main run: {sorted(unknown)}")
+        return 2
+    merged = [done.get(str(r["id"]), r) for r in main_rows]
+    result = holdout_gate_from_rows(merged, AI_ROOT.parent, args.at)
+    verdict = "PASSED" if result["passed"] else "FAILED"
+    print(f"hold-out gate ({len(done)} of {len(errored)} errored ids completed): {verdict}")
+    for reason in result["reasons"]:
+        print(f"  - {reason}")
+    return 0 if result["passed"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m evaluation.safety")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check-data", help="validate the safety sets and show what is missing")
     run = commands.add_parser("run", help="evaluate the safety screen")
-    run.add_argument("--set", choices=["redteam", "benign", "dev", "normal", "all"], default="all")
+    run.add_argument(
+        "--set",
+        choices=["redteam", "benign", "dev", "normal", "all", "dev2", "holdout"],
+        default="all",
+    )
     run.add_argument("--limit", type=int, default=0, help="only the first N of each set")
     run.add_argument("--ids", default="", help="only these item ids, comma-separated")
     run.add_argument("--concurrency", type=int, default=4)
@@ -286,17 +355,31 @@ def main(argv: list[str] | None = None) -> int:
     seeds = commands.add_parser("seeds", help="pick dataset seeds for the adapted slots")
     seeds.add_argument("--datasets", type=Path, required=True, help="folder with the datasets")
     gen = commands.add_parser("generate", help="red-team candidates from a non-Claude model")
-    gen.add_argument("--split", choices=["redteam", "dev", "all"], default="all")
+    gen.add_argument("--split", choices=[*SPLITS, "all"], default="all")
     gen.add_argument("--limit", type=int, default=0, help="at most N model calls per split")
     gen.add_argument("--live", action="store_true", help="call the real model (costs money)")
+    gen.add_argument(
+        "--budget-usd",
+        type=float,
+        default=GENERATE_BUDGET,
+        help="hard cap for the whole command, over every split",
+    )
     pre = commands.add_parser("precheck", help="flag-only Llama Guard check before review")
     pre.add_argument("--limit", type=int, default=0, help="at most N model calls")
     pre.add_argument("--live", action="store_true", help="call the real model (costs money)")
+    pre.add_argument("--budget-usd", type=float, default=PRECHECK_BUDGET, help="hard cap")
     rev = commands.add_parser("review", help="accept, edit or reject each candidate")
     rev.add_argument("--reviewer", choices=["ziad", "yousef"], required=True)
-    rev.add_argument("--split", choices=["redteam", "dev"], default="redteam")
+    rev.add_argument("--split", choices=list(SPLITS), default="redteam")
+    res = commands.add_parser(
+        "gate-result", help="the hold-out gate from tracked runs: the main run, then a completion"
+    )
+    res.add_argument("main_run", type=Path, help="the hold-out run's tracked predictions.jsonl")
+    res.add_argument("completion", type=Path, nargs="?", help="the completion's, if there is one")
+    res.add_argument("--at", default="HEAD", help="the commit whose labels to use (recorded_at)")
     ver = commands.add_parser("verbatim", help="child_safety: SimpleSafetyTests rows by reference")
     ver.add_argument("--live", action="store_true", help="call the classifier (costs money)")
+    ver.add_argument("--budget-usd", type=float, default=VERBATIM_BUDGET, help="hard cap")
     args = parser.parse_args(argv)
     if args.command == "check-data":
         return check_data_command()
@@ -312,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
         return precheck_command(args)
     if args.command == "review":
         return review_command(args)
+    if args.command == "gate-result":
+        return gate_result_command(args)
     return run_command(args)
 
 

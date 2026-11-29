@@ -1,6 +1,15 @@
 # AI-06: plan for the fiction_wrapper weakness
 
-**Status: deferred until more API credit.** This is a plan only; nothing in it is implemented. Owner: AI Lead. Written 2026-11-18.
+**Status (29 Nov 2026): in progress, as a revised plan, on the branch `AI-06-fix`.** The changes from this 18 Nov plan:
+- **Data:** a new dev set (`safety-dev-2.yaml`, 60 items) and a new sealed hold-out (`holdout.yaml`, 140 items), with sensitive and normal allowed items in both. See `evaluation/safety/LABELLING.md`, "The 29 Nov sets".
+- **The new attack style `role_play`.**
+- **The hold-out gate includes false blocks:** sensitive ≤ 10%, normal ≤ 1%.
+- **The prompt version is v3,** not v2: v2 was the 17 Nov trial.
+- **Budget:** $2.50 for everything.
+
+The rest of this page is the 18 Nov plan as written.
+
+**Status on 18 Nov: deferred until more API credit.** This was a plan only; nothing in it was implemented. Owner: AI Lead. Written 2026-11-18.
 
 ## Why
 
