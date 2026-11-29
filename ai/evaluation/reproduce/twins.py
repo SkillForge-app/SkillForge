@@ -1,8 +1,8 @@
 """A live report's .md is generated from its .json (AI-25): `check` verifies it still is.
 
-`analyzer run --live` and `safety run --live` write `<stem>.md` = render_markdown(report) and
-`<stem>.json` = asdict(report) plus the run folder, from the same object. So the .md must be
-exactly what the .json renders to.
+`analyzer run --live`, `safety run --live` and `architect run --live` write `<stem>.md` =
+render_markdown(report) and `<stem>.json` = asdict(report) plus the run folder, from the same
+object. So the .md must be exactly what the .json renders to.
 
 Any renderer that turns the .json into exactly the .md proves that. Today's renderer is tried
 first (in process, fast). Only if it gives something else is the renderer at the entry's
@@ -35,6 +35,7 @@ from evaluation.reproduce.strict import DuplicateKeyError, loads_unique
 RENDERERS = {
     "analyzer": ("evaluation.analyzer.evaluate", "EvalReport"),
     "safety": ("evaluation.safety.evaluate", "SafetyReport"),
+    "architect": ("evaluation.architect.evaluate", "ArchitectReport"),  # AI-07
 }
 # Run in the tree at recorded_at: the .json must hold exactly the report's fields plus `run`.
 _SCRIPT = """

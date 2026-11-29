@@ -442,7 +442,7 @@ def test_pending_merge_finals_count_as_not_run_yet(repo: Path) -> None:
 def test_the_summary_counts_every_final_entry(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["check"]) == 0
     out = capsys.readouterr().out
-    assert "21 final entries: 19 reproduce, 2 not run yet" in out
+    assert "25 final entries: 24 reproduce, 1 not run yet" in out  # AI (#40) + E13
     assert "pending-merge: E11:support-calibration-2026-11-21" in out
 
 
