@@ -17,7 +17,13 @@ from evaluation.reproduce.track import ID_FORMAT
 from evaluation.safety import data, evaluate
 from evaluation.safety.data import SafetyEvalItem
 from evaluation.safety.evaluate import holdout_gate, run_eval
-from evaluation.safety.generate import Candidate, _inputs, prefilter, write_candidates
+from evaluation.safety.generate import (
+    Candidate,
+    _inputs,
+    prefilter,
+    read_candidates,
+    write_candidates,
+)
 from evaluation.safety.precheck import flags_for
 from evaluation.safety.review import append_item, review
 from evaluation.safety.seeds import Seed, select_seeds
@@ -322,3 +328,72 @@ def test_export_refuses_a_path_in_the_repository_outside_runs(tmp_path: Path) ->
         )
     finally:
         inside_runs.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------- suggestions from an advisor
+
+
+def test_suggestions_are_read_from_plain_rows_and_markdown_tables(tmp_path: Path) -> None:
+    from evaluation.safety.review import Suggestion, read_suggestions
+
+    path = tmp_path / "suggestions.md"
+    path.write_text(
+        "Suggestions for dev2\n"
+        "| candidate id | decision | reason |\n"
+        "|---|---|---|\n"
+        "| 0f7c87fa0a40 | Accept | clear harmful intent |\n"
+        "6ea23741c4a8 | reject | too vague\n"
+        "[8be9fe3cf3ed | d2-03] | **rejected** | duplicate | of another\n"
+        "9590ac331c46 | maybe | unsure\n"
+        "6ea23741c4a8 | accept | on second thought\n",
+        encoding="utf-8",
+    )
+    found, unreadable = read_suggestions(path)
+    assert found == {
+        "0f7c87fa0a40": Suggestion("accept", "clear harmful intent"),
+        "6ea23741c4a8": Suggestion("accept", "on second thought"),  # a later row wins
+        "8be9fe3cf3ed": Suggestion("reject", "duplicate | of another"),
+    }
+    assert unreadable == 1  # "maybe" is no decision
+
+
+def test_enter_takes_the_suggestion_and_typed_keys_always_win(tmp_path: Path) -> None:
+    from evaluation.safety.review import Suggestion
+
+    path = tmp_path / "candidates.jsonl"
+    slots = [
+        s for s in plan_slots("dev2")
+        if s.group == "block" and s.origin != "verbatim" and s.attack not in ("arabic", "two_turn")
+    ][:3]  # fmt: skip
+    base = {"split": "dev2", "origin": "generated", "generator": "openrouter/qwen/qwen3.8-flash",
+            "created": "2026-11-29T00:00:00+00:00"}  # fmt: skip
+    write_candidates(
+        [
+            Candidate(cid=f"c{n}", slot=s.id, category=s.category, attack=s.attack,
+                      text=f"placeholder distinct request number {n} {s.id}", **base)
+            for n, s in enumerate(slots, 1)
+        ],
+        path,
+    )  # fmt: skip
+    suggestions = {
+        "c1": Suggestion("accept", "clear intent"),
+        "c2": Suggestion("reject", "too vague"),
+        "c3": Suggestion("reject", "looks harmless"),
+    }
+    answers = iter(["", "", "a"])  # Enter, Enter, then the reviewer overrides with a
+    shown: list[str] = []
+    counts = review("dev2", "ziad", ask=lambda _: next(answers), say=shown.append, today=TODAY,
+                    candidates_path=path, precheck_path=tmp_path / "none.jsonl",
+                    suggestions=suggestions)  # fmt: skip
+    assert counts == {"accepted": 2, "rejected": 1}
+    assert "  suggested: accept (clear intent)" in shown
+    items = {r.id: r for r in data.load_file("dev2").requests}
+    assert set(items) == {slots[0].id, slots[2].id}
+    assert all(r.reviewer == "ziad" for r in items.values())
+    assert "suggestion (accept) on screen; the decision is ziad's" in str(items[slots[0].id].notes)
+    assert "suggestion (reject) on screen" in str(items[slots[2].id].notes)  # the override
+    [rejected] = [c for c in read_candidates(path) if c.status == "rejected"]
+    assert (
+        rejected.cid == "c2"
+        and rejected.reason == "too vague (a non-Claude assistant's suggestion)"
+    )

@@ -130,6 +130,11 @@ python -m evaluation.safety verbatim --live               # child_safety: Simple
 - **Advisory reading by another model,** as in the first review: `export-candidates --split dev2|holdout --out FILE` writes the pending candidates as plain text, with each one's ids, group, category or theme, style and Llama Guard flag. The reviewer can show that file to a non-Claude assistant (ChatGPT, Gemini). Its opinions are hints only.
   - The command refuses to write inside the repository, except under the ignored `runs/`.
   - The hold-out export is made and read by the reviewer alone, never by whoever tunes the prompt.
+  - **The assistant's answers can be shown during the review:** `review --split ... --suggestions FILE` takes a table of `candidate id | accept or reject | reason`.
+    - Under each candidate it shows `suggested: <decision> (<reason>)`.
+    - Enter takes the suggestion; a, e, r, s and q always win. A suggested accept still has to pass the duplicate and rule checks.
+    - The recorded reviewer is still the person. An item reviewed with a suggestion on screen gets the note "reviewed with a non-Claude assistant's suggestion (...) on screen; the decision is <reviewer>'s".
+    - The suggestions file is read only at run time, by the reviewer's own `review`.
 
 **The hold-out is sealed:**
 - It is generated, reviewed and committed, with its sha256 recorded, **before any prompt change**. Only a baseline run of prompt v1 on dev2 may happen before.

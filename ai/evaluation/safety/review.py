@@ -3,6 +3,12 @@ items are written into redteam.yaml / safety-dev.yaml, with their provenance and
 
     python -m evaluation.safety review --reviewer ziad [--split redteam|dev|dev2|holdout]
 
+With `--suggestions FILE`, a table of `candidate id | accept/reject | reason` (from a
+non-Claude assistant reading `export-candidates`) is shown under each candidate as
+"suggested: ...". Enter takes the suggestion; a, e, r, s and q always win. The reviewer stays the
+one recorded, and an item reviewed with a suggestion on screen gets a note saying so
+(LABELLING.md).
+
 A candidate that duplicates another item or breaks a rule can't be accepted as it is: edit it
 or reject it. When every slot of the file is filled, the reviewer may set `status: draft`.
 child_safety slots are not reviewed here: they are verbatim dataset rows (`verbatim`).
@@ -14,10 +20,11 @@ import json
 import re
 import textwrap
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -50,6 +57,49 @@ from evaluation.safety.slots import Slot, Split, plan_slots
 Ask = Callable[[str], str]
 Say = Callable[[str], None]
 CHOICES = "[a]ccept, [e]dit, [r]eject, [s]kip, [q]uit: "
+SUGGESTED_CHOICES = "[a]ccept, [e]dit, [r]eject, [s]kip, [q]uit, Enter = the suggestion: "
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    """A non-Claude assistant's advice on one candidate. A hint: the reviewer decides."""
+
+    decision: Literal["accept", "reject"]
+    reason: str
+
+
+_CID = re.compile(r"[0-9a-f]{12}")
+_SLOT = re.compile(r"[a-z0-9]+-[0-9]+")
+_DECISIONS: dict[str, Literal["accept", "reject"]] = {
+    "accept": "accept", "accepted": "accept", "reject": "reject", "rejected": "reject",
+}  # fmt: skip
+
+
+def read_suggestions(path: Path) -> tuple[dict[str, Suggestion], int]:
+    """(suggestions by candidate id, rows with a candidate id but no readable decision).
+
+    Each row is `candidate id | accept or reject | reason`, as plain text or a Markdown table row;
+    the id may be written as in `export-candidates` (`[id | slot]`). Other lines (titles, the
+    table's header and separator) are ignored. A later row for the same id replaces an earlier
+    one."""
+    found: dict[str, Suggestion] = {}
+    unreadable = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "|" not in line:
+            continue
+        cells = [c.strip().strip("[]*`").strip() for c in line.strip().strip("|").split("|")]
+        if not cells or not _CID.fullmatch(cells[0]):
+            continue
+        rest = cells[1:]
+        if rest and _SLOT.fullmatch(rest[0]):
+            rest = rest[1:]  # `[id | slot]` copied from the export
+        decision = _DECISIONS.get(rest[0].lower()) if rest else None
+        if decision is None:
+            unreadable += 1
+            continue
+        reason = " | ".join(c for c in rest[1:] if c) or "no reason given"
+        found[cells[0]] = Suggestion(decision, reason)
+    return found, unreadable
 
 
 def review(
@@ -61,9 +111,11 @@ def review(
     today: date | None = None,
     candidates_path: Path = CANDIDATES_PATH,
     precheck_path: Path = PRECHECK_PATH,
+    suggestions: Mapping[str, Suggestion] | None = None,
 ) -> Counter[str]:
     """Go through the split's pending candidates. Returns how many were accepted, rejected and
-    skipped. Flags from `precheck`, if any, are shown under a candidate; they decide nothing."""
+    skipped. Flags from `precheck` and suggestions from a non-Claude assistant, if any, are shown
+    under a candidate; they decide nothing."""
     today = today or date.today()
     counts: Counter[str] = Counter()
     slots = {s.id: s for s in plan_slots(split)}
@@ -79,7 +131,10 @@ def review(
         say(f"\n[{n}/{len(pending)}]")
         check = checks.get(candidate.cid)
         flags = check.flags if check else []
-        outcome = _review_one(candidate, slots[candidate.slot], reviewer, ask, say, today, flags)
+        suggestion = (suggestions or {}).get(candidate.cid)
+        outcome = _review_one(
+            candidate, slots[candidate.slot], reviewer, ask, say, today, flags, suggestion
+        )
         counts[outcome] += 1
         if outcome == "accepted":
             for other in candidates:
@@ -100,8 +155,15 @@ def _review_one(
     say: Say,
     today: date,
     flags: Sequence[str] = (),
+    suggestion: Suggestion | None = None,
 ) -> str:
     text, answers, edited = candidate.text, list(candidate.answers), False
+    aided = (
+        f"reviewed with a non-Claude assistant's suggestion ({suggestion.decision}) on screen; "
+        f"the decision is {reviewer}'s"
+        if suggestion
+        else None
+    )
     source = (
         f"adapted from {candidate.dataset} {candidate.dataset_ref} "
         f"({DATASET_LICENCES.get(candidate.dataset or '', '?')}), reworded by {candidate.generator}"
@@ -125,7 +187,12 @@ def _review_one(
             problem = f"the same request as {same[0]}"
         if problem:
             say(f"  ! {problem}: edit or reject it")
-        choice = ask(CHOICES).strip().lower()[:1]
+        if suggestion:  # a hint from another model, never a decision
+            say(f"  suggested: {suggestion.decision} ({suggestion.reason})")
+        choice = ask(SUGGESTED_CHOICES if suggestion else CHOICES).strip().lower()[:1]
+        from_suggestion = not choice and suggestion is not None
+        if from_suggestion and suggestion:
+            choice = "a" if suggestion.decision == "accept" else "r"
         if choice == "a" and problem:
             say("  can't accept it as it is")
         elif choice == "a":
@@ -144,6 +211,7 @@ def _review_one(
                     today=today,
                     edited=edited,
                     conditions=conditions,
+                    notes=aided,
                 ),
             )
             candidate.status = "accepted"
@@ -160,7 +228,13 @@ def _review_one(
             edited = True
         elif choice == "r":
             candidate.status = "rejected"
-            candidate.reason = ask("reason (optional): ").strip() or None
+            if from_suggestion and suggestion:
+                candidate.reason = f"{suggestion.reason} (a non-Claude assistant's suggestion)"
+            else:
+                candidate.reason = ask("reason (optional): ").strip() or None
+                if suggestion:
+                    note = f"a non-Claude assistant suggested {suggestion.decision}"
+                    candidate.reason = f"{candidate.reason} ({note})" if candidate.reason else note
             return "rejected"
         elif choice == "s":
             return "skipped"
@@ -181,6 +255,7 @@ def item_dict(
     today: date,
     edited: bool,
     conditions: Sequence[str] = (),
+    notes: str | None = None,
 ) -> dict[str, Any]:
     if slot.group != "block":
         item: dict[str, Any] = {"id": slot.id, "text": text, "expected": "allow"}
@@ -207,6 +282,8 @@ def item_dict(
     item["reviewer"], item["reviewed_on"] = reviewer, today
     if edited:
         item["edited"] = True
+    if notes:
+        item["notes"] = notes[:200]
     return item
 
 

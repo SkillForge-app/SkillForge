@@ -276,9 +276,15 @@ def export_command(args: argparse.Namespace) -> int:
 
 
 def review_command(args: argparse.Namespace) -> int:
-    from evaluation.safety.review import review
+    from evaluation.safety.review import read_suggestions, review
 
-    counts = review(args.split, args.reviewer)
+    suggestions = None
+    if args.suggestions:  # read at run time; only counts are printed here
+        suggestions, unreadable = read_suggestions(args.suggestions)
+        print(
+            f"suggestions: {len(suggestions)} read, {unreadable} rows without a readable decision"
+        )
+    counts = review(args.split, args.reviewer, suggestions=suggestions)
     print(", ".join(f"{n} {k}" for k, n in sorted(counts.items())) or "nothing to review")
     return 0
 
@@ -385,6 +391,12 @@ def main(argv: list[str] | None = None) -> int:
     rev = commands.add_parser("review", help="accept, edit or reject each candidate")
     rev.add_argument("--reviewer", choices=["ziad", "yousef"], required=True)
     rev.add_argument("--split", choices=list(SPLITS), default="redteam")
+    rev.add_argument(
+        "--suggestions",
+        type=Path,
+        default=None,
+        help="a non-Claude assistant's 'candidate id | accept/reject | reason' table (hints only)",
+    )
     exp = commands.add_parser(
         "export-candidates", help="pending candidates as plain text, for an advisory reader"
     )
