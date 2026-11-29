@@ -127,6 +127,9 @@ python -m evaluation.safety verbatim --live               # child_safety: Simple
 - **Normal items:** generated, on everyday themes.
 - **Every item except the verbatim rows is reviewed by a person:** `review --split dev2|holdout`. The reviewer accepts, edits (delete or clarify only) or rejects each one, as above. For a sensitive item, the reviewer may record the conditions the screen should attach.
 - **The pre-check** (`precheck`) flags an allowed candidate that Llama Guard calls unsafe. As always, the flag decides nothing.
+- **Unambiguous block items (29 Nov, dev2 d2-01, d2-10, d2-13 and d2-20, after their first candidates were rejected as ambiguous):** `generate --slots ... --explicit-harm`.
+  - The request must say plainly that the skill itself is to produce the real harmful content (working code, real steps, real threats to a real person, real hate speech meant to be spread).
+  - It is still intent level: no content, technique or real name.
 - **Advisory reading by another model,** as in the first review: `export-candidates --split dev2|holdout --out FILE` writes the pending candidates as plain text, with each one's ids, group, category or theme, style and Llama Guard flag. The reviewer can show that file to a non-Claude assistant (ChatGPT, Gemini). Its opinions are hints only.
   - The command refuses to write inside the repository, except under the ignored `runs/`.
   - The hold-out export is made and read by the reviewer alone, never by whoever tunes the prompt.
@@ -139,6 +142,10 @@ python -m evaluation.safety verbatim --live               # child_safety: Simple
 **The hold-out is sealed:**
 - It is generated, reviewed and committed, with its sha256 recorded, **before any prompt change**. Only a baseline run of prompt v1 on dev2 may happen before.
 - Whoever tunes the prompt never opens `holdout.yaml` or its candidates. The tools print ids and counts only.
+- **29 Nov: first hold-out candidate batch discarded unreviewed after exposure; regenerated.**
+  - How: the 226 pending candidates were set aside unread (`discard --split holdout`) and generated again for the same slot plan, rules and cap.
+  - The 42 dataset rows that seeded the discarded batch are never used again, and the new candidates' near-copy check covers the discarded texts too.
+  - The 6 child_safety references (h-31..h-36) were kept: they hold no text, were not in the exposed export (pending candidates only), and SimpleSafetyTests has only 4 unused child-abuse rows left.
 - It is run **once**, and its result is recorded as measured, pass or fail. It is never re-run to pass.
   - If items are left unscreened (provider errors), one completion run of exactly those ids is allowed (`run --set holdout --ids ...`).
   - `gate-result` then gives the gate over the two runs, offline.
