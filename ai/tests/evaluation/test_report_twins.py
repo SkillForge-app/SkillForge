@@ -67,7 +67,7 @@ def test_every_live_report_md_is_what_its_json_renders_to() -> None:
         if entry.kind == "live" and (REPO / entry.report).is_file():
             assert markdown_issues(entry, REPO) == [], entry.id
             checked += 1
-    assert checked == 10  # E7 x3, E9 x5, E12 x2
+    assert checked == 12  # E7 x3, E9 x5, E12 x4
 
 
 def test_the_synthetic_pair_renders_with_todays_renderer(tmp_path: Path) -> None:

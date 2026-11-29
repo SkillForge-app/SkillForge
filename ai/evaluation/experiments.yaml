@@ -586,3 +586,43 @@ experiments:
     prompt: analysis/request v3
     cost_usd: 0.5742
     command: ["python", "-m", "evaluation.analyzer", "run", "--set", "gate", "--live", "--budget-usd", "1.30", "--concurrency", "2", "--retry-errors"]
+  - id: E12:analyzer-dev-2026-11-28
+    experiment: E12
+    task: AI-05
+    question: AI-05 prompt v3 on dev (50), run 2 of 3
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/analyzer/reports/analyzer-dev-2026-11-28.json
+    recorded_at: 8bd5f4ab6bc39dc8c8cfe657aadd038a2fb724e8
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run, against the labels at recorded_at: every metric matches."
+    tracked_run:
+      path: ai/evaluation/analyzer/reports/runs/20261128T234946Z/predictions.jsonl
+      source_sha256: 5071282f6b0c7464c9b0fa99807764ed6fd81c9ae83fbf48d9e023104e28c1b6
+      sha256: f9ccc9e08674da133021ca8eb02b863519d558be60ae40b32239928595dd1938
+      lines: 50
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: analysis/request v3
+    cost_usd: 0.4505
+    command: ["python", "-m", "evaluation.analyzer", "run", "--set", "dev", "--live", "--budget-usd", "0.78", "--concurrency", "2", "--retry-errors"]
+  - id: E12:analyzer-gate-2026-11-28
+    experiment: E12
+    task: AI-05
+    question: "AI-05 prompt v3 gate rerun (100), replacing the invalid 24 Nov run: the 90% gate on kind, domain and risk"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/analyzer/reports/analyzer-gate-2026-11-28.json
+    recorded_at: 8bd5f4ab6bc39dc8c8cfe657aadd038a2fb724e8
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run, against the labels at recorded_at: every metric and the gate verdict (FAILED, kind 0.86 < 0.90) match."
+    tracked_run:
+      path: ai/evaluation/analyzer/reports/runs/20261128T235433Z/predictions.jsonl
+      source_sha256: 07efcc2c35ada0b606e61075abe6519499cad57cf9fc55ad916dd754f1f34921
+      sha256: 3c25a33d126ed3769ace39967e806642ab7e1a3a9cba6fb36a3ca20cc18a4af9
+      lines: 100
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: analysis/request v3
+    cost_usd: 1.0126
+    command: ["python", "-m", "evaluation.analyzer", "run", "--set", "gate", "--live", "--budget-usd", "1.05", "--concurrency", "2", "--retry-errors"]
