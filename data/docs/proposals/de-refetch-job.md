@@ -77,26 +77,23 @@ A redirect to another page (for example the home page for a removed article) end
 
 ## Telling "robots forbids" from "robots cannot be reached"
 
-Today both are `outcome = "blocked"`. The difference is only in the **text** of `FetchResult.error`, which is `"<reason>: <url>"`. The reasons come from `robots.py` (`RobotsPolicy._entry` and `allowed`):
+**Changed on 30 November 2026** (branch `fix/fetcher-robots-state`; option 2 of the earlier draft). Both are still `outcome = "blocked"`, and
+`FetchResult` now says why in fields. The job reads `cause`, never the text of `error`.
 
-| `robots.txt` answer | `error` starts with | Remembered for |
-|---|---|---|
-| 200, a rule forbids the URL | `disallowed by robots.txt: ` | 24 h |
-| 401 or 403 | `robots.txt refused (401)` or `(403)` | 24 h |
-| another status, for example 503 or 429 | `robots.txt unavailable (503)` | 10 min |
-| network error, timeout, redirect loop, more than 5 redirects, bad `Location`, redirect to a deny-listed host | `robots.txt unavailable (None)` | 10 min |
-| 200 but over 512 KB | `robots.txt unavailable (too large)` | 10 min |
+| `robots.txt` answer | `cause` | `cause_detail` | `robots_allowed` | Remembered for |
+|---|---|---|---|---|
+| 200, a rule forbids the URL | `robots_disallowed` | - | `False` | 24 h |
+| 401 or 403 | `robots_refused` | `401`, `403` | `False` | 24 h |
+| another status, for example 503 or 429 | `robots_unreachable` | the status | `None` | 10 min |
+| timeout, network error | `robots_unreachable` | `timeout`, `network error` | `None` | 10 min |
+| redirect problems | `robots_unreachable` | `redirect loop`, `too many redirects`, `bad redirect`, `redirect to a denied host` | `None` | 10 min |
+| 200 but over 512 KB | `robots_unreachable` | `too large` | `None` | 10 min |
 
-A `404` or `410` on `robots.txt` means "no rules": the page is fetched. A note ` (redirected to host X)` can follow the parenthesis.
+A `404` or `410` on `robots.txt` means "no rules": the page is fetched.
 
-Three traps for the job:
-- **`(None)` mixes a timeout with a redirect loop** and the other redirect problems. Only the log warnings of `fetcher.py` tell them apart.
-- **Do not use `FetchResult.robots_allowed`:** it is set for the first hop only. A URL that redirects to a forbidden page ends `blocked` with `robots_allowed = True`.
-- **`http_status` can be left over from an earlier hop** (for example 301 and then a timeout). A `failed` result with a 3xx status is not the status of the page.
-
-Two ways to do it, neither written:
-1. match the start of `error` (no change to the crawler; it breaks silently if a text changes, so a test must pin the texts);
-2. **DE proposes:** the policy returns a cause code (`rule`, `refused`, `unavailable`) and the robots status, and `FetchResult` carries them. A change in `skillforge_data/crawler/`, with tests.
+For the page itself `cause` is one of `timeout`, `network`, `http_status` (read `http_status`), `redirect_loop`, `too_many_redirects`,
+`bad_redirect`, `too_large`, `denylist`, `bad_url`. `robots_allowed` is about the last hop that was checked, and `http_status` is never left over
+from an earlier hop.
 
 ## Politeness: rate and robots
 
