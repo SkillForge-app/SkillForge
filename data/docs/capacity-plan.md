@@ -117,7 +117,7 @@ How to read it:
 ## 5. Rebuilds cost extra space and time
 
 A new chunk config or embedding version creates a second full set of chunks and embeddings next to the old one. AI decided on 29 November that v1 is kept **7 days** after the swap
-(`proposals/de-rebuild-after-extraction-change.md`; the retention table still says 30). **Plan for up to 2× the database size during a rebuild** (assumption: both sets complete at once), and the index build time of section 3.
+(`proposals/de-rebuild-after-extraction-change.md`; the retention table in `data-architecture.md` says the same). **Plan for up to 2× the database size during a rebuild** (assumption: both sets complete at once), and the index build time of section 3.
 
 ## 6. AI's inputs (received, used from 29 November)
 
