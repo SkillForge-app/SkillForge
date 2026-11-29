@@ -110,24 +110,58 @@ state. A bucket rule would delete clean text that is still current.
 - Raw pages are untrusted data. They are stored and parsed, never executed or rendered.
 - Upload size limit per object (proposed: 20 MB). Larger files are skipped and logged.
 
-## 6. Local development: MinIO (needs DevOps approval)
+## 6. Local development: SeaweedFS (DevOps' decision, OPS-12)
 
-MinIO speaks the S3 API, so the same code runs locally and in production (AWS S3, Cloudflare R2
-or similar). Proposed addition to the root `compose.yaml`, to be added by DevOps:
+The local object store is **SeaweedFS**, not MinIO: DevOps reports that MinIO's community edition has been source-only
+since October 2025 and that its repository was archived on 25 April 2026 (`devops/compose.md`, "Object storage"; DE did
+not check this itself). SeaweedFS speaks the S3 API, so the same code is meant to run locally and in production (AWS S3,
+Cloudflare R2 or similar).
 
-- Service `minio`, bound to `127.0.0.1` only.
-- A one-off init step that creates the three buckets and the raw lifecycle rule.
-- Throwaway local credentials in `.env.example`.
+**Where it is:** in `compose.yaml` on the `DevOps` branch, profile `objectstore`, image `chrislusf/seaweedfs:4.53`.
+**It is not on `main` yet.** A one-shot `objectstore-init` creates the three buckets and the raw lifecycle rule and reads
+it back. Only the S3 port is published, on `127.0.0.1:9000`.
 
-Environment variables the pipeline reads:
+Environment variables the pipeline reads (`S3Storage.from_env`):
 
 | Variable | Example (local) |
 | --- | --- |
-| `S3_ENDPOINT` | `http://127.0.0.1:9000` |
+| `S3_ENDPOINT` | `http://127.0.0.1:9000` (`http://objectstore:8333` from another compose service) |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | from `.env` |
-| `S3_BUCKET_RAW` | `skillforge-raw` |
-| `S3_BUCKET_CLEAN` | `skillforge-clean` |
-| `S3_BUCKET_PACKAGES` | `skillforge-packages` |
+| `S3_REGION` | optional, default `us-east-1` |
+
+The bucket names are **constants in the code** (`storage/base.py`: `skillforge-raw`, `skillforge-clean`,
+`skillforge-packages`). An earlier version of this document listed `S3_BUCKET_*` variables; the code does not read them.
+
+The local store has one key pair: the per-role credentials of section 5 are not set up locally.
+
+### Test plan for `s3.py` on SeaweedFS (**not run: nothing in this section was tried by DE**)
+
+DevOps' `objectstore-init smoke` makes the same boto3 calls, but not through `S3Storage`, and the unit tests use a fake
+client. This plan runs DE's own class against the real store. Use a **scratch compose project** with empty volumes:
+several steps delete objects.
+
+| # | What | Expected |
+| --- | --- | --- |
+| 1 | `head` and `exists` on a missing key | `None` and `False`: the store's error code is one of `404`, `NoSuchKey`, `NotFound` (`head_object`) |
+| 2 | `put` a new key, then `head` | `True`; same size; `last_modified` has a time zone (the daily job subtracts it from an aware time) |
+| 3 | `put` the same key again, other bytes, some seconds later | `False`; bytes **and `last_modified` unchanged** (the 30 days count from it) |
+| 4 | `get`; `get` on a missing key | the bytes; `ObjectNotFound` (`get_object`) |
+| 5 | `delete`, then `delete` again | no error both times; `exists` is `False` (`delete_object`) |
+| 6 | `list` with and without a prefix, with **more than 1,000 keys** | every key once, with size and time (`list_objects_v2` paginator) |
+| 7 | `put` with the content type and the three metadata fields of the pipeline (`source-url`, `crawl-run-id`, `fetched-at`), with a long URL and an empty `crawl-run-id` | stored and returned by `head_object` unchanged. A URL with non-ASCII characters: record what happens |
+| 8 | an object of 20 MB | stored and read back identical |
+| 9 | a wrong secret key | an error is raised, **not** treated as "missing" |
+| 10 | restart the container | objects, their times and the lifecycle rule are still there |
+| 11 | read the lifecycle of the three buckets | `skillforge-raw`: one enabled rule, 35 days; the other two: none |
+| 12 | expiry itself, on a probe bucket with a rule whose date is in the past, then a manual lifecycle pass | the object is deleted. 35 real days cannot be waited for |
+| 13 | `run_daily_storage_job` with a throwaway database and a `now` 31 days ahead; then remove a raw object by hand and run again | raw deleted and the rows cleared first; the missing key repaired; orphans swept |
+
+**The 35 days are only the safety net** behind the daily job that deletes raw pages at 30 days (section 4). DevOps notes
+that SeaweedFS runs expiry once a day, so an object can outlive its 35 days by up to a day.
+
+**A restore resets the clock.** DevOps' restore cannot keep `LastModified` (`devops/runbooks/backup-restore.md`), so
+after a restore a raw page counts its 30 and 35 days **from the restore** and can live longer than 30 days from its real
+first upload. The original time is in the backup's manifest. No step uses it today: **open (DevOps, DE)**.
 
 ## 7. Open questions
 
@@ -136,6 +170,7 @@ Environment variables the pipeline reads:
   last 5 successful versions, and never delete the version currently in use.
 - DevOps: confirm you take the `packages` bucket, and what "successful" and "currently in use" mean for the retention job
   (it needs to know which version is in use, which is Backend's data).
-- DevOps: approve MinIO in `compose.yaml`, and which provider is used for staging (OPS-06)?
+- ~~DevOps: approve MinIO in `compose.yaml`~~ **Answered:** SeaweedFS (OPS-12, section 6). Open: which provider is used for staging (OPS-06)?
 - DevOps: the 20 MB size limit and the 15-minute presigned URL time are proposals.
-- DevOps: the 35-day safety-net rule on the raw bucket, and that `LastModified` of an object is kept when the upload is skipped.
+- ~~DevOps: the 35-day safety-net rule on the raw bucket~~ **Set on the `DevOps` branch.** That `LastModified` is kept when the upload is skipped: step 3 of the test plan, not run.
+- DevOps and DE: the restore resets `LastModified` (section 6).
