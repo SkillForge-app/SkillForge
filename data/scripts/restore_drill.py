@@ -1,6 +1,8 @@
 """DE-14: a backup and restore drill for the `knowledge` schema, on throwaway databases inside the EXISTING Postgres container.
 
-    python scripts/restore_drill.py [--chunks 2000] [--container skillforge-postgres]
+    python scripts/restore_drill.py [--chunks 2000] [--container NAME_OR_ID]
+
+Without --container it uses the running `postgres` service of the repository's compose.yaml (`docker compose ps -q postgres`).
 
 What it does (all inside the one container; no new container, no network):
   1. creates a source database `drill_src_<id>`, loads `db/schema-draft.sql` + `db/knowledge_views.sql`, loads a small data set with
@@ -170,12 +172,22 @@ def run(container: str, chunks: int) -> int:
     return return_code
 
 
+def compose_container() -> str:
+    """The id of the running `postgres` service. Its container name is Compose's business, so no name is written here."""
+    done = subprocess.run(["docker", "compose", "ps", "-q", "postgres"], cwd=DATA.parent, capture_output=True, check=False)
+    ids = done.stdout.decode(errors="replace").split()
+    if done.returncode != 0 or len(ids) != 1:
+        raise SystemExit("no running `postgres` service found by `docker compose ps -q postgres` in the repository root: "
+                         "start it, or pass --container. " + done.stderr.decode(errors="replace")[-300:])
+    return ids[0]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--chunks", type=int, default=2000, help="size of the test data set (default 2000, 10 chunks per document)")
-    parser.add_argument("--container", default="skillforge-postgres")
+    parser.add_argument("--container", help="container name or id (default: the running `postgres` service of compose.yaml)")
     args = parser.parse_args()
-    return run(args.container, args.chunks)
+    return run(args.container or compose_container(), args.chunks)
 
 
 if __name__ == "__main__":
