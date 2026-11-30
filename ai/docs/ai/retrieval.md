@@ -30,7 +30,7 @@ sources = [to_source(p, f"src-{i}") for i, p in enumerate(passages, 1)]  # Skill
 
 The model is strict and frozen, and unknown fields are rejected. The list order is the ranking; there is no score field.
 
-**TODO (the task that gives passages to the Architect):** the Skill Architect gets no passages yet (`prompts/architect/generate.md` keeps `knowledge.references` and `sources` empty). When it does, its prompt must say "summarise passages in your own words and cite them; never paste long parts", and that prompt change needs its own re-measure.
+**Passages reach the Architect (AI-12):** its `research` step retrieves them, and with passages it uses `architect/generate-cited` v1 and `architect/repair-cited` v1. Those prompts say to summarise passages in the model's own words and cite them, never copying their sentences, and `copied_text` makes 12 or more words shared with a passage an error. Measured live in E15, on the fixture passages. Without passages the Architect keeps `architect/generate` v3, which leaves `knowledge.references` and `sources` empty ([skill-architect.md](skill-architect.md)).
 
 ## Rules (every backend behaves the same)
 - **`domain`:** a SkillSpec domain (`technology/ai`) or just its area (`technology`).
