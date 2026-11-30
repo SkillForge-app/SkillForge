@@ -22,8 +22,8 @@ cites source ids only; `nest_references` (called by `enforce`) moves the list un
 knowledge.references and sets each `file` (references/<id>.md), and `enforce` builds `sources[]`
 from the retrieved pages, so the model never writes a URL. Flat rather than nested under
 `knowledge`, to keep the grammar as small as possible: 10 objects, 37 properties, 17 arrays
-(between the accepted 9/33/15 and the refused 12/49/19, so it needs its own live check before
-it counts as accepted; tests/agents/test_spec_draft.py pins it). SkillSpecResponse, the shape
+(between the accepted 9/33/15 and the refused 12/49/19; accepted live in the AI-12 dev pilot of
+2026-11-29, E15, and pinned by tests/agents/test_spec_draft.py). SkillSpecResponse, the shape
 AI-07's gate (E13) was measured with, is unchanged and still used when there are no passages.
 
 Nothing is lost: the Architect applies `enforce` and then the full `validate_spec` to every

@@ -51,8 +51,8 @@ CONSTRAINTS = (
 # (12 objects, 49 properties, 19 arrays) and SkillSpec (the same). Growing it needs a new probe.
 ACCEPTED_SHAPE = {"objects": 9, "properties": 33, "arrays": 15}
 # AI-12's cited response: SkillSpecResponse plus one flat `references` list. Between the accepted
-# shape and the refused one, so it is accepted only once a live call has used it (the AI-12 dev
-# pilot); until then this pins it so it cannot grow unnoticed.
+# shape and the refused one; accepted live in the AI-12 dev pilot of 2026-11-29 (E15, no HTTP
+# 400). Growing it needs a new live check.
 CITED_SHAPE = {"objects": 10, "properties": 37, "arrays": 17}
 
 
