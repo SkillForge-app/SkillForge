@@ -225,7 +225,10 @@ def test_the_committed_tracked_runs_are_clean() -> None:
         assert bad_fields(lines, known) == [], entry.id
         assert all(set(line) <= set(FIELDS) for line in lines)
         files.add(entry.tracked_run.path)
-    assert len(files) == 20  # + E12's 28 Nov runs (AI-05), E13's 3 pilots and gate, E14 x4
+    # Derived from the registry, not pinned (as #50 did for test_reproduce): a pinned count makes
+    # the second of two branches that register runs merge cleanly and then fail. 16 before E15.
+    registered = {e.tracked_run.path for e in load_registry().experiments if e.tracked_run}
+    assert files == registered and len(files) >= 16
 
 
 # ------------------------------------------------------------------ `reproduce check`
