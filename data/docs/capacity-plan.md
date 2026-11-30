@@ -1,6 +1,6 @@
 # DE-15: capacity plan for the first 6 months
 
-Status: draft of 17 November 2026, **model re-run on 29 November with AI's inputs** (section 6), for review with DevOps ("Done when": reviewed with DevOps). Written for DevOps and the owner.
+Status: draft of 17 November 2026, **model re-run on 29 November with AI's inputs** (section 6), **reviewed with DevOps on 29 November** (section 7, "Done when": reviewed with DevOps). Written for DevOps and the owner.
 The numbers come from `bench/capacity_model.py` (pure arithmetic: change a constant, run it, copy the table). Every input is marked
 **measured** (from `de-02-benchmark.md`, a development laptop with 7.7 GB RAM) or **assumption** (my guess; replace it when AI or DevOps answers).
 Nothing here was measured above 500,000 chunks: the 1M index could not be built on that machine. The "large" scenario is therefore an
@@ -137,14 +137,24 @@ A new chunk config or embedding version creates a second full set of chunks and 
 
 Still needed from AI: pages and chunks **per skill and per domain** (this turns the page counts into a forecast), the speed on the **target machine**, and whether a GPU or a hosted embedding is planned.
 
-## 7. Needed from DevOps
+## 7. DevOps' answers
 
-1. **Budget and limits:** database server size (RAM and disk), object storage quota and cost, backup storage, and who pays for a rebuild.
-2. Which server will hold the vectors, and whether the benchmark of 1M can be run on it (the DE-02 target was never measured at 1M).
-3. Object storage in production (MinIO or S3), its lifecycle rules (the 35-day safety rule for `raw/`), and its request limits.
-4. Backup and restore constraints (OPS-12): window, retention, target. A restore rebuilds the HNSW index (see `backup-restore.md`).
-5. Egress: whether crawl traffic goes through the scraping network (OPS-09), and any bandwidth limit.
-6. Redis: not used in these numbers.
+As received, relayed by the owner. DE did not run or check any of them.
+
+- Budget and limits: no cloud. The demo runs on GitHub Codespaces (7.9 GB RAM, measured 2.9 GB used by the full stack), with a laptop as backup. Small and medium fit; large does not.
+- 1M benchmark: no server available to run it before delivery. The DE-02 1M target stays "not measured".
+- Object storage: SeaweedFS (Apache-2.0, S3-compatible), not MinIO (MinIO's community edition is archived and unpatched). Optional objectstore compose profile, with the 35-day rule on raw/ applied and tested (#46). No production storage yet.
+- Backup and restore (OPS-12, #46): pg_dump -Fc scripts under devops/backup/. Drill on a seeded 20k-chunk project with HNSW: dump 5.2 s and restore 9.0 s for a 43 MB dump, with every table compared. Backups are manual (before a demo), with no schedule, because there is no production.
+- Egress: OPS-09 isn't built. Crawls run directly from the local or Codespaces environment, with the per-host pause.
+- Redis: agreed, not needed in these numbers.
+
+**Which scenario is the 750,000 chunk, 4.4 GB database one?** By this plan's own definition it is **medium**: section 3 defines the scenarios by their
+page counts (small 5,000, medium 50,000, large 500,000 pages, all assumptions), and 750,000 chunks and 4.4 GB are the medium column at 15 chunks per
+page. **A rule that places another number of pages, chunks or gigabytes in a scenario is not written.** So "small and medium fit" is read against
+these columns; whether DevOps used the same ones is not written either. The same medium scenario at 27 chunks per page is 1,350,000 chunks and
+7.9 GB, and both are above the 500,000 chunks that were measured.
+
+Reviewed with DevOps on 29 Nov 2026
 
 ## 8. Needed from Backend / the owner
 
