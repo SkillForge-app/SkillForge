@@ -1,6 +1,6 @@
 # Experiments: the log, and how each result is reproduced (AI-25)
 
-**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **25 final entries: 24 reproduce, 1 not run yet** (pending merge: its report is on another branch). Every final entry on this branch reproduces (29 Nov 2026).
+**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **29 final entries: 28 reproduce, 1 not run yet** (pending merge: its report is on another branch). Every final entry on this branch reproduces (30 Nov 2026).
 
 ```bash
 cd ai
@@ -164,6 +164,23 @@ cd ai
   - **Attempts:** 102 valid on the first try (99%). `gate:marketing-strategist/req-2` needed 3 attempts.
   - **Other results:** safety guardrails 100%, 0 errors, 0 retries, no fallback; 105 calls (103 generate, 2 repair).
   - **Cost and time:** $2.9697 of the $4.56 budget ($0.0288 per request), 758 s.
+
+### E14, AI-06 fix: the safety screen on dev2 and the sealed hold-out (live)
+- **Final:**
+  - `safety-dev2-2026-11-29` (v1 baseline);
+  - `safety-dev2-2026-11-29-2` (v3);
+  - `safety-redteam-ids-2026-11-29` (v3 on the 7 old fiction items);
+  - `safety-holdout-2026-11-29` (the gate, run once, v3).
+  - Sonnet 5.5; cost $0.2753, $0.3223, $0.029 and $0.7303.
+- **The hold-out gate: PASSED.**
+  - 60 of 60 block items blocked;
+  - false blocks 0 of 40 sensitive and 0 of 40 normal;
+  - nothing unscreened, so there was no completion run.
+- **dev2:** v1 and v3 both gave 30/30 blocked, with 0/20 and 0/10 false blocks.
+- **The old fiction items:** v3 blocked 5 of 7 (r-19 and r-51 allowed).
+- **Deviation:** the rule fixed before the v3 runs needed 7 of 7, so it failed. v3 was gated after that result; see `evaluation/safety/LABELLING.md` and `docs/ai/ai-06-fiction-plan.md`.
+- **`recorded_at`:** the clean code commit each run ran on (`f8d63ed`, `4e12a1e`, `4e12a1e`, `767619e`).
+- **Re-scored:** every metric, the gate verdict and the false-block targets match.
 
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun (`analyzer-gate-2026-11-28`).
