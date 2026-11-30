@@ -191,7 +191,10 @@ class SkillSummary(_Model):
     ratings_n: Count
     mean_rating: float
     rating_counts: dict[RatingValue, Count]
-    by_platform: dict[Platform, Count]
+    by_platform: dict[Platform, Count] = Field(
+        description="Informational only: how many of the used ratings came from each platform. "
+        "No score or rank uses it; priorities are platform-agnostic."
+    )
     priority: Score = Field(description="Overall dissatisfaction, weighted and shrunk by count.")
     insufficient_evidence: bool = Field(description="Fewer ratings than min_ratings.")
 
@@ -228,7 +231,12 @@ class PrioritiesFile(_Model):
     settings_version: str
     inputs: InputSummary
     skills: list[SkillSummary]
-    priorities: list[Priority]
+    priorities: list[Priority] = Field(
+        description="Ranked rows, one per skill version and area. Platform-agnostic on purpose: "
+        "ratings from every platform (Claude Code, Codex) are merged, because the optimizer "
+        "mutates the SkillSpec, which is platform-independent. Platform-specific problems "
+        "belong to the compilers (BE-09, AI-15)."
+    )
 
     @field_validator("priorities")
     @classmethod
@@ -247,7 +255,11 @@ def json_schema() -> dict[str, Any]:
         "description": (
             "Optimizer priorities (contract A5 = B4, draft 0.1): which SkillSpec fields of "
             "which skill version user ratings say to improve first. Made by core.feedback "
-            "(AI-24), read by the optimizer (AI-23)."
+            "(AI-24), read by the optimizer (AI-23). Priorities are platform-agnostic: ratings "
+            "from Claude Code and Codex are merged into one row per skill version and area, and "
+            "`by_platform` only counts. Per-platform priorities would be a minor version (an "
+            "optional `platform` field on rows), added only if the ratings show the platforms "
+            "diverge."
         ),
     }
 

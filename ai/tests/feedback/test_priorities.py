@@ -3,6 +3,7 @@ changed rating changes the priorities. Fake data only; no model calls, no networ
 
 import random
 from datetime import UTC, datetime
+from uuid import UUID
 
 import pytest
 
@@ -10,11 +11,12 @@ from core.feedback import (
     FeedbackInputError,
     PrioritiesFile,
     Priority,
+    RatingEvent,
     RequestLink,
     compute_priorities,
     render_priorities,
 )
-from tests.feedback.helpers import AS_OF, EXAMPLE, event_id, fixture, replace_event
+from tests.feedback.helpers import AS_OF, EXAMPLE, event_id, event_json, fixture, replace_event
 
 
 def row(result: PrioritiesFile, skill: str, version: str, area: str) -> Priority:
@@ -126,6 +128,46 @@ def test_the_latest_rating_of_the_same_actor_wins() -> None:
     old_guard = row(earlier, "review-nda", "1.0", "guardrail_strength")
     assert old_guard.evidence.categories["unsafe_or_overreaching"] == 2
     assert old_guard.score > guard.score
+
+
+def test_ratings_from_both_platforms_land_in_one_row() -> None:
+    """Priorities are platform-agnostic (contract A5): the optimizer mutates the SkillSpec, which
+    is platform-independent, so a Claude Code and a Codex rating of the same skill version and
+    area are one row. `by_platform` only counts them."""
+    link = RequestLink(
+        request_id=UUID("a0000000-0000-4000-8000-000000000901"),
+        skill="ai-engineer",
+        version="1.0",
+    )
+    events = [
+        RatingEvent.model_validate(
+            event_json(
+                event_id=event_id(901 + i),
+                platform=platform,
+                actor_key=f"actor-90{i}",
+                properties={
+                    "request_id": str(link.request_id),
+                    "rating": 2,
+                    "feedback_categories": ["steps_missing"],
+                },
+            )
+        )
+        for i, platform in enumerate(("claude_code", "codex"))
+    ]
+    result = compute_priorities(events, [link], as_of=AS_OF)
+
+    assert [(p.skill, p.version, p.area) for p in result.priorities] == [
+        ("ai-engineer", "1.0", "procedure_detail")
+    ]
+    merged = result.priorities[0]
+    assert (merged.evidence.ratings_n, merged.evidence.flagged_n) == (2, 2)
+    assert merged.evidence.categories == {"steps_missing": 2}
+    assert "platform" not in Priority.model_fields
+    assert result.skills[0].by_platform == {"claude_code": 1, "codex": 1}
+
+    # The same ratings, all from one platform, give exactly the same priorities.
+    one_platform = [e.model_copy(update={"platform": "codex"}) for e in events]
+    assert compute_priorities(one_platform, [link], as_of=AS_OF).priorities == result.priorities
 
 
 def test_unmatched_and_future_events_are_counted_not_used() -> None:

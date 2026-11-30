@@ -69,8 +69,8 @@ The JSON Schema is `core/feedback/priorities.schema.json` (`urn:skillforge:optim
 | `as_of` | The time the caller gave; ages are measured from it. The clock is never read, so the same inputs always give the same file. |
 | `settings_version` | `version` of `priorities.yaml` |
 | `inputs` | `ratings_sha256` and `requests_sha256` (sha256 of the distinct records, canonical and sorted, so the order of the file does not matter); counts `events_read`, `events_used`, `duplicates_dropped`, `after_as_of`, `unmatched_requests`, `superseded_by_same_actor` |
-| `skills[]` | One row per skill version: `ratings_n`, `mean_rating`, `rating_counts` (`"1"` to `"5"`), `by_platform`, `priority` (overall dissatisfaction, 0 to 1), `insufficient_evidence` |
-| `priorities[]` | One row per skill version and area, ranked: see below |
+| `skills[]` | One row per skill version: `ratings_n`, `mean_rating`, `rating_counts` (`"1"` to `"5"`), `by_platform` (counts only, informational: see [Platforms](#platforms-one-priority-list-for-both)), `priority` (overall dissatisfaction, 0 to 1), `insufficient_evidence` |
+| `priorities[]` | One row per skill version and area, ranked, with the ratings of every platform merged: see below |
 
 A row of `priorities[]`, from the fake file:
 
@@ -96,6 +96,15 @@ A row of `priorities[]`, from the fake file:
 - **`score`** runs from 0 to 1 and is rounded to 6 decimals. It is comparable across skills, because it is a weighted share of the ratings, not a count.
 - **`reason`** is a fixed template built from the evidence, never from user text.
 
+## Platforms: one priority list for both
+
+**Priorities are platform-agnostic on purpose.** A row of `priorities[]` merges the ratings from Claude Code and Codex for that skill version and area. There is no per-platform row.
+- **Why:** the optimizer (AI-23) mutates the SkillSpec, and the SkillSpec is platform-independent. The specification's key principle (§17) is "Keep SkillSpec independent of any model or vendor": platforms are compilation targets. A row that said "fix this for Codex only" would name a change the SkillSpec cannot express.
+- **Platform-specific problems belong to the compilers,** not to the optimizer. Packaging and format are BE-09's (one package per platform in `spec.targets`), and wording per platform is AI-15's.
+- **`by_platform` is informational.** In `skills[]` it counts how many of the used ratings came from each platform. No score, rank or `insufficient_evidence` flag uses it. It is there so a reader can see whether one platform dominates a skill's ratings.
+- **Tested:** `tests/feedback/test_priorities.py::test_ratings_from_both_platforms_land_in_one_row`. A Claude Code rating and a Codex rating of one skill version give one row, and moving every rating to one platform leaves `priorities[]` unchanged.
+- **Future option: per-platform priorities.** If real ratings show the platforms diverge (for example, a skill rated well on one and badly on the other in the same area), rows can get an optional `platform` field. That is an additive, **minor** version of `format_version`: a row without `platform` keeps today's meaning, all platforms merged. Not before the ratings show it.
+
 ## Scoring
 
 All numbers are in `priorities.yaml`. They are **not tuned**: no real ratings exist yet.
@@ -115,9 +124,10 @@ All numbers are in `priorities.yaml`. They are **not tuned**: no real ratings ex
 2. Skip rows with `insufficient_evidence: true`.
 3. Work from rank 1 down. Optimize the skill **version** of the row; a newer version may already have its own rows.
 4. A row's `fields` say which SkillSpec fields to mutate first. The optimizer may change others too, but it should start with these. The other rows of the same skill version are a secondary order.
-5. `examples`, `granularity` and `unspecified` name no field. For these, fall back to the benchmark failure analysis (AI-16), with the area as a hint.
-6. Ratings say *where* to look, not whether a change is better. A new version must still beat the old one on the same benchmark (the AI-23 done-when).
-7. Record `as_of`, `settings_version` and both `inputs.*_sha256` with each optimizer run. That makes the run reproducible from stored data (DE-16).
+5. Treat each row as a change to the SkillSpec, for every target platform. Do not split a row by platform: `by_platform` is for reading, not for optimizing (see [Platforms](#platforms-one-priority-list-for-both)).
+6. `examples`, `granularity` and `unspecified` name no field. For these, fall back to the benchmark failure analysis (AI-16), with the area as a hint.
+7. Ratings say *where* to look, not whether a change is better. A new version must still beat the old one on the same benchmark (the AI-23 done-when).
+8. Record `as_of`, `settings_version` and both `inputs.*_sha256` with each optimizer run. That makes the run reproducible from stored data (DE-16).
 
 ## What stays future work until DE-12 and BE-12 exist
 
@@ -126,5 +136,6 @@ All numbers are in `priorities.yaml`. They are **not tuned**: no real ratings ex
 - **What a rating is of.** DE-12 open question 5 asks whether a rating is of one request or of a skill version. This contract assumes the request, resolved to its version through the link.
 - **`actor_key`.** The latest-per-actor rule needs BE-12 to confirm that one actor has one key (DE-12 Backend question 2).
 - **The real reader.** Today the input is JSONL files. When `analytics.events` exists, a reader selects `event_name = 'skill_rated'` rows into the same `RatingEvent` model. The scoring does not change.
+- **Per-platform priorities.** Only if real ratings show the platforms diverge; see [Platforms](#platforms-one-priority-list-for-both).
 - **Tuning.** `half_life_days`, `prior_strength`, `floor`, `min_ratings` and the severities are guesses. They get re-tuned on the first real ratings, with a new `settings_version`.
 - **Process.** The repository's contract table (`.github/CONTRIBUTING.md`) does not list A5 yet.
