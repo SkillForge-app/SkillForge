@@ -20,8 +20,14 @@
 #
 # Claude 5.5 models: do NOT set `temperature` (any value other than the default is a 400).
 # Thinking is adaptive and on by default, and thinking tokens count toward max_tokens,
-# so keep max_tokens generous. `reasoning_effort` (low|medium|high|xhigh|max) is the
-# cost/quality lever; AI-20 tunes it per role.
+# so keep max_tokens generous. `reasoning_effort` (low|medium|high|xhigh|max) is a
+# cost/quality lever per role; AI-20 left it unset on every gated role (analysis, safety,
+# architect): changing it means re-running that role's gate.
+#
+# `prompt_cache: true` (AI-20) marks the system message as a provider cache breakpoint: calls
+# within 5 minutes read the static prefix at 0.1x the input price (a write costs 1.25x). The
+# prompt text is unchanged. On the architect only (E17); analysis and safety keep exactly the
+# requests their gates measured (E12, E14). Not useful when the system message varies per call.
 roles:
   default:
     model: openrouter/anthropic/claude-sonnet-5.5
@@ -56,6 +62,18 @@ roles:
     fallbacks: [openrouter/anthropic/claude-opus-5.5, anthropic/claude-sonnet-5-5]
     max_tokens: 24000
     timeout_s: 300
+    num_retries: 2
+    prompt_cache: true  # AI-20 (E17): its system prompt is the same for every request
+
+  # The writers after the Architect (AI-13 reference files, AI-14 trigger descriptions), AI-20:
+  # Haiku, since every claim they write is checked in code (citations, support score) and the
+  # AI-13 gate is re-run on this role (E17, the tuned seed run). Fallbacks follow the rule above.
+  writer:
+    model: openrouter/anthropic/claude-haiku-5.5
+    # direct: anthropic/claude-haiku-5-5
+    fallbacks: [openrouter/anthropic/claude-sonnet-5.5, anthropic/claude-haiku-5-5]
+    max_tokens: 16000
+    timeout_s: 90
     num_retries: 2
 
   # Cheap, high-volume work on scraped pages (AI-10, AI-20).
@@ -114,7 +132,7 @@ model_info:
     mode: chat
     input_cost_per_token: 2.0e-06
     output_cost_per_token: 1.0e-05
-    cache_read_input_token_cost: 2.0e-07
+    cache_read_input_token_cost: 1.0e-07  # AI-20: was 2.0e-07; OpenRouter lists 1e-07 (2026-11-30)
     cache_creation_input_token_cost: 2.5e-06
     max_input_tokens: 1000000
     max_output_tokens: 128000
@@ -163,7 +181,7 @@ model_info:
     input_cost_per_token: 2.0e-06
     output_cost_per_token: 1.0e-05
     cache_creation_input_token_cost: 2.5e-06
-    cache_read_input_token_cost: 2.0e-07
+    cache_read_input_token_cost: 1.0e-07  # AI-20: was 2.0e-07; Anthropic lists $0.10/M
     max_input_tokens: 1000000
     max_output_tokens: 128000
     max_tokens: 128000

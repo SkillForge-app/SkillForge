@@ -147,7 +147,8 @@ Code and prompts ask for a **role**, never a model name. Roles live in `core/llm
 | `default` | Anything without a better role | `openrouter/anthropic/claude-sonnet-5.5` |
 | `analysis` | Request Analyzer (AI-05) | `openrouter/anthropic/claude-sonnet-5.5` |
 | `safety` | Safety screening (AI-06) | `openrouter/anthropic/claude-sonnet-5.5` |
-| `architect` | Skill Architect (AI-07) | `openrouter/anthropic/claude-sonnet-5.5` |
+| `architect` | Skill Architect (AI-07); caches its system prompt (`prompt_cache`, AI-20) | `openrouter/anthropic/claude-sonnet-5.5` |
+| `writer` | The writers after the Architect: reference files (AI-13), trigger descriptions (AI-14). AI-20 | `openrouter/anthropic/claude-haiku-5.5` |
 | `extraction` | Cheap, high-volume work on scraped pages | `openrouter/anthropic/claude-haiku-5.5` |
 | `judge` | LLM-as-judge in evaluation (AI-16) | `openrouter/anthropic/claude-sonnet-5.5` |
 | `embedding` | Gap Checker, retrieval (AI-08, AI-11) | `local/BAAI/bge-small-en-v1.5`, 384 dims, local (no key) |
@@ -158,7 +159,7 @@ To switch one role without editing the file, set `SKILLFORGE_MODEL_<ROLE>=<provi
 | Roles | Chain |
 |---|---|
 | default, analysis, safety, architect, judge | `openrouter/anthropic/claude-sonnet-5.5` → `openrouter/anthropic/claude-opus-5.5` → `anthropic/claude-sonnet-5-5` |
-| extraction | `openrouter/anthropic/claude-haiku-5.5` → `openrouter/anthropic/claude-sonnet-5.5` → `anthropic/claude-haiku-5-5` |
+| writer, extraction | `openrouter/anthropic/claude-haiku-5.5` → `openrouter/anthropic/claude-sonnet-5.5` → `anthropic/claude-haiku-5-5` |
 | embedding | none (not allowed) |
 
 - **Never a weaker model.** Safety and spec quality don't drop during an incident. A fallback costs more: Opus is about 2x Sonnet, and `AIFallbackRateHigh` watches the rate.
@@ -185,11 +186,12 @@ To switch one role without editing the file, set `SKILLFORGE_MODEL_<ROLE>=<provi
 2. **Fallback: our registered prices.** Otherwise the gateway prices the call from `model_info` in `models.yaml`. There are entries for the OpenRouter names and for the direct Anthropic names, and the provider is passed explicitly, so an OpenRouter reply is never priced as a direct one.
 3. **A zero for a paid call is treated as unknown.** If LiteLLM returns $0 for a call that used tokens, `cost_usd` is null and a warning is logged.
 
-Role fields: `model`, `fallbacks`, `num_retries`, `timeout_s`, `max_tokens`, `reasoning_effort` (low to max), `temperature`; for embedding roles only, `dimensions`, `query_prefix`, and `local` (the pins, required for a `local/` model).
+Role fields: `model`, `fallbacks`, `num_retries`, `timeout_s`, `max_tokens`, `reasoning_effort` (low to max), `temperature`, `prompt_cache`; for embedding roles only, `dimensions`, `query_prefix`, and `local` (the pins, required for a `local/` model).
 
 - **Claude 5.5 roles have no `temperature`.** Sonnet 5.5 and Haiku 5.5 reject any non-default value with a 400 error, and LiteLLM refuses it before sending.
 - **`max_tokens` is 16000.** These models think before answering, and the thinking counts toward `max_tokens`.
-- **`reasoning_effort` is the cost lever.** AI-20 will tune it per role.
+- **`reasoning_effort` is a cost lever per role.** AI-20 left it unset on every gated role (analysis, safety, architect): changing it means re-running that role's gate.
+- **`prompt_cache: true` caches the system prompt** (AI-20). The gateway asks LiteLLM for one cache breakpoint at the end of the system message (`cache_control_injection_points`); the text is sent unchanged. Calls within 5 minutes then read that prefix at 0.1x the input price; writing it costs 1.25x. OpenRouter's reported `cost_usd` includes both, which is how the saving shows (`CallRecord` has no cache-token fields: contract A1 is shared with Track B). On the `architect` only: analysis and safety keep exactly the requests their gates measured (E12, E14), and the reference writer's system message holds per-request chunk ids, so it would never hit.
 - **Embedding roles cannot have `fallbacks`.** Vectors from another model are not comparable, and would silently corrupt the pgvector index. `models.yaml` fails to load if you try.
 
 ### `model_info`: prices and capabilities LiteLLM does not know yet

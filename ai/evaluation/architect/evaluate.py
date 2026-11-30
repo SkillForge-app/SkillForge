@@ -249,6 +249,9 @@ class ArchitectReport:
     # The AI Lead's review of spot_check, recorded with `review-spot-check`: {"reviewer", "date",
     # "supported": [bool per claim, in order], "notes": {claim number: text}}.
     human_review: dict[str, Any] | None = None
+    # AI-20: the writers' model, when they have their own role (absent from older reports, whose
+    # writers ran on the Architect's model; they render as before).
+    writer_model: str | None = None
 
     @property
     def passed(self) -> bool | None:
@@ -273,6 +276,7 @@ def manifest_for(
         "end_to_end": end_to_end,
         "model": role.model,
         "fallbacks": list(role.fallbacks),
+        **({"writer_model": _writer_model()} if writers else {}),
         "prompts": {
             p: {"version": load_prompt(p).version, "sha256": load_prompt(p).sha256} for p in prompts
         },
@@ -281,6 +285,11 @@ def manifest_for(
         "knowledge": knowledge_source(),
         "writers": writers,
     }
+
+
+def _writer_model() -> str:
+    """The model the writers' prompts ask for (both use the same role)."""
+    return load_config().role(load_prompt(WRITER_PROMPTS[0]).meta.model_role).model
 
 
 def row_extra(o: Result) -> dict[str, Any]:
@@ -467,6 +476,7 @@ def score(log: RunLog, sets: Mapping[str, Sequence[ArchitectItem]]) -> Architect
         knowledge=m.get("knowledge") or {},
         writers=bool(m.get("writers")),
         spot_check_rule=writer_eval.SPOT_CHECK_RULE if m.get("writers") else None,
+        writer_model=m.get("writer_model"),
     )
     outcomes = log.outcomes(sets)
     for name in sets:
@@ -598,6 +608,12 @@ def write_report(
     )
 
 
+def _writers_on(report: ArchitectReport) -> str:
+    if report.writer_model is None or report.writer_model == report.model:
+        return ""
+    return f", writers `{report.writer_model}`"
+
+
 def render_markdown(report: ArchitectReport) -> str:
     mode = "LIVE" if report.live else "fake (numbers are not meaningful)"
     if report.end_to_end:
@@ -608,7 +624,7 @@ def render_markdown(report: ArchitectReport) -> str:
     lines += [
         f"# Skill Architect evaluation, {report.created}",
         "",
-        f"Mode: {mode}. Prompts {report.prompts}, model `{report.model}`.",
+        f"Mode: {mode}. Prompts {report.prompts}, model `{report.model}`{_writers_on(report)}.",
         "",
     ]
     if report.knowledge:  # AI-12 and later runs

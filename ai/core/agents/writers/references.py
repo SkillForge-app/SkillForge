@@ -13,6 +13,7 @@ A failing claim gets one repair call; still failing, it is dropped and counted. 
 rendered by the code, so a file can never hold an uncited claim (AI-13's done-when).
 """
 
+import asyncio
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -246,12 +247,27 @@ async def write_references(
 ) -> list[ReferenceFile]:
     """A file for each reference of the spec, in spec order. `passages` and `evidence` are the
     Architect's (ArchitectResult.passages / .evidence). With `support`, every kept claim also gets
-    its support score and a `weak` flag (core.agents.writers.support)."""
+    its support score and a `weak` flag (core.agents.writers.support).
+
+    The files are written concurrently (AI-20: the latency of one file, not their sum; the
+    role's max_concurrency still bounds the calls). Each is independent of the others, so the
+    result is the same as writing them one by one. Every file is finished before an error is
+    raised, and the error raised is the first in spec order, as one by one."""
     by_chunk = {p.chunk_id: p for p in passages}
-    files = []
-    for ref in spec.knowledge.references:
-        own = [by_chunk[c] for c in evidence.get(ref.id, ()) if c in by_chunk]
-        files.append(await write_reference(spec, ref, own))
+    written = await asyncio.gather(
+        *(
+            write_reference(
+                spec, ref, [by_chunk[c] for c in evidence.get(ref.id, ()) if c in by_chunk]
+            )
+            for ref in spec.knowledge.references
+        ),
+        return_exceptions=True,
+    )
+    files: list[ReferenceFile] = []
+    for one in written:
+        if isinstance(one, BaseException):
+            raise one
+        files.append(one)
     if support and any(f.claims for f in files):
         from core.agents.writers.support import check_support, default_embed
 
