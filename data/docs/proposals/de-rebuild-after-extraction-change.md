@@ -1,6 +1,6 @@
 # Design: rebuild stored pages after an extraction change
 
-Status: **draft, version 4, 29 November 2026. Design only: no code, nothing applied, none of it tried.** It includes AI's decisions (Zaid, relayed on 25, 26 and 29 November). Where it says **DE's proposal**, nobody else has agreed. Points that still depend on someone are marked **open**.
+Status: **draft, version 4, 29 November 2026. Design only: no code, nothing applied, none of it tried.** It includes AI's decisions (Zaid, relayed on 25, 26, 29 and 30 November). Where it says **DE's proposal**, nobody else has agreed. Points that still depend on someone are marked **open**.
 Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, **merged into `AI` on 29 November, not into `main`**), which changes `ExtractConfig.fingerprint()` and therefore `chunk_config_hash`. The same procedure serves any new `chunk_config` (a changed setting, a new `pipeline_version`) or `embedding_version`.
 
 ## Decisions (AI, Zaid)
@@ -14,6 +14,7 @@ Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, **merged into `AI` on 29 November,
 | D5 | The **staging table needs the approval of Backend and Zaid**. | "The staging table" |
 | D6 | **v1 is kept 7 days after the swap.** | "v1 after the swap" |
 | D7 | The rebuild job **runs `screen_text` from the AI package** on every chunk before the swap; the result goes to quarantine automatically. | step 6 |
+| D8 | A page that still fails **temporarily** (5% or less, no whole site) is **removed from the live index at the swap**: its v1 does not stay, because search must not return v1 and v2 together. Its URL stays on the re-fetch list and it comes back as v2 at the first re-crawl (DE-09 schedule). v1 (7 days) is **for rollback only**. The number of such pages goes into the rebuild report. | "Pages removed at the swap" |
 
 D1 agrees with `ai/docs/ai/extraction.md`, line 77 on `AI` (expired pages "are re-fetched first").
 
@@ -46,7 +47,7 @@ Capacity was not measured. **Needed first:** a backup and a restore really tried
 **2. Get the raw HTML (old code).** Details and open points: `de-refetch-job.md`.
 - A raw object that **still exists** but would expire before the copy is **copied** to the rebuild's own storage. Fetching it again would not help.
 - A raw object that is **gone** is re-fetched, without ETag or Last-Modified. Same hash: store the raw page and record it (a small DE job, not written). Other content: the normal old pipeline.
-- Permanent and temporary failures and the stop rule: D1.
+- Permanent and temporary failures and the stop rule: D1. Temporary failures under the stop rule: D8.
 - The request asks for the original URL where one is known: the database keeps only the canonical one (**open: Zaid**).
 - The rate limit lives in one process: the job runs **inside the crawler process, or not at the same time on the same hosts**.
 
@@ -71,7 +72,7 @@ Capacity was not measured. **Needed first:** a backup and a restore really tried
 
 **8. Swap. DE's proposal**, so that the live database never holds two versions (D2):
 1. take an OPS-12 backup of the live database;
-2. in **one transaction** on the live database: load the v2 chunks and embeddings from the rebuild database, keep the previous document values, apply the staged values, make the duplicate decisions again, update `active_config`, carry over the quarantine rows, and delete the v1 chunks.
+2. in **one transaction** on the live database: load the v2 chunks and embeddings from the rebuild database, keep the previous document values, apply the staged values, make the duplicate decisions again, update `active_config`, carry over the quarantine rows, and delete the v1 chunks. That includes the pages with no v2 chunks (D8): they leave search here.
 
 A reader sees the old set or the new set. Backend's tables are not touched (no reference to `knowledge.chunks` was found in `backend/` on `main`; other branches not checked). **Not tried:** how long this transaction takes with the HNSW index. **Never** restore the whole database over the live one: Backend's rows written since the backup would be lost.
 
@@ -89,7 +90,22 @@ A reader sees the old set or the new set. Backend's tables are not touched (no r
 | Quarantine | a block made by the screening stays: going back must not bring quarantined text back |
 | After 7 days | delete the rebuild database, the raw copy and the backup of step 8.1. No job does this; **who and when: open (DevOps)** |
 
-**The other reading (open, Zaid):** if D2 holds only **until** the swap, the live database could keep the inactive v1 rows for 7 days. Going back would then be one update, but filtered search would run on an index with both versions.
+**Not kept in the live index** (D8, 30 November): v1 is for rollback only. Keeping inactive v1 rows in the live database was the other reading; DE reads D8 as closing it.
+
+## Pages removed at the swap (D8)
+
+- **Which:** pages whose re-fetch still fails temporarily after the 3 attempts, when the stop rule of D1 did not fire. They have no raw HTML, so they have no v2 chunks.
+- **At the swap** their v1 chunks are deleted with all the others. The `sources` and `documents` rows stay.
+- **The way back for a page:** its URL stays on the re-fetch list, kept with the rebuild report, and the first re-crawl stores it as v2.
+- **For going back (rollback):** their v1 chunks come back from the rebuild database with all the others, for 7 days.
+
+**What the code on this branch does today, so "comes back at the first re-crawl" is not automatic yet** (read, not tried):
+
+1. **Nothing runs the re-crawl schedule:** `due_for_recrawl()` exists and no job calls it.
+2. **A source whose `robots.txt` could not be reached is recorded `robots_allowed = false`**, and `due_for_recrawl()` never lists such a source again. A fix is written on a local branch (`fix/fetcher-robots-state`), not merged. Without it these pages do **not** come back.
+3. A page is due only when its `fetched_at` is older than its window, so a page fetched shortly before the failure waits for the window.
+4. A 304 answer would store nothing. Validators live in memory only today, so this needs a crawler that already holds them.
+5. An accepted page with unchanged content is processed again under the new config (`_find_document` finds no chunks for it). A **rejected** one is not (case 4); it was not in search anyway.
 
 ## The four cases
 
@@ -123,6 +139,7 @@ In the rebuild database. One row per `(document_id, target chunk_config_hash)`: 
 | needed re-fetch; fetched same, fetched changed; raw copied | step 2 |
 | **permanent failures** | **removed: count and URLs** (D1), by reason |
 | temporary failures after 3 attempts | count, **percentage of "needed re-fetch"**, whole sites; above 5% or with a whole site, the switch stops |
+| **removed at the swap for a temporary failure** (D8) | **count**, and the URLs (they stay on the re-fetch list) |
 | processing done, pending, failed | failed must be **0** before the switch |
 | accepted to rejected | leave search at the switch, by URL and reason: a real verdict of the new code |
 | rejected to accepted | appear |
@@ -145,7 +162,7 @@ In the rebuild database. One row per `(document_id, target chunk_config_hash)`: 
 
 ## Open points
 
-**Zaid:** whole chunk or sentences for `screen_text`; whether the live database may keep v1 after the swap; the original URLs; the other failures (`de-refetch-job.md`); what happens to temporary failures under 5%; the staging table; boilerplate for hosts with few pages; a deadline.
+**Zaid:** whole chunk or sentences for `screen_text`; the original URLs; the other failures (`de-refetch-job.md`); the staging table; boilerplate for hosts with few pages; a deadline.
 **Backend:** the staging table; the quarantine tables; the one-transaction load next to your tables; whether any shared environment holds real data today.
 **DevOps:** OPS-12 for the real data; Codespace or second stack, cost, data transfer; when `DevOps`' compose reaches `main`; who schedules and watches the jobs and deletes the rebuild database.
 **Owner:** the Codespace cost, with 7 extra days; stopping the storage job for the copy.

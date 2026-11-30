@@ -48,7 +48,7 @@ Each run is a `crawl_runs` row, so the identified user agent, the counters and t
 - the pages still failing temporarily are **more than 5%** of the number of pages that needed a re-fetch;
 - **a whole site** failed.
 
-Not said, so open (questions at the end): what happens to the still failing pages when neither is true. Note the consequence: a page without raw HTML cannot be rebuilt, so if nothing is done it **is not in search after the swap**.
+**When neither is true (AI's decision, 30 November):** the still failing pages are **removed from the live index at the swap**, and their v1 does not stay, because search must not return v1 and v2 together. Their URLs stay on the re-fetch list and they come back as v2 at the first re-crawl (DE-09 schedule). v1 is kept 7 days for rollback only. The rebuild report records how many. What the code needs before they really come back: "Pages removed at the swap" in `de-rebuild-after-extraction-change.md`.
 
 **DE's reading, to confirm:**
 - one attempt = one `fetch()` call. It already retries 3 times inside (below), so a page with 5xx can get 12 requests in a day;
@@ -129,7 +129,7 @@ Answered on 29 November: an unreachable `robots.txt` is temporary, not a forbidd
 1. **AI (Zaid):** are "`robots.txt` refused (401/403)" and a deny-listed host permanent, as DE reads it?
 2. **AI (Zaid):** is HTTP 401, 403 or 451 on the page itself permanent or temporary? And `robots.txt` answered with 429 or another status, too large, or a redirect loop?
 3. **AI (Zaid):** `too_large`: permanent, temporary, or keep blocking the switch?
-4. **AI (Zaid):** temporary failures at 5% or less with no whole site failed: does the switch go ahead, so those pages leave search?
+4. ~~Temporary failures at 5% or less with no whole site failed: does the switch go ahead?~~ **Answered, 30 November:** yes, those pages leave search at the swap and come back at the first re-crawl.
 5. **AI (Zaid):** is the 5% base only the pages really re-fetched (raw gone), or every page of `needs_refetch`, which includes raw that is copied? Are rejected pages and duplicates in it?
 6. **AI (Zaid):** what is "a whole site", and do permanent failures count towards it?
 7. **AI (Zaid):** where do the original URLs come from? Should DE store the original URL from now on (a column: **Backend** too)?
