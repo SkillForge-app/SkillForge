@@ -40,7 +40,7 @@ import yaml
 from core.agents import ArchitectResult, build_spec, required_guardrails
 from core.agents.architect import GENERATE, GENERATE_CITED, REPAIR, REPAIR_CITED
 from core.analysis import screen_and_analyze
-from core.llm import load_config, load_prompt, skill_run, track_usage
+from core.llm import load_config, load_prompt, skill_run
 from evaluation.architect import writers as writer_eval
 from evaluation.architect.data import GATE_SIZE, SEED_SET_SIZE, ArchitectItem, sources
 from evaluation.architect.runlog import RunLog, git_head
@@ -410,11 +410,14 @@ async def _run_requests(
     async def tracked(item: ArchitectItem) -> ArchitectResult:
         if seg.paused:
             raise ProviderPaused
-        with track_usage() as totals:  # this request's calls only (one task each)
+        # One skill_run per request (AI-20): its calls only (one task each), each CallRecord
+        # carries the request id as `skill_run`, and the environment's per-skill budget applies
+        # inside the run's own budget, as it will for one skill in production (AI-21).
+        with skill_run(item.id) as run:
             try:
                 return await build(item)
             finally:
-                usage_of[item.id] = asdict(totals)
+                usage_of[item.id] = asdict(run.totals)
 
     def save(o: Result) -> None:
         if o.error == PAUSED:

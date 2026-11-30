@@ -225,6 +225,28 @@ def test_cli_fake_seed_run_with_writers(monkeypatch: pytest.MonkeyPatch, tmp_pat
     assert "does NOT count for AI-13" in report.with_suffix(".md").read_text(encoding="utf-8")
 
 
+def test_every_call_carries_its_request_as_skill_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """AI-20: cost per skill is summed by `skill_run`, so every model call of a request (the
+    Architect and both writers) is logged with that request's id, and the per-request usage
+    saved with its prediction counts exactly those calls."""
+    monkeypatch.setenv(BACKEND_ENV, "fake")
+    main(["run", "--set", "seed", "--writers", "--runs", str(tmp_path / "runs")])
+    [run] = list((tmp_path / "runs").glob("*/calls.jsonl"))
+    calls = [json.loads(line) for line in run.read_text(encoding="utf-8").splitlines()]
+    rows = [
+        json.loads(line)
+        for line in (run.parent / "predictions.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    ids = {r["id"] for r in rows}
+    assert len(ids) == 10
+    assert {c["skill_run"] for c in calls} == ids
+    for row in rows:
+        own = [c for c in calls if c["skill_run"] == row["id"]]
+        assert row["usage"]["calls"] == len(own) > 0
+
+
 def test_the_spot_check_rule_needs_9_of_10_judged_supported() -> None:
     from evaluation.architect.writers import spot_check_reasons
 
