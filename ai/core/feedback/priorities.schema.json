@@ -1,0 +1,338 @@
+{
+  "$defs": {
+    "Evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "propertyNames": {
+            "enum": [
+              "did_not_trigger",
+              "triggered_when_not_needed",
+              "steps_unclear",
+              "steps_missing",
+              "facts_wrong_or_outdated",
+              "knowledge_missing",
+              "unsafe_or_overreaching",
+              "too_restrictive",
+              "output_format_wrong",
+              "needs_examples",
+              "too_broad",
+              "too_narrow"
+            ]
+          },
+          "title": "Categories",
+          "type": "object"
+        },
+        "flagged_n": {
+          "description": "Ratings that named a category of this area (for `unspecified`: ratings at or below unspecified_max_rating that named no category).",
+          "minimum": 0,
+          "title": "Flagged N",
+          "type": "integer"
+        },
+        "flagged_weight": {
+          "description": "Recency-weighted share of flagged ratings.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Flagged Weight",
+          "type": "number"
+        },
+        "latest_occurred_at": {
+          "format": "date-time",
+          "title": "Latest Occurred At",
+          "type": "string"
+        },
+        "low_ratings_n": {
+          "description": "Flagged ratings of 1 or 2.",
+          "minimum": 0,
+          "title": "Low Ratings N",
+          "type": "integer"
+        },
+        "ratings_n": {
+          "description": "Ratings of this skill version that were used.",
+          "minimum": 0,
+          "title": "Ratings N",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ratings_n",
+        "flagged_n",
+        "flagged_weight",
+        "low_ratings_n",
+        "categories",
+        "latest_occurred_at"
+      ],
+      "title": "Evidence",
+      "type": "object"
+    },
+    "InputSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "after_as_of": {
+          "description": "Events that occurred after as_of: left out.",
+          "minimum": 0,
+          "title": "After As Of",
+          "type": "integer"
+        },
+        "duplicates_dropped": {
+          "description": "Repeats of an event_id.",
+          "minimum": 0,
+          "title": "Duplicates Dropped",
+          "type": "integer"
+        },
+        "events_read": {
+          "minimum": 0,
+          "title": "Events Read",
+          "type": "integer"
+        },
+        "events_used": {
+          "description": "Events that went into the scores.",
+          "minimum": 0,
+          "title": "Events Used",
+          "type": "integer"
+        },
+        "ratings_sha256": {
+          "description": "sha256 of the distinct rating events, canonical and sorted: the same data in any order gives the same hash.",
+          "title": "Ratings Sha256",
+          "type": "string"
+        },
+        "requests_sha256": {
+          "description": "sha256 of the distinct request links, sorted.",
+          "title": "Requests Sha256",
+          "type": "string"
+        },
+        "superseded_by_same_actor": {
+          "description": "Older ratings of the same skill version by the same actor_key.",
+          "minimum": 0,
+          "title": "Superseded By Same Actor",
+          "type": "integer"
+        },
+        "unmatched_requests": {
+          "description": "Events whose request_id has no link.",
+          "minimum": 0,
+          "title": "Unmatched Requests",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ratings_sha256",
+        "requests_sha256",
+        "events_read",
+        "events_used",
+        "duplicates_dropped",
+        "after_as_of",
+        "unmatched_requests",
+        "superseded_by_same_actor"
+      ],
+      "title": "InputSummary",
+      "type": "object"
+    },
+    "Priority": {
+      "additionalProperties": false,
+      "properties": {
+        "area": {
+          "enum": [
+            "trigger_wording",
+            "procedure_detail",
+            "knowledge_depth",
+            "guardrail_strength",
+            "output_structure",
+            "examples",
+            "granularity",
+            "unspecified"
+          ],
+          "title": "Area",
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence"
+        },
+        "fields": {
+          "description": "SkillSpec fields to change first; empty when no field matches the area.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Fields",
+          "type": "array"
+        },
+        "insufficient_evidence": {
+          "title": "Insufficient Evidence",
+          "type": "boolean"
+        },
+        "rank": {
+          "minimum": 1,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "score": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Score",
+          "type": "number"
+        },
+        "skill": {
+          "maxLength": 64,
+          "minLength": 2,
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "title": "Skill",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\d+\\.\\d+(?:\\.\\d+)?$",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rank",
+        "skill",
+        "version",
+        "area",
+        "fields",
+        "score",
+        "reason",
+        "evidence",
+        "insufficient_evidence"
+      ],
+      "title": "Priority",
+      "type": "object"
+    },
+    "SkillSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "by_platform": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "propertyNames": {
+            "enum": [
+              "claude_code",
+              "codex"
+            ]
+          },
+          "title": "By Platform",
+          "type": "object"
+        },
+        "insufficient_evidence": {
+          "description": "Fewer ratings than min_ratings.",
+          "title": "Insufficient Evidence",
+          "type": "boolean"
+        },
+        "mean_rating": {
+          "title": "Mean Rating",
+          "type": "number"
+        },
+        "priority": {
+          "description": "Overall dissatisfaction, weighted and shrunk by count.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Priority",
+          "type": "number"
+        },
+        "rating_counts": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "propertyNames": {
+            "enum": [
+              "1",
+              "2",
+              "3",
+              "4",
+              "5"
+            ]
+          },
+          "title": "Rating Counts",
+          "type": "object"
+        },
+        "ratings_n": {
+          "minimum": 0,
+          "title": "Ratings N",
+          "type": "integer"
+        },
+        "skill": {
+          "maxLength": 64,
+          "minLength": 2,
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "title": "Skill",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\d+\\.\\d+(?:\\.\\d+)?$",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "skill",
+        "version",
+        "ratings_n",
+        "mean_rating",
+        "rating_counts",
+        "by_platform",
+        "priority",
+        "insufficient_evidence"
+      ],
+      "title": "SkillSummary",
+      "type": "object"
+    }
+  },
+  "$id": "urn:skillforge:optimizer-priorities:0.1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Optimizer priorities (contract A5 = B4, draft 0.1): which SkillSpec fields of which skill version user ratings say to improve first. Made by core.feedback (AI-24), read by the optimizer (AI-23).",
+  "properties": {
+    "as_of": {
+      "description": "Given by the caller; ages are measured from it.",
+      "format": "date-time",
+      "title": "As Of",
+      "type": "string"
+    },
+    "format_version": {
+      "const": "0.1",
+      "title": "Format Version",
+      "type": "string"
+    },
+    "inputs": {
+      "$ref": "#/$defs/InputSummary"
+    },
+    "priorities": {
+      "items": {
+        "$ref": "#/$defs/Priority"
+      },
+      "title": "Priorities",
+      "type": "array"
+    },
+    "settings_version": {
+      "title": "Settings Version",
+      "type": "string"
+    },
+    "skills": {
+      "items": {
+        "$ref": "#/$defs/SkillSummary"
+      },
+      "title": "Skills",
+      "type": "array"
+    }
+  },
+  "required": [
+    "format_version",
+    "as_of",
+    "settings_version",
+    "inputs",
+    "skills",
+    "priorities"
+  ],
+  "title": "PrioritiesFile",
+  "type": "object"
+}
