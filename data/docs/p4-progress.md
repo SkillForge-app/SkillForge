@@ -2,7 +2,7 @@
 
 ## من فين يبدأ المراجع (where a reviewer starts)
 
-The PR is big: about 40 files, 3,000 added lines, 24 commits (2 of 3 are tests and docs). Do not read it in commit order. This order
+The PR is big. **Numbers of 22 November 2026** (`git diff origin/main...HEAD` and `git log origin/main..HEAD` in `data/`, on the local branch, so they include documents that are not in PR #32): 85 files, +7,812 and -163 lines, 60 commits, 374 tests selected by default (7 `ai_real` deselected). The first version of this file said about 40 files, 3,000 lines and 24 commits; that was the state of 16 November. What PR #32 itself contains is what is pushed to `origin/Data-Engineering`, not the local branch (the learning notes, the self-review and the progress files are local only). Do not read it in commit order. This order
 goes from the contracts to the code that uses them. Estimated time for a careful read: 2 to 3 hours.
 
 ### 1. Read these first (the contracts: they are the reason for a review by AI and Backend)
@@ -40,7 +40,7 @@ goes from the contracts to the code that uses them. Estimated time for a careful
 ### 4. What can be skipped
 
 - `docs/p2-plan.md`, `p2-progress.md`, `p3-progress.md` and the rest of this file: history and decisions; read them only for the "why".
-- `tests/test_ai_adapter_real.py`: 7 tests marked `ai_real`, **deselected by default and never run against the real AI code**. Skim only.
+- `tests/test_ai_adapter_real.py`: 7 tests marked `ai_real`, **deselected by default**. They were run once against the real AI code on 21 November 2026: **7 passed, 0 skipped** (see `p6-progress.md`). Skim only.
 - `docs/object-storage.md`, `storage/keys.py` (one line), `proposals/de-06-provenance.md` (status changed to "applied").
 - Test files that only follow a code change (`test_storage.py`, `test_pipeline.py`, `test_provenance.py`, `test_document_versions.py`).
 
@@ -49,7 +49,7 @@ goes from the contracts to the code that uses them. Estimated time for a careful
 `ruff check .` and `pytest -q -rs` in `data/` (needs the local Postgres on port 5433): 0 skipped is the rule. After a pull, reset the
 local volume (`docker compose down -v`, then `up -d`) to get the five-key CHECK.
 
-Status: 16 November 2026. Branch `Data-Engineering`. **Nothing was pushed in this round** (see Task 2). Nothing outside `data/` was touched;
+Status: 16 November 2026 (the numbers below are historical, from that day; the current ones are at the top). Branch `Data-Engineering`. **Nothing was pushed in this round** (see Task 2). Nothing outside `data/` was touched;
 `.github/`, `devops/`, `compose.yaml`, `db/knowledge_views.sql` and `ai/` are unchanged by me (the merge brought `ai/` from main).
 
 ## Result per task
@@ -133,7 +133,7 @@ that importing the adapter imports nothing from `core` (a fresh subprocess), and
 `f33bf1b5...5483`, chunking 180/40, `chunk_config()` with the real config, `embedding_version_from_ai() == EMBEDDING_VERSION`, `embed` over AI's `use_fake()` gateway (384 unit vectors), a real `extract_page` through the adapter,
 and the refusal of an `ftp://` URL.
 
-**The `ai_real` tests have never been run** (the package is not installed here). With `-m ai_real` they currently report 7 *skipped* ("could not import core.knowledge"), which is expected without the package.
+**(Written on 16 November; since 21 November they have run: 7 passed, see `p6-progress.md`.)** The `ai_real` tests had never been run (the package was not installed here). With `-m ai_real` they currently report 7 *skipped* ("could not import core.knowledge"), which is expected without the package.
 They are **deselected**, not skipped, in the default run: `pytest -q -rs` shows `228 passed, 7 deselected`, zero skipped, so `data.yml` is not affected. They were written from AI's source and may need small fixes the first time they run with the package installed.
 
 ## Decisions I took for you

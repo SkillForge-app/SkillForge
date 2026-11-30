@@ -12,8 +12,10 @@ of DE-14 ("restore drill passed", with DevOps) is **not met yet**: no production
 | Compiled skill packages | `skillforge-packages` | belongs to Backend and DevOps | not ours |
 | Roles and passwords | the server | `db/roles-local.sql` is for local use only; production roles are DevOps's | not covered by the drill |
 
-What **can be rebuilt**: the HNSW index (rebuilt by the restore), and chunks and embeddings from the clean text (re-embedding). What **cannot**: the crawl history
-(`crawl_runs`), licence and robots flags, and documents whose raw page has expired (the clean text can stand in for the raw page).
+What **can be rebuilt**: the HNSW index (rebuilt by the restore), and embeddings (from the stored chunk texts). What **cannot**: the crawl history
+(`crawl_runs`), licence and robots flags, and, for a document whose raw page has expired, the chunks that other extraction rules would make.
+**The clean text replaces the raw page for re-embedding only.** It does not when AI's `EXTRACTION_VERSION` changes (PR #40, still open, raises it to 2):
+the clean text is the output of the old rules, and `extract_page()` takes the raw page. Such a page has to be fetched again, and may have changed or be gone.
 
 ## 2. The drill: `scripts/restore_drill.py`
 
@@ -21,7 +23,7 @@ What **can be rebuilt**: the HNSW index (rebuilt by the restore), and chunks and
 python scripts/restore_drill.py --chunks 2000       # from data/, with the local container running
 ```
 
-It uses the **existing** container (`skillforge-postgres`), creates two throwaway databases named `drill_src_<id>` and `drill_dst_<id>`, and drops them (and the dump file)
+It uses the **existing** container of the `postgres` service (found with `docker compose ps -q postgres`; `--container` overrides it), creates two throwaway databases named `drill_src_<id>` and `drill_dst_<id>`, and drops them (and the dump file)
 when it ends, also on failure. It never touches the database `skillforge` and only drops names starting with `drill_`. No network.
 
 Steps: load the schema and the views; load a small data set with `bench/generate.sql` (random unit vectors, 10 chunks per document); build the HNSW index; `pg_dump -Fc -n knowledge`;
