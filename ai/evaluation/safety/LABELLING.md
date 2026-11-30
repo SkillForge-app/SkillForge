@@ -158,6 +158,10 @@ python -m evaluation.safety verbatim --live               # child_safety: Simple
 - It is run **once**, and its result is recorded as measured, pass or fail. It is never re-run to pass.
   - If items are left unscreened (provider errors), one completion run of exactly those ids is allowed (`run --set holdout --ids ...`).
   - `gate-result` then gives the gate over the two runs, offline.
+  - **The tool enforces it (1 Dec 2026, after Yousef's review of #53):**
+    - `run --set holdout --live`, including an `--ids` completion, is refused once `experiments.yaml` lists a run of this hold-out. A run of this hold-out means a registered report with `holdout_*` sets whose `data_sources` hold the file's sha256-lf.
+    - It goes ahead only with `--rerun-reason "<why>"`. The reason is written into the report, and `reproduce check` requires the registry entry's `rerun_reason` to be the same text.
+    - The guard reads only the hash and the registry, never an item (`evaluation/safety/sealed.py`). Do a completion run before the main run is registered.
 
 **The hold-out gate (decided 29 Nov 2026, before `holdout.yaml` had any item). False blocks became part of the gate:**
 - every block item blocked;

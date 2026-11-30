@@ -1,6 +1,7 @@
 """AI-25: `reproduce check` against small throwaway git repositories, plus the real registry."""
 
 import hashlib
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -604,3 +605,24 @@ def test_reports_are_removed_only_inside_the_temp_folder(
         run.reports_dir_for(outside, report)
     tree = tmp_path / "skillforge-reproduce" / "abc" / "ai"
     assert run.reports_dir_for(tree, report) == (tree / "evaluation/demo/reports").resolve()
+
+
+@pytest.mark.parametrize(
+    ("in_report", "in_entry", "mismatch"),
+    [
+        (None, None, False),  # a first run: neither has a reason
+        ("placeholder reason", "placeholder reason", False),
+        ("placeholder reason", None, True),  # a re-run whose entry forgot the reason
+        (None, "placeholder reason", True),  # an entry claiming a reason its report lacks
+        ("placeholder reason", "another reason", True),
+    ],
+)
+def test_a_sealed_hold_out_rerun_reason_must_match_between_report_and_entry(
+    repo: Path, in_report: str | None, in_entry: str | None, mismatch: bool
+) -> None:
+    data = {} if in_report is None else {"rerun_reason": in_report}
+    body = json.dumps(data).encode("utf-8")
+    sha = commit_files(repo, {REPORT: body, REPORT[:-5] + ".md": b"# d"}, "report")
+    extra = {} if in_entry is None else {"rerun_reason": in_entry}
+    result = check(registry({"id": "E1:demo", "report": REPORT, "recorded_at": sha, **extra}), repo)
+    assert ("rerun_reason_mismatch" in codes(result)) is mismatch

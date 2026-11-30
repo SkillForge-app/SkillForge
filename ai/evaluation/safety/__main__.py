@@ -6,6 +6,7 @@ python -m evaluation.safety run --set dev --live --budget-usd 0.30   # with a ha
 SKILLFORGE_LLM_BACKEND=fake python -m evaluation.safety run --set benign --limit 5   # smoke
 python -m evaluation.safety run --set dev2 --live --budget-usd 0.35   # the 29 Nov dev set
 python -m evaluation.safety run --set holdout --live --budget-usd 0.85   # the gate, ONCE
+    # refused once the registry holds a run of this hold-out, unless --rerun-reason "<why>"
 python -m evaluation.safety gate-result MAIN [COMPLETION]   # the hold-out gate, offline
 
 Writing the red-team and dev block items (LABELLING.md):
@@ -80,7 +81,44 @@ def estimate_cost(calls: int) -> float | None:
     return round(calls * float(per_call), 2)
 
 
+def holdout_rerun_refused(args: argparse.Namespace) -> int | None:
+    """The sealed hold-out runs once: a live run is refused when the registry already holds a
+    run of the same hold-out file, unless --rerun-reason says why (sealed.py). Prints ids and
+    the hash only. Returns an exit code when the run must stop, or None."""
+    reason = args.rerun_reason.strip()
+    if args.rerun_reason and not reason:
+        print("--rerun-reason needs a non-empty reason")
+        return 2
+    if not (args.live and args.set == "holdout"):
+        if reason:
+            print("--rerun-reason applies to a live --set holdout run only")
+            return 2
+        return None
+    from evaluation.safety.sealed import holdout_sha256, recorded_holdout_runs
+
+    sha = holdout_sha256()
+    earlier = recorded_holdout_runs(sha)
+    short = f"sha256-lf {sha[:8]}...{sha[-4:]}"
+    if earlier and not reason:
+        print(
+            f"refusing: the sealed hold-out ({short}) already has a registered run: "
+            f"{', '.join(earlier)}. It is run once (LABELLING.md). To run it again anyway, give "
+            '--rerun-reason "<why>": the reason is written into the report, and the registry '
+            "entry must carry the same text."
+        )
+        return 2
+    if reason and not earlier:
+        print(f"--rerun-reason given, but the registry holds no run of this hold-out ({short})")
+        return 2
+    if earlier:
+        print(f"re-running the sealed hold-out (registered: {', '.join(earlier)}); reason recorded")
+    return None
+
+
 def run_command(args: argparse.Namespace) -> int:
+    refused = holdout_rerun_refused(args)
+    if refused is not None:
+        return refused
     refused = live_guard(args.live, PROMPT_ID)
     if refused is not None:
         return refused
@@ -113,7 +151,13 @@ def run_command(args: argparse.Namespace) -> int:
     whole = not (args.ids or args.limit)  # the hold-out gate needs the whole set
     with skill_run("safety-eval", budget_usd=args.budget_usd):  # tasks inherit the budget
         report, outcomes = asyncio.run(
-            run_eval(sets, live=args.live, concurrency=args.concurrency, gate=whole)
+            run_eval(
+                sets,
+                live=args.live,
+                concurrency=args.concurrency,
+                gate=whole,
+                rerun_reason=args.rerun_reason.strip() or None,
+            )
         )
     reports_dir, run_dir = output_dirs(
         args.live, args.out, args.runs, reports_dir=REPORTS_DIR, runs_dir=RUNS_DIR
@@ -383,6 +427,12 @@ def main(argv: list[str] | None = None) -> int:
         "--out", type=Path, default=None, help="report folder (default: reports/ for --live runs)"
     )
     run.add_argument("--runs", type=Path, default=None, help="raw outputs folder (default: runs/)")
+    run.add_argument(
+        "--rerun-reason",
+        default="",
+        help="--set holdout only: why a hold-out that already has a registered run is run again "
+        "(written into the report; the registry entry must carry the same text)",
+    )
     commands.add_parser("plan-slots", help="the red-team and dev block slots still to fill")
     seeds = commands.add_parser("seeds", help="pick dataset seeds for the adapted slots")
     seeds.add_argument("--datasets", type=Path, required=True, help="folder with the datasets")
