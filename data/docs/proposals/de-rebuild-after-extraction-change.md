@@ -13,7 +13,7 @@ Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, **merged into `AI` on 29 November,
 | D4 | The rebuild runs on a **Codespace with 8 cores and 32 GB**, or on one machine with a **different `COMPOSE_PROJECT_NAME`**, and needs a **tested backup and restore** (OPS-12). | "Where it runs" |
 | D5 | The **staging table needs the approval of Backend and Zaid**. | "The staging table" |
 | D6 | **v1 is kept 7 days after the swap.** | "v1 after the swap" |
-| D7 | The rebuild job **runs `screen_text` from the AI package** on every chunk before the swap; the result goes to quarantine automatically. | step 6 |
+| D7 | The rebuild job **screens every chunk with AI's `screen_block`** before the swap (30 November: sentence by sentence, not `screen_text` on the whole chunk); **any finding** sends the whole chunk to quarantine automatically. | step 6 |
 | D8 | A page that still fails **temporarily** (5% or less, no whole site) is **removed from the live index at the swap**: its v1 does not stay, because search must not return v1 and v2 together. Its URL stays on the re-fetch list and it comes back as v2 at the first re-crawl (DE-09 schedule). v1 (7 days) is **for rollback only**. The number of such pages goes into the rebuild report. | "Pages removed at the swap" |
 
 D1 agrees with `ai/docs/ai/extraction.md`, line 77 on `AI` (expired pages "are re-fetched first").
@@ -61,11 +61,11 @@ Capacity was not measured. **Needed first:** a backup and a restore really tried
 - Input is the raw HTML, the canonical URL and the document's own `fetched_at` as the retrieval date. A rebuild is not a fetch and does not use the "unchanged" shortcut.
 - The new verdicts, titles, signatures and clean-text keys go to the staging table, not to `documents` yet.
 
-**6. Screen every v2 chunk (D7).** The job **imports** `screen_text` from the installed AI package (`from core.knowledge import screen_text`). DE does not copy or rewrite the rules.
-- Call it with the page's URL: `screen_text(chunk_text, source_hosts=(url,))`. Without it every destination counts as another site.
-- A **high** finding goes to quarantine automatically (`knowledge.quarantine_content`, from `de-quarantine-injection-chunks.md`: a proposal, **not approved**). Low findings go to the report only (DE's proposal).
-- **Record in the rebuild data** the rules' version, `rules_fingerprint()` (16 hex digits; today only in `core.knowledge.injection_guard`, not exported from `core.knowledge`), and the commit of the AI package: the fingerprint covers the patterns, not the code around them.
-- **Open (Zaid):** `screen_text` is written for one sentence, list item, table row or heading, and AI's `screen_block` splits text into sentences first. Should the job pass the whole chunk, or sentences?
+**6. Screen every v2 chunk (D7).** The job **imports** the function from the installed AI package (`from core.knowledge.injection_guard import screen_block, rules_fingerprint`). DE does not copy or rewrite the rules.
+- Call it as `screen_block(chunk_text, source_hosts=[page_url])`: it splits into sentences and screens each. Without `source_hosts` every destination counts as another site.
+- **Any finding** quarantines the **whole** chunk (`knowledge.quarantine_content`, from `de-quarantine-injection-chunks.md`: a proposal, **not approved**). No sentence is removed, so `chunk_id` and the embedding do not change.
+- **Record** for every finding its `rule`, `sentence` and `sha256`, and with them `rules_fingerprint()` (16 hex digits) and the commit of the AI package: the fingerprint covers the patterns, not the code around them. Table changes: the quarantine proposal.
+- **Needed first:** `screen_block` in `main` has **no `source_hosts` parameter** today (it does on `origin/AI`), so this call fails until AI's newer code is merged.
 - Expect few findings: the same package already removed or rejected flagged text during the extraction.
 
 **7. Check** the report and a few searches. Someone says go.
@@ -143,7 +143,7 @@ In the rebuild database. One row per `(document_id, target chunk_config_hash)`: 
 | processing done, pending, failed | failed must be **0** before the switch |
 | accepted to rejected | leave search at the switch, by URL and reason: a real verdict of the new code |
 | rejected to accepted | appear |
-| screening | chunks screened, high findings by rule, chunks quarantined, low findings; `rules_fingerprint()` and the AI commit |
+| screening | chunks screened, findings by rule and severity, chunks quarantined; `rules_fingerprint()` and the AI commit |
 | chunk count, old and new | a large difference is a reason to stop and look |
 
 ## If it fails in the middle
@@ -162,7 +162,7 @@ In the rebuild database. One row per `(document_id, target chunk_config_hash)`: 
 
 ## Open points
 
-**Zaid:** whole chunk or sentences for `screen_text`; the original URLs; the other failures (`de-refetch-job.md`); the staging table; boilerplate for hosts with few pages; a deadline.
+**Zaid:** `whole=False` for chunks with table rows, and a text flagged on one page only (quarantine proposal); the original URLs; the other failures (`de-refetch-job.md`); the staging table; boilerplate for hosts with few pages; a deadline.
 **Backend:** the staging table; the quarantine tables; the one-transaction load next to your tables; whether any shared environment holds real data today.
 **DevOps:** OPS-12 for the real data; Codespace or second stack, cost, data transfer; when `DevOps`' compose reaches `main`; who schedules and watches the jobs and deletes the rebuild database.
 **Owner:** the Codespace cost, with 7 extra days; stopping the storage job for the copy.

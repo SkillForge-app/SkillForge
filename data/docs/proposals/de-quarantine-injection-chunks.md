@@ -1,6 +1,6 @@
 # Proposal: quarantine chunks with a prompt injection
 
-Status: **draft, version 4, 29 November 2026. Nothing is applied.** It adds three tables in `knowledge`: **Backend and AI (Zaid) must approve**. See "Tested" for what was tried and its limits.
+Status: **draft, version 4, 29 November 2026, with AI's screening decision of 30 November (below). Nothing is applied, and the SQL below does not yet hold that decision.** It adds three tables in `knowledge`: **Backend and AI (Zaid) must approve**. See "Tested" for what was tried and its limits.
 
 ## Who decides what (AI's decision)
 
@@ -8,11 +8,53 @@ Status: **draft, version 4, 29 November 2026. Nothing is applied.** It adds thre
 
 | Step | Who |
 |---|---|
-| A stored chunk is removed from search **automatically** when an **AI rule reports severity high** | AI's rule; DE's job applies it |
+| A stored chunk is removed from search **automatically** when AI's screen reports **any finding** (30 November; before: severity high only) | AI's rules; DE's job applies them |
 | Decide **within two business days**: an attack, or a false positive | AI reviewer |
 | An **attack** stays blocked; its stored text is deleted after 30 days | DE's purge job |
 | A **false positive** goes back into search | only with the reviewer's recorded decision |
 | **No decision after 30 days:** the stored text is deleted, **never put back**, and the log says it was deleted without a decision | DE's purge job |
+
+## How a stored chunk is screened (AI's decision, 30 November)
+
+- The job calls **`screen_block(chunk_text, source_hosts=[page_url])`** from `core.knowledge.injection_guard`. It splits the text into sentences and calls
+  `screen_text` on each one. **Not** `screen_text` on the whole chunk.
+- **Any finding, of any severity, puts the whole chunk into quarantine.** No sentence is cut out of it, so `chunk_id` and the embedding do not change.
+- Recorded **for every finding**: `rule`, `sentence` (its number in the chunk, from 0) and `sha256` (of that sentence), and with them
+  **`rules_fingerprint()`** as the version of the rules. No text.
+- The cleaned text that `screen_block` also returns is **not used**.
+
+**Where these functions are today** (read on 30 November, nothing run):
+
+| | `Data-Engineering` and `main` | `origin/AI` |
+|---|---|---|
+| `screen_block` | `screen_block(text, *, whole=False)`: **no `source_hosts`** | `screen_block(text, *, whole=False, source_hosts=())` |
+| `screen_text` | `screen_text(text)` | `screen_text(text, *, source_hosts=())` |
+| `rules_fingerprint` | exists | exists, and covers more patterns |
+| exported by `core.knowledge` | `screen_text` only | `screen_text` only |
+
+So **the decided call raises `TypeError` against the code in `main` today.** The job needs AI's newer `injection_guard.py` merged into `main`. `screen_block`
+and `rules_fingerprint` are imported from `core.knowledge.injection_guard`.
+
+**To confirm with AI (not decided here):** the decided call leaves `whole=False`. AI's chunks can join table cells with " | ", and AI's own code uses
+`whole=True` for table rows and list items so that a rule that needs the start of a sentence also fires in the middle of a row. Is `False` meant?
+
+**What follows from "any finding":** more chunks are quarantined than with high severity only, so more work for the reviewer; and a chunk nobody
+reviews in 30 days stays blocked for good (see Limits).
+
+## What changes in the proposed tables (described, not applied)
+
+The SQL below keeps **one `rule` per block** and nothing else about the findings. For the decision it would need:
+
+| Change | Why |
+|---|---|
+| a new table `knowledge.quarantine_findings` (`content_hash` references the block, `rule`, `sentence` integer, `sentence_sha256` 64 hex, `severity`, `rules_fingerprint` 16 hex, `found_at`), append only like the review log | several findings per chunk; they must outlive the stored text. `severity` is **DE's addition**, to let the reviewer sort |
+| `quarantine_blocks.rule`: drop it, or keep it as "the first finding" | one value cannot hold several findings (**DE proposes** dropping it) |
+| `quarantine_content(p_content_hash, p_rule)` takes the findings (jsonb) and the fingerprint instead of one rule, and writes both rows in the same transaction | no block without its findings |
+| `revoke` and role grants cover the new table | same as the others |
+
+The findings belong to a text, so the same chunk text on several pages has one set. **The result can differ by page**, because `source_hosts` is the page's
+own site: a text may be flagged on one page and not on another, while a block removes it everywhere. **Open (AI).** The new table is a fourth table for the
+backup, the restore drill and a rebuild. The 60 checks under "Tested" ran **without** any of these changes.
 
 ## What exists today (read from `db/schema-draft.sql`, `db/knowledge_views.sql`, `db/roles-local.sql` and the pipeline)
 
@@ -20,7 +62,7 @@ Status: **draft, version 4, 29 November 2026. Nothing is applied.** It adds thre
 - `documents.screening` (jsonb) keeps AI's findings (rule codes, positions, hashes; no text). The extraction removes flagged sentences **before** chunking, and a page with a high finding is rejected and has no chunks. So quarantine is for chunks **already stored** that a later or better rule flags.
 - Both views (`knowledge_chunks`, `retrievable_chunks`) show only current, accepted (`quality_ok`), non-duplicate documents under `active_config`.
 - `chunks.content_hash` is the sha256 of the chunk text; it is indexed and the same text has the same hash on every page.
-- AI's screen is `screen_text()` in `ai/core/knowledge/injection_guard.py`. **No job runs it over stored chunks.** AI decided (29 November) that the **rebuild job** runs it over every new chunk before the swap (`de-rebuild-after-extraction-change.md`, step 6; not written).
+- AI's rules are `screen_text()` in `ai/core/knowledge/injection_guard.py`, applied per sentence by `screen_block()` (how the job calls it: above). **No job runs it over stored chunks.** AI decided (29 November) that the **rebuild job** runs it over every new chunk before the swap (`de-rebuild-after-extraction-change.md`, step 6; not written).
 
 ### What can be done today without a schema change (an emergency step, not the proposal)
 
@@ -35,7 +77,7 @@ Both views stop showing the page at once and its chunks stay in the table. But i
 - **Move, not flag.** The chunk rows and their embeddings are copied into `knowledge.chunk_quarantine` and deleted from `chunks`, in one transaction. Matching is by `content_hash`: every page, version and config with that text. No change to `knowledge_views.sql` or the `chunk_config` CHECK.
 - **Block, evidence and decisions are separate.** `quarantine_blocks` holds the hash, the rule and the state, never text. `chunk_quarantine` holds the text and is deleted later. `quarantine_reviews` is the log of decisions and is never changed. Deleting the evidence does not let the text back in.
 - **A trigger** refuses to insert a blocked chunk. It is a safety net: the whole page then fails to process and keeps its older content, if any (it shows in `crawl_runs.pages_failed`). The pipeline should **skip** such a chunk (DE code, not written).
-- **Automatic removal:** a DE job (not written) runs AI's screen over stored chunks and calls `quarantine_content()` for every **high** finding. Which function it calls and when it runs: **open (AI)**.
+- **Automatic removal:** a DE job (not written) runs AI's screen over stored chunks as described above and calls `quarantine_content()` for **every chunk with a finding**. In the rebuild it runs before the swap; between rebuilds: **open (AI)**.
 
 ## Review, deletion and the way back
 
@@ -258,7 +300,7 @@ REVOKE EXECUTE ON FUNCTION knowledge.quarantine_content(text, text), knowledge.c
 
 | Job | When | What it runs |
 |---|---|---|
-| screen stored chunks | in the rebuild job, before the swap (AI's decision); also after a new AI rule set without a rebuild (**open: AI**) | AI's screen, then `SELECT knowledge.quarantine_content('<hash>', '<rule>');` for each high finding |
+| screen stored chunks | in the rebuild job, before the swap (AI's decision); also after a new AI rule set without a rebuild (**open: AI**) | `screen_block` per chunk; for a chunk with any finding, `quarantine_content` once, with its findings and `rules_fingerprint()` (signature to change, see above) |
 | tell the reviewer | at once, and daily | new rows, and `SELECT content_hash, rule, quarantined_at FROM knowledge.quarantine_overdue();` (channel: **open, DevOps**) |
 | purge | daily, with the other retention jobs | `SELECT knowledge.purge_quarantine();` |
 
@@ -294,8 +336,8 @@ Checked (47 checks): the emergency step; automatic removal of both pages' rows, 
 
 ## Open points
 
-Answered on 29 November: the reviewer is Zaid, backup Youssef; unreviewed text is deleted at 30 days and is not put back; the rebuild job runs the screen; two business days are Cairo days with Friday and Saturday off.
+Answered on 29 November: the reviewer is Zaid, backup Youssef; unreviewed text is deleted at 30 days and is not put back; the rebuild job runs the screen; two business days are Cairo days with Friday and Saturday off. Answered on 30 November: `screen_block` per sentence, any finding takes the whole chunk, and what is recorded.
 
-**AI reviewer:** may a block that expired without a decision ever be lifted (here: no); whether an attack's 30 days count from the removal (here) or from the decision; when the backup takes over; screening between two rebuilds; whether the whole page should leave too.
-**Backend:** the tables and their migration; a database role for the AI reviewer, the only one that may call `confirm_quarantined` and `release_quarantined` (the functions may then need `SECURITY DEFINER`).
+**AI reviewer:** may a block that expired without a decision ever be lifted (here: no); whether an attack's 30 days count from the removal (here) or from the decision; when the backup takes over; screening between two rebuilds; whether the whole page should leave too; `whole=False` for table rows; a text flagged on one page and not on another; when the newer `injection_guard.py` reaches `main`.
+**Backend:** the tables and their migration, now with `quarantine_findings`; a database role for the AI reviewer, the only one that may call `confirm_quarantined` and `release_quarantined` (the functions may then need `SECURITY DEFINER`).
 **DevOps:** how the reviewer is told; scheduling the purge.
