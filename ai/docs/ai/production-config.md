@@ -21,7 +21,7 @@ This covers how the AI services run in dev, staging and production: environments
 | Quality sample rate | 0 | 1.0 | 0.05 |
 | Daily spend for the alert | $20 | $30 | $150 |
 
-The budgets and limits are **provisional** until AI-20 measures the real cost per skill and the traffic. Change them in `environments.yaml` by PR, with the reason.
+The budgets per skill and per step were **measured by AI-20 (E17, 2026-11-30)**: see the E17 entries in `ai/evaluation/experiments.yaml` (`E17:architect-seed-2026-11-30`, `E17:architect-seed-e2e-2026-11-30`, `E17:architect-dev-pilot-2026-11-30`), `docs/ai/experiments.md` (E17) and "Where the budgets come from" below. The daily spend for the alert is still provisional: it needs real traffic. Change any of them in `environments.yaml` by PR, with the reason.
 
 **Step deadlines (`step_timeout_s`).**
 - **Where the values come from:** the latency alerts. Analyze and clarify get 4 × `AILatencyHigh`'s 30 s (one call and its repair, each with one fallback hop). Design gets 3 Architect attempts × `AIArchitectLatencyHigh`'s 180 s, plus 60 s.
