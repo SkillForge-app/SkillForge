@@ -105,7 +105,7 @@ A reader sees the old set or the new set. Backend's tables are not touched (no r
 - Step 2 gets the raw HTML of rejected documents too, and step 5 screens every rejected document again, whatever the reason. v1's rejections are not carried over.
 - A rejected document that cannot be fetched stays rejected. It is counted separately.
 - **The normal pipeline needs a fix** (`skillforge_data/pipeline/process.py`, `_find_document`, lines 227-242). A rejected page counts as done when `status = 'cleaned'` and `pipeline_version` matches; the chunk config is not looked at, and a rejected page has no chunk that would record it.
-  - Shown by `tests/test_rebuild_gaps.py::test_a_rejected_page_is_screened_again_under_a_new_config` (`xfail`).
+  - Shown by the second example in "Two known gaps, as example tests" below.
   - Workaround without a schema change, not tested: raise `pipeline_version` with the AI upgrade. `record_document_version()` does not update it for an unchanged document, so a page still rejected would be screened on every crawl.
   - A real fix records the config that gave the verdict: a column is **open (Backend)**.
 
@@ -152,4 +152,48 @@ In the rebuild database. One row per `(document_id, target chunk_config_hash)`: 
 
 ## Before this can be built
 
-The merge of the new AI code, OPS-12 on the real data, the approval of D5 and of the quarantine tables, the re-fetch job, the guard, the fix of `_find_document`, the rebuild and screening job with its report, the load and the way back. Tests of cases 3 and 4 exist (`tests/test_rebuild_gaps.py`, `xfail`).
+The merge of the new AI code, OPS-12 on the real data, the approval of D5 and of the quarantine tables, the re-fetch job, the guard, the fix of `_find_document`, the rebuild and screening job with its report, the load and the way back. Cases 3 and 4 need their tests written with it (below).
+
+## Two known gaps, as example tests
+
+These two tests were in `data/tests/test_rebuild_gaps.py`, marked `xfail(strict=True, raises=AssertionError)`. The file was removed on 30 November 2026
+because the data CI job fails on any skipped test, and an `xfail` is written to the JUnit report as skipped. **Both gaps are still open.**
+**Write them again as normal tests (no `xfail`) when the rebuild is built.** They use `Env`, `A` and `B` of `tests/test_pipeline.py` and the fakes.
+
+1. **Case 3.** A changed page processed under a config that is not active loses its old chunks and shows none: it leaves search.
+2. **Case 4.** `_find_document` ignores `chunk_config_hash` for a rejected page: the same content counts as unchanged and is not screened again.
+
+```python
+from datetime import timedelta
+
+import pytest
+from fakes import T0, FakeExtract, fake_config, page_bytes
+from test_pipeline import A, B, Env
+
+NEWER = fake_config(version="2")          # the same pipeline after AI changed what a config produces
+
+
+@pytest.fixture
+def env(db):
+    return Env(db)
+
+
+def test_a_changed_page_stays_visible_while_the_new_config_is_not_active(env):
+    env.run(A)
+    assert len(env.chunk_ids()) == 3
+
+    env.run(B, config=NEWER, at=T0 + timedelta(days=1))          # the content changed before active_config was switched
+
+    assert env.chunk_ids() != [], "the page must still be in knowledge_chunks (old content or new)"
+
+
+def test_a_rejected_page_is_screened_again_under_a_new_config(env):
+    hostile = page_bytes(("an api doc sentence the old rules rejected",), title="API docs", reject=("injection",))
+    assert env.run(hostile).status == "rejected"
+    newer_rules = FakeExtract()
+    env.extract = newer_rules                                     # the new AI code, same bytes as before
+
+    env.run(hostile, config=NEWER, at=T0 + timedelta(days=1))
+
+    assert newer_rules.calls == 1, "the new extraction code never saw the page"
+```

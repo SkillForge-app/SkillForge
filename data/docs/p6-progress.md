@@ -100,18 +100,18 @@ All work is local on `fix/selfreview-p4`. **Nothing was pushed, merged or fetche
 | N1 `active_config` | one row, inserted by the first run, **never updated; there is no rebuild code** | - |
 | N2 PR #32 | still open | - |
 | N3 rebuild design | first version | `954d553` |
-| N4 tests | 374 passed, 7 deselected; two `xfail` tests for the gaps. C: fell below 2 GB after Docker stopped, so the commit waited for the next round | `6c5ec91` |
+| N4 tests | 374 passed, 7 deselected; two `xfail` tests for the gaps (**removed on 30 November**, see below). C: fell below 2 GB after Docker stopped, so the commit waited for the next round | `6c5ec91` |
 | N5 this section | waited for disk space | this commit |
 | N6 trial merge | **not done: #32 is not merged** | - |
 | Rebuild design, version 2 | AI's four decisions (Zaid) | `9473357` |
 | Quarantine proposal | no table or column exists for it today; the proposed SQL was tried on a throwaway database | `530df21` |
-| Tests and lint (at `9473357`) | 374 passed, 7 deselected, 2 xfailed; `ruff check` passed. Not run again after the later documents and SQL | - |
+| Tests and lint (at `9473357`) | 374 passed, 7 deselected, and the two gap tests expected to fail; `ruff check` passed. Not run again after the later documents and SQL. **Since 30 November** the two gap tests are gone: the CI job counts an expected failure as skipped | - |
 | PR #40's `extraction.md`, line 77 (head `2a00a70`) | expired raw HTML: **fetched again before** the re-chunk | - |
 | Count of visible pages without raw HTML | `proposals/count-pages-without-raw.sql`, tried on a throwaway database only, **not run on real data** | `0f9a6fe` |
 
 ### Found
 
-- A new fingerprint alone changes nothing for stored pages. A page whose content changes before `active_config` is switched leaves search; a rejected page with the same content is not screened again (`tests/test_rebuild_gaps.py`).
+- A new fingerprint alone changes nothing for stored pages. A page whose content changes before `active_config` is switched leaves search; a rejected page with the same content is not screened again (example tests in `proposals/de-rebuild-after-extraction-change.md`).
 - A re-fetch of unchanged content does not upload the raw HTML again, and the clean text cannot replace it for an extraction change.
 - `compose.yaml` fixes `container_name: skillforge-postgres`: another `COMPOSE_PROJECT_NAME` alone does not give a second stack on the same machine.
 - The database does not record the first upload of a raw page; the count query uses a stand-in and says so.
