@@ -32,6 +32,9 @@ from core.llm.prompts import PROMPTS_DIR
 from core.spec import validate_spec
 from tests.agents.helpers import ScriptedGateway, bad_spec, good_spec, screened
 
+# The loop, the run rules and the pipeline without web knowledge: the path AI-07 measured.
+pytestmark = pytest.mark.usefixtures("no_passages")
+
 # ---------------------------------------------------------------- refusals
 
 
@@ -54,11 +57,14 @@ async def test_refuses_requests_with_open_questions(fake: FakeGateway) -> None:
 async def test_valid_spec_on_the_first_try(fake: FakeGateway) -> None:
     analyzed = screened("ai-engineer")
     events: list[tuple[str, int]] = []
-    result = await build_spec(analyzed, on_progress=lambda s, n: events.append((s, n)))
+    result = await build_spec(
+        analyzed, on_progress=lambda s, n: events.append((s, n)), knowledge=False
+    )
     assert result.ok and result.attempts == 1 and result.spec is not None
     assert result.spec.skill.kind == analyzed.kind and result.spec.skill.domain == analyzed.domain
     assert result.spec.targets == ["codex"]  # from the analysis
     assert events == [("attempt", 1), ("done", 1)]
+    # no knowledge: exactly the prompts AI-07's gate measured (E13)
     assert result.prompt_versions == {GENERATE: 3, REPAIR: 1}
 
 

@@ -566,12 +566,14 @@ experiments:
     task: AI-13
     question: "AI-13: the support-check threshold, calibrated on the fixture passages only"
     kind: offline
-    status: pending-merge
+    status: active
     role: final
-    branch: AI-12-architect-v1
     llm_backend: local-model
     report: ai/evaluation/architect/reports/support-calibration-2026-11-21.json
     recorded_at: 422f994e98c129f8239b18291b78cb6a53ecc6e0
+    reproduces: true
+    report_sha256: 26c2e14531d4b5d6cba110b999feda094ffd0df270d81e2ad00c0fdbff1bc963
+    reproduces_note: "Exact match at recorded_at (re-run 2026-11-30, after AI-12-architect-v1 merged origin/AI)."
     command: ["python", "-m", "evaluation.architect", "calibrate-support"]
   - id: E12:analyzer-dev-2026-11-24
     experiment: E12
@@ -750,3 +752,51 @@ experiments:
     prompt: architect/generate v3, architect/repair v1
     cost_usd: 2.9697
     command: ["python", "-m", "evaluation.architect", "run", "--set", "all", "--live", "--budget-usd", "4.56", "--retry-errors", "--concurrency", "2", "--tokens-from", "evaluation/architect/runs/20261129T003353Z"]
+  - id: E15:architect-dev-pilot-2026-11-29-2
+    experiment: E15
+    task: AI-12
+    question: "AI-12/AI-13 dev pilot before the seed run (dev d-07 and d-10, the only dev requests in fixture domains), with --writers: is the cited response schema SkillSpecCitedResponse accepted live (it was: HTTP 200, no 400), and its measured tokens"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/architect/reports/architect-dev-2026-11-29-2.json
+    recorded_at: ab90f1927f986ff7352378b581981eef13aa5884
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run: the dev set metrics, the knowledge metrics and the writer counts match (2 of 2 valid, 4 of 4 reference files, 0 uncited)."
+    tracked_run:
+      path: ai/evaluation/architect/reports/runs/20261129T230224Z/predictions.jsonl
+      source_sha256: 719d400bb083340dc2db17212b2b98274a41f2bbbfee24c17ecc3891df503bb7
+      sha256: 5e1d92216dd5a725eeb65dc4c3a1382a6f773e17073326a99e43e5fe34a1d952
+      lines: 2
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: architect/generate-cited v1, architect/repair-cited v1, writers/references v1, writers/triggers v1
+    cost_usd: 0.1803
+    command: ["python", "-m", "evaluation.architect", "run", "--set", "dev", "--ids", "d-07,d-10", "--writers", "--live", "--budget-usd", "0.6", "--retry-errors", "--concurrency", "2"]
+    limitations:
+      - "Fixture passages, not the real retriever: run with SKILLFORGE_RETRIEVER=fake, so the passages are tests/fixtures/knowledge/passages.yaml 1.1.0 (the FakeRetriever; the report names it and its sha256). DE's knowledge store does not hold the seed domains yet; a real-retriever seed run follows once it does."
+      - "A pilot, not a gate: it set the measured tokens for the seed run (--tokens-from). The AI Lead's dry-run spot-check of its 10 sampled claims: 10 of 10 supported (2026-11-30, not recorded in the report)."
+  - id: E15:architect-seed-2026-11-29
+    experiment: E15
+    task: AI-12
+    question: "AI-12 (seed skills generated with sources) and AI-13 (no uncited claims in reference files, plus the human spot-check at 9 of 10): the 10 seed requests with --writers"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/architect/reports/architect-seed-2026-11-29.json
+    recorded_at: ab90f1927f986ff7352378b581981eef13aa5884
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run: every set metric, the writer counts and the AI-12 and AI-13 verdicts match (AI-12 PASSED, AI-13 PASSED). The spot-check verdict uses the AI Lead's recorded review (human_review)."
+    md_addendum: "Limitation (added 2026-11-30, by hand): the run used the fixture passages and the FakeRetriever, not the real retriever."
+    tracked_run:
+      path: ai/evaluation/architect/reports/runs/20261129T230704Z/predictions.jsonl
+      source_sha256: b5427d28007827d8c55479410a77dcc34da5f6c29fb45ffbb4f615936a78aad3
+      sha256: 7d13e73a50f2245c4645bcc7b5263a486bd4c078a67f060db43c1f830f1af6df
+      lines: 10
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: architect/generate-cited v1, architect/repair-cited v1, writers/references v1, writers/triggers v1
+    cost_usd: 0.7553
+    command: ["python", "-m", "evaluation.architect", "run", "--set", "seed", "--writers", "--live", "--budget-usd", "3.0", "--retry-errors", "--concurrency", "2", "--tokens-from", "evaluation/architect/runs/20261129T230224Z"]
+    limitations:
+      - "Fixture passages, not the real retriever: run with SKILLFORGE_RETRIEVER=fake, so the passages are tests/fixtures/knowledge/passages.yaml 1.1.0 (the FakeRetriever; the report names it and its sha256). DE's knowledge store does not hold the seed domains yet; a real-retriever seed run follows once it does."
+      - "Spot-check: the AI Lead judged all 10 sampled claims (seed 20261119) supported, recorded with review-spot-check on 2026-11-30 (human_review). The bar, 9 of 10, was fixed before the run."
+      - "Weakly supported (support below 0.67): 25 of 195 claims (13%), reported, not gated."

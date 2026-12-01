@@ -1,6 +1,6 @@
 # Experiments: the log, and how each result is reproduced (AI-25)
 
-**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **25 final entries: 24 reproduce, 1 not run yet** (pending merge: its report is on another branch). Every final entry on this branch reproduces (29 Nov 2026).
+**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **27 final entries: 27 reproduce.** Every final entry on this branch reproduces (30 Nov 2026).
 
 ```bash
 cd ai
@@ -142,6 +142,10 @@ cd ai
 ### E10, AI-04 seed benchmark
 - **Final:** releases 0.1.0 and 1.0.0. `validate seed` passes: every file has its byte hash.
 
+### E11, AI-13 support check: the threshold, on the fixture passages
+- **`support-calibration-2026-11-21`** (final, `local-model`, offline): `SUPPORT_THRESHOLD` 0.67 (passages.yaml 1.1.0, 141 + 141 pairs, F1 0.899), calibrated on the fixture passages only, never on seed results.
+- **Reproduces exactly** at its recorded commit (re-run on 2026-11-30, when AI-12-architect-v1 merged AI).
+
 ### E12, AI-05 request analyzer, prompt v3 (live)
 - **Final:** `analyzer-gate-2026-11-28` (v3, gate 100, the rerun of the invalid 24 Nov gate): **Gate FAILED**, kind 86% (< 90%); domain 95% and risk 96% pass; joint 78%, clarify 99%.
   - Valid: 100 of 100 predicted, 0 provider errors, 0 retries. 14 replies broke `summary:string_too_long`, and each was fixed by the one repair call (114 calls).
@@ -165,6 +169,13 @@ cd ai
   - **Other results:** safety guardrails 100%, 0 errors, 0 retries, no fallback; 105 calls (103 generate, 2 repair).
   - **Cost and time:** $2.9697 of the $4.56 budget ($0.0288 per request), 758 s.
 
+### E15, AI-12 and AI-13 Skill Architect with web knowledge (live)
+**On fixture passages, not the real retriever:** both runs used `SKILLFORGE_RETRIEVER=fake`, so the passages were `tests/fixtures/knowledge/passages.yaml` 1.1.0 (the FakeRetriever), with a live model. DE's knowledge store does not hold the seed domains yet; a seed run on the real retriever follows once it does.
+- **Final:** `architect-dev-2026-11-29-2`, the dev pilot (d-07, d-10, `--writers`): 2 of 2 valid; the cited schema `SkillSpecCitedResponse` was accepted live (no HTTP 400). $0.1803.
+- **Final:** `architect-seed-2026-11-29`, the 10 seed requests with `--writers`: **AI-12 PASSED** (10 of 10 valid, all with traced sources) and **AI-13 PASSED** (22 of 22 reference files, 0 uncited claims, spot-check 10 of 10 supported against a bar of 9). $0.7553.
+- **Re-scored** from the tracked id-only runs (`runs/20261129T230224Z`, `runs/20261129T230704Z`): every set metric, the knowledge metrics, the writer counts and both verdicts match. The spot-check is the AI Lead's recorded review (`human_review`), a judgement taken from the report, not a metric.
+- **Recorded at** ab90f19, the code both runs ran at.
+
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun (`analyzer-gate-2026-11-28`).
   - The INVALID notice is a declared `md_addendum` at the end of its `.md`. Until 27 Nov it was a hand-added line at the top of the `.md` and an `invalid` key in the `.json`. Both were removed so the generated part is exactly what the `.json` renders to at `recorded_at`; nothing else in the report changed.
@@ -180,15 +191,15 @@ cd ai
   - **Use:** never used for any decision.
 
 ## Pending merge
-These are checked once their branch merges:
-- **E11 `support-calibration-2026-11-21`** (AI-12): the AI-13 support threshold, `local-model`.
+None on this branch.
 
 ## Adding an experiment
 1. **Run it.** Live runs need `--budget-usd`; for analyzer runs, `--retry-errors` and the 95% validity rule apply. Commit the report (`.md` and `.json`).
 2. **Live runs:** write the tracked run with `track.convert(source, target, rescore.known_ids(repo, recorded_at))` from your local `runs/<id>/predictions.jsonl`, and commit it.
    - **Skill Architect (AI-07):**
-     - Its ids are `<set>:<item id>`, for example `all:gate:t-01` or `dev:dev:d-02`.
+     - Its ids are `<set>:<item id>`, for example `all:gate:t-01`, `dev:dev:d-02` or `seed:seed:code-reviewer/req-1`.
      - Each line keeps the expected labels and `valid`, `attempts`, the issue `codes` (a closed list, never the messages), `safety_ok` and `identity_ok`.
+     - From AI-12 on, also `passages`, `has_sources` and `sources_traced`; with `--writers`, the writer counts (`ref_files`, `ref_files_ok`, `claims`, `uncited`, `weak`, `descriptions`, `fallbacks`), the drop codes (`dropped`, a closed list) and `writer_refused`. Never a claim's text.
      - A retried request keeps only its last line, and the lines follow the run's `manifest.json` order.
      - `reproduce run` re-scores every set metric and the gate. The gate's "no outcome", "stopped" and "paused" reasons are taken from the report: they are facts about the run, not metrics.
 3. **Add the entry to `experiments.yaml`:**

@@ -38,6 +38,9 @@ from core.pipeline.interface import (
 from core.spec import SkillSpec
 from tests.agents.helpers import ScriptedGateway, bad_spec, good_spec, screened
 
+# The loop, the run rules and the pipeline without web knowledge: the path AI-07 measured.
+pytestmark = pytest.mark.usefixtures("no_passages")
+
 QUESTIONS = [
     {"id": "q1", "text": "Who is it for?", "about": "audience"},
     {"id": "q2", "text": "What should it produce?", "about": "outputs"},

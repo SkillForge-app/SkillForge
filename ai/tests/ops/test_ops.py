@@ -52,7 +52,7 @@ from core.ops.settings import (
 from core.pipeline import RealPipeline
 from evaluation.common import AI_ROOT
 from evaluation.extraction.data import load_pages
-from tests.agents.helpers import bad_spec, screened
+from tests.agents.helpers import cited_spec, screened
 
 SONNET = "openrouter/anthropic/claude-sonnet-5.5"
 ALERTS_PATH = AI_ROOT / "ops" / "alerts.yaml"
@@ -268,7 +268,9 @@ def test_the_profiles_set_step_deadlines_from_the_latency_alerts() -> None:
 async def test_the_step_budget_stops_a_repair_loop(fake: FakeGateway) -> None:
     set_limits(Limits(step_budget_usd={"design": 0.50}))
     fake.cost_usd = 0.60
-    fake.register("architect/generate", bad_spec())  # invalid: the architect would repair
+    bad = cited_spec()  # the request has fixture passages: the cited prompt answers
+    bad["procedures"][0]["produces"].append("out-missing")  # invalid: the architect would repair
+    fake.register("architect/generate-cited", bad)
     result = await RealPipeline().design(screened())
     assert (result.status, result.error_code) == ("failed", "budget_exceeded")
     assert result.usage.calls == 1 and result.usage.cost_usd == pytest.approx(0.60)

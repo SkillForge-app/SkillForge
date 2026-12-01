@@ -79,3 +79,26 @@ def test_cli_estimate(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["estimate", "--set", "dev", "--ids", "d-02,d-03"]) == 0
     out = capsys.readouterr().out
     assert "2 requests" in out and "expected $" in out and "worst" in out
+
+
+def test_seed_requests_are_estimated_with_their_passages_and_the_writers() -> None:
+    """AI-12/AI-13: the fixture passages reach the cited prompt, and --writers adds their calls."""
+    seed = load_items("seed")
+    plain, written = estimate(seed), estimate(seed, writers=True)
+    assert plain.with_passages == len(seed) == 10
+    assert written.expected_usd > plain.expected_usd and written.writers
+    assert "assumed" in written.writers
+
+
+def test_a_pilot_with_writers_measures_each_prompt_family(tmp_path: Path) -> None:
+    calls: list[dict[str, object]] = [
+        {"prompt_id": "architect/generate-cited", "input_tokens": 9000, "output_tokens": 3000},
+        {"prompt_id": "writers/references", "input_tokens": 2000, "output_tokens": 1000},
+        {"prompt_id": "writers/references", "input_tokens": 2000, "output_tokens": 1000},
+        {"prompt_id": "writers/triggers", "input_tokens": 1500, "output_tokens": 400},
+    ]
+    write_pilot(tmp_path / "pilot", calls, requests=1)
+    assert measured_tokens(tmp_path / "pilot") == (9000, 3000, 1.0)
+    assert measured_tokens(tmp_path / "pilot", "writers/references") == (2000, 1000, 2.0)
+    est = estimate(load_items("seed")[:1], tokens_from=tmp_path / "pilot", writers=True)
+    assert est.writers is not None and "measured" in est.writers

@@ -63,11 +63,15 @@ def today_pair(into: Path, markdown: str | None = None) -> tuple[Path, str]:
 
 def test_every_live_report_md_is_what_its_json_renders_to() -> None:
     checked = 0
-    for entry in load_registry().experiments:
+    entries = load_registry().experiments
+    for entry in entries:
         if entry.kind == "live" and (REPO / entry.report).is_file():
             assert markdown_issues(entry, REPO) == [], entry.id
             checked += 1
-    assert checked == 16  # E7 x3, E9 x5, E12 x4, E13 x4 (architect pilots + gate)
+    # Derived from the registry, not pinned (as #50 did for test_reproduce): every live report
+    # that is not pending a merge is on this branch and checked. 16 before E15.
+    live = [e for e in entries if e.kind == "live" and e.status != "pending-merge"]
+    assert checked == len(live) and checked >= 16
 
 
 def test_the_synthetic_pair_renders_with_todays_renderer(tmp_path: Path) -> None:
