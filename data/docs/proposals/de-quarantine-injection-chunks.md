@@ -325,10 +325,44 @@ The reviewer's answer: `SELECT knowledge.confirm_quarantined('<hash>', '<role>',
 It repeats the checks of version 3 below, except the old rule for unreviewed text, and adds: a block with no decision is not expired at 29 days; at 30 days its 2 evidence rows are deleted, the status is `expired_undecided` and one log row with its own reason is written; the chunks are not put back; insert, release and confirm are refused; the automatic job does not take the text again; a second purge adds nothing; no forged log row moves it to `false_positive` or `attack`; `expired_undecided` needs its log row and cannot follow `attack`; the purge never expires a reviewed or released block; between day 30 and the purge run a reviewer can still release.
 
 **Limits of this test:**
-- **Two sessions at once were not tried:** nothing shows that the locks hold when a release, a purge and a crawl run at the same time.
+- **Two sessions at once** were not part of these 60 checks: see "Two sessions at once" below (1 December).
 - **The real pipeline was not run against the trigger** that refuses a blocked chunk: the tests insert rows with SQL.
 - **The owner of the database (or a superuser) can disable the triggers**, and `TRUNCATE` is not covered. The triggers guard against mistakes, not against that role.
 - Also not tried: database roles, speed on a large table, the screening job (not written). The 30 days were simulated with the `p_now` argument and by moving `quarantined_at`.
+
+### Two sessions at once (1 December 2026): one defect found
+
+`data/tests/test_quarantine_concurrency.py` reads the SQL block above and runs it on a temporary database of its own (created and dropped by the test; nothing applied
+to the project database). The first session keeps its transaction open until the second is seen waiting on a lock. PostgreSQL 18 locally, default isolation
+(read committed). 7 tests, run 5 times in a row with the same result.
+
+| Case | What happened | |
+|---|---|---|
+| (a) two sessions quarantine the same text | the second waits, then moves nothing (returns 0); one block, evidence once; **the second rule is not recorded** | holds |
+| (b) `confirm` first, `release` waiting | the release then succeeds: the block ends `false_positive`, both decisions logged | allowed by the design, but **the second reviewer never saw the first decision** |
+| (b) `release` first, `confirm` waiting | the confirm is refused (`no pending quarantine`) | holds |
+| (c) purge of an expired block first, `release` waiting | the release is refused; the block stays `expired_undecided` | holds |
+| (c) `release` of an expired block first, purge waiting | the purge changes nothing | holds |
+| (c) purge of an **old attack** first (not committed), `release` waiting | the release restores chunks and embeddings | holds |
+| (c) purge of an **old attack** **between the two reads of a `release`** | **the release reports 2 chunks restored, the chunks come back without embeddings, the evidence is gone** | **defect** |
+
+**The defect.** `purge_quarantine()` deletes the evidence of an attack that is 30 days old **without locking its block**, and `release_quarantined()` reads the evidence in
+two statements. If the purge commits between them, the vectors are lost: the chunks are stored, no view that joins `embeddings` shows them, and the call reports success.
+The test forces the moment with a third session that holds the `embeddings` table; without it the window is small but real. The test **asserts today's behaviour**
+(its name starts with `test_DEFECT`), so that CI stays green and fails when the SQL changes.
+
+**Suggested fix, not applied to the SQL above (to decide with the approval of the tables):** in `release_quarantined()`, right after the block is locked:
+
+```
+PERFORM 1 FROM knowledge.chunk_quarantine WHERE content_hash = p_content_hash FOR UPDATE;
+```
+
+Tried once for each of the two (c) cases of an old attack, on temporary databases, with a script that is not in the repository: with a paused release the purge waits and
+everything comes back (2 chunks, 2 embeddings). **It also changes a result:** when the purge starts first, the release waits and then restores **nothing** (returns 0,
+the page must be fetched again), where today it restores the 2 chunks.
+
+**Limits:** two sessions only; no crawl or pipeline running beside them; no database roles; no large table; no stress run with random timing, so other overlaps may
+exist; a caller that changed `chunks` earlier in the same transaction was not tried; version 4 as written, without the `quarantine_findings` changes.
 
 Version 3 ran on 27 November on a throwaway database loaded with the real `db/schema-draft.sql` and `db/knowledge_views.sql`, inside one transaction that was rolled back; the database was dropped and the project database was not touched.
 Checked (47 checks): the emergency step; automatic removal of both pages' rows, out of both views; a blocked insert refused; **no state change without a recorded decision**, no deleting a block, no new block already released, no release without a reviewer or a reason; release puts chunks and vectors back identical and records who, when and why; the log cannot be edited or deleted; release only into a current page; attack recorded, its text kept at 29 days and deleted at 30, the block still refusing it; a mistaken attack released with both decisions kept; unreviewed text deleted at 30 days; overdue from the third business day over a Friday and Saturday; `PUBLIC` cannot execute the four functions.
