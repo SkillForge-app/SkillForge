@@ -191,11 +191,38 @@ def test_a_new_domain_on_an_unchanged_page_does_not_touch_other_pages(env):
     assert [(r[0], r[1]) for r in rows] == [(CANONICAL, ["technology/ai", "technology/web"]), ("https://other.example.org/page", ["science/bio"])]
 
 
-def test_a_b_a_still_uses_the_domains_of_the_request_that_brought_it_back(env):
+def test_a_page_that_comes_back_serves_every_domain_of_its_source(env):
     env.run(A, domains=("technology/ai",))
     env.run(B, domains=("technology/ai",), at=T0 + timedelta(days=1))
-    env.run(A, domains=("technology/web",), at=T0 + timedelta(days=2))
-    assert _domains(env) == [("technology/web",)], "case 3 re-processes the page and is unchanged by this fix"
+    env.run(A, domains=("technology/web",), at=T0 + timedelta(days=2))          # A -> B -> A
+    assert _domains(env) == [("technology/ai", "technology/web")]
+
+
+def test_a_changed_page_serves_every_domain_of_its_source_not_only_the_requests(env):
+    env.run(A, domains=("technology/ai",))
+    env.run(B, domains=("technology/web",), at=T0 + timedelta(days=1))
+    assert _domains(env) == [("technology/ai", "technology/web")], "the page still serves the domain that asked first"
+
+
+def test_a_domain_removed_from_the_source_leaves_the_embeddings_at_the_next_run(env):
+    env.run(A, domains=("technology/ai", "technology/web"))
+    env.db.execute("DELETE FROM knowledge.source_domains WHERE skill_domain = 'technology/web'")   # no code does this today
+
+    env.run(A, domains=("technology/ai",), at=T0 + timedelta(days=1))
+
+    assert _domains(env) == [("technology/ai",)]
+
+
+def test_a_domain_recorded_by_a_failed_run_reaches_the_embeddings_at_the_next_run(env):
+    env.run(A, domains=("technology/ai",))
+    working = env.embed
+    env.embed = BrokenEmbed()
+    assert env.run(B, domains=("technology/web",), at=T0 + timedelta(days=1)).status == "failed"
+    env.embed = working
+
+    env.run(A, domains=("technology/ai",), at=T0 + timedelta(days=2))          # the old content again, still current
+
+    assert _domains(env) == [("technology/ai", "technology/web")]
 
 
 def test_a_rejected_page_asked_for_by_a_new_domain_stays_without_embeddings(env):
