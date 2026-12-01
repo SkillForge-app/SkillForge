@@ -8,6 +8,7 @@ dependencies = [
     "jinja2>=3.1.6",
     "psycopg[binary]>=3.3.8",
     "pydantic>=2.14.2",
+    "python-dotenv>=1.0.1",
     "pyyaml>=6.0.3",
     "redis>=5,<9",
     "rq>=2.6,<3",
@@ -21,3 +22,15 @@ dev = [
     "hypothesis>=6.170.14",
     "pytest>=9.2.0",
 ]
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = ".."}
+
+[tool.setuptools.packages.find]
+where = [".."]
+include = ["backend*"]
+exclude = ["backend.migrations*", "backend.tests*"]
+namespaces = true

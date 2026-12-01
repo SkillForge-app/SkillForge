@@ -346,6 +346,24 @@ class EvaluationRun(Base):
             ondelete="SET NULL",
         ),
     )
+    spec_version_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "spec_versions.id",
+            name="fk_evaluation_runs_spec_version",
+            ondelete="RESTRICT",
+        ),
+    )
+    repository_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "repositories.id",
+            name="fk_evaluation_runs_repository",
+            ondelete="RESTRICT",
+        ),
+    )
+    platform: Mapped[str | None] = mapped_column(String(100))
+    instructions_hash: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(
         String(30), nullable=False, server_default=text("'queued'"),
     )
@@ -391,6 +409,7 @@ class EvaluationRun(Base):
         Index("idx_evaluation_runs_experiment_id", "experiment_id"),
         Index("idx_evaluation_runs_status", "status"),
         Index("idx_evaluation_runs_created_at", "created_at"),
+        Index("idx_evaluation_runs_repository_id", "repository_id"),
     )
 
 
