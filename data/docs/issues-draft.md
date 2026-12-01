@@ -74,7 +74,7 @@ template are left unticked: nothing here was deployed to staging (there is none)
 - **What:** Processing pipeline: raw → clean → chunk → embed; idempotent, versioned jobs. Chunking and embedding settings are configurable so AI can tune them in AI-10 and AI-11
 - **Done when:** Re-running a job gives the same output
 - **Acceptance:** the idempotency tests pass; a change of extraction or chunk config can be rebuilt without pages disappearing from search.
-- **Current state:** pipeline on **main**, idempotency tested. Two known gaps after an extraction change are shown by `xfail` tests (**open PR**). The rebuild and quarantine designs are **proposals** (**open PR**). The re-fetch job before a rebuild is written, **never run against a site** (**local**, `fix/refetch-job`).
+- **Current state:** pipeline on **main**, idempotency tested. Two known gaps after an extraction change are **still open**; their tests are kept as example code in the rebuild design, to be written again when the rebuild is built (**open PR**). The rebuild and quarantine designs are **proposals** (**open PR**). The re-fetch job before a rebuild is written, **never run against a site** (**local**, `fix/refetch-job`).
 - **Waiting on:** Backend and AI (staging table, quarantine tables), AI (open questions of the re-fetch and rebuild proposals).
 
 ## DE-06: Provenance
