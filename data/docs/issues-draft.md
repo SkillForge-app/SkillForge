@@ -14,7 +14,7 @@ template are left unticked: nothing here was deployed to staging (there is none)
 | Issue | Done-when met? | Waiting on |
 |---|---|---|
 | DE-01 | not confirmed | Backend |
-| DE-02 | **no** (1M not measured) | owner (cost), then a bigger machine |
+| DE-02 | **no** (1M not measured) | DevOps (no server before delivery) |
 | DE-03 | half (documented; not on staging) | DevOps |
 | DE-04 | yes, locally (Playwright missing) | DevOps |
 | DE-05 | yes, locally | AI, Backend (rebuild, quarantine) |
@@ -27,7 +27,7 @@ template are left unticked: nothing here was deployed to staging (there is none)
 | DE-12 | **no** | Frontend, Backend |
 | DE-13 | **no** | Backend, owner |
 | DE-14 | drill passed locally; nothing scheduled | DevOps |
-| DE-15 | **no** (not reviewed with DevOps yet) | DevOps |
+| DE-15 | yes: reviewed with DevOps on 29 November, in the open PR (1M not measured) | owner or product side (a page forecast) |
 | DE-16 | **no** (not started) | AI, Backend, DevOps |
 
 ---
@@ -47,8 +47,8 @@ template are left unticked: nothing here was deployed to staging (there is none)
 - **What:** PostgreSQL + pgvector setup and index strategy (HNSW)
 - **Done when:** Similarity query under 100 ms on a 1M-chunk test set (local first, staging in P1)
 - **Acceptance:** a measured 1M run with p50, p95, p99 (the percentile agreed beforehand), 10 rows returned in every counted case; then the same on staging.
-- **Current state (main):** measured at 100k (met) and 500k (not met with a cold cache on a 7.7 GB laptop). **1M is estimated, not measured.** A Codespace run guide is written (**local**, nothing run).
-- **Waiting on:** owner (approve the cost), DevOps (staging).
+- **Current state (main):** measured at 100k (met) and 500k (not met with a cold cache on a 7.7 GB laptop). **1M is estimated, not measured**, and DevOps has no server to run it before delivery. A note on what a later run needs is **local** (`fix/codespace-prep`, nothing run).
+- **Waiting on:** DevOps (a server with enough RAM, none before delivery; staging).
 
 ## DE-03: Object storage layout and lifecycle
 
@@ -164,8 +164,8 @@ template are left unticked: nothing here was deployed to staging (there is none)
 - **What:** Capacity plan: storage, embeddings, crawl volume for the first 6 months
 - **Done when:** Reviewed with DevOps
 - **Acceptance:** DevOps' answers written into section 7, and the review recorded with its date.
-- **Current state:** the plan and its model are on **main**; AI's inputs (a small sample) are in the **open PR**. **Not reviewed with DevOps.** Page counts are assumptions (no traffic forecast).
-- **Waiting on:** DevOps; the owner or product side for a forecast.
+- **Current state:** the plan and its model are on **main**. In the **open PR**: AI's inputs (a small sample), DevOps' answers in section 7, and the line "Reviewed with DevOps on 29 Nov 2026". **1M stays "not measured"**: DevOps has no server for it before delivery. By the plan's page counts the 750,000 chunk, 4.4 GB scenario is "medium". Page counts are assumptions (no traffic forecast).
+- **Waiting on:** nobody for the review; the owner or product side for a forecast.
 
 ## DE-16: Optimizer data and experiment tracking
 
