@@ -46,7 +46,9 @@ from evaluation.reproduce.strict import DuplicateKeyError, loads_unique
 FIELDS = ("id", "expected", "predicted", "error")
 # "<set>:<id>", or "normal:<set>:<id>" for the safety screen's everyday requests. Matched with
 # fullmatch (a trailing newline does not pass). The allowlist is the real guard; this is a second.
-ID_FORMAT = re.compile(r"[a-z]+:(?:[a-z]+:)?[a-z0-9._/-]{1,80}")
+# A set name may hold digits and "_" since 29 Nov 2026 (the safety screen's "dev2_block",
+# "holdout_sensitive", ...).
+ID_FORMAT = re.compile(r"[a-z][a-z0-9_]*:(?:[a-z]+:)?[a-z0-9._/-]{1,80}")
 ERROR_CLASSES = ("provider_error", "parse_error", "timeout", "budget", "other")
 ERROR = "<error>"  # what the evaluations print for "no prediction"
 _ERROR_CLASS = {
