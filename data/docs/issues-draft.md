@@ -65,7 +65,7 @@ template are left unticked: nothing here was deployed to staging (there is none)
 - **What:** Crawling service: httpx and Playwright fetchers, robots.txt and terms checks, per-domain rate limits, identified user agent, retries
 - **Done when:** Disallowed URLs are never fetched (tested)
 - **Acceptance:** the compliance tests pass; a Playwright fetcher behind `PageFetcher` for pages that need JavaScript.
-- **Current state:** httpx fetcher, robots.txt (RFC 9309), rate limits, retries and the user agent are on **main**, tested. **Playwright is not written.** A fix that reports why a fetch ended in fields (and no longer treats unknown robots rules as a refusal) is **local** (`fix/fetcher-robots-state`).
+- **Current state:** httpx fetcher, robots.txt (RFC 9309), rate limits, retries and the user agent are on **main**, tested. **Playwright is not written.** On `main` and in the open PR, a source whose `robots.txt` cannot be reached is still recorded `robots_allowed = false` and is then never due for a re-crawl. The fix is **local**, not merged (`fix/fetcher-robots-state`).
 - **Waiting on:** DevOps (OPS-09, the scraping network).
 
 ## DE-05: Processing pipeline
@@ -74,8 +74,12 @@ template are left unticked: nothing here was deployed to staging (there is none)
 - **What:** Processing pipeline: raw → clean → chunk → embed; idempotent, versioned jobs. Chunking and embedding settings are configurable so AI can tune them in AI-10 and AI-11
 - **Done when:** Re-running a job gives the same output
 - **Acceptance:** the idempotency tests pass; a change of extraction or chunk config can be rebuilt without pages disappearing from search.
-- **Current state:** pipeline on **main**, idempotency tested. Two known gaps after an extraction change are **still open**; their tests are kept as example code in the rebuild design, to be written again when the rebuild is built (**open PR**). The rebuild and quarantine designs are **proposals** (**open PR**). The re-fetch job before a rebuild is written, **never run against a site** (**local**, `fix/refetch-job`).
-- **Waiting on:** Backend and AI (staging table, quarantine tables), AI (open questions of the re-fetch and rebuild proposals).
+- **Current state:** pipeline on **main**, idempotency tested. Two known gaps after an extraction change are **still open**; their tests are kept as example code in the rebuild design, to be written again when the rebuild is built (**open PR**). The re-fetch job before a rebuild is written, dry run by default, **never run against a site**, with no command and no scheduler (**local**, `fix/refetch-job`, not merged). The rebuild and the quarantine are **proposals** (**open PR**): no code, no SQL applied.
+- **AI's decisions (Zaid), written into the proposals (**open PR**), not built:**
+  - Temporary fetch failures at 5% or less, with no whole site failed: those pages **leave the live index at the swap**. Their URLs stay on the re-fetch list and they come back at a later re-crawl, which nothing runs yet.
+  - The screen of stored chunks calls **`screen_block`** (sentence by sentence), not `screen_text` on the whole chunk.
+  - **Any finding** sends the **whole** chunk to quarantine.
+- **Waiting on:** Backend and AI (Zaid) to approve the staging table and the quarantine tables; AI (Zaid) for the open questions of the re-fetch and rebuild proposals.
 
 ## DE-06: Provenance
 
