@@ -30,6 +30,16 @@ template are left unticked: nothing here was deployed to staging (there is none)
 | DE-15 | yes: reviewed with DevOps on 29 November, in the open PR (1M not measured) | owner or product side (a page forecast) |
 | DE-16 | **no** (not started) | AI, Backend, DevOps |
 
+## Open questions for Backend
+
+One item each. No answer to any of them is written in the repository.
+
+| Item | The question | Where it is written | Who is waiting |
+|---|---|---|---|
+| **PR #33** (evaluation tables; merged into `Backend`, not into `main`) | where `dataset_versions` and `run_datasets` live and who migrates them; the foreign key to `evaluation_runs.id`; who enforces "no completed run without a dataset version"; the `status`, model and prompt conflicts; who inserts versions; is #33 final | `proposals/de-10-datasets-v4-draft.md`, "Questions for Backend" (**open PR**) | DE (DE-10 cannot be applied); AI for who writes a run |
+| **Quarantine tables** | approve the proposed tables and their migration, now with `quarantine_findings`; a database role for the AI reviewer | `proposals/de-quarantine-injection-chunks.md`, "Open points" (**open PR**) | DE (the screening job); AI (Zaid, the reviewer); the rebuild |
+| **BE-04 and DE-13** | what user data can reach DE; how a deletion request arrives; the agreed deletion time (the owner too); backups | `proposals/de-13-user-data.md` (**main**) | DE (DE-13 cannot start) |
+
 ---
 
 ## DE-01: Data architecture and retention rules
