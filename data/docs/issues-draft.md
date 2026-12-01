@@ -1,6 +1,6 @@
 # Draft GitHub issues for DE-01 to DE-16
 
-Status: **drafts, 30 November 2026. No issue was opened.** One per task, with the fields of `.github/ISSUE_TEMPLATE/task.yml`. "What" and
+Status: **drafts, 30 November 2026, updated 1 December. No issue was opened.** One per task, with the fields of `.github/ISSUE_TEMPLATE/task.yml`. "What" and
 "Done when" are quoted from [de-task-plan.pdf](de-task-plan.pdf). Department for all: **Data Engineering**. Label: `task`. Title format: `<TASK-ID>: <title>`.
 
 **Where the work is** (it changes what a reviewer can see):
@@ -39,6 +39,14 @@ One item each. No answer to any of them is written in the repository.
 | **PR #33** (evaluation tables; merged into `Backend`, not into `main`) | where `dataset_versions` and `run_datasets` live and who migrates them; the foreign key to `evaluation_runs.id`; who enforces "no completed run without a dataset version"; the `status`, model and prompt conflicts; who inserts versions; is #33 final | `proposals/de-10-datasets-v4-draft.md`, "Questions for Backend" (**open PR**) | DE (DE-10 cannot be applied); AI for who writes a run |
 | **Quarantine tables** | approve the proposed tables and their migration, now with `quarantine_findings`; a database role for the AI reviewer | `proposals/de-quarantine-injection-chunks.md`, "Open points" (**open PR**) | DE (the screening job); AI (Zaid, the reviewer); the rebuild |
 | **BE-04 and DE-13** | what user data can reach DE; how a deletion request arrives; the agreed deletion time (the owner too); backups | `proposals/de-13-user-data.md` (**main**) | DE (DE-13 cannot start) |
+
+## Blocked: `screen_block` on `main` has no `source_hosts`
+
+- **What:** AI decided that the screen of stored chunks calls `screen_block(chunk_text, source_hosts=[page_url])`. On `main` (and on `Data-Engineering`) the function is `screen_block(text, *, whole=False)`, so that call raises `TypeError`. Read from the code, not run.
+- **Where it is:** AI added the parameter in commit `0c26aa9`, part of pull request #40, which is merged into `AI` and **not into `main`**.
+- **Also:** `screen_block` and `rules_fingerprint` are not exported by `core.knowledge`; they are imported from `core.knowledge.injection_guard`.
+- **Affects:** DE-05 (screening job, rebuild).
+- **Waiting on:** AI, until #40's change reaches `main`.
 
 ---
 
