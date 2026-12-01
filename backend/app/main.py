@@ -4,6 +4,7 @@ from backend.app.api.routes.spec_versions import router as spec_versions_router
 from backend.app.api.routes.runs import router as runs_router
 from backend.app.api.routes.design_runs import router as design_runs_router
 from backend.app.api.routes.benchmark import router as benchmark_router
+from backend.app.api.routes.scorecards import router as scorecards_router
 
 from fastapi import FastAPI
 
@@ -23,7 +24,6 @@ app = FastAPI(
 @app.get("/")
 def home():
     logger.info("Home endpoint accessed")
-    
 
     return {
         "message": f"Welcome to {settings.APP_NAME}"
@@ -39,13 +39,11 @@ def health_check():
         "version": settings.APP_VERSION
     }
 
+
 app.include_router(projects_router)
 app.include_router(spec_versions_router)
-
 app.include_router(repositories_router)
-
 app.include_router(runs_router)
 app.include_router(design_runs_router)
-
-
 app.include_router(benchmark_router)
+app.include_router(scorecards_router)

@@ -29,6 +29,7 @@ class BenchmarkTaskResponse(BaseModel):
 class BenchmarkRunCreate(BaseModel):
     task_id: UUID
     spec_version_id: UUID
+    repository_id: UUID | None = None
     platform: Literal["claude_code", "codex"]
     experiment_id: UUID | None = None
     split: str | None = Field(default=None, max_length=100)
@@ -43,6 +44,7 @@ class BenchmarkRunResponse(BaseModel):
     task_id: UUID
     experiment_id: UUID | None
     spec_version_id: UUID | None
+    repository_id: UUID | None
     platform: str | None
     instructions_hash: str | None
     status: str
