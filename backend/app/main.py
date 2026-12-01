@@ -3,6 +3,7 @@ from backend.app.api.routes.projects import router as projects_router
 from backend.app.api.routes.spec_versions import router as spec_versions_router
 from backend.app.api.routes.runs import router as runs_router
 from backend.app.api.routes.design_runs import router as design_runs_router
+from backend.app.api.routes.benchmark import router as benchmark_router
 
 from fastapi import FastAPI
 
@@ -45,3 +46,6 @@ app.include_router(repositories_router)
 
 app.include_router(runs_router)
 app.include_router(design_runs_router)
+
+
+app.include_router(benchmark_router)

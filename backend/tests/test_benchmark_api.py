@@ -1,0 +1,104 @@
+﻿import os
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+
+if not DATABASE_URL.endswith("/skillforge_test"):
+    pytest.skip(
+        "Tests require DATABASE_URL pointing to skillforge_test",
+        allow_module_level=True,
+    )
+
+from backend.app.main import app
+from backend.app.db.session import get_db
+
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+
+
+@pytest.fixture
+def client():
+    connection = engine.connect()
+    transaction = connection.begin()
+    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+
+    def override_get_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        session.close()
+        transaction.rollback()
+        connection.close()
+
+
+def create_task(client, name=None):
+    return client.post(
+        "/api/v1/benchmark/tasks",
+        json={
+            "name": name or f"Benchmark {uuid4()}",
+            "task_type": "code_generation",
+            "description": "Benchmark API test",
+            "dataset_version": "v1",
+            "config": {"samples": 5},
+        },
+    )
+
+
+def test_create_benchmark_task(client):
+    response = create_task(client)
+
+    assert response.status_code == 201, response.text
+    data = response.json()
+
+    assert data["name"].startswith("Benchmark ")
+    assert data["task_type"] == "code_generation"
+    assert data["description"] == "Benchmark API test"
+    assert data["dataset_version"] == "v1"
+    assert data["config"] == {"samples": 5}
+    assert data["id"]
+
+
+def test_list_benchmark_tasks(client):
+    created = create_task(client)
+    assert created.status_code == 201, created.text
+
+    response = client.get("/api/v1/benchmark/tasks")
+
+    assert response.status_code == 200, response.text
+    assert isinstance(response.json(), list)
+    assert any(
+        task["id"] == created.json()["id"]
+        for task in response.json()
+    )
+
+
+def test_duplicate_benchmark_task_returns_409(client):
+    name = f"Duplicate Benchmark {uuid4()}"
+
+    first = create_task(client, name)
+    second = create_task(client, name)
+
+    assert first.status_code == 201, first.text
+    assert second.status_code == 409, second.text
+
+
+def test_invalid_benchmark_task_returns_422(client):
+    response = client.post(
+        "/api/v1/benchmark/tasks",
+        json={
+            "name": "",
+            "task_type": "code_generation",
+        },
+    )
+
+    assert response.status_code == 422

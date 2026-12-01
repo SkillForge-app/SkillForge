@@ -1,0 +1,266 @@
+﻿from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+import json
+import os
+
+import pytest
+
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+
+if not DATABASE_URL.endswith("/skillforge_test"):
+    pytest.skip("Tests require skillforge_test database", allow_module_level=True)
+
+from backend.app.benchmark_worker import run_benchmark_job
+from backend.app.db.models import (
+    EvaluationArtifact,
+    EvaluationRun,
+    EvaluationScore,
+    EvaluationTask,
+    SpecVersion,
+)
+
+
+@dataclass
+class FakeReport:
+    status: str = "completed"
+    metrics: dict = None
+
+    def __post_init__(self):
+        if self.metrics is None:
+            self.metrics = {
+                "quality": {
+                    "accuracy": 0.95,
+                    "coverage": 0.85,
+                }
+            }
+
+
+@dataclass
+class FakeTotals:
+    total_cost: float = 0.01
+    total_tokens: int = 100
+
+
+class FakeSession:
+    def __init__(self, run, task, spec):
+        self.run = run
+        self.task = task
+        self.spec = spec
+        self.added = []
+        self.commits = 0
+        self.rollbacks = 0
+        self.closed = False
+
+    def get(self, model, object_id):
+        if model is EvaluationRun:
+            return self.run if object_id == self.run.id else None
+        if model is EvaluationTask:
+            return self.task if object_id == self.task.id else None
+        if model is SpecVersion:
+            return self.spec if object_id == self.spec.id else None
+        return None
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        self.rollbacks += 1
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def worker_setup(monkeypatch, tmp_path):
+    import backend.app.benchmark_worker as worker
+
+    run_id = uuid4()
+    task_id = uuid4()
+    spec_id = uuid4()
+
+    run = SimpleNamespace(
+        id=run_id,
+        task_id=task_id,
+        spec_version_id=spec_id,
+        platform="claude_code",
+        status="queued",
+        live=False,
+        config={},
+        instructions_hash=None,
+        report_data=None,
+        usage=None,
+        summary={},
+        gates={},
+        error_message=None,
+        started_at=None,
+        completed_at=None,
+    )
+
+    task = SimpleNamespace(
+        id=task_id,
+        config={},
+        dataset_version="1.0.0",
+    )
+
+    spec = SimpleNamespace(
+        id=spec_id,
+        spec_data={"name": "test-skill"},
+    )
+
+    db = FakeSession(run, task, spec)
+    monkeypatch.setattr(worker, "SessionLocal", lambda: db)
+
+    class FakeCompiler:
+        def compile(self, spec_data):
+            return {"CLAUDE.md": "# Test instructions"}
+
+    schema = SimpleNamespace(instruction_file="CLAUDE.md")
+    monkeypatch.setattr(
+        worker,
+        "COMPILERS",
+        {"claude_code": (FakeCompiler, schema)},
+    )
+
+    release_dir = tmp_path / "release"
+    release_dir.mkdir()
+
+    monkeypatch.setattr(worker, "load_skill", lambda *args: object())
+
+    async def fake_run_benchmark(*args, **kwargs):
+        assert kwargs["live"] is run.live
+        expected_backend = "litellm" if run.live else "fake"
+        assert os.environ[worker.BACKEND_ENV] == expected_backend
+        return FakeReport(), []
+
+    monkeypatch.setattr(worker, "run_benchmark", fake_run_benchmark)
+
+    def fake_write_report(report, results, output_dir, reserved=False):
+        Path(output_dir, "report.json").write_text(
+            json.dumps({"status": report.status, "metrics": report.metrics}),
+            encoding="utf-8",
+        )
+        Path(output_dir, "report.md").write_text(
+            "# Benchmark report",
+            encoding="utf-8",
+        )
+        Path(output_dir, "predictions.jsonl").write_text(
+            '{"prediction": "test"}\n',
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(worker, "write_report", fake_write_report)
+
+    @contextmanager
+    def fake_skill_run(*args, **kwargs):
+        yield SimpleNamespace(totals=FakeTotals())
+
+    monkeypatch.setattr(worker, "skill_run", fake_skill_run)
+
+    gateway_resets = []
+    original_set_gateway = worker.set_gateway
+
+    def tracked_set_gateway(gateway):
+        gateway_resets.append(gateway)
+        original_set_gateway(gateway)
+
+    monkeypatch.setattr(worker, "set_gateway", tracked_set_gateway)
+    monkeypatch.setattr(worker.settings, "ARTIFACTS_DIR", str(tmp_path))
+
+    return worker, db, run, run_id, gateway_resets
+
+
+def test_worker_completes_run_and_saves_artifacts(worker_setup):
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "completed"
+    assert run.completed_at is not None
+    assert run.instructions_hash
+
+
+    assert run.report_data["report_sha256"]
+    assert run.summary["ai18_decision"] == "needs_review"
+    assert run.summary["calibration_status"] == "not_calibrated"
+
+    scores = [item for item in db.added if isinstance(item, EvaluationScore)]
+    assert len(scores) == 2
+    assert {item.metric_name for item in scores} == {
+        "quality.accuracy",
+        "quality.coverage",
+    }
+
+    artifacts = [
+        item for item in db.added
+        if isinstance(item, EvaluationArtifact)
+    ]
+    assert {item.artifact_type for item in artifacts} == {"json", "md", "jsonl"}
+    assert gateway_resets == [None, None]
+    assert db.commits >= 2
+    assert db.closed
+
+
+def test_worker_selects_litellm_for_live_run(worker_setup, monkeypatch):
+    worker, db, run, run_id, gateway_resets = worker_setup
+    run.live = True
+    monkeypatch.setenv(worker.BACKEND_ENV, "fake")
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "completed"
+    assert os.environ[worker.BACKEND_ENV] == "fake"
+    assert gateway_resets == [None, None]
+    assert db.closed
+
+
+def test_worker_restores_gateway_environment_after_failure(
+    worker_setup, monkeypatch
+):
+    worker, db, run, run_id, gateway_resets = worker_setup
+    monkeypatch.setenv(worker.BACKEND_ENV, "previous")
+
+    async def failing_benchmark(*args, **kwargs):
+        assert os.environ[worker.BACKEND_ENV] == "fake"
+        raise RuntimeError("Benchmark execution failed")
+
+    monkeypatch.setattr(worker, "run_benchmark", failing_benchmark)
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    assert "Benchmark execution failed" in run.error_message
+    assert os.environ[worker.BACKEND_ENV] == "previous"
+    assert gateway_resets == [None, None]
+    assert db.closed
+
+
+def test_worker_ignores_run_that_is_not_queued(worker_setup):
+    worker, db, run, run_id, gateway_resets = worker_setup
+    run.status = "completed"
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "completed"
+    assert db.added == []
+    assert db.commits == 0
+    assert gateway_resets == []
+    assert db.closed
+
+
+def test_worker_marks_run_failed_when_platform_is_unsupported(worker_setup):
+    worker, db, run, run_id, gateway_resets = worker_setup
+    run.platform = "unsupported"
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    assert "Unsupported platform" in run.error_message
+    assert run.completed_at is not None
+    assert db.rollbacks == 1
+    assert gateway_resets == []
+    assert db.closed

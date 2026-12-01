@@ -346,6 +346,16 @@ class EvaluationRun(Base):
             ondelete="SET NULL",
         ),
     )
+    spec_version_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "spec_versions.id",
+            name="fk_evaluation_runs_spec_version",
+            ondelete="RESTRICT",
+        ),
+    )
+    platform: Mapped[str | None] = mapped_column(String(100))
+    instructions_hash: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(
         String(30), nullable=False, server_default=text("'queued'"),
     )
