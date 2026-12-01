@@ -14,7 +14,13 @@ from test_pipeline import Env
 from skillforge_data.crawler import Crawler, FetchConfig, FetchResult, HttpFetcher
 from skillforge_data.storage import BUCKET_CLEAN, BUCKET_RAW
 from skillforge_data.storage.jobs import sweep_orphans
-from skillforge_data.takedown import CopiesWouldSurface, UrlDenyList, main, remove_url, url_sha256
+from skillforge_data.takedown import (
+    CopiesWouldSurface,
+    UrlDenyList,
+    main,
+    remove_url,
+    url_sha256,
+)
 
 # A URL that names a person: nothing of it may end up in the deny-list file, the audit file or a log.
 URL = "https://People.Example.org/staff/jane-doe/#bio"
