@@ -112,7 +112,8 @@ CREATE TABLE knowledge.quarantine_reviews (
     decision     text        NOT NULL CHECK (decision IN ('attack', 'false_positive', 'expired_undecided')),
     decided_by   text        NOT NULL CHECK (btrim(decided_by) <> ''),  -- a role or a pseudonym, never a name or an email
     reason       text        NOT NULL CHECK (btrim(reason) <> ''),      -- why; no page text
-    decided_at   timestamptz NOT NULL DEFAULT now()
+    decided_at   timestamptz NOT NULL DEFAULT now(),
+    rules_fingerprint text CHECK (rules_fingerprint ~ '^[0-9a-f]{16}$')      -- rules_fingerprint() of AI; set by every release, null otherwise
 );
 
 CREATE TABLE knowledge.chunk_quarantine (
@@ -206,18 +207,38 @@ END
 $$;
 
 -- The reviewer: false positive (also after 'attack'). Records the decision, then puts back. Returns the number of chunks.
-CREATE FUNCTION knowledge.release_quarantined(p_content_hash text, p_decided_by text, p_reason text)
+-- p_opened_as is the status the reviewer saw when the case was opened: if it is another now, nothing happens and the error says what changed.
+-- p_rules_fingerprint is rules_fingerprint() of AI at the time of the release. Chunk and embeddings come back together, or nothing does.
+CREATE FUNCTION knowledge.release_quarantined(p_content_hash text, p_decided_by text, p_reason text,
+                                              p_opened_as text, p_rules_fingerprint text)
 RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE
-    v_ids uuid[];
+    v_ids    uuid[];
+    v_status text;
+    v_last   text;
 BEGIN
+    IF p_rules_fingerprint IS NULL OR p_rules_fingerprint !~ '^[0-9a-f]{16}$' THEN
+        RAISE EXCEPTION 'a release needs rules_fingerprint() (16 hex digits), got %', p_rules_fingerprint;
+    END IF;
     LOCK TABLE knowledge.chunks IN SHARE ROW EXCLUSIVE MODE;
-    PERFORM 1 FROM knowledge.quarantine_blocks WHERE content_hash = p_content_hash AND status IN ('pending', 'attack') FOR UPDATE;
+    SELECT status INTO v_status FROM knowledge.quarantine_blocks WHERE content_hash = p_content_hash FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'no quarantine to release for %', p_content_hash;
     END IF;
-    INSERT INTO knowledge.quarantine_reviews (content_hash, decision, decided_by, reason)
-    VALUES (p_content_hash, 'false_positive', p_decided_by, p_reason);
+    IF v_status IS DISTINCT FROM p_opened_as THEN
+        SELECT r.decision || ' by ' || r.decided_by || ' at ' || r.decided_at INTO v_last
+        FROM knowledge.quarantine_reviews r WHERE r.content_hash = p_content_hash ORDER BY r.id DESC LIMIT 1;
+        RAISE EXCEPTION 'the quarantine of % changed: it was opened as %, it is % now (last decision: %)',
+            p_content_hash, p_opened_as, v_status, COALESCE(v_last, 'none');
+    END IF;
+    IF v_status NOT IN ('pending', 'attack') THEN
+        RAISE EXCEPTION 'no quarantine to release for %', p_content_hash;
+    END IF;
+    -- The purge deletes this evidence: hold its rows until the release ends, so the purge waits and never takes it between two steps.
+    PERFORM 1 FROM knowledge.chunk_quarantine WHERE content_hash = p_content_hash FOR UPDATE;
+
+    INSERT INTO knowledge.quarantine_reviews (content_hash, decision, decided_by, reason, rules_fingerprint)
+    VALUES (p_content_hash, 'false_positive', p_decided_by, p_reason, p_rules_fingerprint);
     UPDATE knowledge.quarantine_blocks SET status = 'false_positive' WHERE content_hash = p_content_hash;
 
     WITH back AS (
@@ -293,7 +314,7 @@ CREATE TRIGGER chunks_refuse_quarantined BEFORE INSERT OR UPDATE OF content_hash
     FOR EACH ROW EXECUTE FUNCTION knowledge.refuse_quarantined_chunk();
 
 REVOKE EXECUTE ON FUNCTION knowledge.quarantine_content(text, text), knowledge.confirm_quarantined(text, text, text),
-    knowledge.release_quarantined(text, text, text), knowledge.purge_quarantine(timestamptz) FROM PUBLIC;
+    knowledge.release_quarantined(text, text, text, text, text), knowledge.purge_quarantine(timestamptz) FROM PUBLIC;
 ```
 
 ## The jobs (proposed, not written)
@@ -304,7 +325,7 @@ REVOKE EXECUTE ON FUNCTION knowledge.quarantine_content(text, text), knowledge.c
 | tell the reviewer | at once, and daily | new rows, and `SELECT content_hash, rule, quarantined_at FROM knowledge.quarantine_overdue();` (channel: **open, DevOps**) |
 | purge | daily, with the other retention jobs | `SELECT knowledge.purge_quarantine();` |
 
-The reviewer's answer: `SELECT knowledge.confirm_quarantined('<hash>', '<role>', '<why>');` (attack) or `SELECT knowledge.release_quarantined('<hash>', '<role>', '<why>');` (false positive).
+The reviewer's answer: `SELECT knowledge.confirm_quarantined('<hash>', '<role>', '<why>');` (attack) or `SELECT knowledge.release_quarantined('<hash>', '<role>', '<why>', '<status the reviewer saw: pending or attack>', '<rules_fingerprint()>');` (false positive).
 
 ## Limits
 
