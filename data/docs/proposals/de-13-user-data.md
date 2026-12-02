@@ -3,6 +3,17 @@
 Status: **questions, no proposal yet**. Nothing is applied and nothing was guessed. 17 November 2026. DE-13 "Done when" (task plan): a deletion
 request removes user data within the agreed time. It needs BE-04 (auth).
 
+Updated 2 December 2026 with Backend's answers (next section); the questions below are kept as they were asked.
+
+## Backend's answers (2 December 2026)
+
+- **`request_text` does not reach Data Engineering.** What **should** reach DE is **domain names only**. Questions 1 and 2 are answered in that sense. Whether anything *checks* that only names from the fixed list arrive (the guarantee asked in question 2) is **not stated: open**.
+- **Full deletion is not complete at Backend** (their side, not ours): **`request_text` has no retention period**, and **deleting a project does not delete its design runs**. So a deletion request cannot yet be fully met on the product side, whatever DE does.
+- **The agreed time is still not written anywhere** (question 7). Without it "within the agreed time" cannot be checked.
+- For DE this means (as the file said it would if the answer to 1 was "nothing"): DE-13 is retention, a data map and the takedown of public pages. The data map is `docs/privacy.md` (a separate branch).
+
+**Still open:** question 3 (analytics: the key is now an HMAC of the internal user id, see `de-12-analytics-events.md`; **who runs the delete in `analytics.events`**, Backend or DE, is not decided), 4 (labelers), 5 (logs), 6 (how a deletion reaches DE), 8 (backups), 9 (takedown in scope?), 10 (the contact). No answer to these is recorded in what I was given.
+
 ## What Data Engineering holds today (checked in the schema and the code)
 
 The `knowledge` tables hold **public web content only**: `sources` (URL, host, licence), `documents`, `chunks`, `embeddings`, `crawl_runs`,
