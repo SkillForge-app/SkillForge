@@ -130,7 +130,14 @@ def state(conn) -> dict:
 
 QUARANTINE = f"SELECT knowledge.quarantine_content('{HASH}', '{{rule}}')"
 CONFIRM = f"SELECT knowledge.confirm_quarantined('{HASH}', 'reviewer-1', 'an attack')"
-RELEASE = f"SELECT knowledge.release_quarantined('{HASH}', 'reviewer-2', 'a false positive')"
+FINGERPRINT = "5df4a4ccba21809d"                      # the form of rules_fingerprint(): 16 hex digits
+
+
+def release(opened_as: str, fingerprint: str = FINGERPRINT) -> str:
+    """The reviewer's call. `opened_as` is the status the reviewer saw when the case was opened."""
+    return f"SELECT knowledge.release_quarantined('{HASH}', 'reviewer-2', 'a false positive', '{opened_as}', '{fingerprint}')"
+
+
 PURGE = "SELECT knowledge.purge_quarantine()"
 
 
@@ -161,25 +168,56 @@ def test_two_sessions_quarantining_the_same_text_move_it_once(connect):
 
 
 # ------------------------------------------------------------------------------------- (b) confirm and release
-def test_a_release_that_waits_for_a_confirm_overrides_it(connect):
+def test_a_release_opened_before_a_confirm_is_refused_and_says_what_changed(connect):
     observer = quarantined(connect)
     first, second = connect(), connect()
     first.execute(CONFIRM)
 
-    other = Call(second, RELEASE)
+    other = Call(second, release("pending"))          # the second reviewer opened the case when it was pending
     wait_until_blocked(observer, other)
     first.commit()
 
-    # Allowed by the design (attack -> false positive), but the second reviewer never saw the first decision.
-    assert other.result() == (2, None)
+    value, error = other.result()
+    assert value is None
+    assert "changed" in error and "opened as pending" in error and "is attack now" in error and "reviewer-1" in error
+    assert state(observer) == {"status": ["attack"], "decisions": ["attack"], "evidence": 2, "chunks": 0, "embeddings": 0}
+
+
+def test_a_release_opened_after_a_confirm_changes_attack_to_false_positive(connect):
+    observer = quarantined(connect, confirmed=True)
+    assert one(observer, release("attack")) == 2
     assert state(observer) == {"status": ["false_positive"], "decisions": ["attack", "false_positive"], "evidence": 0,
                                "chunks": 2, "embeddings": 2}
+
+
+def test_every_release_records_who_why_and_the_rules_fingerprint(connect):
+    observer = quarantined(connect)
+    assert one(observer, release("pending")) == 2
+    row = observer.execute("SELECT decision, decided_by, reason, rules_fingerprint FROM knowledge.quarantine_reviews "
+                           "ORDER BY id DESC LIMIT 1").fetchone()
+    assert row == ("false_positive", "reviewer-2", "a false positive", FINGERPRINT)
+
+
+def test_a_release_without_a_real_fingerprint_is_refused_and_changes_nothing(connect):
+    observer = quarantined(connect)
+    with pytest.raises(psycopg.Error, match="fingerprint"):
+        observer.execute(release("pending", fingerprint="not-a-fingerprint"))
+    assert state(observer) == {"status": ["pending"], "decisions": [], "evidence": 2, "chunks": 0, "embeddings": 0}
+
+
+def test_a_release_that_cannot_restore_every_embedding_restores_nothing(connect):
+    observer = quarantined(connect, confirmed=True)
+    observer.execute("UPDATE knowledge.chunk_quarantine SET embeddings = jsonb_set(embeddings, '{0,embedding}', '\"[1,2]\"') "
+                     "WHERE document_id = (SELECT document_id FROM knowledge.chunk_quarantine ORDER BY id DESC LIMIT 1)")
+    with pytest.raises(psycopg.Error):
+        observer.execute(release("attack"))
+    assert state(observer) == {"status": ["attack"], "decisions": ["attack"], "evidence": 2, "chunks": 0, "embeddings": 0}
 
 
 def test_a_confirm_that_waits_for_a_release_is_refused(connect):
     observer = quarantined(connect)
     first, second = connect(), connect()
-    assert one(first, RELEASE) == 2
+    assert one(first, release("pending")) == 2
 
     other = Call(second, CONFIRM)
     wait_until_blocked(observer, other)
@@ -197,12 +235,12 @@ def test_a_release_that_waits_for_the_purge_of_an_expired_block_is_refused(conne
     first, second = connect(), connect()
     assert one(first, PURGE) == 2
 
-    other = Call(second, RELEASE)
+    other = Call(second, release("pending"))
     wait_until_blocked(observer, other)
     first.commit()
 
     value, error = other.result()
-    assert value is None and "no quarantine to release" in error
+    assert value is None and "opened as pending" in error and "is expired_undecided now" in error
     assert state(observer) == {"status": ["expired_undecided"], "decisions": ["expired_undecided"], "evidence": 0,
                                "chunks": 0, "embeddings": 0}
 
@@ -210,7 +248,7 @@ def test_a_release_that_waits_for_the_purge_of_an_expired_block_is_refused(conne
 def test_a_purge_that_waits_for_a_release_of_an_expired_block_leaves_it_released(connect):
     observer = quarantined(connect, age_days=31)
     first, second = connect(), connect()
-    assert one(first, RELEASE) == 2
+    assert one(first, release("pending")) == 2
 
     other = Call(second, PURGE)
     wait_until_blocked(observer, other)
@@ -221,36 +259,35 @@ def test_a_purge_that_waits_for_a_release_of_an_expired_block_leaves_it_released
                                "embeddings": 2}
 
 
-def test_a_release_during_the_purge_of_an_old_attack_puts_everything_back(connect):
+def test_a_release_that_waits_for_the_purge_of_an_old_attack_restores_nothing_and_says_so(connect):
     observer = quarantined(connect, confirmed=True, age_days=31)
     first, second = connect(), connect()
     assert one(first, PURGE) == 2                     # evidence deleted, not committed yet
 
-    other = Call(second, RELEASE)
-    wait_until_blocked(observer, other)               # it waits only at its last step, the delete of the evidence
+    other = Call(second, release("attack"))
+    wait_until_blocked(observer, other)               # it waits for the evidence rows the purge holds
     first.commit()
 
-    assert other.result() == (2, None)
+    # The text was purged first: the block is lifted (a recorded decision), no chunk comes back, the page must be fetched again.
+    assert other.result() == (0, None)
     assert state(observer) == {"status": ["false_positive"], "decisions": ["attack", "false_positive"], "evidence": 0,
-                               "chunks": 2, "embeddings": 2}
+                               "chunks": 0, "embeddings": 0}
 
 
-def test_DEFECT_a_purge_between_two_steps_of_a_release_restores_chunks_without_embeddings(connect):
-    """What the proposed SQL does today, not what it should do. When the SQL is fixed this test fails: change the expectation.
-
-    `purge_quarantine()` deletes the evidence of an old attack without locking its block, and `release_quarantined()` reads the
-    evidence twice (chunks, then embeddings). A third session holds the embeddings table, only to stop the release between the two.
+def test_a_purge_during_a_release_waits_and_the_chunks_come_back_with_their_embeddings(connect):
+    """Before the fix this was `test_DEFECT_...`: the purge deleted the evidence between the two reads of the release and the
+    chunks came back without embeddings. A third session holds the embeddings table, only to stop the release between the two steps.
     """
     observer = quarantined(connect, confirmed=True, age_days=31)
     pause, releasing, purging = connect(), connect(), connect()
     pause.execute("LOCK TABLE knowledge.embeddings IN EXCLUSIVE MODE")
-    other = Call(releasing, RELEASE)
+    other = Call(releasing, release("attack"))
     wait_until_blocked(observer, other)               # the chunks are inserted; the embeddings are not
-
-    assert one(purging, PURGE) == 2                   # the purge does not wait for the release
-    purging.commit()
+    purge = Call(purging, PURGE)
+    wait_until_blocked(observer, purge)               # the purge has to wait for the release
     pause.commit()
 
-    assert other.result() == (2, None), "the release reports success"
+    assert other.result() == (2, None)
+    assert purge.result() == (0, None), "the evidence was already deleted by the release"
     assert state(observer) == {"status": ["false_positive"], "decisions": ["attack", "false_positive"], "evidence": 0,
-                               "chunks": 2, "embeddings": 0}
+                               "chunks": 2, "embeddings": 2}
