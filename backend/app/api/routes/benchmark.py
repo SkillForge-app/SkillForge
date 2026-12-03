@@ -1,7 +1,8 @@
-﻿from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
 from backend.app.db.models import (
     EvaluationExperiment,
     EvaluationRun,
@@ -25,6 +26,9 @@ router = APIRouter(prefix="/api/v1/benchmark", tags=["Benchmark"])
     "/tasks",
     response_model=BenchmarkTaskResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        409: {"model": ErrorResponse, "description": 'Benchmark task already exists'},
+    },
 )
 def create_benchmark_task(
     payload: BenchmarkTaskCreate,
@@ -59,6 +63,11 @@ def list_benchmark_tasks(db: Session = Depends(get_db)):
     "/runs",
     response_model=BenchmarkRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Referenced resource not found'},
+        422: {"model": ValidationErrorResponse, "description": 'Repository project mismatch'},
+        503: {"model": ErrorResponse, "description": 'Worker queue unavailable'},
+    },
 )
 def create_benchmark_run(
     payload: BenchmarkRunCreate,
@@ -144,6 +153,9 @@ def create_benchmark_run(
 @router.get(
     "/runs/{run_id}",
     response_model=BenchmarkRunResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Benchmark run not found'},
+    },
 )
 def get_benchmark_run(
     run_id: str,

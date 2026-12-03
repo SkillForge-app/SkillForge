@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
+from backend.app.schemas.common import ErrorResponse
 from backend.app.core.config import settings
 from backend.app.db.session import get_db
 from backend.app.db.models import Project, SpecVersion, Compilation, Job, Artifact
@@ -26,12 +27,28 @@ def to_run_response(compilation: Compilation) -> RunResponse:
         project_id=compilation.project_id,
         spec_version_id=compilation.spec_version_id,
         target_platform=compilation.target_platform,
-        status=cast(Literal["pending", "running", "completed", "failed"], compilation.status),
+        status=cast(
+            Literal["pending", "running", "completed", "failed"],
+            compilation.status,
+        ),
     )
 
 
-@router.post("", response_model=RunResponse, status_code=status.HTTP_201_CREATED)
-def create_run(payload: RunCreate, db: Session = Depends(get_db)):
+@router.post(
+    "",
+    response_model=RunResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        404: {
+            "model": ErrorResponse,
+            "description": "Project or spec version not found",
+        },
+    },
+)
+def create_run(
+    payload: RunCreate,
+    db: Session = Depends(get_db),
+) -> RunResponse:
     project = db.query(Project).filter(
         Project.id == payload.project_id
     ).first()
@@ -64,6 +81,7 @@ def create_run(payload: RunCreate, db: Session = Depends(get_db)):
             status="queued",
             attempts=0,
         )
+
         db.add(job)
         db.commit()
         db.refresh(compilation)
@@ -75,8 +93,20 @@ def create_run(payload: RunCreate, db: Session = Depends(get_db)):
         raise
 
 
-@router.get("/{run_id}", response_model=RunResponse)
-def get_run(run_id: UUID, db: Session = Depends(get_db)):
+@router.get(
+    "/{run_id}",
+    response_model=RunResponse,
+    responses={
+        404: {
+            "model": ErrorResponse,
+            "description": "Run not found",
+        },
+    },
+)
+def get_run(
+    run_id: UUID,
+    db: Session = Depends(get_db),
+) -> RunResponse:
     compilation = db.query(Compilation).filter(
         Compilation.id == run_id
     ).first()
@@ -87,12 +117,25 @@ def get_run(run_id: UUID, db: Session = Depends(get_db)):
     return to_run_response(compilation)
 
 
-@router.post("/{run_id}/result", response_model=RunResponse)
+@router.post(
+    "/{run_id}/result",
+    response_model=RunResponse,
+    responses={
+        404: {
+            "model": ErrorResponse,
+            "description": "Run not found",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "Invalid run status transition",
+        },
+    },
+)
 def submit_run_result(
     run_id: UUID,
     payload: RunResultCreate,
     db: Session = Depends(get_db),
-):
+) -> RunResponse:
     compilation = db.query(Compilation).filter(
         Compilation.id == run_id
     ).first()
@@ -119,8 +162,10 @@ def submit_run_result(
 
         for job in jobs:
             job.status = payload.status
+
             if job.started_at is None:
                 job.started_at = now
+
             job.completed_at = now
             job.error_message = payload.error
 
@@ -131,6 +176,7 @@ def submit_run_result(
                 file_type="file",
                 storage_url=value,
             )
+
             db.add(artifact)
 
         db.commit()
@@ -143,9 +189,45 @@ def submit_run_result(
         raise
 
 
-@router.get("/{run_id}/download")
-def download_run_files(run_id: UUID, db: Session = Depends(get_db)):
+@router.get(
+    "/{run_id}/download",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Compiled skill ZIP archive",
+            "content": {
+                "application/zip": {
+                    "schema": {
+                        "type": "string",
+                        "format": "binary",
+                    },
+                },
+            },
+            "headers": {
+                "Content-Disposition": {
+                    "description": "Attachment filename",
+                    "schema": {
+                        "type": "string",
+                    },
+                },
+            },
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "Run or downloadable files not found",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "Run not completed or artifact files unavailable",
+        },
+    },
+)
+def download_run_files(
+    run_id: UUID,
+    db: Session = Depends(get_db),
+) -> Response:
     """The compiled files of a completed run, as a zip."""
+
     compilation = db.query(Compilation).filter(
         Compilation.id == run_id
     ).first()
@@ -164,21 +246,41 @@ def download_run_files(run_id: UUID, db: Session = Depends(get_db)):
     ).all()
 
     try:
-        files = collect_files(artifacts, settings.ARTIFACTS_DIR, compilation.id)
+        files = collect_files(
+            artifacts,
+            settings.ARTIFACTS_DIR,
+            compilation.id,
+        )
+
     except ArtifactFilesError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
     if not files:
-        raise HTTPException(status_code=404, detail="This run has no downloadable files")
+        raise HTTPException(
+            status_code=404,
+            detail="This run has no downloadable files",
+        )
 
-    spec_version = db.get(SpecVersion, compilation.spec_version_id)
-    skill_name = str((spec_version.spec_data or {}).get("skill", {}).get("name", "")) if spec_version else ""
+    spec_version = db.get(
+        SpecVersion,
+        compilation.spec_version_id,
+    )
+
+    skill_name = (
+        str((spec_version.spec_data or {}).get("skill", {}).get("name", ""))
+        if spec_version
+        else ""
+    )
+
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", skill_name):
         skill_name = "skill"
+
     filename = f"{skill_name}-{compilation.target_platform}.zip"
 
     return Response(
         content=build_zip(files),
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
     )

@@ -1,9 +1,10 @@
-﻿from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
 from backend.app.db.models import Project
 from backend.app.db.session import get_db
 from backend.app.schemas.projects import ProjectCreate, ProjectUpdate, ProjectResponse
@@ -42,7 +43,11 @@ def list_projects(db: Session = Depends(get_db)):
     return db.query(Project).order_by(Project.created_at.desc()).all()
 
 
-@router.get("/{project_id}", response_model=ProjectResponse)
+@router.get("/{project_id}", response_model=ProjectResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+    },
+)
 def get_project(
     project_id: UUID,
     db: Session = Depends(get_db),
@@ -58,7 +63,12 @@ def get_project(
     return project
 
 
-@router.patch("/{project_id}", response_model=ProjectResponse)
+@router.patch("/{project_id}", response_model=ProjectResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+        422: {"model": ValidationErrorResponse, "description": 'Invalid project update'},
+    },
+)
 def update_project(
     project_id: UUID,
     payload: ProjectUpdate,
@@ -93,7 +103,12 @@ def update_project(
     return project
 
 
-@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+        409: {"model": ErrorResponse, "description": 'Project has related records'},
+    },
+)
 def delete_project(
     project_id: UUID,
     db: Session = Depends(get_db),
@@ -116,4 +131,3 @@ def delete_project(
             status_code=409,
             detail="Cannot delete project with related records",
         )
-

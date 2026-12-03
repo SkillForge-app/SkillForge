@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
 from backend.app.db.models import DesignRun, Project, SpecVersion
 from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
@@ -88,6 +89,10 @@ def _get_run(db: Session, run_id: UUID) -> DesignRun:
     "/design-runs",
     response_model=DesignRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+        503: {"model": ErrorResponse, "description": 'Design service unavailable'},
+    },
 )
 def create_design_run(
     payload: DesignRunCreate,
@@ -141,6 +146,9 @@ def create_design_run(
 @router.get(
     "/design-runs/{run_id}",
     response_model=DesignRunResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Design run not found'},
+    },
 )
 def get_design_run(
     run_id: UUID,
@@ -155,6 +163,9 @@ def get_design_run(
 @router.get(
     "/projects/{project_id}/design-runs",
     response_model=list[DesignRunResponse],
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+    },
 )
 def list_design_runs(
     project_id: UUID,
@@ -180,6 +191,12 @@ def list_design_runs(
     "/design-runs/{run_id}/answers",
     response_model=DesignRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Design run not found'},
+        409: {"model": ErrorResponse, "description": 'Run is not waiting for answers or already continuing'},
+        422: {"model": ValidationErrorResponse, "description": 'Unknown question or invalid request'},
+        503: {"model": ErrorResponse, "description": 'Design service unavailable'},
+    },
 )
 def answer_design_run(
     run_id: UUID,
