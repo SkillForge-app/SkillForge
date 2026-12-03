@@ -3,15 +3,52 @@ from pathlib import Path
 
 
 class Settings:
-    APP_NAME = os.getenv("APP_NAME", "AgentForge Backend")
-    APP_VERSION = os.getenv("APP_VERSION", "0.1.0")
-    DEBUG = os.getenv("DEBUG", "false").lower() == "true"
-    REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    APP_NAME = os.getenv(
+        "APP_NAME", "AgentForge Backend"
+    )
+
+    APP_VERSION = os.getenv(
+        "APP_VERSION", "0.1.0"
+    )
+
+    DEBUG = os.getenv(
+        "DEBUG", "false"
+    ).lower() == "true"
+
+    REDIS_URL = os.getenv(
+        "REDIS_URL", "redis://localhost:6379/0"
+    )
+
     ARTIFACTS_DIR = Path(
         os.getenv(
             "ARTIFACTS_DIR",
-            str(Path(__file__).resolve().parents[2] / "artifacts"),
+            str(
+                Path(__file__).resolve().parents[2]
+                / "artifacts"
+            ),
         )
+    )
+
+    # Background job configuration
+
+    JOB_MAX_ATTEMPTS = int(
+        os.getenv("JOB_MAX_ATTEMPTS", "3")
+    )
+
+    JOB_TIMEOUT_SECONDS = int(
+        os.getenv("JOB_TIMEOUT_SECONDS", "300")
+    )
+
+    JOB_RETRY_DELAY_SECONDS = int(
+        os.getenv("JOB_RETRY_DELAY_SECONDS", "10")
+    )
+
+    JOB_RETRY_MAX_DELAY_SECONDS = int(
+        os.getenv("JOB_RETRY_MAX_DELAY_SECONDS", "30")
+    )
+
+    JOB_POLL_INTERVAL_SECONDS = float(
+        os.getenv("JOB_POLL_INTERVAL_SECONDS", "3")
     )
 
 

@@ -101,3 +101,67 @@ def test_running_job_is_not_claimed_again(db):
 
     assert first_claim.id == job_id
     assert second_claim is None
+def test_future_retry_is_not_claimed(db):
+    from datetime import datetime, timedelta, timezone
+
+    job_id, _ = create_queued_job(db)
+
+    job = db.get(Job, job_id)
+
+    job.next_attempt_at = (
+        datetime.now(timezone.utc) + timedelta(minutes=5)
+    )
+
+    db.commit()
+
+    assert claim_next_job(db) is None
+    assert job.status == "queued"
+    assert job.attempts == 0
+
+
+def test_due_retry_is_claimed(db):
+    from datetime import datetime, timedelta, timezone
+
+    job_id, _ = create_queued_job(db)
+
+    job = db.get(Job, job_id)
+    job.attempts = 1
+
+    job.next_attempt_at = (
+        datetime.now(timezone.utc) - timedelta(seconds=1)
+    )
+
+    db.commit()
+
+    claimed = claim_next_job(db)
+
+    assert claimed is not None
+    assert claimed.id == job_id
+    assert claimed.status == "running"
+    assert claimed.attempts == 2
+    assert claimed.next_attempt_at is None
+
+
+def test_exhausted_job_is_marked_failed(db, monkeypatch):
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "JOB_MAX_ATTEMPTS", 3)
+
+    job_id, compilation_id = create_queued_job(db)
+
+    job = db.get(Job, job_id)
+    job.attempts = 3
+    job.error_message = "Previous temporary failure"
+
+    db.commit()
+
+    assert claim_next_job(db) is None
+
+    compilation = db.get(Compilation, compilation_id)
+
+    assert job.status == "failed"
+    assert compilation.status == "failed"
+    assert job.attempts == 3
+    assert job.completed_at is not None
+    assert job.next_attempt_at is None
+    assert job.error_message == "Previous temporary failure"

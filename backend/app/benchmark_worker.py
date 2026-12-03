@@ -225,10 +225,7 @@ def run_benchmark_job(run_id: str) -> None:
     finally:
         db.close()
 if __name__ == "__main__":
+    from backend.app.services.worker_runtime import run_queue_worker
+
     logging.basicConfig(level=logging.INFO)
-    from rq import SimpleWorker
-    from backend.app.queues import redis_connection, skills_queue
-    SimpleWorker(
-        [skills_queue],
-        connection=redis_connection,
-    ).work()
+    run_queue_worker()

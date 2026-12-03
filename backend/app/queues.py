@@ -12,5 +12,5 @@ redis_connection = Redis.from_url(
 skills_queue = Queue(
     "skills",
     connection=redis_connection,
-    default_timeout=300,
+    default_timeout=settings.JOB_TIMEOUT_SECONDS,
 )

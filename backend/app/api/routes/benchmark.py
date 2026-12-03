@@ -11,6 +11,7 @@ from backend.app.db.models import (
 )
 from backend.app.db.session import get_db
 from backend.app.queues import skills_queue
+from backend.app.services.queue_failure import handle_queue_failure
 from backend.app.schemas.benchmark import (
     BenchmarkTaskCreate,
     BenchmarkTaskResponse,
@@ -127,6 +128,7 @@ def create_benchmark_run(
         skills_queue.enqueue(
             "backend.app.benchmark_worker.run_benchmark_job",
             str(run.id),
+            on_failure=handle_queue_failure,
         )
     except Exception as exc:
         run.status = "failed"
