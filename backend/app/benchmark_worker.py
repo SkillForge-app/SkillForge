@@ -1,6 +1,5 @@
-﻿import asyncio
+import asyncio
 import hashlib
-import json
 import logging
 import os
 import sys
@@ -8,119 +7,88 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
-
 ROOT = Path(__file__).resolve().parents[2]
 AI_ROOT = ROOT / "ai"
-
 if str(AI_ROOT) not in sys.path:
     sys.path.insert(0, str(AI_ROOT))
-
 # Import core first to initialize the local LiteLLM cost map.
-import core  # noqa: F401
-
-from core.llm.gateway import BACKEND_ENV, set_gateway
-from core.llm.usage import skill_run
-from evaluation.harness.data import load_skill
-from evaluation.harness.evaluate import run_benchmark, write_report
-
-from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
-from backend.app.compiler.compilers.codex_compiler import CodexCompiler
-from backend.app.compiler.platform_schema import (
+import core  # noqa: E402, F401
+from core.llm.gateway import BACKEND_ENV, set_gateway  # noqa: E402
+from core.llm.usage import skill_run  # noqa: E402
+from evaluation.harness.data import load_skill  # noqa: E402
+from evaluation.harness.evaluate import run_benchmark, write_report  # noqa: E402
+from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler  # noqa: E402
+from backend.app.compiler.compilers.codex_compiler import CodexCompiler  # noqa: E402
+from backend.app.compiler.platform_schema import (  # noqa: E402
     CLAUDE_CODE_SCHEMA,
     CODEX_SCHEMA,
 )
-from backend.app.core.config import settings
-from backend.app.db.models import (
+from backend.app.core.config import settings  # noqa: E402
+from backend.app.db.models import (  # noqa: E402
     EvaluationArtifact,
     EvaluationRun,
     EvaluationScore,
     EvaluationTask,
     SpecVersion,
 )
-from backend.app.db.session import SessionLocal
-
+from backend.app.db.session import SessionLocal  # noqa: E402
 logger = logging.getLogger("skillforge.benchmark_worker")
-
 COMPILERS = {
     "claude_code": (ClaudeCompiler, CLAUDE_CODE_SCHEMA),
     "codex": (CodexCompiler, CODEX_SCHEMA),
 }
-
-
 def _flatten_metrics(value, prefix=""):
     flattened = {}
-
     if isinstance(value, dict):
         for key, item in value.items():
             name = f"{prefix}.{key}" if prefix else str(key)
             flattened.update(_flatten_metrics(item, name))
-
     elif isinstance(value, (int, float)) and not isinstance(value, bool):
         flattened[prefix] = float(value)
-
     return flattened
-
-
 def run_benchmark_job(run_id: str) -> None:
     db = SessionLocal()
-
     try:
         run = db.get(EvaluationRun, UUID(run_id))
-
         if run is None or run.status != "queued":
             logger.warning("Benchmark run %s is missing or not queued", run_id)
             return
-
         run.status = "running"
         run.started_at = datetime.now(timezone.utc)
         db.commit()
-
         task = db.get(EvaluationTask, run.task_id)
         spec_version = (
             db.get(SpecVersion, run.spec_version_id)
             if run.spec_version_id else None
         )
-
         if task is None:
             raise ValueError("Benchmark task was not found.")
-
         if spec_version is None:
             raise ValueError("Spec version was not found.")
-
-        compiler_entry = COMPILERS.get(run.platform)
-
+        compiler_entry = COMPILERS.get(run.platform) if run.platform is not None else None
         if compiler_entry is None:
             raise ValueError(f"Unsupported platform: {run.platform}")
-
         compiler_class, platform_schema = compiler_entry
         generated_files = compiler_class().compile(spec_version.spec_data)
-
         instruction_file = platform_schema.instruction_file
-
         if instruction_file not in generated_files:
             raise ValueError(
                 f"Compiler did not generate {instruction_file}"
             )
-
         instructions = generated_files[instruction_file]
-
         instructions_hash = hashlib.sha256(
             instructions.encode("utf-8")
         ).hexdigest()
-
         run.instructions_hash = instructions_hash
         db.commit()
-
         config = dict(task.config or {})
         config.update(run.config or {})
-
         skill_name = config.get("skill_name", "ai-engineer")
         dataset_version = (
             task.dataset_version
             or config.get("dataset_version")
             or "1.0.0"
         )
-
         release_dir = Path(
             config.get(
                 "release_dir",
@@ -128,26 +96,20 @@ def run_benchmark_job(run_id: str) -> None:
                 / "seed" / "releases" / dataset_version,
             )
         )
-
         if not release_dir.is_absolute():
             release_dir = (AI_ROOT / release_dir).resolve()
-
         benchmark = load_skill(release_dir, skill_name)
-
         output_dir = (
             Path(settings.ARTIFACTS_DIR)
             / "benchmark_runs"
             / str(run.id)
         )
         output_dir.mkdir(parents=True, exist_ok=False)
-
         budget_usd = config.get("budget_usd")
         concurrency = int(config.get("concurrency", 2))
-
         previous_backend = os.environ.get(BACKEND_ENV)
         os.environ[BACKEND_ENV] = "litellm" if run.live else "fake"
         set_gateway(None)
-
         try:
             with skill_run(
                 str(task.id),
@@ -163,40 +125,30 @@ def run_benchmark_job(run_id: str) -> None:
                 )
         finally:
             set_gateway(None)
-
             if previous_backend is None:
                 os.environ.pop(BACKEND_ENV, None)
             else:
                 os.environ[BACKEND_ENV] = previous_backend
-
         write_report(report, results, output_dir, reserved=True)
-
         report_path = output_dir / "report.json"
-
         if not report_path.is_file():
             raise RuntimeError("Harness did not generate report.json")
-
         report_sha256 = hashlib.sha256(
             report_path.read_bytes()
         ).hexdigest()
-
         report_data = asdict(report)
         report_data["report_sha256"] = report_sha256
         report_data["instructions_hash"] = instructions_hash
         report_data["platform"] = run.platform
-
         usage_data = asdict(usage_context.totals)
-
         calibration = report_data.get("calibration") or {}
         calibration_passed = (
             calibration.get("passed") is True
             or calibration.get("status") == "passed"
         )
-
         calibration_status = (
             "passed" if calibration_passed else "not_calibrated"
         )
-
         run.report_data = report_data
         run.usage = usage_data
         run.summary = {
@@ -213,7 +165,6 @@ def run_benchmark_job(run_id: str) -> None:
             "calibration_status": calibration_status,
             "ai18_decision": "needs_review",
         }
-
         for metric_name, metric_value in _flatten_metrics(
             report.metrics
         ).items():
@@ -229,18 +180,14 @@ def run_benchmark_job(run_id: str) -> None:
                     },
                 )
             )
-
         artifacts_root = Path(settings.ARTIFACTS_DIR).resolve()
-
         for path in sorted(output_dir.iterdir()):
             if not path.is_file():
                 continue
-
             content_hash = hashlib.sha256(path.read_bytes()).hexdigest()
             relative_path = path.resolve().relative_to(
                 artifacts_root
             ).as_posix()
-
             db.add(
                 EvaluationArtifact(
                     run_id=run.id,
@@ -254,44 +201,33 @@ def run_benchmark_job(run_id: str) -> None:
                     },
                 )
             )
-
         # The DB status constraint does not include completed_with_errors.
         run.status = (
             "failed" if report.status == "failed" else "completed"
         )
         run.completed_at = datetime.now(timezone.utc)
-
         db.commit()
-
         logger.info(
             "Benchmark run %s finished: harness=%s report_sha256=%s",
             run_id,
             report.status,
             report_sha256,
         )
-
     except Exception as exc:
         db.rollback()
-
         run = db.get(EvaluationRun, UUID(run_id))
-
         if run is not None:
             run.status = "failed"
             run.error_message = str(exc)
             run.completed_at = datetime.now(timezone.utc)
             db.commit()
-
         logger.exception("Benchmark run %s failed", run_id)
-
     finally:
         db.close()
-
-
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     from rq import SimpleWorker
     from backend.app.queues import redis_connection, skills_queue
-
     SimpleWorker(
         [skills_queue],
         connection=redis_connection,

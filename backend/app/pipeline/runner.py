@@ -193,6 +193,11 @@ async def _design(
 
 def _finish_design(state: RunState, outcome: StepOutcome) -> None:
     """The AI package validates its own spec; the backend checks it again before storing it."""
+    if outcome.value is None:
+        _stop(state, outcome, "failed")
+        state.error_code = "empty_result"
+        return
+
     result = validate_spec(outcome.value)
 
     if not result.ok or result.spec is None:

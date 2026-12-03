@@ -130,9 +130,9 @@ def compile_job(db: Session, job_id: UUID) -> None:
         }
 
         # Remove database records for files no longer generated.
-        for filename, artifact in artifacts_by_path.items():
+        for filename, stale_artifact in artifacts_by_path.items():
             if filename not in generated_files:
-                db.delete(artifact)
+                db.delete(stale_artifact)
 
         # Create or update records for generated files.
         for filename in sorted(generated_files):

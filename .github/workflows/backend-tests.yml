@@ -1,9 +1,10 @@
-name: Backend Tests
+﻿name: Backend Tests
 
 on:
   push:
     branches:
       - Backend
+      - "be-**"
   pull_request:
     branches:
       - Backend
@@ -40,14 +41,55 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install test dependencies
+      - name: Install backend and development dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pydantic pytest hypothesis Jinja2 fastapi sqlalchemy "psycopg[binary]" httpx alembic pyyaml redis rq uvicorn python-dotenv
+          python -m pip install -e ./backend
+          python -m pip install --group backend/pyproject.toml:dev
+
+      - name: Run Ruff lint checks
+        run: |
+          python -m ruff check --config backend/pyproject.toml backend/app
+
+      - name: Run Mypy type checks
+        run: |
+          python -m mypy --config-file backend/pyproject.toml backend/app
 
       - name: Apply database migrations
         working-directory: backend
         run: python -m alembic upgrade head
 
+      - name: Run health endpoint test
+        run: python -m pytest backend/tests/test_health.py -v
+
       - name: Run backend tests
-        run: python -m pytest -q
+        run: python -m pytest backend/tests -q
+
+      - name: Build backend Docker image
+        run: |
+          docker build -f backend/Dockerfile -t skillforge-backend:ci .
+
+      - name: Start backend Docker container
+        run: |
+          docker run -d \
+            --name skillforge-backend \
+            --network host \
+            -e DATABASE_URL="$DATABASE_URL" \
+            skillforge-backend:ci
+
+      - name: Verify Docker health endpoint
+        run: |
+          curl --fail --silent --show-error \
+            --retry 15 \
+            --retry-delay 2 \
+            --retry-connrefused \
+            --max-time 5 \
+            http://127.0.0.1:8000/health
+
+      - name: Show Docker logs
+        if: always()
+        run: docker logs skillforge-backend || true
+
+      - name: Clean up Docker container
+        if: always()
+        run: docker rm -f skillforge-backend || true

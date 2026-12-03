@@ -12,24 +12,48 @@ from pydantic import (
 
 from backend.app.spec.models import Target
 
-# The same limits as the AI package's AnalyzedRequest, so a request that passes here is not
-# rejected one step later.
+
 RequestText = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=4000,
+    ),
 ]
-QuestionId = Annotated[str, StringConstraints(pattern=r"^q[1-5]$")]
-AnswerText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+QuestionId = Annotated[
+    str,
+    StringConstraints(pattern=r"^q[1-5]$"),
+]
+
+AnswerText = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=500,
+    ),
+]
 
 
-def _unique_in_order(items: list[str]) -> list[str]:
+def _unique_in_order(items: list[Target]) -> list[Target]:
     return list(dict.fromkeys(items))
+
+
+def _default_targets() -> list[Target]:
+    return ["claude"]
 
 
 class DesignRunCreate(BaseModel):
     project_id: UUID
     request: RequestText
-    targets: Annotated[list[Target], AfterValidator(_unique_in_order)] = Field(
-        default_factory=lambda: ["claude"],
+
+    targets: Annotated[
+        list[Target],
+        AfterValidator(_unique_in_order),
+    ] = Field(
+        default_factory=_default_targets,
         min_length=1,
         max_length=4,
         description="Platforms the skill is for.",
@@ -38,7 +62,11 @@ class DesignRunCreate(BaseModel):
 
 class AnswerIn(BaseModel):
     question_id: QuestionId
-    text: AnswerText | None = Field(default=None, description="null skips the question.")
+
+    text: AnswerText | None = Field(
+        default=None,
+        description="null skips the question.",
+    )
 
 
 class DesignRunAnswers(BaseModel):
@@ -46,10 +74,17 @@ class DesignRunAnswers(BaseModel):
 
     @field_validator("answers")
     @classmethod
-    def one_answer_per_question(cls, answers: list[AnswerIn]) -> list[AnswerIn]:
+    def one_answer_per_question(
+        cls,
+        answers: list[AnswerIn],
+    ) -> list[AnswerIn]:
         ids = [item.question_id for item in answers]
+
         if len(ids) != len(set(ids)):
-            raise ValueError("send at most one answer per question")
+            raise ValueError(
+                "send at most one answer per question"
+            )
+
         return answers
 
 

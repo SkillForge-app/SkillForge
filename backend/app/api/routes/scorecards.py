@@ -188,7 +188,7 @@ def list_scorecards(
         else []
     )
 
-    scores_by_run = {}
+    scores_by_run: dict[UUID, list[EvaluationScore]] = {}
 
     for score in scores:
         scores_by_run.setdefault(score.run_id, []).append(score)

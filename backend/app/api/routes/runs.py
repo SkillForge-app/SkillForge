@@ -1,5 +1,6 @@
-﻿import re
+import re
 from datetime import datetime, timezone
+from typing import Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -25,7 +26,7 @@ def to_run_response(compilation: Compilation) -> RunResponse:
         project_id=compilation.project_id,
         spec_version_id=compilation.spec_version_id,
         target_platform=compilation.target_platform,
-        status=compilation.status,
+        status=cast(Literal["pending", "running", "completed", "failed"], compilation.status),
     )
 
 
