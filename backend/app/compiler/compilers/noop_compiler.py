@@ -1,12 +1,19 @@
-
+from collections.abc import Mapping
 from typing import Any
 
-from backend.app.compiler.base_compiler import BaseCompiler
+from backend.app.compiler.base_compiler import (
+    AutonomyLevel,
+    BaseCompiler,
+)
 
 
 class NoOpCompiler(BaseCompiler):
     """A compiler that generates no files."""
 
-    def compile(self, agent_spec: dict[str, Any]) -> dict[str, str]:
+    def compile(
+        self,
+        skill_spec: Mapping[str, Any],
+        *,
+        autonomy_level: AutonomyLevel = "medium",
+    ) -> dict[str, str]:
         return {}
-

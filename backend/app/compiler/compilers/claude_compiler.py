@@ -2,7 +2,10 @@
 from collections.abc import Mapping
 from typing import Any
 
-from backend.app.compiler.base_compiler import BaseCompiler
+from backend.app.compiler.base_compiler import (
+    AutonomyLevel,
+    BaseCompiler,
+)
 from backend.app.compiler.claude_artifacts import (
     CAPABILITY_TO_CLAUDE,
     render_claude_artifacts,
@@ -12,9 +15,14 @@ from backend.app.compiler.spec_adapter import get_validated_spec, render_skill
 
 
 class ClaudeCompiler(BaseCompiler):
-    """Compile SkillSpec into Claude Code files: CLAUDE.md, settings, subagent and commands."""
+    """Compile SkillSpec into Claude Code files."""
 
-    def compile(self, skill_spec: Mapping[str, Any]) -> dict[str, str]:
+    def compile(
+        self,
+        skill_spec: Mapping[str, Any],
+        *,
+        autonomy_level: AutonomyLevel = "medium",
+    ) -> dict[str, str]:
         spec = get_validated_spec(skill_spec)
 
         content = render_skill(spec, "Claude Code")
@@ -25,7 +33,12 @@ class ClaudeCompiler(BaseCompiler):
 
         for capability in tools.get("required", []):
             mapped = CAPABILITY_TO_CLAUDE.get(capability, [])
-            if capability in {"filesystem_write", "terminal", "code_execution"}:
+
+            if capability in {
+                "filesystem_write",
+                "terminal",
+                "code_execution",
+            }:
                 ask.extend(mapped)
             else:
                 allow.extend(mapped)
@@ -47,5 +60,7 @@ class ClaudeCompiler(BaseCompiler):
                 permissions, indent=2
             ) + "\n",
         }
+
         files.update(render_claude_artifacts(spec))
+
         return files

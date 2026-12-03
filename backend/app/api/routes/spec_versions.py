@@ -1,4 +1,4 @@
-﻿from typing import Any
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -199,7 +199,7 @@ def diff_spec_versions(
             detail="One or both spec versions were not found",
         )
 
-    changes = {
+    changes: dict[str, list[dict[str, Any]]] = {
         "added": [],
         "removed": [],
         "changed": [],
