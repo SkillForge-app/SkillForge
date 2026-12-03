@@ -1,9 +1,17 @@
 ﻿from collections.abc import Mapping
 from typing import Any
 
-from backend.app.compiler.base_compiler import BaseCompiler, AutonomyLevel
+from backend.app.compiler.base_compiler import (
+    AutonomyLevel,
+    BaseCompiler,
+)
+from backend.app.compiler.native_skill import render_native_skill
+from backend.app.compiler.package_validator import validate_package
 from backend.app.compiler.platform_schema import CODEX_SCHEMA
-from backend.app.compiler.spec_adapter import get_validated_spec, render_skill
+from backend.app.compiler.spec_adapter import (
+    get_validated_spec,
+    render_skill,
+)
 
 
 AUTONOMY_TO_APPROVAL = {
@@ -18,7 +26,9 @@ def render_codex_config(
     autonomy_level: AutonomyLevel = "medium",
 ) -> str:
     if autonomy_level not in AUTONOMY_TO_APPROVAL:
-        raise ValueError(f"Unsupported autonomy level: {autonomy_level}")
+        raise ValueError(
+            f"Unsupported autonomy level: {autonomy_level}"
+        )
 
     tools = spec.get("tools", {})
     required = set(tools.get("required", []))
@@ -48,7 +58,7 @@ def render_codex_config(
 
 
 class CodexCompiler(BaseCompiler):
-    """Compile SkillSpec into Codex instruction and configuration files."""
+    """Compile SkillSpec into Codex platform files."""
 
     def compile(
         self,
@@ -57,10 +67,23 @@ class CodexCompiler(BaseCompiler):
         autonomy_level: AutonomyLevel = "medium",
     ) -> dict[str, str]:
         spec = get_validated_spec(skill_spec)
-        content = render_skill(spec, "OpenAI Codex")
-        config = render_codex_config(spec, autonomy_level)
 
-        return {
+        content = render_skill(spec, "OpenAI Codex")
+
+        config = render_codex_config(
+            spec,
+            autonomy_level,
+        )
+
+        files = {
             CODEX_SCHEMA.instruction_file: content,
             CODEX_SCHEMA.config_file: config,
         }
+
+        files.update(
+            render_native_skill(spec, "codex")
+        )
+
+        validate_package(files, "codex")
+
+        return files
