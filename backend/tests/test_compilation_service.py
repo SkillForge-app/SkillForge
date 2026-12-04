@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not DATABASE_URL.endswith(("/skillforge_test", "/skillforge_be10_test")):
     pytest.skip(
-        "Tests require DATABASE_URL pointing to skillforge_test",
+        "Tests require a dedicated SkillForge test database",
         allow_module_level=True,
     )
 
@@ -323,3 +323,65 @@ def test_compile_job_marks_unsupported_platform_failed(
     )
 
     assert not workspace_dir.exists()
+
+@pytest.mark.parametrize("platform", ["claude_code", "codex"])
+def test_compile_job_persists_package(
+    db, tmp_path, monkeypatch, platform
+):
+    import hashlib
+    import io
+    import zipfile
+    from unittest.mock import Mock
+
+    from sqlalchemy import select
+
+    from backend.app.db.models import Package
+    from backend.app.services.compilation_service import compile_job
+    from backend.app.services.package_storage import PackageStorage
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setenv("PACKAGE_STORAGE_ENABLED", "true")
+
+    storage = Mock()
+
+    monkeypatch.setattr(
+        PackageStorage,
+        "from_env",
+        lambda: storage,
+    )
+
+    job_id, compilation_id = create_running_job(db, platform)
+
+    compile_job(db, job_id)
+
+    job = db.get(Job, job_id)
+
+    assert job is not None
+    assert job.status == "completed", job.error
+
+    record = db.scalar(
+        select(Package).where(
+            Package.compilation_id == compilation_id
+        )
+    )
+
+    assert record is not None
+    assert record.size_bytes > 0
+    assert record.file_count > 0
+
+    storage.upload.assert_called_once()
+
+    key, uploaded = storage.upload.call_args.args
+
+    assert key == record.object_key
+    assert record.checksum == uploaded.checksum
+    assert record.checksum == hashlib.sha256(
+        uploaded.data
+    ).hexdigest()
+
+    assert record.size_bytes == len(uploaded.data)
+
+    with zipfile.ZipFile(io.BytesIO(uploaded.data)) as archive:
+        assert archive.testzip() is None
+        assert len(archive.namelist()) == record.file_count

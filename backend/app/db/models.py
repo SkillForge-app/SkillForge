@@ -478,3 +478,74 @@ class EvaluationScore(Base):
         Index("idx_evaluation_scores_run_id", "run_id"),
         Index("idx_evaluation_scores_metric_name", "metric_name"),
     )
+
+
+class Package(Base):
+    """A compiled skill package stored in object storage."""
+
+    __tablename__ = "packages"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+
+    compilation_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "compilations.id",
+            name="fk_packages_compilation",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+    )
+
+    object_key: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+
+    checksum: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+
+    size_bytes: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+
+    file_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "compilation_id",
+            name="uq_packages_compilation",
+        ),
+        UniqueConstraint(
+            "object_key",
+            name="uq_packages_object_key",
+        ),
+        CheckConstraint(
+            "size_bytes > 0",
+            name="chk_packages_size_positive",
+        ),
+        CheckConstraint(
+            "file_count > 0",
+            name="chk_packages_file_count_positive",
+        ),
+        CheckConstraint(
+            "checksum ~ '^[0-9a-f]{64}$'",
+            name="chk_packages_checksum",
+        ),
+    )

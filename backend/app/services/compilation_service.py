@@ -11,6 +11,12 @@ from sqlalchemy.orm import Session
 from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
 from backend.app.compiler.compilers.codex_compiler import CodexCompiler
 from backend.app.core.config import settings
+
+import os
+
+from backend.app.services.package_service import persist_package
+from backend.app.services.package_storage import PackageStorage
+
 from backend.app.db.models import Artifact, Compilation, Job, SpecVersion
 
 
@@ -167,6 +173,19 @@ def compile_job(db: Session, job_id: UUID) -> None:
             artifact.storage_url = relative_path
 
         now = datetime.now(timezone.utc)
+
+
+        if os.getenv("PACKAGE_STORAGE_ENABLED", "false").lower() == "true":
+            persist_package(
+                db=db,
+                compilation_id=compilation.id,
+                project_id=compilation.project_id,
+                files={
+                    name: content.encode("utf-8")
+                    for name, content in generated_files.items()
+                },
+                storage=PackageStorage.from_env(),
+            )
 
         job.status = "completed"
         job.error_message = None
