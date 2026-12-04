@@ -6,6 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
 from backend.app.db.models import Project, SpecVersion
 from backend.app.db.session import get_db
 from backend.app.schemas.spec_versions import (
@@ -66,6 +67,11 @@ def validate_skillspec(payload: SpecValidationRequest):
     "/projects/{project_id}/versions",
     response_model=SpecVersionResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+        409: {"model": ErrorResponse, "description": 'Spec version conflict'},
+        422: {"model": ValidationErrorResponse, "description": 'Invalid SkillSpec or request'},
+    },
 )
 def create_spec_version(
     project_id: UUID,
@@ -117,6 +123,9 @@ def create_spec_version(
 @router.get(
     "/projects/{project_id}/versions",
     response_model=list[SpecVersionResponse],
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+    },
 )
 def list_spec_versions(
     project_id: UUID,
@@ -164,6 +173,10 @@ def _diff_values(old: Any, new: Any, path: str, changes: dict):
 @router.get(
     "/projects/{project_id}/versions/diff",
     response_model=SpecVersionDiffResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project or version not found'},
+        422: {"model": ValidationErrorResponse, "description": 'Invalid version comparison'},
+    },
 )
 def diff_spec_versions(
     project_id: UUID,

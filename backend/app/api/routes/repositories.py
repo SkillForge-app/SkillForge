@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
 from backend.app.db.models import Project, Repository
 from backend.app.db.session import get_db
 from backend.app.schemas.repositories import (
@@ -22,6 +23,9 @@ router = APIRouter(
     "/projects/{project_id}/repositories",
     response_model=RepositoryResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+    },
 )
 def create_repository(
     project_id: UUID,
@@ -58,6 +62,9 @@ def create_repository(
 @router.get(
     "/projects/{project_id}/repositories",
     response_model=list[RepositoryResponse],
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+    },
 )
 def list_repositories(
     project_id: UUID,
@@ -79,6 +86,9 @@ def list_repositories(
 @router.get(
     "/repositories/{repository_id}",
     response_model=RepositoryResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Repository not found'},
+    },
 )
 def get_repository(
     repository_id: UUID,
@@ -98,6 +108,10 @@ def get_repository(
 @router.patch(
     "/repositories/{repository_id}",
     response_model=RepositoryResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Repository not found'},
+        422: {"model": ValidationErrorResponse, "description": 'Invalid repository update'},
+    },
 )
 def update_repository(
     repository_id: UUID,
@@ -133,6 +147,9 @@ def update_repository(
 @router.delete(
     "/repositories/{repository_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Repository not found'},
+    },
 )
 def delete_repository(
     repository_id: UUID,

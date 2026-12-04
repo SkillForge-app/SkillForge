@@ -4,7 +4,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from pydantic import TypeAdapter
 
+from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
 from backend.app.db.models import DesignRun, Project, SpecVersion
 from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
@@ -14,6 +16,10 @@ from backend.app.schemas.design_runs import (
     DesignRunAnswers,
     DesignRunCreate,
     DesignRunResponse,
+    DesignRunStatus,
+    ClarifyingQuestion,
+    ProgressEvent,
+    IssueRecord,
 )
 from backend.app.services.design_runs import (
     claim_for_answers,
@@ -56,13 +62,13 @@ def _response(db: Session, run: DesignRun) -> DesignRunResponse:
     return DesignRunResponse(
         id=run.id,
         project_id=run.project_id,
-        status=run.status,
+        status=TypeAdapter(DesignRunStatus).validate_python(run.status),
         step=run.step,
-        questions=questions,
-        progress=list(run.progress or []),
+        questions=[ClarifyingQuestion.model_validate(q) for q in questions],
+        progress=[ProgressEvent.model_validate(p) for p in (run.progress or [])],
         user_message=run.user_message,
         error_code=run.error_code,
-        issues=list(run.issues or []),
+        issues=[IssueRecord.model_validate(i) for i in (run.issues or [])],
         usage=dict(run.usage or {}),
         spec_version_id=run.spec_version_id,
         version_number=version_number,
@@ -88,6 +94,10 @@ def _get_run(db: Session, run_id: UUID) -> DesignRun:
     "/design-runs",
     response_model=DesignRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+        503: {"model": ErrorResponse, "description": 'Design service unavailable'},
+    },
 )
 def create_design_run(
     payload: DesignRunCreate,
@@ -141,6 +151,9 @@ def create_design_run(
 @router.get(
     "/design-runs/{run_id}",
     response_model=DesignRunResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Design run not found'},
+    },
 )
 def get_design_run(
     run_id: UUID,
@@ -155,6 +168,9 @@ def get_design_run(
 @router.get(
     "/projects/{project_id}/design-runs",
     response_model=list[DesignRunResponse],
+    responses={
+        404: {"model": ErrorResponse, "description": 'Project not found'},
+    },
 )
 def list_design_runs(
     project_id: UUID,
@@ -180,6 +196,12 @@ def list_design_runs(
     "/design-runs/{run_id}/answers",
     response_model=DesignRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Design run not found'},
+        409: {"model": ErrorResponse, "description": 'Run is not waiting for answers or already continuing'},
+        422: {"model": ValidationErrorResponse, "description": 'Unknown question or invalid request'},
+        503: {"model": ErrorResponse, "description": 'Design service unavailable'},
+    },
 )
 def answer_design_run(
     run_id: UUID,

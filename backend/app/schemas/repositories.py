@@ -1,8 +1,8 @@
-
 from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import MISSING
 
 
 class RepositoryCreate(BaseModel):
@@ -16,12 +16,14 @@ class RepositoryCreate(BaseModel):
 
 
 class RepositoryUpdate(BaseModel):
-    provider: str | None = Field(
-        default=None,
+    provider: str | MISSING = Field(
+        default=MISSING,
         min_length=1,
         max_length=50,
     )
-    repository_url: HttpUrl | None = None
+
+    repository_url: HttpUrl | MISSING = MISSING
+
     default_branch: str | None = Field(
         default=None,
         min_length=1,

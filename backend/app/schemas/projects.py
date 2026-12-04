@@ -1,8 +1,8 @@
-
 from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic import MISSING
 
 
 class ProjectCreate(BaseModel):
@@ -11,7 +11,11 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=255)
+    name: str | MISSING = Field(
+        default=MISSING,
+        min_length=1,
+        max_length=255,
+    )
     description: str | None = None
 
 

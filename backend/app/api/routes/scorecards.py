@@ -5,6 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from backend.app.schemas.common import ErrorResponse
 from backend.app.db.models import EvaluationRun, EvaluationScore
 from backend.app.db.session import get_db
 from backend.app.schemas.scorecard import (
@@ -40,6 +41,9 @@ def build_scorecard_response(run, scores):
     "/runs/{run_id}/scorecard",
     response_model=ScorecardResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Benchmark run not found'},
+    },
 )
 def create_or_update_scorecard(
     run_id: UUID,
@@ -98,6 +102,9 @@ def create_or_update_scorecard(
 @router.get(
     "/runs/{run_id}/scorecard",
     response_model=ScorecardResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": 'Benchmark run not found'},
+    },
 )
 def get_scorecard(
     run_id: UUID,

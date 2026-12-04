@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -11,6 +11,17 @@ from pydantic import (
 )
 
 from backend.app.spec.models import Target
+
+
+DesignRunStatus = Literal[
+    "queued",
+    "running",
+    "needs_input",
+    "completed",
+    "blocked",
+    "retry_later",
+    "failed",
+]
 
 
 RequestText = Annotated[
@@ -88,16 +99,50 @@ class DesignRunAnswers(BaseModel):
         return answers
 
 
+class ClarifyingQuestion(BaseModel):
+    id: QuestionId
+    text: str
+    about: Literal[
+        "audience",
+        "outputs",
+        "platforms",
+        "scope",
+        "tone",
+        "constraints",
+        "domain",
+    ]
+
+
+class ProgressEvent(BaseModel):
+    step: Literal["analyze", "clarify", "design"]
+    stage: Literal[
+        "started",
+        "attempt",
+        "repairing",
+        "done",
+        "failed",
+    ]
+    attempt: int | None = None
+    message: str
+
+
+class IssueRecord(BaseModel):
+    path: str
+    code: str
+    message: str
+    severity: Literal["error", "warning"] = "error"
+
+
 class DesignRunResponse(BaseModel):
     id: UUID
     project_id: UUID
-    status: str
+    status: DesignRunStatus
     step: str | None
-    questions: list[dict[str, Any]]
-    progress: list[dict[str, Any]]
+    questions: list[ClarifyingQuestion]
+    progress: list[ProgressEvent]
     user_message: str | None
     error_code: str | None
-    issues: list[dict[str, Any]]
+    issues: list[IssueRecord]
     usage: dict[str, Any]
     spec_version_id: UUID | None
     version_number: int | None
