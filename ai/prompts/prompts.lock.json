@@ -27,6 +27,10 @@
     "sha256": "5bf2e14c8b5602c2813e2dfdf2942eb29e75bbfe5280c15e9bf0c04870a5ff1d",
     "version": 1
   },
+  "evaluation/trigger": {
+    "sha256": "a091d841b8fc816572ff99f6f298fd72887ca1aa6eaf7be5bd98a68edc0405fa",
+    "version": 2
+  },
   "knowledge/injection": {
     "sha256": "d08a14e85de926b9e0e5db6fdf07fd293c2403eedc27dfec955b236d3cdc1e50",
     "version": 1

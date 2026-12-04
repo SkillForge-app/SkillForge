@@ -7,7 +7,7 @@ description = "SkillForge: build agent skills for Claude, Codex and ChatGPT"
 # 3.11.5, not 3.11: soupsieve 3.0.2 and later need it (see the exclude-newer notes below).
 requires-python = ">=3.11.5"
 dependencies = [
-    "pydantic>=2.7,<3",
+    "pydantic>=2.14.2,<3",
     "jinja2>=3.1,<4",
     "pyyaml>=6,<7",
     # Exact pin: LiteLLM has had compromised PyPI releases. Only move to a release that is
