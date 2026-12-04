@@ -8,6 +8,7 @@ network calls are awaited as normal.
 """
 import asyncio
 from backend.app.pipeline.core_adapter import get_pipeline
+from backend.app.services.initialization_retry import retry_initialization
 import copy
 import logging
 from collections.abc import Callable, Sequence
@@ -261,7 +262,7 @@ def execute_start_job(run_id: str) -> None:
         return
 
     try:
-        pipeline = get_pipeline()
+        pipeline = retry_initialization(get_pipeline)
     except JobTimeoutException:
         raise
     except Exception:
@@ -291,7 +292,7 @@ def execute_answers_job(
         return
 
     try:
-        pipeline = get_pipeline()
+        pipeline = retry_initialization(get_pipeline)
     except JobTimeoutException:
         raise
     except Exception:

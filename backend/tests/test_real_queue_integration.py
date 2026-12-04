@@ -1,0 +1,111 @@
+﻿import os
+import time
+from uuid import uuid4
+
+import pytest
+from rq import Queue, SimpleWorker, Worker
+from rq.job import JobStatus
+
+from backend.app.db.models import DesignRun, Project
+from backend.app.db.session import SessionLocal
+from backend.app.queues import redis_connection
+from backend.app.services import design_runs
+from backend.app.services.queue_failure import handle_queue_failure
+
+
+def slow_pipeline():
+    time.sleep(5)
+    raise AssertionError("Pipeline should have timed out")
+
+
+def test_real_worker_timeout_persists_failure(monkeypatch):
+    if os.getenv("BE06_REDIS_INTEGRATION") != "1":
+        pytest.skip("Redis integration test is not enabled")
+
+    if not os.getenv("DATABASE_URL", "").endswith("/skillforge_test"):
+        pytest.fail("A dedicated test database is required")
+
+    assert redis_connection.ping()
+
+    queue = Queue(
+        f"be06-integration-{uuid4().hex}",
+        connection=redis_connection,
+    )
+
+    db = SessionLocal()
+    project_id = None
+    run_id = None
+    job = None
+
+    try:
+        project = Project(name=f"BE06 Integration {uuid4()}")
+        db.add(project)
+        db.commit()
+        project_id = project.id
+
+        run = design_runs.create_run(
+            db,
+            project_id,
+            "Create a Python assistant",
+            ["claude"],
+        )
+
+        run_id = run.id
+
+        monkeypatch.setattr(
+            design_runs,
+            "get_pipeline",
+            slow_pipeline,
+        )
+
+        job = queue.enqueue(
+            "backend.app.services.design_runs.execute_start_job",
+            str(run_id),
+            job_id=run.queue_job_id,
+            job_timeout=1,
+            on_failure=handle_queue_failure,
+            result_ttl=60,
+            failure_ttl=60,
+        )
+
+        worker_class = SimpleWorker if os.name == "nt" else Worker
+
+        worker = worker_class(
+            [queue],
+            connection=redis_connection,
+        )
+
+        worker.work(burst=True)
+
+        job.refresh()
+        db.expire_all()
+
+        updated_run = db.get(DesignRun, run_id)
+
+        assert job.get_status() == JobStatus.FAILED
+        assert "JobTimeoutException" in (job.exc_info or "")
+        assert updated_run is not None
+        assert updated_run.status == "failed"
+        assert updated_run.error_code == "job_timeout"
+        assert updated_run.completed_at is not None
+
+    finally:
+        db.rollback()
+
+        if job is not None:
+            job.delete()
+
+        queue.delete()
+
+        if run_id is not None:
+            db.query(DesignRun).filter(
+                DesignRun.id == run_id
+            ).delete()
+
+        if project_id is not None:
+            db.query(Project).filter(
+                Project.id == project_id
+            ).delete()
+
+        db.commit()
+        db.close()

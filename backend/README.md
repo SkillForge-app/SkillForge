@@ -95,26 +95,34 @@ python -m pytest backend/tests -q
 Local development validation:
 
 - Ruff: passed.
-- Mypy: 50 source files checked successfully.
-- Pytest: 190 passed, 1 skipped, 2 warnings.
+- Mypy: 51 source files checked successfully.
+- Pytest: 199 passed, 1 skipped, 4 warnings.
 - Database migration upgrade and downgrade: passed.
 - Real Redis retry test: passed.
 - Real Redis failure callback test: passed.
 - PostgreSQL failure handler integration: passed.
+- Design initialization retries: passed.
+- Redis worker timeout and PostgreSQL failure persistence: passed.
 - Compilation subprocess execution: passed.
 - Compilation timeout and retry lifecycle: passed.
 
+### Retry and Timeout Guarantees
+
+- Compilation jobs retry transient failures with configurable delays.
+- Design pipeline initialization retries transient connection failures.
+- Retry attempts are bounded by JOB_MAX_ATTEMPTS.
+- RQ timeout failures are persisted in PostgreSQL.
+- Redis and PostgreSQL integration tests run in GitHub Actions.
+
 ### Known Limitations
 
-- Automatic retries for AI design and benchmark execution
-  are intentionally disabled to avoid duplicate AI costs.
+- AI execution is not automatically repeated after model calls begin,
+  to avoid duplicate costs and side effects.
+- Benchmark execution does not automatically retry.
+- Windows SimpleWorker timeout detection may be delayed by blocking calls.
+- Linux worker validation requires successful CI execution.
 - Full concurrent execution testing remains pending.
-- Linux deployment validation remains pending.
-- RQ compatibility with the final DevOps infrastructure
-  requires confirmation.
-- Redis callbacks and PostgreSQL failure persistence have
-  been tested separately; full end-to-end callback
-  integration remains pending.
+- Final DevOps infrastructure compatibility requires confirmation.
 
 ### Dependencies
 
