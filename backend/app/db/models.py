@@ -537,6 +537,8 @@ class SkillRequest(Base):
     selected_targets: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb"),
     )
+    analyzed: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
     questions: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb"),
     )

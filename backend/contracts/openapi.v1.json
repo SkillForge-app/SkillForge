@@ -1291,6 +1291,121 @@
         "title": "ScorecardResponse",
         "type": "object"
       },
+      "SkillRequestAnswers": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerIn"
+            },
+            "maxItems": 5,
+            "title": "Answers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answers"
+        ],
+        "title": "SkillRequestAnswers",
+        "type": "object"
+      },
+      "SkillRequestCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Request",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "enum": [
+                "claude",
+                "codex",
+                "chatgpt",
+                "generic"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request"
+        ],
+        "title": "SkillRequestCreate",
+        "type": "object"
+      },
+      "SkillRequestResponse": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerIn"
+            },
+            "title": "Answers",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/ClarifyingQuestion"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "request_text": {
+            "title": "Request Text",
+            "type": "string"
+          },
+          "selected_targets": {
+            "items": {
+              "enum": [
+                "claude",
+                "codex",
+                "chatgpt",
+                "generic"
+              ],
+              "type": "string"
+            },
+            "title": "Selected Targets",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "request_text",
+          "selected_targets",
+          "status",
+          "questions",
+          "answers",
+          "created_at"
+        ],
+        "title": "SkillRequestResponse",
+        "type": "object"
+      },
       "SpecValidationRequest": {
         "properties": {
           "spec": {
@@ -3528,6 +3643,158 @@
         "summary": "Submit Run Result",
         "tags": [
           "Runs"
+        ]
+      }
+    },
+    "/api/v1/skills/requests": {
+      "post": {
+        "operationId": "create_request_api_v1_skills_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillRequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillRequestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Request",
+        "tags": [
+          "Skill Requests"
+        ]
+      }
+    },
+    "/api/v1/skills/requests/{request_id}": {
+      "get": {
+        "operationId": "read_request_api_v1_skills_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillRequestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Request",
+        "tags": [
+          "Skill Requests"
+        ]
+      }
+    },
+    "/api/v1/skills/requests/{request_id}/answers": {
+      "post": {
+        "operationId": "answer_request_api_v1_skills_requests__request_id__answers_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillRequestAnswers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillRequestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Answer Request",
+        "tags": [
+          "Skill Requests"
         ]
       }
     },
