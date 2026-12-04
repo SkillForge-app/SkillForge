@@ -88,6 +88,8 @@ def test_core_adapter_enforces_skill_budget(monkeypatch):
     import pytest
     from types import SimpleNamespace
 
+    pytest.importorskip("core.analysis")
+    pytest.importorskip("core.pipeline")
     llm = pytest.importorskip("core.llm")
 
     from backend.app.pipeline.core_adapter import CorePipeline
@@ -115,6 +117,8 @@ def test_core_adapter_preserves_step_budget(monkeypatch):
     import pytest
     from types import SimpleNamespace
 
+    pytest.importorskip("core.analysis")
+    pytest.importorskip("core.pipeline")
     llm = pytest.importorskip("core.llm")
 
     from backend.app.pipeline.core_adapter import CorePipeline
