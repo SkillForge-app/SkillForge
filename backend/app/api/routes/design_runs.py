@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from pydantic import TypeAdapter
 
 from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
 from backend.app.db.models import DesignRun, Project, SpecVersion
@@ -15,6 +16,7 @@ from backend.app.schemas.design_runs import (
     DesignRunAnswers,
     DesignRunCreate,
     DesignRunResponse,
+    DesignRunStatus,
 )
 from backend.app.services.design_runs import (
     claim_for_answers,
@@ -57,7 +59,7 @@ def _response(db: Session, run: DesignRun) -> DesignRunResponse:
     return DesignRunResponse(
         id=run.id,
         project_id=run.project_id,
-        status=run.status,
+        status=TypeAdapter(DesignRunStatus).validate_python(run.status),
         step=run.step,
         questions=questions,
         progress=list(run.progress or []),

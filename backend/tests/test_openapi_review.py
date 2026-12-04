@@ -1,0 +1,97 @@
+﻿import pytest
+from pydantic import ValidationError
+
+from backend.app.schemas.projects import ProjectUpdate
+from backend.app.schemas.repositories import RepositoryUpdate
+from backend.app.schemas.design_runs import DesignRunResponse
+from backend.app.main import app
+
+
+@pytest.mark.parametrize(
+    "model,field",
+    [
+        (ProjectUpdate, "name"),
+        (RepositoryUpdate, "provider"),
+        (RepositoryUpdate, "repository_url"),
+    ],
+)
+def test_update_fields_reject_null(model, field):
+    with pytest.raises(ValidationError):
+        model(**{field: None})
+
+
+@pytest.mark.parametrize(
+    "model",
+    [ProjectUpdate, RepositoryUpdate],
+)
+def test_update_fields_can_be_omitted(model):
+    assert model().model_dump(exclude_unset=True) == {}
+
+
+def test_project_name_update():
+    assert ProjectUpdate(name="SkillForge").model_dump(
+        exclude_unset=True
+    ) == {"name": "SkillForge"}
+
+
+def test_repository_provider_update():
+    assert RepositoryUpdate(provider="github").model_dump(
+        exclude_unset=True
+    ) == {"provider": "github"}
+
+
+def test_repository_url_update():
+    payload = RepositoryUpdate(
+        repository_url="https://github.com/example/project"
+    )
+    assert str(payload.repository_url) == (
+        "https://github.com/example/project"
+    )
+
+
+def test_nullable_fields_remain_nullable():
+    assert ProjectUpdate(description=None).model_dump(
+        exclude_unset=True
+    ) == {"description": None}
+
+    assert RepositoryUpdate(default_branch=None).model_dump(
+        exclude_unset=True
+    ) == {"default_branch": None}
+
+
+@pytest.mark.parametrize(
+    "schema_name,field",
+    [
+        ("ProjectUpdate", "name"),
+        ("RepositoryUpdate", "provider"),
+        ("RepositoryUpdate", "repository_url"),
+    ],
+)
+def test_openapi_optional_non_nullable_fields(schema_name, field):
+    schema = app.openapi()["components"]["schemas"][schema_name]
+    property_schema = schema["properties"][field]
+
+    assert field not in schema.get("required", [])
+    assert property_schema["type"] == "string"
+    assert "anyOf" not in property_schema
+    assert "default" not in property_schema
+
+
+def test_design_run_status_enum():
+    expected = {
+        "queued",
+        "running",
+        "needs_input",
+        "completed",
+        "blocked",
+        "retry_later",
+        "failed",
+    }
+
+    schema = DesignRunResponse.model_json_schema()
+    assert set(schema["properties"]["status"]["enum"]) == expected
+
+    contract = app.openapi()["components"]["schemas"]
+    assert set(
+        contract["DesignRunResponse"]["properties"]["status"]["enum"]
+    ) == expected

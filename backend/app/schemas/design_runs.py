@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -11,6 +11,17 @@ from pydantic import (
 )
 
 from backend.app.spec.models import Target
+
+
+DesignRunStatus = Literal[
+    "queued",
+    "running",
+    "needs_input",
+    "completed",
+    "blocked",
+    "retry_later",
+    "failed",
+]
 
 
 RequestText = Annotated[
@@ -91,7 +102,7 @@ class DesignRunAnswers(BaseModel):
 class DesignRunResponse(BaseModel):
     id: UUID
     project_id: UUID
-    status: str
+    status: DesignRunStatus
     step: str | None
     questions: list[dict[str, Any]]
     progress: list[dict[str, Any]]

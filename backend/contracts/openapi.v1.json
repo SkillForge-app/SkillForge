@@ -537,6 +537,15 @@
             "title": "Spec Version Id"
           },
           "status": {
+            "enum": [
+              "queued",
+              "running",
+              "needs_input",
+              "completed",
+              "blocked",
+              "retry_later",
+              "failed"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -744,17 +753,10 @@
             "title": "Description"
           },
           "name": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
           }
         },
         "title": "ProjectUpdate",
@@ -854,31 +856,17 @@
             "title": "Default Branch"
           },
           "provider": {
-            "anyOf": [
-              {
-                "maxLength": 50,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
           },
           "repository_url": {
-            "anyOf": [
-              {
-                "format": "uri",
-                "maxLength": 2083,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Repository Url"
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Repository Url",
+            "type": "string"
           }
         },
         "title": "RepositoryUpdate",
