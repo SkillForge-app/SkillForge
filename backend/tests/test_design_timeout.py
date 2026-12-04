@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 from contextlib import contextmanager
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -40,7 +40,7 @@ def test_pipeline_initialization_propagates_timeout(
     monkeypatch.setattr(
         design_runs,
         "_is_current_queue_execution",
-        lambda *args: True,
+        lambda *args, **kwargs: True,
     )
 
     def failing_pipeline():

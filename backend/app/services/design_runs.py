@@ -243,6 +243,8 @@ def _mark_pipeline_initialization_failed(run_id: UUID) -> None:
 def _is_current_queue_execution(
     run_id: UUID,
     expected_status: str,
+    *,
+    expected_step: str | None = None,
 ) -> bool:
     job = get_current_job()
 
@@ -250,6 +252,9 @@ def _is_current_queue_execution(
         run = db.get(DesignRun, run_id)
 
         if run is None or run.status != expected_status:
+            return False
+
+        if expected_step is not None and run.step != expected_step:
             return False
 
         if job is not None and run.queue_job_id != job.id:
@@ -295,7 +300,11 @@ def _execute_answers_job_locked(
 ) -> None:
     parsed_run_id = UUID(run_id)
 
-    if not _is_current_queue_execution(parsed_run_id, "running"):
+    if not _is_current_queue_execution(
+        parsed_run_id,
+        "running",
+        expected_step="analyze",
+    ):
         return
 
     try:

@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import NoResultFound
 
 from backend.app.db.models import Project, SpecVersion
 from backend.app.db.session import get_db
@@ -91,6 +92,12 @@ def create_spec_version(
         version = add_spec_version(db, project_id, spec_data)
         db.commit()
         db.refresh(version)
+    except NoResultFound:
+        db.rollback()
+        raise HTTPException(
+            status_code=404,
+            detail="Project not found",
+        )
     except IntegrityError:
         db.rollback()
         raise HTTPException(

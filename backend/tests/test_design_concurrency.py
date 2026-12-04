@@ -147,3 +147,60 @@ def test_advisory_lock_timeout():
 
     with acquire_job_lock(engine, run_id) as acquired:
         assert acquired is True
+
+
+def test_stale_answers_execution_is_ignored(monkeypatch):
+    from backend.app.db.models import DesignRun, Project
+    from backend.app.db.session import SessionLocal
+
+    assert engine.url.database == "skillforge_test"
+
+    with SessionLocal() as db:
+        project = Project(name=f"BE07 Stale Answers {uuid4()}")
+        db.add(project)
+        db.commit()
+        project_id = project.id
+
+        run = design_runs.create_run(
+            db,
+            project_id,
+            "Create a Python assistant",
+            ["claude"],
+        )
+
+        run_id = run.id
+        run.status = "running"
+        run.step = "clarify"
+        db.commit()
+
+    pipeline = Mock()
+
+    monkeypatch.setattr(
+        design_runs,
+        "get_pipeline",
+        pipeline,
+    )
+
+    try:
+        design_runs.execute_answers_job(str(run_id), [])
+
+        pipeline.assert_not_called()
+
+        with SessionLocal() as db:
+            updated = db.get(DesignRun, run_id)
+
+            assert updated is not None
+            assert updated.status == "running"
+            assert updated.step == "clarify"
+
+    finally:
+        with SessionLocal() as db:
+            db.query(DesignRun).filter(
+                DesignRun.id == run_id
+            ).delete()
+
+            db.query(Project).filter(
+                Project.id == project_id
+            ).delete()
+
+            db.commit()
