@@ -264,3 +264,29 @@ def test_worker_marks_run_failed_when_platform_is_unsupported(worker_setup):
     assert db.rollbacks == 1
     assert gateway_resets == []
     assert db.closed
+
+
+def test_worker_propagates_timeout(worker_setup, monkeypatch):
+    from rq.timeouts import JobTimeoutException
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    monkeypatch.setenv(worker.BACKEND_ENV, "previous")
+
+    async def timed_out_benchmark(*args, **kwargs):
+        raise JobTimeoutException("Benchmark timed out")
+
+    monkeypatch.setattr(
+        worker,
+        "run_benchmark",
+        timed_out_benchmark,
+    )
+
+    with pytest.raises(JobTimeoutException):
+        worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "running"
+    assert db.rollbacks == 1
+    assert db.closed
+    assert os.environ[worker.BACKEND_ENV] == "previous"
+    assert gateway_resets == [None, None]

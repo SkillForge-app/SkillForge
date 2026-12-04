@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
+from rq.timeouts import JobTimeoutException
 ROOT = Path(__file__).resolve().parents[2]
 AI_ROOT = ROOT / "ai"
 if str(AI_ROOT) not in sys.path:
@@ -213,6 +214,9 @@ def run_benchmark_job(run_id: str) -> None:
             report.status,
             report_sha256,
         )
+    except JobTimeoutException:
+        db.rollback()
+        raise
     except Exception as exc:
         db.rollback()
         run = db.get(EvaluationRun, UUID(run_id))

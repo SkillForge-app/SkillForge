@@ -17,6 +17,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from rq import get_current_job
+from rq.timeouts import JobTimeoutException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -197,6 +198,9 @@ async def _execute(session_factory: SessionFactory, run_id: UUID, call: Callable
 
         try:
             await call(db, run, _saver(db, run))
+        except JobTimeoutException:
+            db.rollback()
+            raise
         except Exception:
             # Details go to the log only; the user gets the generic message.
             logger.exception("Design run %s crashed", run_id)
@@ -258,6 +262,8 @@ def execute_start_job(run_id: str) -> None:
 
     try:
         pipeline = get_pipeline()
+    except JobTimeoutException:
+        raise
     except Exception:
         logger.exception(
             "Failed to initialize pipeline for design run %s",
@@ -286,6 +292,8 @@ def execute_answers_job(
 
     try:
         pipeline = get_pipeline()
+    except JobTimeoutException:
+        raise
     except Exception:
         logger.exception(
             "Failed to initialize pipeline for design run %s",
