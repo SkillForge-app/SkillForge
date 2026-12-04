@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -37,6 +37,29 @@ const tabs: Array<{ id: Tab; label: string; icon: typeof BookOpen }> = [
 
 export default function SkillDetailPage({ skill }: { skill: Skill }) {
   const [activeTab, setActiveTab] = useState<Tab>("overview");
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const isRtl = event.currentTarget.closest("[dir]")?.getAttribute("dir") === "rtl";
+    let nextIndex = index;
+
+    if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = tabs.length - 1;
+    } else if (event.key === "ArrowRight") {
+      nextIndex = (index + (isRtl ? -1 : 1) + tabs.length) % tabs.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (index + (isRtl ? 1 : -1) + tabs.length) % tabs.length;
+    } else {
+      return;
+    }
+
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    setActiveTab(nextTab.id);
+    tabRefs.current[nextIndex]?.focus();
+  }
 
   return (
     <main className="skill-detail-page" dir="rtl">
@@ -102,16 +125,26 @@ export default function SkillDetailPage({ skill }: { skill: Skill }) {
           </div>
         </div>
 
-        <nav className="skill-detail-tabs" aria-label="تفاصيل المهارة" role="tablist">
-          {tabs.map(({ id, label, icon: Icon }) => (
+        <nav
+          className="skill-detail-tabs"
+          aria-label="تفاصيل المهارة"
+          aria-orientation="horizontal"
+          role="tablist"
+        >
+          {tabs.map(({ id, label, icon: Icon }, index) => (
             <button
               key={id}
+              ref={(element) => {
+                tabRefs.current[index] = element;
+              }}
               id={`skill-tab-${id}`}
               type="button"
               role="tab"
               aria-selected={activeTab === id}
               aria-controls="skill-detail-panel"
+              tabIndex={activeTab === id ? 0 : -1}
               className={activeTab === id ? "is-active" : ""}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
               onClick={() => setActiveTab(id)}
             >
               <Icon size={16} /> {label}

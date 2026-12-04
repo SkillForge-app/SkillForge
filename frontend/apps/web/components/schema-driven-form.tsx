@@ -119,15 +119,22 @@ function SchemaNode({
   if (schema.const !== undefined) {
     return (
       <div className="schema-form-field">
-        <span className="schema-form-label">{title}</span>
+        <label className="schema-form-label" htmlFor={id}>
+          {title}
+        </label>
         {schema.description && (
           <p className="schema-form-hint" id={helpId}>
             {schema.description}
           </p>
         )}
         <output
+          id={id}
           className="schema-form-constant"
-          aria-describedby={schema.description ? helpId : undefined}
+          aria-describedby={
+            [schema.description ? helpId : "", fieldIssues.length ? issuesId : ""]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
         >
           {String(schema.const)}
         </output>
@@ -140,7 +147,9 @@ function SchemaNode({
     const objectValue = isRecord(value) ? value : {};
     return (
       <fieldset className={`schema-form-object ${path === "" ? "schema-form-root" : ""}`}>
-        {path !== "" && (
+        {path === "" ? (
+          <legend className="sr-only">مواصفات المهارة</legend>
+        ) : (
           <legend>
             {title}
             {required && <span aria-hidden="true"> *</span>}

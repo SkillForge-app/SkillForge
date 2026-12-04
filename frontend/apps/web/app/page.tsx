@@ -67,6 +67,51 @@ export default function Home() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const theme = useSyncExternalStore(subscribeToTheme, getThemeSnapshot, getServerThemeSnapshot);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const mobileMenuRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!sidebarOpen) return;
+
+    const sidebar = sidebarRef.current;
+    if (!sidebar) return;
+
+    const getFocusableElements = () =>
+      Array.from(
+        sidebar.querySelectorAll<HTMLElement>(
+          "a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled])",
+        ),
+      ).filter((element) => getComputedStyle(element).display !== "none");
+
+    const focusableElements = getFocusableElements();
+    focusableElements[0]?.focus();
+
+    function handleDrawerKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSidebarOpen(false);
+        queueMicrotask(() => mobileMenuRef.current?.focus());
+        return;
+      }
+
+      if (event.key !== "Tab") return;
+      const currentFocusableElements = getFocusableElements();
+      if (!currentFocusableElements.length) return;
+
+      const first = currentFocusableElements[0];
+      const last = currentFocusableElements[currentFocusableElements.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", handleDrawerKeyDown);
+    return () => document.removeEventListener("keydown", handleDrawerKeyDown);
+  }, [sidebarOpen]);
 
   useEffect(() => {
     let initialTheme: Theme = window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -101,6 +146,11 @@ export default function Home() {
     inputRef.current?.focus();
   }
 
+  function closeMobileMenu() {
+    setSidebarOpen(false);
+    queueMicrotask(() => mobileMenuRef.current?.focus());
+  }
+
   function sendMessage(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     const text = draft.trim();
@@ -118,10 +168,16 @@ export default function Home() {
 
   return (
     <main className="app-shell" dir="rtl">
-      <aside
+      <a className="skip-link" href="#home">
+        انتقل إلى المحتوى الرئيسي
+      </a>
+      <div
+        ref={sidebarRef}
         id="app-sidebar"
         className={`sidebar ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${sidebarOpen ? "sidebar-mobile-open" : ""}`}
         aria-label="القائمة الرئيسية"
+        role={sidebarOpen ? "dialog" : "complementary"}
+        aria-modal={sidebarOpen || undefined}
       >
         <div className="sidebar-top">
           <a
@@ -147,7 +203,7 @@ export default function Home() {
           </button>
           <button
             className="icon-button mobile-close"
-            onClick={() => setSidebarOpen(false)}
+            onClick={closeMobileMenu}
             aria-label="إغلاق القائمة"
           >
             <X size={19} />
@@ -164,14 +220,14 @@ export default function Home() {
             <WandSparkles size={17} />
             <span>إنشاء مهارة</span>
           </Link>
-          <a className="nav-item" href="/my/skills">
+          <Link className="nav-item" href="/my/skills">
             <FolderOpen size={17} />
             <span>مهاراتي</span>
-          </a>
-          <a className="nav-item" href="/library">
+          </Link>
+          <Link className="nav-item" href="/library">
             <BookOpen size={17} />
             <span>مكتبة المهارات</span>
-          </a>
+          </Link>
         </nav>
 
         <div className="history-section">
@@ -195,20 +251,22 @@ export default function Home() {
             </span>
           </Link>
         </div>
-      </aside>
+      </div>
 
       {sidebarOpen && (
         <button
           className="mobile-scrim"
-          onClick={() => setSidebarOpen(false)}
-          aria-label="إغلاق القائمة"
+          onClick={closeMobileMenu}
+          aria-hidden="true"
+          tabIndex={-1}
         />
       )}
 
-      <section className="workspace" id="home">
+      <section className="workspace" id="home" tabIndex={-1} aria-hidden={sidebarOpen}>
         <header className="topbar">
           <div className="topbar-start">
             <button
+              ref={mobileMenuRef}
               className="icon-button mobile-menu"
               onClick={() => setSidebarOpen(true)}
               aria-label="فتح القائمة"
@@ -313,7 +371,7 @@ export default function Home() {
             </div>
             <div className="welcome-footer">
               <span>SkillForge يساعدك على بناء مهاراتك الذكية</span>
-              <button aria-label="المزيد من المعلومات">حول SkillForge</button>
+              <button>حول SkillForge</button>
             </div>
           </div>
         ) : (

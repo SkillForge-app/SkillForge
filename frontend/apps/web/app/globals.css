@@ -835,6 +835,24 @@
   white-space: nowrap;
   border: 0;
 }
+.skip-link {
+  position: fixed;
+  z-index: 200;
+  top: 8px;
+  right: 8px;
+  padding: 10px 14px;
+  transform: translateY(calc(-100% - 12px));
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 700;
+  text-decoration: none;
+}
+.skip-link:focus {
+  transform: translateY(0);
+  outline: 3px solid var(--ring);
+  outline-offset: 3px;
+}
 .mobile-menu,
 .mobile-close,
 .mobile-scrim {
@@ -4412,7 +4430,7 @@
 
 .route-state-eyebrow {
   margin: 0 0 7px;
-  color: #89877e;
+  color: #646158;
   font-size: 12px;
 }
 
@@ -4424,7 +4442,7 @@
 
 .route-state-description {
   margin: 11px 0 23px;
-  color: #77756c;
+  color: #646158;
   font-size: 13px;
   line-height: 1.9;
 }
@@ -4565,7 +4583,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: #77766b;
+  color: #646158;
   font-size: 12px;
 }
 
@@ -4577,7 +4595,7 @@
 
 .my-skills-heading p {
   margin: 0;
-  color: #77756c;
+  color: #646158;
   font-size: 14px;
   line-height: 1.8;
 }
@@ -4618,7 +4636,7 @@
   border: 1px solid #e7e5de;
   border-radius: 10px;
   background: #fff;
-  color: #85837a;
+  color: #646158;
   font-size: 12px;
 }
 
@@ -4633,7 +4651,7 @@
 }
 
 .my-skills-search input::placeholder {
-  color: #a19f96;
+  color: #646158;
 }
 
 .my-skills-filter {
@@ -4661,7 +4679,7 @@
 }
 
 .my-skills-results-heading > span {
-  color: #85837a;
+  color: #646158;
   font-size: 12px;
 }
 
@@ -4728,12 +4746,12 @@
 
 .my-skills-status.is-draft {
   background: #f4efe1;
-  color: #857044;
+  color: #6e592b;
 }
 
 .my-skills-card-main > p {
   margin: 6px 0 9px;
-  color: #77756c;
+  color: #646158;
   font-size: 12px;
   line-height: 1.7;
 }
@@ -4742,7 +4760,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 7px 16px;
-  color: #929087;
+  color: #646158;
   font-size: 10px;
 }
 
@@ -4807,7 +4825,7 @@
 
 .my-skills-empty p {
   margin: 0 0 15px;
-  color: #85837a;
+  color: #646158;
   font-size: 13px;
 }
 
@@ -4984,7 +5002,7 @@
 
 .skill-detail-meta {
   margin-top: 22px;
-  color: #85837a;
+  color: #646158;
   font-size: 12px;
 }
 
@@ -5027,7 +5045,7 @@
 }
 
 .skill-detail-actions > span {
-  color: #8b887e;
+  color: #646158;
   font-size: 11px;
   line-height: 1.7;
   text-align: center;
@@ -5049,7 +5067,7 @@
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: #77756c;
+  color: #646158;
   cursor: pointer;
   font: inherit;
   font-size: 13px;
@@ -5082,7 +5100,7 @@
 }
 
 .skill-detail-eyebrow {
-  color: #818075;
+  color: #646158;
   font-size: 12px;
 }
 
@@ -5096,7 +5114,7 @@
 .skill-detail-overview p,
 .skill-detail-empty p {
   margin: 0;
-  color: #77756c;
+  color: #646158;
   font-size: 14px;
   line-height: 1.9;
 }
@@ -5118,7 +5136,7 @@
 }
 
 .skill-detail-facts span {
-  color: #89877e;
+  color: #646158;
   font-size: 11px;
 }
 
