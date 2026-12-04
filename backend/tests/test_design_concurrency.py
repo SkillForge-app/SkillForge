@@ -60,3 +60,90 @@ def test_concurrent_answers_wait_for_lock(monkeypatch):
         future.result(timeout=10)
 
     execute.assert_called_once_with(str(run_id), answers)
+
+
+def test_concurrent_spec_version_allocation():
+    from backend.app.db.models import Project, SpecVersion
+    from backend.app.db.session import SessionLocal
+
+    assert engine.url.database == "skillforge_test"
+
+    with SessionLocal() as db:
+        project = Project(name="BE-07 Concurrent Versions")
+        db.add(project)
+        db.commit()
+        project_id = project.id
+
+    def create_version():
+        with SessionLocal() as db:
+            version = design_runs.add_spec_version(
+                db,
+                project_id,
+                {"skill": {"name": "concurrency-test"}},
+            )
+            number = version.version_number
+            db.commit()
+            return number
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(create_version)
+                for _ in range(2)
+            ]
+            versions = [
+                future.result(timeout=15)
+                for future in futures
+            ]
+
+        assert sorted(versions) == [1, 2]
+
+    finally:
+        with SessionLocal() as db:
+            db.query(SpecVersion).filter(
+                SpecVersion.project_id == project_id
+            ).delete(synchronize_session=False)
+
+            db.query(Project).filter(
+                Project.id == project_id
+            ).delete(synchronize_session=False)
+
+            db.commit()
+
+
+def test_advisory_lock_timeout():
+    import pytest
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+    from backend.app.services.job_lock import get_job_lock_key
+
+    assert engine.url.database == "skillforge_test"
+
+    run_id = uuid4()
+
+    with acquire_job_lock(engine, run_id) as acquired:
+        assert acquired is True
+
+        with engine.connect() as connection:
+            connection = connection.execution_options(
+                isolation_level="AUTOCOMMIT"
+            )
+
+            try:
+                connection.execute(
+                    text("SET lock_timeout = '500ms'")
+                )
+
+                with pytest.raises(DBAPIError) as error:
+                    connection.execute(
+                        text("SELECT pg_advisory_lock(:key)"),
+                        {"key": get_job_lock_key(run_id)},
+                    )
+
+                assert error.value.orig.sqlstate == "55P03"
+
+            finally:
+                connection.execute(text("RESET lock_timeout"))
+
+    with acquire_job_lock(engine, run_id) as acquired:
+        assert acquired is True

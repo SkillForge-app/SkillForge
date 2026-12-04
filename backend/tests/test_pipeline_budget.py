@@ -82,3 +82,50 @@ def test_budget_resumes_after_clarification():
 
     assert result.error_code == "budget_exceeded"
     assert abs(result.usage["cost_usd"] - 0.30) < 1e-9
+
+
+def test_core_adapter_enforces_skill_budget(monkeypatch):
+    import pytest
+    from types import SimpleNamespace
+
+    llm = pytest.importorskip("core.llm")
+
+    from backend.app.pipeline.core_adapter import CorePipeline
+
+    monkeypatch.setattr(
+        llm,
+        "get_limits",
+        lambda: SimpleNamespace(skill_budget_usd=0.50),
+    )
+
+    pipeline = CorePipeline(fake=True)
+
+    with pipeline.budget_context("budget-test", 0.20):
+        llm.check_budget()
+        assert llm.current_skill_run().budget_usd == 0.50
+
+    with pytest.raises(llm.BudgetExceeded):
+        with pipeline.budget_context("budget-test", 0.50):
+            llm.check_budget()
+
+    assert llm.current_skill_run() is None
+
+
+def test_core_adapter_preserves_step_budget(monkeypatch):
+    import pytest
+    from types import SimpleNamespace
+
+    llm = pytest.importorskip("core.llm")
+
+    from backend.app.pipeline.core_adapter import CorePipeline
+
+    monkeypatch.setattr(
+        llm,
+        "get_limits",
+        lambda: SimpleNamespace(skill_budget_usd=None),
+    )
+
+    pipeline = CorePipeline(fake=True)
+
+    with pipeline.budget_context("budget-test", 0.0):
+        assert llm.current_skill_run() is None

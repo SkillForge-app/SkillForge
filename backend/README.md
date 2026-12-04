@@ -133,3 +133,39 @@ Local development validation:
 - PostgreSQL.
 - Redis.
 - Python.
+## BE-07 - AI Pipeline Orchestration
+
+The backend design worker integrates with the AI pipeline
+through the CorePipeline adapter.
+
+### Execution flow
+
+1. Create and queue a design run.
+2. Analyze the user's request.
+3. Persist clarification questions when required.
+4. Resume execution after receiving user answers.
+5. Generate and validate the SkillSpec.
+6. Persist the SkillSpec version and completed status atomically.
+
+### Reliability
+
+- Persistent execution state and progress.
+- Cumulative token and cost tracking.
+- Pipeline budget enforcement.
+- PostgreSQL advisory locks for concurrent execution.
+- Serialized SkillSpec version allocation.
+- Pipeline initialization retries and timeout handling.
+
+### Integration testing
+
+The integration tests exercise the AI pipeline using a fake
+gateway without requiring paid model API calls.
+
+### Integration status
+
+Local verification: 215 tests passed, 1 skipped.
+
+Pending:
+- Align AI and backend Pydantic lockfile versions.
+- Verify integration against the latest AI revision in CI.
+- Verify RQ worker timeout while waiting for an advisory lock.
