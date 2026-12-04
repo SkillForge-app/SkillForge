@@ -343,12 +343,5 @@ def execute_answers_job(
 
     parsed_run_id = UUID(run_id)
 
-    with acquire_job_lock(engine, parsed_run_id) as acquired:
-        if not acquired:
-            logger.warning(
-                "Ignoring concurrent answers for design run %s",
-                parsed_run_id,
-            )
-            return
-
+    with acquire_job_lock(engine, parsed_run_id, wait=True):
         _execute_answers_job_locked(run_id, answers)
