@@ -11,6 +11,7 @@ from backend.app.api.routes.benchmark import router as benchmark_router
 from backend.app.api.routes.scorecards import router as scorecards_router
 from backend.app.api.routes.auth import router as auth_router
 
+from backend.app.api.routes.skill_requests import router as skill_requests_router
 from backend.app.core.config import settings
 from backend.app.core.logging_config import setup_logging
 
@@ -85,3 +86,4 @@ app.include_router(design_runs_router)
 app.include_router(benchmark_router)
 app.include_router(scorecards_router)
 app.include_router(auth_router)
+app.include_router(skill_requests_router)
