@@ -1,6 +1,6 @@
 # FE-02 — User flows and API touchpoints
 
-**Status:** Draft for Backend and AI review  
+**Status:** Updated with Backend and AI feedback; awaiting Backend review of the attached flows/wireframes and agreement on the gap-check API
 **Scope:** SkillForge V1 user journeys, with V2/V3 destinations shown where the frontend task plan requires them.  
 **Language and direction:** Arabic-first, right-to-left UI, following the current interface. Route and API names remain platform-neutral/English.
 
@@ -8,11 +8,12 @@
 
 ```mermaid
 flowchart TD
-    H[Home] --> N[Describe skill and choose platforms]
-    N -->|POST /skills/requests| A[Request analysis]
-    A -->|Questions returned| Q[Answer 3–5 clarifying questions]
-    Q -->|POST /skills/requests/{id}/answers| G[Gap check]
-    A -->|No questions / continue| G
+    H --> P[Choose or create a Project]
+    P --> N[Describe skill and choose platforms]
+    N -->|POST /api/v1/design-runs| A[Analyze request]
+    A -->|needs_input| Q[Answer returned questions]
+    Q -->|Submit answers / clarify| G[Gap check]
+    A -->|No questions| G
     G -->|Good match| E[Existing skill options]
     E -->|Use| D[Skill detail]
     E -->|Customize| N
@@ -30,7 +31,7 @@ flowchart TD
     ER -. V3 .-> OH[Optimizer history]
 ```
 
-The gap-check position relative to the clarifying-questions request and whether “customize” reuses a request or starts a new one must be confirmed with Backend and AI. The diagram shows the intended user choices; it does not claim these transitions already exist in the API.
+Backend confirmed a Project must be selected or created before starting a Design Run because the request requires `project_id`. AI confirmed the order: analyze, clarify only when the result is `needs_input`, then run gap check before generation. The gap-check call and its contract are not yet part of the current API/Pipeline contract, so the transition remains a product flow pending Backend and AI agreement. Whether “customize” reuses a request or starts a new one also remains open.
 
 ## Account and interruption flows
 
@@ -76,12 +77,14 @@ These are frontend route suggestions to make the wireframes concrete; they are n
 
 “Specified” means the path appears in the supplied Project Specification v2.0. Where the Frontend Task Plan names a dependency but the API document omits a path or payload, the contract stays open; the frontend must not invent one.
 
+This inventory maps product requirements; it is not a claim that every listed route exists in the current Backend OpenAPI. The current contract provides Design Run create/answer/status, Projects and Repositories, SkillSpec validation/versioning, compilation runs and downloads, and benchmark operations. Gap check and several library/account/rating flows still need their API contracts.
+
 | Journey step                  | Contract currently documented                                                             | Contract still needed                                                                      |
 | ----------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | Submit a skill request        | `POST /skills/requests` returns clarifying questions.                                     | Request/response schema, auth requirement, and how a no-question request proceeds.         |
 | Save answers and start work   | `POST /skills/requests/{id}/answers`; BE-05 owns create/answer/read request endpoints.    | Answer schema, skip behavior, returned job/request IDs, validation errors.                 |
 | Gap check                     | AI-08 and BE-11 supply matching against the registry.                                     | Frontend endpoint, match result shape/threshold, and use/customize/generate actions.       |
-| Read progress and sources     | `GET /skills/jobs/{id}`; BE-08 supplies browser progress events via SSE.                  | SSE URL, event names/payloads, reconnect/resume behavior, and error representation.        |
+| Read progress                 | `GET /api/v1/design-runs/{run_id}` returns job status/progress.                            | Confirm typed progress/question/issue schemas; polling interval and retry behavior.        |
 | Read or edit SkillSpec        | AI-01 supplies `schema.json`; BE-09 supplies compiler/validator.                          | Read/update endpoint, save semantics, validation response schema, and schema version.      |
 | Compile and preview           | `POST /skills/{id}/compile?platform=claude` is listed; BE-09 owns Claude/Codex compilers. | Codex query value, compile response, file-preview retrieval, raw/rendered source contract. |
 | Download package              | `GET /skills/{id}/download?platform=codex`; BE-10 builds ZIPs and expiring links.         | Response form (stream or redirect), expiry/error shape, checksum field.                    |
@@ -96,17 +99,21 @@ These are frontend route suggestions to make the wireframes concrete; they are n
 
 ### Backend review
 
-1. Confirm request → questions → gap-check ordering and the IDs returned at each step.
-2. Publish the OpenAPI paths and schemas for gap check, progress/SSE, SkillSpec editing, preview files, detail/version/source data, user skills, ratings, and evaluations.
-3. Confirm auth requirements, persistence after refresh, pagination, expiry, and error/retry behavior.
-4. Confirm whether the proposed frontend routes fit the API resource boundaries.
+1. Review the attached FE-02 flow and wireframe documents and confirm whether the routes and Project selection step fit Backend resource boundaries.
+2. Add typed schemas for DesignRun `progress`, `questions`, and `issues` after checking their actual payloads, as agreed.
+3. Agree on the gap-check endpoint/operation and request/response contract with AI; it is not currently in the OpenAPI contract.
+4. Confirm auth requirements, persistence after refresh, pagination, expiry, and error/retry behavior for the remaining user journeys.
 
 ### AI review
 
 1. Confirm the SkillSpec sections and which fields are user-editable in FE-11.
-2. Confirm the 3–5 clarifying-question behavior and gap-check result states/actions.
-3. Name the progress phases and source/citation fields the UI can display.
+2. Gap-check behavior: verdict is `exists`, `similar`, or `new`; matches are ordered by closeness and include name, title, description, type, domain, source, and—when corpus-sourced—URL and license. Do not display cosine `score` as a percentage.
+3. Clarifying questions contain `id`, `text`, and `about`. Progress events contain `step`, `stage`, `attempt`, and `message`; known stages are `started`, `attempt`, `repairing`, `done`, and `failed`. Issues contain `path`, `code`, `message`, and `severity`.
 4. Confirm evaluation metrics for V2 and the version/change data exposed for V3.
+
+### Confirmed by AI; gap-check contract still open
+
+AI confirmed analyze → clarify when `needs_input` → gap check → generation. If there are no questions, clarify is skipped. The gap check is currently separate from `AIPipeline`; adding `gap_check` requires an agreed API/Pipeline contract with Backend. For run completion, the frontend must use the Design Run's final status from `GET /api/v1/design-runs/{run_id}`, not infer completion from the last progress event. AI has not defined a separate JSON Schema for progress or issues yet; Backend is reviewing actual payloads before defining response models.
 
 ## Scope notes
 

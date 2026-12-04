@@ -4,6 +4,8 @@
 **Fidelity:** Structure and information hierarchy only. FE-03 will set final components, responsive breakpoints, colors, type, and light/dark behavior.  
 **Direction:** Keep the quiet, low-chrome SkillForge shell already started; make the actual job—creating and managing agent skills—the center of each screen. Arabic-first copy and right-to-left layout follow the current interface.
 
+**Backend/AI review update:** Before starting a Design Run, the user must select or create a Project. The agreed flow is analyze → clarify only when `needs_input` → gap check → generate. Gap check still needs an agreed Backend/API contract; see [FE-02 user flows and API touchpoints](./FE-02-user-flows.md).
+
 ## Shared application shell
 
 Desktop places the navigation rail on the right in RTL. On narrow screens it becomes a menu drawer; the page content stays the primary scroll region.
@@ -33,6 +35,8 @@ The drawing is arranged for readability; in the Arabic UI, the navigation rail i
 ```text
 ┌───────────────────────────────────────────────────────────────┐
 │ Welcome / what skill do you need?                              │
+│ Project   [ Select a project                         v ]      │
+│                         [ Create project ]                    │
 │ [Describe a role or repeatable task                       ]    │
 │ Target platforms   [ Claude Code ] [ Codex ]                  │
 │                         [ Create a skill ]                    │
@@ -43,7 +47,7 @@ The drawing is arranged for readability; in the Arabic UI, the navigation rail i
 └───────────────────────────────────────────────────────────────┘
 ```
 
-Primary action: start a skill request. Empty state explains the create and browse paths; no placeholder “recent chat” list.
+Primary action: start a skill request after selecting or creating a Project. The backend requires `project_id` for a Design Run. Empty state explains the create and browse paths; no placeholder “recent chat” list.
 
 ### 2. Sign in / create account — `/auth/sign-in`, `/auth/sign-up`
 
@@ -88,7 +92,7 @@ Primary action: submit the description and selected platforms. Client-side valid
 └───────────────────────────────────────────────────────────────┘
 ```
 
-Question type is driven by the AI response, not a hard-coded radio layout. Answers remain recoverable after refresh if supported by BE-05.
+Question data is `id`, `text`, and `about`; `about` identifies the topic. Render the control based on the question data rather than assuming every question is multiple choice. This screen appears only when analysis returns `needs_input`; otherwise skip directly to gap check. Answers remain recoverable after refresh if supported by Backend.
 
 ### 5. Gap-check result — `/skills/requests/[requestId]/match`
 
@@ -103,7 +107,7 @@ Question type is driven by the AI response, not a hard-coded radio layout. Answe
 └───────────────────────────────────────────────────────────────┘
 ```
 
-Show a similarity score only if AI/Backend define its meaning and threshold. Also define no-match, multiple-match, and lookup-error states.
+The AI contract defines verdicts `exists`, `similar`, and `new`, with matches ordered by closeness. Show name, title, description, type, domain, and source; include URL and license for corpus matches. Do not show cosine `score` as a percentage. The API endpoint and contract still need agreement between Backend and AI.
 
 ### 6. Generation progress — `/skills/jobs/[jobId]`
 
@@ -113,14 +117,13 @@ Show a similarity score only if AI/Backend define its meaning and threshold. Als
 │ ✓ Understand request     ✓ Check existing skills              │
 │ ● Gather knowledge       ○ Design SkillSpec                   │
 │ ○ Validate               ○ Prepare packages                   │
-│ Sources being reviewed                                        │
-│ [Source title] [domain] [open citation]                       │
-│ [Source title] [domain] [open citation]                       │
+│ Current step detail / status message                          │
+│ [Stage and message returned by the Design Run]                 │
 │ On error: explanation + [Retry] or [Return to request]        │
 └───────────────────────────────────────────────────────────────┘
 ```
 
-Stages and source records come from AI/BE events. Refresh restores the same job. Avoid invented percentage-complete values if the service only reports named stages.
+Progress events provide `step`, `stage`, `attempt`, and `message`; current stages are `started`, `attempt`, `repairing`, `done`, and `failed`. Refresh reads the same Design Run. Determine completion from the run's final status, not from the last event. Source/citation records are not part of the confirmed progress shape yet. Avoid invented percentage-complete values.
 
 ### 7. SkillSpec review and edit — `/skills/[skillId]/review`
 
