@@ -5,10 +5,21 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
+RUN python -m pip install --no-cache-dir uv==0.13.12
+
+COPY backend/pyproject.toml backend/uv.lock /app/backend/
+
+WORKDIR /app/backend
+
+RUN uv sync --locked --no-dev --no-install-project
+
 COPY backend/ /app/backend/
 
-RUN python -m pip install --upgrade pip \
-    && python -m pip install --no-cache-dir /app/backend
+RUN uv sync --locked --no-dev
+
+ENV PATH="/app/backend/.venv/bin:$PATH"
+
+WORKDIR /app
 
 EXPOSE 8000
 

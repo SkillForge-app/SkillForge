@@ -10,6 +10,7 @@ Choose the implementation with SKILLFORGE_PIPELINE:
 """
 
 import os
+from importlib import import_module
 from collections.abc import Sequence
 from typing import Any
 
@@ -26,7 +27,8 @@ class PipelineUnavailable(RuntimeError):
 
 def _import_core():
     try:
-        from core import analysis, pipeline
+        analysis = import_module("core.analysis")
+        pipeline = import_module("core.pipeline")
     except ImportError as exc:
         raise PipelineUnavailable(
             "The AI package (ai/core) is not installed. Install it next to the backend, "
