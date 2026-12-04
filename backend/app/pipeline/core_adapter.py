@@ -77,6 +77,22 @@ class CorePipeline:
 
         self._inner = inner
 
+    def budget_context(self, skill_id: str | None, spent_usd: float):
+        from contextlib import nullcontext
+
+        from core.llm import get_limits, skill_run
+
+        budget = get_limits().skill_budget_usd
+
+        if budget is None:
+            return nullcontext()
+
+        return skill_run(
+            skill_id,
+            spent_usd=spent_usd,
+            budget_usd=budget,
+        )
+
     async def analyze(
         self,
         text: str,
