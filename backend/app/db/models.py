@@ -160,6 +160,10 @@ class Job(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     __table_args__ = (
         CheckConstraint(
@@ -168,6 +172,7 @@ class Job(Base):
         ),
         CheckConstraint("attempts >= 0", name="chk_job_attempts"),
         Index("idx_jobs_compilation_id", "compilation_id"),
+        Index("idx_jobs_retry_schedule", "status", "job_type", "next_attempt_at"),
     )
 
 
@@ -222,6 +227,9 @@ class DesignRun(Base):
     )
     status: Mapped[str] = mapped_column(
         String(30), nullable=False, server_default=text("'queued'"),
+    )
+    queue_job_id: Mapped[str | None] = mapped_column(
+        String(36), nullable=True,
     )
     step: Mapped[str | None] = mapped_column(String(30))
     analyzed: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

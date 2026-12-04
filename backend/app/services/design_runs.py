@@ -8,14 +8,17 @@ network calls are awaited as normal.
 """
 import asyncio
 from backend.app.pipeline.core_adapter import get_pipeline
+from backend.app.services.initialization_retry import retry_initialization
 import copy
 import logging
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from rq import get_current_job
+from rq.timeouts import JobTimeoutException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -58,6 +61,7 @@ def create_run(db: Session, project_id: UUID, request_text: str, targets: Sequen
         request_text=request_text,
         selected_targets=list(targets),
         status="queued",
+        queue_job_id=str(uuid4()),
         progress=[],
         issues=[],
         usage={},
@@ -68,12 +72,23 @@ def create_run(db: Session, project_id: UUID, request_text: str, targets: Sequen
     return run
 
 
-def claim_for_answers(db: Session, run_id: UUID) -> bool:
+def claim_for_answers(
+    db: Session,
+    run_id: UUID,
+    queue_job_id: str | None = None,
+) -> bool:
     """Move needs_input -> running in one statement, so two answer requests cannot both win."""
     claimed = (
         db.query(DesignRun)
         .filter(DesignRun.id == run_id, DesignRun.status == "needs_input")
-        .update({"status": "running", "updated_at": _now()}, synchronize_session=False)
+        .update(
+            {
+                "status": "running",
+                "updated_at": _now(),
+                "queue_job_id": queue_job_id or str(uuid4()),
+            },
+            synchronize_session=False,
+        )
     )
     db.commit()
     return claimed == 1
@@ -184,6 +199,9 @@ async def _execute(session_factory: SessionFactory, run_id: UUID, call: Callable
 
         try:
             await call(db, run, _saver(db, run))
+        except JobTimeoutException:
+            db.rollback()
+            raise
         except Exception:
             # Details go to the log only; the user gets the generic message.
             logger.exception("Design run %s crashed", run_id)
@@ -208,18 +226,45 @@ def _mark_pipeline_initialization_failed(run_id: UUID) -> None:
             return
 
         run.status = "failed"
-        run.error_code = "internal_error"
-        run.user_message = INTERNAL_ERROR_MESSAGE
+        run.error_code = "pipeline_initialization_failed"
+        run.user_message = "The design service could not start. Please try again later."
         run.updated_at = _now()
         run.completed_at = run.updated_at
         db.commit()
 
 
+def _is_current_queue_execution(
+    run_id: UUID,
+    expected_status: str,
+) -> bool:
+    job = get_current_job()
+
+    with session_scope() as db:
+        run = db.get(DesignRun, run_id)
+
+        if run is None or run.status != expected_status:
+            return False
+
+        if job is not None and run.queue_job_id != job.id:
+            logger.warning(
+                "Ignoring stale execution for design run %s",
+                run_id,
+            )
+            return False
+
+        return True
+
+
 def execute_start_job(run_id: str) -> None:
     parsed_run_id = UUID(run_id)
 
+    if not _is_current_queue_execution(parsed_run_id, "queued"):
+        return
+
     try:
-        pipeline = get_pipeline()
+        pipeline = retry_initialization(get_pipeline)
+    except JobTimeoutException:
+        raise
     except Exception:
         logger.exception(
             "Failed to initialize pipeline for design run %s",
@@ -243,8 +288,13 @@ def execute_answers_job(
 ) -> None:
     parsed_run_id = UUID(run_id)
 
+    if not _is_current_queue_execution(parsed_run_id, "running"):
+        return
+
     try:
-        pipeline = get_pipeline()
+        pipeline = retry_initialization(get_pipeline)
+    except JobTimeoutException:
+        raise
     except Exception:
         logger.exception(
             "Failed to initialize pipeline for design run %s",

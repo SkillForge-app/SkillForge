@@ -1,8 +1,6 @@
 ﻿import logging
 
-from rq import SimpleWorker
-
-from backend.app.queues import redis_connection, skills_queue
+from backend.app.services.worker_runtime import run_queue_worker
 
 
 logging.basicConfig(
@@ -10,18 +8,9 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 
-logger = logging.getLogger("skillforge.design_worker")
-
 
 def main() -> None:
-    logger.info("SkillForge Design Worker started")
-
-    worker = SimpleWorker(
-        [skills_queue],
-        connection=redis_connection,
-    )
-
-    worker.work()
+    run_queue_worker()
 
 
 if __name__ == "__main__":

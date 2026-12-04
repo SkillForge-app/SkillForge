@@ -262,3 +262,107 @@ def test_compile_job_marks_unsupported_platform_failed(
     )
 
     assert not workspace_dir.exists()
+@pytest.mark.parametrize("recover", [True, False])
+def test_compilation_retry_lifecycle(
+    db,
+    tmp_path,
+    monkeypatch,
+    recover,
+):
+    from datetime import datetime, timedelta, timezone
+
+    from backend.app.core.config import settings
+    from backend.app.services.compilation_service import COMPILERS
+    from backend.app.services.job_service import claim_next_job
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "JOB_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(settings, "JOB_RETRY_DELAY_SECONDS", 10)
+    monkeypatch.setattr(settings, "JOB_RETRY_MAX_DELAY_SECONDS", 30)
+
+    job_id, compilation_id = create_running_job(db)
+
+    original_compiler = COMPILERS["claude_code"]
+
+    class TemporaryFailureCompiler:
+        def compile(self, *args, **kwargs):
+            raise TimeoutError("Temporary compilation failure")
+
+    monkeypatch.setitem(
+        COMPILERS,
+        "claude_code",
+        TemporaryFailureCompiler,
+    )
+
+    compile_job(db, job_id)
+
+    job = db.get(Job, job_id)
+    compilation = db.get(Compilation, compilation_id)
+
+    assert job.status == "queued", (
+        f"Job status: {job.status}, "
+        f"Error: {job.error_message}, "
+        f"Attempts: {job.attempts}, "
+        f"Compilation status: {compilation.status}"
+    )
+    assert job.attempts == 1
+    assert job.next_attempt_at is not None
+    assert job.completed_at is None
+    assert compilation.status == "pending"
+    assert "Temporary compilation failure" in job.error_message
+
+    # The retry must not run before its scheduled time.
+    assert claim_next_job(db) is None
+
+    # Simulate the retry delay passing.
+    job.next_attempt_at = (
+        datetime.now(timezone.utc) - timedelta(seconds=1)
+    )
+    db.commit()
+
+    claimed = claim_next_job(db)
+
+    assert claimed is not None
+    assert claimed.id == job_id
+    assert claimed.attempts == 2
+
+    if recover:
+        monkeypatch.setitem(
+            COMPILERS,
+            "claude_code",
+            original_compiler,
+        )
+
+        compile_job(db, job_id)
+
+        assert job.status == "completed"
+        assert compilation.status == "completed"
+        assert job.next_attempt_at is None
+        assert job.error_message is None
+
+    else:
+        compile_job(db, job_id)
+
+        assert job.status == "queued"
+        assert job.attempts == 2
+        assert job.next_attempt_at is not None
+
+        job.next_attempt_at = (
+            datetime.now(timezone.utc) - timedelta(seconds=1)
+        )
+        db.commit()
+
+        claimed = claim_next_job(db)
+
+        assert claimed is not None
+        assert claimed.attempts == 3
+
+        compile_job(db, job_id)
+
+        assert job.status == "failed"
+        assert compilation.status == "failed"
+        assert job.attempts == 3
+        assert job.next_attempt_at is None
+        assert job.completed_at is not None
+        assert "Temporary compilation failure" in job.error_message
+        assert claim_next_job(db) is None
