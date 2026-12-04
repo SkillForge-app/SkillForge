@@ -1,3 +1,25 @@
+
+from fastapi import Depends
+from sqlalchemy.orm import Session
+
+from backend.app.core.auth_dependencies import (
+    get_current_user,
+    require_admin,
+)
+from backend.app.db.models import User
+from backend.app.db.session import get_db
+from backend.app.schemas.auth import (
+    AuthResponse,
+    UserLoginRequest,
+    UserRegisterRequest,
+    UserResponse,
+)
+from backend.app.services.auth_service import (
+    login_user,
+    oauth_user,
+    register_user,
+)
+
 from authlib.integrations.base_client import OAuthError
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
@@ -133,15 +155,46 @@ async def get_oauth_identity(
         ) from exc
 
 
-@router.get("/{provider}/callback")
+
+@router.get("/{provider}/callback", response_model=AuthResponse)
 async def oauth_callback(
     provider: OAuthProvider,
     request: Request,
-) -> Response:
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    identity = await get_oauth_identity(provider, request)
 
-    await get_oauth_identity(provider, request)
+    if identity.provider != provider:
+        raise HTTPException(status_code=401, detail="Invalid OAuth provider")
 
-    raise HTTPException(
-        status_code=501,
-        detail="OAuth account integration is pending",
-    )
+    return oauth_user(db, identity)
+
+
+@router.post("/register", response_model=AuthResponse, status_code=201)
+def register(
+    payload: UserRegisterRequest,
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    return register_user(db, payload)
+
+
+@router.post("/login", response_model=AuthResponse)
+def login(
+    payload: UserLoginRequest,
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    return login_user(db, payload)
+
+
+@router.get("/me", response_model=UserResponse)
+def me(
+    user: User = Depends(get_current_user),
+) -> UserResponse:
+    return UserResponse.model_validate(user)
+
+
+@router.get("/admin/check", response_model=UserResponse)
+def admin_check(
+    user: User = Depends(require_admin),
+) -> UserResponse:
+    return UserResponse.model_validate(user)

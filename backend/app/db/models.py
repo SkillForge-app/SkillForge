@@ -483,6 +483,13 @@ class EvaluationScore(Base):
 # BE-02: SkillForge application database models
 
 class User(Base):
+    full_name: Mapped[str] = mapped_column(
+        String(100), nullable=False, server_default=text("'User'")
+    )
+    is_active: Mapped[bool] = mapped_column(
+        nullable=False, server_default=text("true")
+    )
+
     __tablename__ = "users"
 
     id: Mapped[UUID] = mapped_column(
@@ -503,6 +510,8 @@ class User(Base):
     )
 
     __table_args__ = (
+        Index("uq_users_email_lower", text("lower(email)"), unique=True),
+
         CheckConstraint(
             "role IN ('user', 'admin')",
             name="chk_user_role",
@@ -651,5 +660,33 @@ class Rating(Base):
         CheckConstraint(
             "score BETWEEN 1 AND 5",
             name="chk_rating_score",
+        ),
+    )
+
+
+class OAuthIdentity(Base):
+    __tablename__ = "oauth_identities"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    provider_user_id: Mapped[str] = mapped_column(
+        String(255), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "provider_user_id",
+            name="uq_oauth_provider_identity",
+        ),
+        CheckConstraint(
+            "provider IN ('github', 'google')",
+            name="chk_oauth_provider",
         ),
     )
