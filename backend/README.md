@@ -96,12 +96,14 @@ Local development validation:
 
 - Ruff: passed.
 - Mypy: 51 source files checked successfully.
-- Pytest: 199 passed, 1 skipped, 4 warnings.
+- Pytest: 203 passed, 1 skipped, 5 warnings.
 - Database migration upgrade and downgrade: passed.
 - Real Redis retry test: passed.
 - Real Redis failure callback test: passed.
 - PostgreSQL failure handler integration: passed.
 - Design initialization retries: passed.
+- Benchmark preparation retries: passed.
+- Real worker retry exhaustion and failure persistence: passed.
 - Redis worker timeout and PostgreSQL failure persistence: passed.
 - Compilation subprocess execution: passed.
 - Compilation timeout and retry lifecycle: passed.
@@ -118,7 +120,8 @@ Local development validation:
 
 - AI execution is not automatically repeated after model calls begin,
   to avoid duplicate costs and side effects.
-- Benchmark execution does not automatically retry.
+- Benchmark preparation retries transient failures before AI execution.
+- Benchmark model execution is not automatically repeated.
 - Windows SimpleWorker timeout detection may be delayed by blocking calls.
 - Linux worker validation requires successful CI execution.
 - Full concurrent execution testing remains pending.

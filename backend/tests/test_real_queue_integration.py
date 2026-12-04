@@ -109,3 +109,109 @@ def test_real_worker_timeout_persists_failure(monkeypatch):
 
         db.commit()
         db.close()
+
+
+def test_real_worker_exhausts_initialization_retries(monkeypatch):
+    from backend.app.core.config import settings
+
+    if os.getenv("BE06_REDIS_INTEGRATION") != "1":
+        pytest.skip("Redis integration test is not enabled")
+
+    if not os.getenv("DATABASE_URL", "").endswith("/skillforge_test"):
+        pytest.fail("A dedicated test database is required")
+
+    assert redis_connection.ping()
+
+    queue = Queue(
+        f"be06-retry-integration-{uuid4().hex}",
+        connection=redis_connection,
+    )
+
+    attempts_key = f"be06-attempts:{uuid4().hex}"
+
+    monkeypatch.setattr(settings, "JOB_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(settings, "JOB_RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "JOB_RETRY_MAX_DELAY_SECONDS", 0)
+
+    def failing_pipeline():
+        redis_connection.incr(attempts_key)
+        raise ConnectionError("Pipeline temporarily unavailable")
+
+    monkeypatch.setattr(
+        design_runs,
+        "get_pipeline",
+        failing_pipeline,
+    )
+
+    db = SessionLocal()
+    project_id = None
+    run_id = None
+    job = None
+
+    try:
+        project = Project(name=f"BE06 Retry Test {uuid4()}")
+        db.add(project)
+        db.commit()
+
+        project_id = project.id
+
+        run = design_runs.create_run(
+            db,
+            project_id,
+            "Create a Python assistant",
+            ["claude"],
+        )
+
+        run_id = run.id
+
+        job = queue.enqueue(
+            "backend.app.services.design_runs.execute_start_job",
+            str(run_id),
+            job_id=run.queue_job_id,
+            job_timeout=30,
+            on_failure=handle_queue_failure,
+            result_ttl=60,
+            failure_ttl=60,
+        )
+
+        worker_class = SimpleWorker if os.name == "nt" else Worker
+
+        worker = worker_class(
+            [queue],
+            connection=redis_connection,
+        )
+
+        worker.work(burst=True)
+
+        db.expire_all()
+        updated_run = db.get(DesignRun, run_id)
+
+        assert redis_connection.get(attempts_key) == b"3"
+        assert updated_run is not None
+        assert updated_run.status == "failed"
+        assert updated_run.error_code == "pipeline_initialization_failed"
+        assert updated_run.user_message
+        assert updated_run.completed_at is not None
+        assert updated_run.spec_version_id is None
+
+    finally:
+        db.rollback()
+
+        if job is not None:
+            job.delete()
+
+        queue.delete()
+        redis_connection.delete(attempts_key)
+
+        if run_id is not None:
+            db.query(DesignRun).filter(
+                DesignRun.id == run_id
+            ).delete()
+
+        if project_id is not None:
+            db.query(Project).filter(
+                Project.id == project_id
+            ).delete()
+
+        db.commit()
+        db.close()

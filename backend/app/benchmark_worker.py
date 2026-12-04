@@ -33,6 +33,9 @@ from backend.app.db.models import (  # noqa: E402
     SpecVersion,
 )
 from backend.app.db.session import SessionLocal  # noqa: E402
+from backend.app.services.initialization_retry import (  # noqa: E402
+    retry_initialization,
+)
 logger = logging.getLogger("skillforge.benchmark_worker")
 COMPILERS = {
     "claude_code": (ClaudeCompiler, CLAUDE_CODE_SCHEMA),
@@ -99,7 +102,9 @@ def run_benchmark_job(run_id: str) -> None:
         )
         if not release_dir.is_absolute():
             release_dir = (AI_ROOT / release_dir).resolve()
-        benchmark = load_skill(release_dir, skill_name)
+        benchmark = retry_initialization(
+            lambda: load_skill(release_dir, skill_name)
+        )
         output_dir = (
             Path(settings.ARTIFACTS_DIR)
             / "benchmark_runs"

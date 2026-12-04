@@ -226,8 +226,8 @@ def _mark_pipeline_initialization_failed(run_id: UUID) -> None:
             return
 
         run.status = "failed"
-        run.error_code = "internal_error"
-        run.user_message = INTERNAL_ERROR_MESSAGE
+        run.error_code = "pipeline_initialization_failed"
+        run.user_message = "The design service could not start. Please try again later."
         run.updated_at = _now()
         run.completed_at = run.updated_at
         db.commit()
