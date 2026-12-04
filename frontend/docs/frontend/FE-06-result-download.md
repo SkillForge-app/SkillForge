@@ -1,6 +1,6 @@
 # FE-06 — Result and download page v0
 
-**Status:** UI states implemented; job/package API integration pending  
+**Status:** UI states implemented; compilation and BE-10 download-link integration pending
 **Route:** `/skills/jobs/[jobId]/result`  
 **Dependencies:** BE-08 job status, BE-10 package/download
 
@@ -19,9 +19,21 @@ The route defaults to the pending state. For UI review, use `?preview=failed` or
 These query values are local presentation previews, not backend status values. The ready preview
 clearly identifies itself as sample UI and does not pretend to download a package.
 
-## API boundary
+## API boundary and BE-10 download link
 
-The Backend contract currently does not include the BE-08 job status or BE-10 package/download
-operations. Once those are added to OpenAPI, replace the preview state with the API response and
-enable each platform's download only when its response contains a usable URL or stream. FE-06 is
-complete when job status and package download work end to end on staging.
+BE-10 documents `POST /api/v1/runs/{run_id}/download-link` ([package-builder contract](https://github.com/SkillForge-app/SkillForge/blob/be-10-package-builder/backend/docs/package-builder.md)), returning `package_id`,
+`compilation_id`, `download_url`, `checksum`, `size_bytes`, `file_count`, `expires_in`, and
+`expires_at`. The frontend will use the returned expiring URL for the download action and display
+the package metadata where useful. The existing `GET /api/v1/runs/{run_id}/download` ZIP route
+remains available.
+
+The `{run_id}` for this endpoint is a **compilation run ID**, not the Design Run ID used by the
+current page route. Full wiring therefore needs the completed Design Run's `project_id` and
+`spec_version_id`, a compilation `POST /api/v1/runs` for the selected platform, and the resulting
+compilation ID. The route should not request a download link until that compilation is completed.
+
+BE-10 currently notes that object storage is disabled by default and auth/ownership authorization
+is pending. Live download-link verification needs a configured storage-enabled integration
+environment and a confirmed access-control setup. Keep the download disabled until the frontend
+has a real completed compilation ID and receives a valid link. FE-06 is complete when creation,
+status, link issuance, and package download work end to end in the agreed environment.
