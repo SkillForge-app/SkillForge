@@ -9,4 +9,5 @@
 **/.env.*
 **/*.pyc
 **/artifacts
-*.zip
+*.zipbackend/.venv
+backend/.env
