@@ -56,8 +56,8 @@ Secrets must not be committed.
 
 ## Pending Verification
 
-- GitHub Actions full test suite.
-- Real GitHub and Google OAuth integration.
+- GitHub Actions #48: passed.
+- Real GitHub and Google OAuth login: passed.
 - BE-02 dependency approval pending Mohannad's response.
 - Final PR review and approval.
 
