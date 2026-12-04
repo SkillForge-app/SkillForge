@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 from pydantic import ValidationError
 
 from backend.app.schemas.projects import ProjectUpdate
@@ -95,3 +95,83 @@ def test_design_run_status_enum():
     assert set(
         contract["DesignRunResponse"]["properties"]["status"]["enum"]
     ) == expected
+
+
+@pytest.mark.parametrize(
+    "field,model",
+    [
+        ("questions", "ClarifyingQuestion"),
+        ("progress", "ProgressEvent"),
+        ("issues", "IssueRecord"),
+    ],
+)
+def test_design_run_nested_schemas(field, model):
+    schemas = app.openapi()["components"]["schemas"]
+    items = schemas["DesignRunResponse"]["properties"][field]["items"]
+    assert items["$ref"] == f"#/components/schemas/{model}"
+    assert model in schemas
+
+
+@pytest.mark.parametrize(
+    "model_name,payload",
+    [
+        (
+            "ClarifyingQuestion",
+            {"id": "q1", "text": "Who is the audience?", "about": "audience"},
+        ),
+        (
+            "ProgressEvent",
+            {
+                "step": "design",
+                "stage": "started",
+                "attempt": None,
+                "message": "Starting design",
+            },
+        ),
+        (
+            "IssueRecord",
+            {
+                "path": "skill.name",
+                "code": "invalid",
+                "message": "Invalid name",
+                "severity": "error",
+            },
+        ),
+    ],
+)
+def test_valid_design_run_payloads(model_name, payload):
+    from backend.app.schemas import design_runs
+
+    model = getattr(design_runs, model_name)
+    assert model.model_validate(payload).model_dump() == payload
+
+
+@pytest.mark.parametrize(
+    "model_name,payload",
+    [
+        (
+            "ClarifyingQuestion",
+            {"id": "q9", "text": "Question", "about": "audience"},
+        ),
+        (
+            "ProgressEvent",
+            {"step": "design", "stage": "unknown", "message": "Invalid"},
+        ),
+        (
+            "IssueRecord",
+            {
+                "path": "skill.name",
+                "code": "invalid",
+                "message": "Invalid",
+                "severity": "unknown",
+            },
+        ),
+    ],
+)
+def test_invalid_design_run_payloads(model_name, payload):
+    from backend.app.schemas import design_runs
+
+    model = getattr(design_runs, model_name)
+
+    with pytest.raises(ValidationError):
+        model.model_validate(payload)

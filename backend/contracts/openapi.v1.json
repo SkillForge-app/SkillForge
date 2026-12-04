@@ -406,6 +406,39 @@
         "title": "BenchmarkTaskResponse",
         "type": "object"
       },
+      "ClarifyingQuestion": {
+        "properties": {
+          "about": {
+            "enum": [
+              "audience",
+              "outputs",
+              "platforms",
+              "scope",
+              "tone",
+              "constraints",
+              "domain"
+            ],
+            "title": "About",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^q[1-5]$",
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "about"
+        ],
+        "title": "ClarifyingQuestion",
+        "type": "object"
+      },
       "DesignRunAnswers": {
         "properties": {
           "answers": {
@@ -497,16 +530,14 @@
           },
           "issues": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/IssueRecord"
             },
             "title": "Issues",
             "type": "array"
           },
           "progress": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/ProgressEvent"
             },
             "title": "Progress",
             "type": "array"
@@ -518,8 +549,7 @@
           },
           "questions": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/ClarifyingQuestion"
             },
             "title": "Questions",
             "type": "array"
@@ -668,6 +698,84 @@
           "message"
         ],
         "title": "HomeResponse",
+        "type": "object"
+      },
+      "IssueRecord": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "severity": {
+            "default": "error",
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "code",
+          "message"
+        ],
+        "title": "IssueRecord",
+        "type": "object"
+      },
+      "ProgressEvent": {
+        "properties": {
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "started",
+              "attempt",
+              "repairing",
+              "done",
+              "failed"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "step": {
+            "enum": [
+              "analyze",
+              "clarify",
+              "design"
+            ],
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "stage",
+          "message"
+        ],
+        "title": "ProgressEvent",
         "type": "object"
       },
       "ProjectCreate": {
