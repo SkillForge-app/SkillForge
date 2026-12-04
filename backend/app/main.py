@@ -1,5 +1,6 @@
-﻿from fastapi import FastAPI
+from fastapi import FastAPI
 from pydantic import BaseModel
+from starlette.middleware.sessions import SessionMiddleware
 
 from backend.app.api.routes.repositories import router as repositories_router
 from backend.app.api.routes.projects import router as projects_router
@@ -8,6 +9,8 @@ from backend.app.api.routes.runs import router as runs_router
 from backend.app.api.routes.design_runs import router as design_runs_router
 from backend.app.api.routes.benchmark import router as benchmark_router
 from backend.app.api.routes.scorecards import router as scorecards_router
+from backend.app.api.routes.auth import router as auth_router
+
 from backend.app.core.config import settings
 from backend.app.core.logging_config import setup_logging
 
@@ -27,6 +30,22 @@ app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
 )
+
+
+if settings.SESSION_SECRET_KEY:
+    if len(settings.SESSION_SECRET_KEY.encode("utf-8")) < 32:
+        raise RuntimeError(
+            "SESSION_SECRET_KEY must contain at least 32 bytes"
+        )
+
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=settings.SESSION_SECRET_KEY,
+        session_cookie="skillforge_session",
+        max_age=600,
+        same_site="lax",
+        https_only=not settings.DEBUG,
+    )
 
 
 @app.get(
@@ -65,3 +84,4 @@ app.include_router(runs_router)
 app.include_router(design_runs_router)
 app.include_router(benchmark_router)
 app.include_router(scorecards_router)
+app.include_router(auth_router)

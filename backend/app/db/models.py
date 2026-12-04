@@ -478,3 +478,215 @@ class EvaluationScore(Base):
         Index("idx_evaluation_scores_run_id", "run_id"),
         Index("idx_evaluation_scores_metric_name", "metric_name"),
     )
+
+
+# BE-02: SkillForge application database models
+
+class User(Base):
+    full_name: Mapped[str] = mapped_column(
+        String(100), nullable=False, server_default=text("'User'")
+    )
+    is_active: Mapped[bool] = mapped_column(
+        nullable=False, server_default=text("true")
+    )
+
+    __tablename__ = "users"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    email: Mapped[str] = mapped_column(
+        String(320), nullable=False, unique=True,
+    )
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(
+        String(20), nullable=False,
+        server_default=text("'user'"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (
+        Index("uq_users_email_lower", text("lower(email)"), unique=True),
+
+        CheckConstraint(
+            "role IN ('user', 'admin')",
+            name="chk_user_role",
+        ),
+    )
+
+
+class SkillRequest(Base):
+    __tablename__ = "skill_requests"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True,
+    )
+    request_text: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(30), nullable=False,
+        server_default=text("'pending'"),
+    )
+    selected_targets: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb"),
+    )
+    questions: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb"),
+    )
+    answers: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+
+class Skill(Base):
+    __tablename__ = "skills"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True,
+    )
+    request_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("skill_requests.id"), index=True,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    is_public: Mapped[bool] = mapped_column(
+        nullable=False, server_default=text("false"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+
+class SkillVersion(Base):
+    __tablename__ = "skill_versions"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    skill_id: Mapped[UUID] = mapped_column(
+        ForeignKey("skills.id"), nullable=False, index=True,
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    spec_data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "skill_id", "version_number",
+            name="uq_skill_version_number",
+        ),
+        CheckConstraint(
+            "version_number > 0",
+            name="chk_skill_version_positive",
+        ),
+    )
+
+
+class Package(Base):
+    __tablename__ = "packages"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    skill_version_id: Mapped[UUID] = mapped_column(
+        ForeignKey("skill_versions.id"), nullable=False, index=True,
+    )
+    target_platform: Mapped[str] = mapped_column(
+        String(100), nullable=False,
+    )
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "skill_version_id", "target_platform",
+            name="uq_package_version_platform",
+        ),
+    )
+
+
+class Rating(Base):
+    __tablename__ = "ratings"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True,
+    )
+    skill_version_id: Mapped[UUID] = mapped_column(
+        ForeignKey("skill_versions.id"), nullable=False, index=True,
+    )
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    feedback: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "skill_version_id",
+            name="uq_rating_user_version",
+        ),
+        CheckConstraint(
+            "score BETWEEN 1 AND 5",
+            name="chk_rating_score",
+        ),
+    )
+
+
+class OAuthIdentity(Base):
+    __tablename__ = "oauth_identities"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    provider_user_id: Mapped[str] = mapped_column(
+        String(255), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "provider_user_id",
+            name="uq_oauth_provider_identity",
+        ),
+        CheckConstraint(
+            "provider IN ('github', 'google')",
+            name="chk_oauth_provider",
+        ),
+    )
