@@ -126,7 +126,7 @@ Once a folder is on `main`, it comes from the tag itself and its line is ignored
    git tag -a v0.2.0-rc.1 -m "v0.2.0-rc.1" <merge commit>
    git push origin v0.2.0-rc.1
    ```
-4. **Watch the run** (Actions → release). `meta`, `ci` and `staging` run on their own, in about 20–30 minutes.
+4. **Watch the run** (Actions → release). `meta`, `ci` and `staging` run on their own, in about 5 minutes (v0.1.0-rc.1: 3 minutes 30 seconds).
 5. **Approve production** when `staging` is green and nothing else is going on: Review deployments → production →
    Approve. Reject if anything looks wrong.
 6. **Check** the GitHub Release (Releases page): its notes and its pre-release flag.
@@ -144,7 +144,23 @@ Once a folder is on `main`, it comes from the tag itself and its line is ignored
 
 ## How OPS-15's "done when" is met
 
-**Done when: rehearsed end to end on staging.** The rehearsal results are recorded below.
+**Done when: rehearsed end to end on staging.** Rehearsed on 5 Dec 2026 with the pre-release tag **`v0.1.0-rc.1`**
+(annotated, on commit `0115aef` of the `OPS-15-release` branch). One run, from the tag push to the published
+release, took 6 minutes 35 seconds:
+[release run 47555744780](https://github.com/SkillForge-app/SkillForge/actions/runs/47555744780).
+
+| Step | Result | Evidence |
+|---|---|---|
+| `meta` | Passed: the tag form is valid; it is an rc, so no `main` check; both sources are pinned; `CHANGELOG.md` matches git (33 PRs, #1–#70) | [job](https://github.com/SkillForge-app/SkillForge/actions/runs/47555744780/job/145785445725) |
+| `ci` | Passed: the whole CI on the tag, every department's workflow included (`ai`, `backend`, `frontend`, `data`), plus `repo-checks` and `secret-scan` | [`ci-ok`](https://github.com/SkillForge-app/SkillForge/actions/runs/47555744780/job/145786055146) |
+| `staging` | Passed: `skillforge-api`, `-worker` and `-web` were built as `:0.1.0-rc.1` from Backend `b1826fe` and Frontend `30d4f7a`. Every row of the health table was up (postgres, redis, migrate at `be05_request_analysis`, api, seed, worker, web). The smoke test passed: every container ran the `0.1.0-rc.1` images, a project went through create, read, delete and 404, and the web app served its assets | [job](https://github.com/SkillForge-app/SkillForge/actions/runs/47555744780/job/145786094544); deployment 8314072733 |
+| `production` approval | The job waited until `zaid2658a-debug` approved it in the GitHub UI | [job](https://github.com/SkillForge-app/SkillForge/actions/runs/47555744780/job/145786564884); deployment 8314091310 |
+| `production` deploy | The no-op step ran (no host until OPS-16) | same job |
+| GitHub Release | Published by the workflow as a **pre-release**, with the changelog section and the built-from commits as notes | [v0.1.0-rc.1](https://github.com/SkillForge-app/SkillForge/releases/tag/v0.1.0-rc.1) |
+
+Before that run, the same `staging` steps were rehearsed on a laptop, in a separate compose project. The first
+try found that the `Frontend` head (`6e9f27c`) doesn't build, which is why releases now pin their sources. With the
+pins, the stack and the smoke test passed, and the smoke test failed as it should when given the wrong image tag.
 
 ## Release tags and the `production` rule
 

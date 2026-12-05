@@ -92,7 +92,8 @@ jobs:
     name: staging
     needs: [meta, ci]
     runs-on: ubuntu-24.04
-    # The api, worker and web images from scratch, plus one 66 MB model download: about 15-25 minutes.
+    # The api, worker and web images from scratch, plus one 66 MB model download: 1.5 minutes for
+    # v0.1.0-rc.1. The limit leaves room for a slow registry or a cold npm cache.
     timeout-minutes: 60
     environment:
       name: staging
