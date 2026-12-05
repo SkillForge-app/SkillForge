@@ -73,7 +73,7 @@ Created on 5 Dec 2026, and in `devops/github/setup-org.sh` (section "Environment
 | Environment | Approval | Branches that may deploy |
 |---|---|---|
 | `staging` | None | Any |
-| `production` | `zaid2658a-debug` must approve each deployment (`PRODUCTION_REVIEWERS` in `setup-org.sh`). Self-review is allowed: the lead is the only reviewer | `main` only |
+| `production` | One of `zaid2658a-debug` (the lead) or `engyousefk04-dot` (the on-call backup) must approve each deployment (`PRODUCTION_REVIEWERS` in `setup-org.sh`). Self-review is allowed, so either can deploy while the other is away | `main` only |
 
 A deploy job (OPS-16) names its environment and reads that environment's secrets:
 
@@ -200,5 +200,4 @@ gitleaks git --log-opts=HEAD --config devops/ci/gitleaks.toml \
 - **AI:** `BRAVE_SEARCH_API_KEY` is read by `ai/core/knowledge/search.py` but missing from `ai/.env.example`.
 - **OPS-16:** the first deploy job uses the `staging` and `production` environments, and the environment secrets
   are added then.
-- `production` has one reviewer. To add the backup (`engyousefk04-dot`), add the name to `PRODUCTION_REVIEWERS` in
-  `setup-org.sh` and re-run it.
+- To change who may approve `production` deployments, edit `PRODUCTION_REVIEWERS` in `setup-org.sh` and re-run it.

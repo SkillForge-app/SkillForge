@@ -56,11 +56,13 @@ MEMBERS=(
   "devops mmtrabya member"
 )
 
-# Deployment environments (OPS-05, devops/secrets.md). staging: no rules. production: these users
-# must approve each deployment, and only `main` may deploy. prevent_self_review stays off: the lead
-# is the only reviewer, so with it on nobody could approve the lead's own deployments.
+# Deployment environments (OPS-05, devops/secrets.md). staging: no rules. production: one of these
+# users must approve each deployment, and only `main` may deploy. The lead, and the on-call backup
+# (devops/oncall.md) for when the lead is away. prevent_self_review stays off: with it on, a
+# deployment either of them starts would wait for the other one.
 PRODUCTION_REVIEWERS=(
   "zaid2658a-debug"
+  "engyousefk04-dot"
 )
 
 # Labels: "name|color|description"
