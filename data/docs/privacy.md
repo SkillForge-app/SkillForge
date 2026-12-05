@@ -65,5 +65,5 @@ The command that would do it, `remove-url`, is on the branch **`fix/remove-url-c
 - Any retention period for backups, or a rule for deleting from backups.
 - Whether text can be recovered from an embedding.
 - Any schedule for `run_daily_jobs()` (DE-14 says it waits for DevOps).
-- How a deletion request would reach DE, and the agreed time to answer it: both **open** in `proposals/de-13-user-data.md`. Backend's answers of 2 December (request text does not reach DE; their own deletion is not complete) are on the branch `fix/proposals-backend-answers`, not merged.
+- How a deletion request would reach DE, and the agreed time to answer it: both **open** in `proposals/de-13-user-data.md`. Backend's answers of 2 December (request text does not reach DE; their own deletion is not complete) are recorded in the proposals on `Data-Engineering` (PR #52), not on `main` yet.
 - Whether a licence or legal review of storing page text was done: no file says so.
