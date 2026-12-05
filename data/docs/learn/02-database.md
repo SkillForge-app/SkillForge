@@ -35,7 +35,7 @@ active_config (صف واحد بس)
 | `host` | الـ host بحروف صغيرة (للـ rate limit والـ robots) |
 | `source_type` | `web_page` أو `skill_md` أو `repo_file` |
 | `license`, `license_source` | آخر ترخيص معروف (SPDX id أو `unknown`) وإزاي عرفناه: `page` أو `repo` أو `manual` أو `unknown` |
-| `robots_allowed`, `robots_checked_at` | نتيجة robots.txt (NULL = لسه ما اتفحصش) |
+| `robots_allowed`, `robots_checked_at` | نتيجة robots.txt (NULL = لسه ما اتفحصش، أو ممكن كمان "القواعد مش معروفة": `robots.txt` ما قدرناش نقراه) |
 
 ### `source_domains`: الصفحة دي اتجمعت لأنهي skill domain
 

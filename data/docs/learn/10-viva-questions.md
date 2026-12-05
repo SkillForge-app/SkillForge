@@ -34,7 +34,7 @@ crawler يجيبها ← `process_document` يطبّع الـ URL، يستخرج
 ## ب) الـ Crawler والأمان
 
 **10. إزاي بتضمن إنك ما بتزحفش على URL ممنوع؟**
-بنقرا robots.txt قبل أي طلب (cache 24 ساعة)، والـ URL الممنوع **ما بيتطلبش أبدًا** (اختبار `test_a_url_disallowed_by_robots_txt_is_never_requested`). 404/410 = مسموح، 401/403 = نمنع الـ origin كله، أي خطأ = ممنوع 10 دقايق. وكمان denylist يدوية. **حد صريح:** استخدمنا `urllib.robotparser` وبيتجاهل الـ wildcards (`*` و`$`) وبياخد أول قاعدة مش أطول match. جرّبت على Python 3.11.9. ده في `self-review.md` وهنصلّحه (parser بتاعنا حسب RFC 9309).
+بنقرا robots.txt قبل أي طلب (cache 24 ساعة)، والـ URL الممنوع **ما بيتطلبش أبدًا** (اختبار `test_a_url_disallowed_by_robots_txt_is_never_requested`). 404/410 = مسموح، 401/403 = نمنع الـ origin كله، أي خطأ = ممنوع 10 دقايق. وكمان denylist يدوية. الـ parser بتاعنا (`robots_rules.py`) حسب RFC 9309: بيفهم `*` و`$`، وأطول قاعدة تكسب، ولو اتساوت Allow تكسب (`test_robots_rfc9309.py`). كنا مستخدمين `urllib.robotparser` وده ما كانش بيعمل كده (`self-review.md` 2)، واتغيّر.
 
 **11. إيه الـ rate limit؟**
 ثانية على الأقل بين طلبين لنفس الـ host (`min_interval = 1.0`)، و`Crawl-delay` من robots بيرفعها. المفتاح `host_key` بيعتبر `example.org:443` و`example.org` نفس الـ host. (`crawler/ratelimit.py`)
@@ -43,7 +43,7 @@ crawler يجيبها ← `process_document` يطبّع الـ URL، يستخرج
 لو الانتظار داخل `max_wait` (60 ثانية) بنستنى ونعيد. لو أكبر، الصفحة بتفشل فورًا (من غير ما نستنى ولا نضغط) وبتتسجل في `pages_failed`، والـ re-crawl schedule بيرجعلها. (اختبار بقيمة 7 ثواني مقابل `max_wait=3`.)
 
 **13. إزاي بتوفّر على السيرفر؟**
-ETag و`If-Modified-Since`: لو 304 مابننزّلش الصفحة. **حد:** الـ validators في الذاكرة بس (مش في الداتابيز)، وفيه عيب معروف: بتتحدّث قبل ما المعالجة تنجح (`self-review.md` نقطة 4).
+ETag و`If-Modified-Since`: لو 304 مابننزّلش الصفحة. **حد:** الـ validators في الذاكرة بس (مش في الداتابيز). كان فيه عيب إنها بتتحدّث قبل ما المعالجة تنجح (`self-review.md` نقطة 4)، **واتصلّح**: صفحة المعالجة فشلت فيها بتتطلب تاني كاملة (`test_validators_are_not_kept_for_a_page_the_pipeline_failed_on`).
 
 **14. هوية الـ crawler؟**
 User-Agent معروف: `SkillForgeBot/0.1 (+https://github.com/SkillForge-app/SkillForge; ...)`. مش متخفّي.
@@ -106,7 +106,7 @@ raw HTML 30 يوم، نص نضيف لحد ما نسخة جديدة تحل محل
 - مفيش staging ولا GitHub issues للمهام.
 
 **29. إيه أخطر عيب عرفته في شغلك؟**
-من `self-review.md`: (1) `embeddings.domains` بتفضل قديمة لو نفس الصفحة اتطلبت لـ domain تاني، فالـ cache بيقول "عندي" وAI ما بتلاقيش (الـ docs كانت بتقول الـ pipeline بيحدّثها، والكود ما كانش بيعمل). **اتصلّح في PR A.** (2) robots wildcards. (3) robots أكبر من 512KB بيتفسّر "مسموح الكل". (4) الـ corpus ممكن يمسح ملفات لو GitHub رجّع "مجهول". ما عدا رقم 1، كل ده معروف ومكتوب ومحتاج إصلاح واختبار.
+من `self-review.md`، أربعة لقيناهم في مراجعتنا **واتصلّحوا**: (1) `embeddings.domains` كانت بتفضل قديمة لو نفس الصفحة اتطلبت لـ domain تاني، فالـ cache بيقول "عندي" وAI ما بتلاقيش (اتصلّح في PR A، `test_pipeline.py`). (2) robots wildcards وأطول-match (`robots_rules.py`). (3) robots أكبر من 512KB كان بيتفسّر "مسموح الكل"، دلوقتي "مش متاح" والموقع ما بيتزحفش (`test_robots_rfc9309.py`). (4) الـ corpus كان ممكن يمسح ملفات لو GitHub رجّع "مجهول"، دلوقتي بيسيبها (`test_corpus.py`، بـ client وهمي). الاختبارات من غير مواقع حقيقية ولا GitHub حقيقي.
 
 **30. إيه اللي هتغيّره لو معاك وقت أكتر؟**
 أصلّح النقاط الأربعة فوق باختبارات، وأضيف type checker، وأكرر الـ benchmark بـ embeddings حقيقية على سيرفر فيه RAM كفاية، وأحوّل الـ corpus لـ client حقيقي بعد ما DevOps يدّي الـ token.
