@@ -33,8 +33,9 @@ With none of the three, all three run.
 
 **Without `--apply` nothing is deleted (dry run).** The real functions run in a database transaction that is rolled back, and
 the object store is only read. The rows they would change are **locked until the run ends**, and the database user needs the
-same rights as for an apply. The log lines of the jobs themselves (`storage job: ...`) look the same as in a real run: the
-`mode` field of the `daily.step` line is what tells them apart.
+same rights as for an apply. The log lines of the jobs themselves (`storage job: ...`, `... cleared the key`) look the same as
+in a real run. So the **first line** of a dry run that has a deleting step starts with `DRY RUN:` and says that the changes are
+rolled back, and the `daily.step` lines carry `mode`.
 
 **Output:** one line per step on stderr, logger `skillforge.data.daily`, event `daily.step`, with the counts, `mode`, `ok`,
 `started_at` and `seconds`. **Exit code** 0 when every step ran without an error, 1 otherwise. **An alert alone does not give 1**

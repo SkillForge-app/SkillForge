@@ -42,6 +42,8 @@ logger = logging.getLogger("skillforge.data.daily")
 
 STEPS = ("storage", "retention", "checks")
 CONNECT_TIMEOUT = 10
+DRY_RUN_NOTICE = ("DRY RUN: nothing is deleted. The database changes below are rolled back at the end and the object store is only "
+                  "read, so lines of the jobs such as 'cleared the key' did not happen.")
 Outcome = tuple[dict[str, Any], list[str]]          # (the counts of the step, its errors)
 
 
@@ -179,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
     ok = True
     deleting = [name for name in selected if name in JOBS]
     if deleting:
+        if not args.apply:
+            logger.info(DRY_RUN_NOTICE)         # before the first line of a job
         ok = (_apply if args.apply else _dry_run)(url, deleting, now)
     if "checks" in selected:
         ok = _step("checks", lambda: _checks(url, now)) and ok
