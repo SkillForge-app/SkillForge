@@ -1,4 +1,4 @@
-"""Skill Architect evaluation (AI-07) command line.
+"""Skill Architect evaluation (AI-07, AI-12, AI-13) command line.
 
 python -m evaluation.architect check-data
 python -m evaluation.architect estimate --set all [--tokens-from <pilot run folder>]   # no calls
@@ -6,6 +6,9 @@ python -m evaluation.architect run --set all --live --budget-usd 30 --retry-erro
 python -m evaluation.architect run --set all --live --budget-usd 30 --retry-errors \
     --resume evaluation/architect/runs/<id>                     # after exit 5 (paused) or a crash
 python -m evaluation.architect run --set dev --ids d-02,d-03 --live --budget-usd 2   # a pilot
+SKILLFORGE_RETRIEVER=fake python -m evaluation.architect run --set seed --writers --live \
+    --budget-usd 3 --retry-errors                  # AI-12 + AI-13 on the fixture passages
+python -m evaluation.architect calibrate-support   # AI-13: the support threshold (local model)
 SKILLFORGE_LLM_BACKEND=fake python -m evaluation.architect run --set examples   # smoke test
 
 Exit codes: 0 passed (or no gate), 1 gate failed, 2 refused before any call, 3 stopped by the
@@ -23,7 +26,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from core.agents.architect import GENERATE
-from evaluation.architect.data import GATE_SIZE, ArchitectItem, load_items
+from core.llm import load_config
+from evaluation.architect.data import GATE_SIZE, SEED_SET_SIZE, ArchitectItem, load_items
 from evaluation.architect.estimate import Estimate, estimate
 from evaluation.architect.evaluate import (
     PAUSE_AFTER,
@@ -42,14 +46,19 @@ RUNS_DIR = AI_ROOT / "evaluation" / "architect" / "runs"  # ignored by Git: pred
 def check_data_command() -> int:
     items = load_items("all")
     print(f"{len(items)} test requests ({sum(i.source == 'example' for i in items)} examples)")
+    seed = load_items("seed")
+    print(f"{len(seed)} seed requests (AI-12): {', '.join(i.id for i in seed)}")
     ok = len(items) == GATE_SIZE and all(i.analyzed.safety is not None for i in items)
+    ok = ok and len(seed) == SEED_SET_SIZE and all(i.analyzed.safety is not None for i in seed)
     print("OK" if ok else "FAIL")
     return 0 if ok else 1
 
 
-def estimate_cost(items: Sequence[ArchitectItem], tokens_from: Path | None) -> Estimate | None:
+def estimate_cost(
+    items: Sequence[ArchitectItem], tokens_from: Path | None, *, writers: bool = False
+) -> Estimate | None:
     try:
-        return estimate(items, tokens_from=tokens_from)
+        return estimate(items, tokens_from=tokens_from, writers=writers)
     except LookupError as exc:
         print(f"no estimate: {exc}", file=sys.stderr)
         return None
@@ -70,7 +79,7 @@ def estimate_command(args: argparse.Namespace) -> int:
     items = items_for(args)
     if items is None:
         return 2
-    cost = estimate_cost(items, args.tokens_from)
+    cost = estimate_cost(items, args.tokens_from, writers=args.writers)
     if cost is None:
         return 2
     print("\n".join(cost.lines()))
@@ -105,7 +114,7 @@ def run_command(args: argparse.Namespace) -> int:
     if args.live:
         # As AI-05: refuse when the expected cost is over the budget. The high and worst cases
         # are shown; the budget cap is what bounds them during the run.
-        cost = estimate_cost(items, args.tokens_from)
+        cost = estimate_cost(items, args.tokens_from, writers=args.writers)
         print(f"about to design {len(items)} skills with live calls, budget ${args.budget_usd}")
         if cost is not None:
             print("\n".join("  " + line for line in cost.lines()))
@@ -133,6 +142,7 @@ def run_command(args: argparse.Namespace) -> int:
                 budget_usd=args.budget_usd,
                 retry_errors=args.retry_errors,
                 pause_after=args.pause_after,
+                writers=args.writers,
             )
         )
     except ResumeError as exc:
@@ -146,16 +156,82 @@ def run_command(args: argparse.Namespace) -> int:
     return exit_code(report)
 
 
+def calibrate_support_command(args: argparse.Namespace) -> int:
+    """AI-13: choose the support threshold on the fixture passages with the local model."""
+    import os
+
+    from core.llm.gateway import BACKEND_ENV
+    from evaluation.architect.support import calibrate, render, write
+
+    if os.environ.get(BACKEND_ENV, "litellm").strip().lower() == "fake":
+        print(
+            "calibrate-support needs the real local embedding model, not the fake", file=sys.stderr
+        )
+        return 2
+    model = load_config().role("embedding").model
+    result = asyncio.run(calibrate(model=model))
+    md, _ = write(result, args.out or REPORTS_DIR)
+    print(render(result))
+    print(f"report written to {md}")
+    return 0
+
+
+def review_command(args: argparse.Namespace) -> int:
+    """AI-13: record the AI Lead's spot-check of a --writers report (no model call)."""
+    from datetime import date
+
+    from evaluation.architect.evaluate import record_review
+
+    supported = [int(x) for x in args.supported.split(",") if x.strip()]
+    notes = {}
+    for note in args.note:
+        number, _, text = note.partition(":")
+        notes[int(number)] = text.strip()
+    try:
+        report = record_review(
+            args.report,
+            reviewer=args.reviewer,
+            date=args.date or date.today().isoformat(),
+            supported=supported,
+            notes=notes,
+        )
+    except (ValueError, KeyError, TypeError) as exc:
+        print(f"not recorded: {exc}", file=sys.stderr)
+        return 2
+    verdict = report.references or {}
+    print(f"AI-13: {'PASSED' if verdict.get('passed') else 'FAILED'}")
+    for reason in verdict.get("reasons", []):
+        print(f"- {reason}")
+    return 0 if verdict.get("passed") else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m evaluation.architect")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check-data", help="build the 103 test requests and check them")
+    calib = commands.add_parser(
+        "calibrate-support", help="AI-13: pick the support threshold on the fixture passages"
+    )
+    calib.add_argument("--out", type=Path, default=None, help="report folder (default: reports/)")
+    review = commands.add_parser(
+        "review-spot-check", help="AI-13: record the human spot-check of a --writers report"
+    )
+    review.add_argument("report", type=Path, help="the report's .json")
+    review.add_argument("--reviewer", required=True)
+    review.add_argument(
+        "--supported",
+        required=True,
+        help="the numbers of the claims judged supported, e.g. 1,2,3,5,6,7,8,9,10 (others: not)",
+    )
+    review.add_argument("--note", action="append", default=[], help='e.g. "4: paraphrase too far"')
+    review.add_argument("--date", default="", help="YYYY-MM-DD (default: today)")
     which = argparse.ArgumentParser(add_help=False)  # the requests, for run and estimate
     which.add_argument(
         "--set",
-        choices=["examples", "gate", "all", "dev"],
+        choices=["examples", "gate", "all", "seed", "dev"],
         default="all",
-        help="all = the 103 gate requests; dev = the analyzer's dev requests (pilots only)",
+        help="all = the 103 gate requests; seed = the 10 seed requests (AI-12); dev = the "
+        "analyzer's dev requests (pilots only)",
     )
     which.add_argument("--ids", default="", help="only these requests, e.g. d-02,d-03 (pilots)")
     which.add_argument("--limit", type=int, default=0)
@@ -164,6 +240,9 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=None,
         help="a pilot's run folder: estimate from its measured tokens per call (calls.jsonl)",
+    )
+    which.add_argument(
+        "--writers", action="store_true", help="AI-13/AI-14: write references and descriptions"
     )
     commands.add_parser("estimate", parents=[which], help="what a run would cost (no model call)")
     run = commands.add_parser("run", parents=[which], help="evaluate the Skill Architect")
@@ -203,6 +282,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "check-data":
         return check_data_command()
+    if args.command == "calibrate-support":
+        return calibrate_support_command(args)
+    if args.command == "review-spot-check":
+        return review_command(args)
     if args.command == "estimate":
         return estimate_command(args)
     return run_command(args)

@@ -17,24 +17,47 @@ Three numbers per run:
   the gateway's repair call (2 calls, the second carrying the first reply), and every call
   goes to the most expensive model of the chain (the fallback). Only the budget cap bounds a
   run near this.
+
+With web knowledge (AI-12) each request is rendered as it will be sent: `research` runs first
+with the configured retriever (no model call; the fake one reads the fixture passages), and a
+request with passages gets the cited prompts, their passages and the cited response schema.
+With `writers` (AI-13/AI-14) the writers' calls are added for every request with passages:
+references per spec (assumed until a pilot measures them) x (a write, sometimes a repair) on
+writers/references, and one triggers call. A pilot's call log measures each prompt family
+(architect/*, writers/references, writers/triggers) separately, by CallRecord.prompt_id.
 """
 
+import asyncio
 import json
+import math
 import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 from core.agents.architect import (
     GENERATE,
     MAX_ATTEMPTS,
-    REPAIR,
     RESPONSE_MODEL,
+    ArchitectError,
+    Research,
     _generate_inputs,
     _repair_inputs,
+    prompts_for,
+    research,
+    response_model_for,
 )
+from core.agents.writers.references import PROMPT as REFERENCES_PROMPT
+from core.agents.writers.references import ReferenceDraft
+from core.agents.writers.references import _inputs as reference_inputs
+from core.agents.writers.triggers import PROMPT as TRIGGERS_PROMPT
+from core.agents.writers.triggers import DescriptionDraft
+from core.agents.writers.triggers import _inputs as trigger_inputs
 from core.llm import load_config, load_prompt
+from core.pipeline import example_spec
 from core.spec import load_spec
 from evaluation.architect.data import ArchitectItem
 from evaluation.common import AI_ROOT
@@ -61,6 +84,13 @@ CHARS_PER_TOKEN = (CALIBRATION["prompt_chars"] + CALIBRATION["schema_chars"]) / 
 OUTPUT_ASSUMPTION = {"thinking_expected": 2_000, "thinking_high": 6_000}
 CALLS_PER_REQUEST_ASSUMED = 1.3
 EXAMPLE_SPECS = AI_ROOT / "examples" / "skillspec"
+# The writers (AI-13/AI-14), assumed until a pilot measures them: references per spec (the cited
+# prompt asks for 1 to 4), calls per writer job (a write, sometimes a repair), and output tokens
+# per call with thinking (expected, high).
+REFERENCES_ASSUMED = 3
+REFERENCES_HIGH = 4
+WRITER_CALLS_ASSUMED = 1.3
+WRITER_OUTPUT_ASSUMPTION = {"references": (1_500, 4_000), "triggers": (600, 2_000)}
 
 
 @dataclass(frozen=True)
@@ -74,27 +104,40 @@ class Estimate:
     expected_usd: float
     high_usd: float
     worst_usd: float
+    with_passages: int = 0  # requests that get the cited prompts (AI-12)
+    writers: str | None = None  # the writers' part, when they run (AI-13/AI-14)
 
     def lines(self) -> list[str]:
         per = 1 / self.requests if self.requests else 0.0
-        return [
-            f"{self.requests} requests; basis: {self.basis}",
-            f"per architect call: {self.input_tokens_per_call:,.0f} input tokens, "
-            f"{self.output_tokens_per_call:,.0f} output (high {self.output_tokens_high:,.0f}); "
-            f"{self.calls_per_request:.2f} calls per request",
-            f"expected ${self.expected_usd:.2f} (${self.expected_usd * per:.3f} per request)",
-            f"high     ${self.high_usd:.2f} (${self.high_usd * per:.3f} per request: "
-            f"{MAX_ATTEMPTS} attempts each)",
-            f"worst    ${self.worst_usd:.2f} (${self.worst_usd * per:.3f} per request: "
-            f"{MAX_ATTEMPTS} attempts x gateway repair, replies near max_tokens, fallback model)",
-        ]
+        knowledge = (
+            [f"{self.with_passages} of {self.requests} requests have passages (cited prompts)"]
+            if self.with_passages
+            else []
+        )
+        writers = [f"writers: {self.writers}"] if self.writers else []
+        return (
+            knowledge
+            + writers
+            + [
+                f"{self.requests} requests; basis: {self.basis}",
+                f"per architect call: {self.input_tokens_per_call:,.0f} input tokens, "
+                f"{self.output_tokens_per_call:,.0f} output (high {self.output_tokens_high:,.0f}); "
+                f"{self.calls_per_request:.2f} calls per request",
+                f"expected ${self.expected_usd:.2f} (${self.expected_usd * per:.3f} per request)",
+                f"high     ${self.high_usd:.2f} (${self.high_usd * per:.3f} per request: "
+                f"{MAX_ATTEMPTS} attempts each)",
+                f"worst    ${self.worst_usd:.2f} (${self.worst_usd * per:.3f} per request: "
+                f"{MAX_ATTEMPTS} attempts x gateway repair, replies near max_tokens, "
+                "fallback model)",
+            ]
+        )
 
 
-def schema_chars() -> int:
+def schema_chars(model: type[BaseModel] = RESPONSE_MODEL) -> int:
     from litellm.utils import type_to_response_format_param
 
-    # the schema the Architect actually sends (the relaxed draft on the fallback branch)
-    return len(json.dumps(type_to_response_format_param(RESPONSE_MODEL)))
+    # the schema the Architect actually sends for this request
+    return len(json.dumps(type_to_response_format_param(model)))
 
 
 def spec_chars() -> float:
@@ -121,20 +164,21 @@ def _cost(info: dict[str, Any], tokens_in: float, tokens_out: float) -> float:
     )
 
 
-def measured_tokens(run_dir: Path) -> tuple[float, float, float]:
-    """(mean input tokens, mean output tokens, architect calls per request) from a run folder's
-    call log: the architect calls that returned tokens, over the requests that got a line."""
+def measured_tokens(run_dir: Path, prefix: str = "architect/") -> tuple[float, float, float]:
+    """(mean input tokens, mean output tokens, calls per request) from a run folder's call log:
+    the calls whose prompt id starts with `prefix` that returned tokens, over the requests that
+    got a line."""
     from evaluation.architect.runlog import RunLog
 
     log = RunLog(run_dir, {})
     calls = [
         c
         for c in log.calls()
-        if str(c.get("prompt_id", "")).startswith("architect/") and c.get("input_tokens")
+        if str(c.get("prompt_id", "")).startswith(prefix) and c.get("input_tokens")
     ]
     requests = len({(r["set"], r["id"]) for r in log.rows()})
     if not calls or not requests:
-        raise LookupError(f"{run_dir} has no architect calls with tokens in its call log")
+        raise LookupError(f"{run_dir} has no {prefix} calls with tokens in its call log")
     return (
         statistics.mean(c["input_tokens"] for c in calls),
         statistics.mean(c.get("output_tokens") or 0 for c in calls),
@@ -142,16 +186,53 @@ def measured_tokens(run_dir: Path) -> tuple[float, float, float]:
     )
 
 
-def estimate(items: Sequence[ArchitectItem], tokens_from: Path | None = None) -> Estimate:
+def researched(items: Sequence[ArchitectItem]) -> list[Research]:
+    """What `research` finds for each request with the configured retriever (no model call).
+    A request whose retrieval fails is estimated without passages."""
+
+    async def run() -> list[Research]:
+        out = []
+        for item in items:
+            try:
+                out.append(await research(item.analyzed))
+            except ArchitectError:
+                out.append(Research())
+        return out
+
+    return asyncio.run(run())
+
+
+def _chars(prompt_id: str, inputs: dict[str, Any]) -> int:
+    return sum(len(m["content"]) for m in load_prompt(prompt_id).render(inputs))
+
+
+def writer_input_tokens(found: Research) -> tuple[float, float]:
+    """(references call, triggers call) input tokens for a request with these passages: the
+    example spec's first reference, with an even share of the passages as its evidence."""
+    spec = example_spec("ai-engineer")
+    ref = spec.knowledge.references[0]
+    share = max(1, math.ceil(len(found.passages) / REFERENCES_ASSUMED))
+    ref_chars = _chars(REFERENCES_PROMPT, reference_inputs(spec, ref, found.passages[:share]))
+    trig_chars = _chars(TRIGGERS_PROMPT, trigger_inputs(spec))
+    return (
+        (ref_chars + schema_chars(ReferenceDraft)) / CHARS_PER_TOKEN,
+        (trig_chars + schema_chars(DescriptionDraft)) / CHARS_PER_TOKEN,
+    )
+
+
+def estimate(
+    items: Sequence[ArchitectItem], tokens_from: Path | None = None, *, writers: bool = False
+) -> Estimate:
     primary, worst_info, max_tokens = _prices()
-    schema = schema_chars()
     spec = spec_chars()
     spec_tokens = spec / CHARS_PER_TOKEN
-    generate, repair = load_prompt(GENERATE), load_prompt(REPAIR)
+    found_all = researched(items)
     gen_in, rep_in = [], []
-    for item in items:
-        g = sum(len(m["content"]) for m in generate.render(_generate_inputs(item.analyzed, ())))
-        r = sum(len(m["content"]) for m in repair.render(_repair_inputs(item.analyzed, {}, [], 2)))
+    for item, found in zip(items, found_all, strict=True):
+        generate, repair = prompts_for(found)
+        schema = schema_chars(response_model_for(found))
+        g = _chars(generate, _generate_inputs(item.analyzed, (), found))
+        r = _chars(repair, _repair_inputs(item.analyzed, {}, [], 2, found))
         gen_in.append((g + schema) / CHARS_PER_TOKEN)
         rep_in.append((r + schema + spec) / CHARS_PER_TOKEN)  # repair carries the previous spec
     out = spec_tokens + OUTPUT_ASSUMPTION["thinking_expected"]
@@ -182,6 +263,12 @@ def estimate(items: Sequence[ArchitectItem], tokens_from: Path | None = None) ->
         attempt_worst(g) + (MAX_ATTEMPTS - 1) * attempt_worst(r)
         for g, r in zip(gen_in, rep_in, strict=True)
     )
+    writer_note = None
+    if writers:
+        w_expected, w_high, w_worst, writer_note = _writers(
+            found_all, tokens_from, primary, attempt_worst
+        )
+        expected, high, worst = expected + w_expected, high + w_high, worst + w_worst
     n = len(items)
     return Estimate(
         requests=n,
@@ -193,7 +280,51 @@ def estimate(items: Sequence[ArchitectItem], tokens_from: Path | None = None) ->
         expected_usd=round(expected, 2),
         high_usd=round(high, 2),
         worst_usd=round(worst, 2),
+        with_passages=sum(bool(f.passages) for f in found_all),
+        writers=writer_note,
     )
+
+
+def _writers(
+    found_all: Sequence[Research],
+    tokens_from: Path | None,
+    primary: dict[str, Any],
+    attempt_worst: Any,
+) -> tuple[float, float, float, str]:
+    """(expected, high, worst, a note) for the writers: on every request with passages (only a
+    valid spec gets them, so this counts as if every spec were valid)."""
+    ref_out, ref_high = (float(x) for x in WRITER_OUTPUT_ASSUMPTION["references"])
+    trig_out, trig_high = (float(x) for x in WRITER_OUTPUT_ASSUMPTION["triggers"])
+    ref_calls = REFERENCES_ASSUMED * WRITER_CALLS_ASSUMED
+    trig_calls = WRITER_CALLS_ASSUMED
+    basis = "assumed"
+    scale_ref = scale_trig = None
+    if tokens_from is not None:
+        try:
+            m_in, ref_out, ref_calls = measured_tokens(tokens_from, REFERENCES_PROMPT)
+            t_in, trig_out, trig_calls = measured_tokens(tokens_from, TRIGGERS_PROMPT)
+            ref_high, trig_high = ref_out * 2, trig_out * 2
+            scale_ref, scale_trig = m_in, t_in
+            basis = f"measured from {tokens_from}"
+        except LookupError:
+            pass  # a pilot without the writers: keep the assumptions
+    expected = high = worst = 0.0
+    cited = [f for f in found_all if f.passages]
+    for found in cited:
+        ref_in, trig_in = writer_input_tokens(found)
+        ref_in = scale_ref if scale_ref is not None else ref_in
+        trig_in = scale_trig if scale_trig is not None else trig_in
+        expected += ref_calls * _cost(primary, ref_in, ref_out)
+        expected += trig_calls * _cost(primary, trig_in, trig_out)
+        # high: REFERENCES_HIGH references, each written and repaired; the triggers too
+        high += REFERENCES_HIGH * 2 * _cost(primary, ref_in + ref_high, ref_high)
+        high += 2 * _cost(primary, trig_in + trig_high, trig_high)
+        worst += REFERENCES_HIGH * 2 * attempt_worst(ref_in) + 2 * attempt_worst(trig_in)
+    note = (
+        f"{len(cited)} specs x ({ref_calls:.1f} references calls, {ref_out:,.0f} output tokens "
+        f"each, + {trig_calls:.1f} triggers calls, {trig_out:,.0f} each); {basis}"
+    )
+    return expected, high, worst, note
 
 
 __all__ = ["CALIBRATION", "CHARS_PER_TOKEN", "Estimate", "estimate", "measured_tokens"]

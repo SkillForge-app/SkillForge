@@ -14,19 +14,25 @@ from litellm.utils import type_to_response_format_param
 from pydantic import BaseModel, ValidationError
 
 from core.agents import build_spec
-from core.agents.architect import GENERATE, REPAIR, RESPONSE_MODEL, enforce
+from core.agents.architect import CITED_RESPONSE_MODEL, GENERATE, REPAIR, RESPONSE_MODEL, enforce
 from core.agents.spec_draft import (
     NOT_ASKED,
     NOT_ASKED_SKILL,
+    SkillSpecCitedResponse,
     SkillSpecDraft,
     SkillSpecResponse,
+    as_cited_response,
     as_response,
+    nest_references,
 )
 from core.analysis import RequestAnalysis
 from core.llm import use_fake
 from core.pipeline import example_spec
 from core.spec import SkillSpec, validate_spec
-from tests.agents.helpers import ScriptedGateway, good_spec, screened
+from tests.agents.helpers import ScriptedGateway, full_cited_spec, good_spec, screened
+
+# SkillSpecResponse is the no-knowledge path: the Architect's loop runs here without passages.
+pytestmark = pytest.mark.usefixtures("no_passages")
 
 CONSTRAINTS = (
     "pattern",
@@ -44,6 +50,10 @@ CONSTRAINTS = (
 # The shape that was accepted live (probe of 2026-11-29, E13): every host had refused the draft
 # (12 objects, 49 properties, 19 arrays) and SkillSpec (the same). Growing it needs a new probe.
 ACCEPTED_SHAPE = {"objects": 9, "properties": 33, "arrays": 15}
+# AI-12's cited response: SkillSpecResponse plus one flat `references` list. Between the accepted
+# shape and the refused one; accepted live in the AI-12 dev pilot of 2026-11-29 (E15, no HTTP
+# 400). Growing it needs a new live check.
+CITED_SHAPE = {"objects": 10, "properties": 37, "arrays": 17}
 
 
 def keywords(node: Any, found: set[str]) -> set[str]:
@@ -175,3 +185,37 @@ async def test_a_broken_constraint_is_repaired_by_the_architect_loop() -> None:
     assert gateway.prompts() == [GENERATE, REPAIR]
     issues = gateway.calls[1][1]["issues"]
     assert any("/procedures/0/steps/0" in i and "schema.string_too_long" in i for i in issues)
+
+
+# ---------------------------------------------------------------- the cited response (AI-12)
+
+
+def test_the_cited_response_adds_only_a_flat_references_list() -> None:
+    assert CITED_RESPONSE_MODEL is SkillSpecCitedResponse
+    assert schema(SkillSpecCitedResponse)["json_schema"]["strict"] is True
+    assert shape(SkillSpecCitedResponse) == CITED_SHAPE
+    cited, plain = fields(SkillSpecCitedResponse), fields(SkillSpecResponse)
+    assert set(cited) - set(plain) == {"references"}
+    assert {k: v for k, v in cited.items() if k != "references"} == plain
+    [reference] = cited["references"][1]
+    assert reference == {"id": (True, []), "title": (True, []), "sources": (True, [])}
+    found = keywords(schema(SkillSpecCitedResponse), set())
+    assert not found & set(CONSTRAINTS)
+
+
+def test_a_cited_reply_gives_exactly_the_cited_spec() -> None:
+    """A full cited spec, sent through the cited response and nest_references, has the same
+    references (with their files) as the full spec."""
+    full = full_cited_spec()
+    reply = SkillSpecCitedResponse.model_validate_json(json.dumps(as_cited_response(full)))
+    nested = nest_references(reply.model_dump(mode="json"))
+    assert nested["knowledge"]["references"] == full["knowledge"]["references"]
+    assert nest_references(nested) == nested  # idempotent
+    assert "references" not in nested
+
+
+@pytest.mark.parametrize("field", ["knowledge", "sources", "spec_version", "targets"])
+def test_the_cited_response_still_refuses_what_enforce_fills(field: str) -> None:
+    data = {**as_cited_response(full_cited_spec()), field: [] if field != "spec_version" else "0.2"}
+    with pytest.raises(ValidationError):
+        SkillSpecCitedResponse.model_validate_json(json.dumps(data))

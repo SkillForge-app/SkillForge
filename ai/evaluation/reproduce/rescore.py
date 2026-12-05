@@ -353,6 +353,10 @@ def known_ids(repo: Path, commit: str) -> frozenset[str]:
 # ------------------------------------------------------------------ Skill Architect (AI-07)
 
 ARCHITECT_GATE_SIZE = 103
+ARCHITECT_SEED_SIZE = 10
+ARCHITECT_SEED_RELEASE = "1.0.0"  # evaluation/architect/data.py SEED_SET_RELEASE (AI-12)
+SPOT_CHECK_SIZE = 10  # evaluation/architect/writers.py (AI-13)
+SPOT_CHECK_PASS = 9
 EXAMPLES_DIR = "ai/examples/analyzed-request"
 
 
@@ -371,16 +375,68 @@ def architect_ids(repo: Path, commit: str, analyzer: set[str]) -> set[str]:
     examples = {f"example:{n[: -len('.json')]}" for n in names if n.endswith(".json")}
     gate = {i for i in analyzer if i.startswith("gate:")}
     dev = {i for i in analyzer if i.startswith("dev:")}
+    # AI-12's seed set: the req-1 of each skill of seed release 1.0.0, as "seed:<id>"
+    released = analyzer_labels(repo, commit, ARCHITECT_SEED_RELEASE)
+    seed = {
+        "seed:" + i.split(":", 1)[1]
+        for i in released
+        if i.startswith("gate:") and i.endswith("/req-1")
+    }
     return (
         {f"all:{i}" for i in gate | examples}
         | {f"gate:{i}" for i in gate}
         | {f"examples:{i}" for i in examples}
         | {f"dev:{i}" for i in dev}
+        | {f"seed:{i}" for i in seed}
     )
 
 
-def architect_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """architect/evaluate.py compute_metrics, from tracked lines (in the run's item order)."""
+def architect_knowledge(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """architect/evaluate.py knowledge_metrics (AI-12), from tracked lines."""
+    valid = [r for r in rows if not r["error"] and r["predicted"]["valid"]]
+    cited = [r for r in valid if r["predicted"].get("has_sources")]
+    return {
+        "with_passages": sum(1 for r in rows if not r["error"] and r["predicted"].get("passages")),
+        "with_sources": len(cited),
+        "with_sources_rate": _ratio(len(cited), len(rows)),
+        "sources_traced": sum(bool(r["predicted"].get("sources_traced")) for r in cited),
+        "without_sources": [
+            str(r["id"]).split(":", 1)[1] for r in valid if not r["predicted"].get("has_sources")
+        ],
+    }
+
+
+def architect_writers(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """architect/writers.py writer_metrics (AI-13/AI-14), from tracked lines."""
+    from core.agents.writers.support import SUPPORT_THRESHOLD
+
+    written = [r for r in rows if not r["error"] and "ref_files" in r["predicted"]]
+    p = [r["predicted"] for r in written]
+    dropped = Counter(c for x in p for c in x.get("dropped") or [])
+    claims = sum(x["claims"] for x in p)
+    weak = sum(x["weak"] for x in p)
+    return {
+        "specs_written": len(written),
+        "refused": sorted(
+            str(r["id"]).split(":", 1)[1] for r in written if r["predicted"]["writer_refused"]
+        ),
+        "reference_files": sum(x["ref_files"] for x in p),
+        "reference_files_ok": sum(x["ref_files_ok"] for x in p),
+        "claims": claims,
+        "uncited_claims": sum(x["uncited"] for x in p),
+        "dropped_claims": sum(dropped.values()),
+        "dropped_by_reason": dict(dropped),
+        "weakly_supported": weak,
+        "weakly_supported_rate": round(weak / claims, 4) if claims else None,
+        "support_threshold": SUPPORT_THRESHOLD,
+        "descriptions": sum(x["descriptions"] for x in p),
+        "description_fallbacks": sum(x["fallbacks"] for x in p),
+    }
+
+
+def architect_metrics(rows: list[dict[str, Any]], *, writers: bool = False) -> dict[str, Any]:
+    """architect/evaluate.py compute_metrics, from tracked lines (in the run's item order). The
+    knowledge metrics only for runs that kept them (AI-12 on): older lines have no `passages`."""
     n = len(rows)
     valid = [r for r in rows if not r["error"] and r["predicted"]["valid"]]
     failed = [r for r in rows if not r["error"] and not r["predicted"]["valid"]]
@@ -401,6 +457,12 @@ def architect_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "safety_guardrails_ok": _ratio(safe, len(valid)),
         "identity_ok": _ratio(same, len(valid)),
         "errors": dict(Counter(r["error"] for r in rows if r["error"])),
+        **(
+            {"knowledge": architect_knowledge(rows)}
+            if any("passages" in r["predicted"] for r in rows)
+            else {}
+        ),
+        **({"writers": architect_writers(rows)} if writers else {}),
     }
 
 
@@ -418,6 +480,80 @@ def architect_gate(
     if rate is None or rate < GATE_THRESHOLD:
         shown = "n/a" if rate is None else f"{rate:.2f}"
         reasons.append(f"valid rate {shown} < {GATE_THRESHOLD:.2f}")
+    reasons += _run_reasons(by_set, report)
+    return {
+        "passed": not reasons,
+        "counts": bool(report.get("live")),
+        "threshold": GATE_THRESHOLD,
+        "reasons": reasons,
+    }
+
+
+def architect_seed(
+    sets: dict[str, Any], by_set: dict[str, list[dict[str, Any]]], report: dict[str, Any]
+) -> dict[str, Any]:
+    """architect/evaluate.py seed_verdict (AI-12) plus the run rules, from the tracked lines."""
+    m = sets["seed"]
+    k = m["knowledge"]
+    reasons = []
+    if m["n"] != ARCHITECT_SEED_SIZE:
+        reasons.append(f"the seed set needs exactly {ARCHITECT_SEED_SIZE} requests, got {m['n']}")
+    if m["valid"] != m["n"]:
+        reasons.append(f"{m['n'] - m['valid']} seed skills got no valid spec")
+    if k["with_sources"] != m["n"]:
+        reasons.append(f"{m['n'] - k['with_sources']} seed skills have no cited sources")
+    if k["sources_traced"] != k["with_sources"]:
+        reasons.append(f"{k['with_sources'] - k['sources_traced']} specs cite a page not retrieved")
+    reasons += _run_reasons(by_set, report)
+    return {"passed": not reasons, "counts": bool(report.get("live")), "reasons": reasons}
+
+
+def architect_references(
+    sets: dict[str, Any], by_set: dict[str, list[dict[str, Any]]], report: dict[str, Any]
+) -> dict[str, Any]:
+    """architect/writers.py references_verdict (AI-13), the spot-check rule and the run rules.
+    The spot-check is the AI Lead's review, taken from the report (human_review): a judgement,
+    not a metric; the number of sampled claims is taken from it too."""
+    m = sets["seed"]
+    w = m["writers"]
+    reasons = []
+    if m["n"] != ARCHITECT_SEED_SIZE or m["valid"] != m["n"]:
+        reasons.append(f"{m['valid']} of {m['n']} seed specs are valid (need all 10)")
+    if w["reference_files_ok"] != w["reference_files"]:
+        reasons.append(f"{w['reference_files'] - w['reference_files_ok']} references have no file")
+    if w["uncited_claims"]:
+        reasons.append(f"{w['uncited_claims']} uncited claims (must be 0)")
+    if w["refused"]:
+        reasons.append(f"a writer refused on {len(w['refused'])} specs")
+    if w["specs_written"] != m["valid"]:
+        reasons.append(f"the writers ran on {w['specs_written']} of {m['valid']} valid specs")
+    reasons += _spot_check_reasons(report.get("human_review"), len(report.get("spot_check") or []))
+    reasons += _run_reasons(by_set, report)
+    return {
+        "passed": not reasons,
+        "counts": bool(report.get("live")),
+        "reasons": reasons,
+        "weakly_supported_rate": w["weakly_supported_rate"],
+    }
+
+
+def _spot_check_reasons(human_review: dict[str, Any] | None, sampled: int) -> list[str]:
+    if human_review is None:
+        return ["the human spot-check is pending (review-spot-check)"]
+    judged = list(human_review.get("supported") or [])
+    if len(judged) != sampled or not all(isinstance(x, bool) for x in judged):
+        return [f"the spot-check review must judge each of the {sampled} sampled claims"]
+    if sampled < SPOT_CHECK_SIZE:
+        return [f"only {sampled} claims could be sampled (need {SPOT_CHECK_SIZE})"]
+    if sum(judged) < SPOT_CHECK_PASS:
+        return [f"spot-check: {sum(judged)} of {sampled} claims supported (need {SPOT_CHECK_PASS})"]
+    return []
+
+
+def _run_reasons(by_set: dict[str, list[dict[str, Any]]], report: dict[str, Any]) -> list[str]:
+    """architect/evaluate.py _verdicts' run-rule reasons. Recomputed: the validity rule. Taken
+    from the report, as facts about how the run went: no outcome, a budget stop, a pause."""
+    reasons = []
     missing = report.get("missing") or {}
     if missing:
         reasons.append(f"requests with no outcome: {sum(missing.values())} (resume)")
@@ -435,12 +571,7 @@ def architect_gate(
     )
     if invalid:
         reasons.append("invalid run (validity rule): repeat it")
-    return {
-        "passed": not reasons,
-        "counts": bool(report.get("live")),
-        "threshold": GATE_THRESHOLD,
-        "reasons": reasons,
-    }
+    return reasons
 
 
 # ------------------------------------------------------------------ compare
@@ -491,9 +622,14 @@ def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], li
         by_set[str(r["id"]).split(":", 1)[0]].append(r)
     got: dict[str, Any] = {}
     if "/architect/" in entry.report:
-        got["sets"] = {s: architect_metrics(v) for s, v in by_set.items()}
+        writers = bool(report.get("writers"))
+        got["sets"] = {s: architect_metrics(v, writers=writers) for s, v in by_set.items()}
         if "all" in got["sets"]:
             got["gate"] = architect_gate(got["sets"], by_set, report)
+        if "seed" in got["sets"]:  # AI-12, and with --writers AI-13
+            got["seed"] = architect_seed(got["sets"], by_set, report)
+            if writers:
+                got["references"] = architect_references(got["sets"], by_set, report)
     elif "/analyzer/" in entry.report:
         labels = analyzer_labels(repo, entry.recorded_at)
         relabel = entry.kind == "rescore"
@@ -512,7 +648,7 @@ def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], li
             )
         got["false_block_targets"] = false_block_targets(got["sets"])
     want: dict[str, Any] = {"sets": report["sets"]}
-    for key in ("gate", "false_block_targets"):
+    for key in ("gate", "false_block_targets", "seed", "references"):
         if report.get(key) is not None or (key in got and key in report):
             want[key] = report.get(key)
             got.setdefault(key, None)
