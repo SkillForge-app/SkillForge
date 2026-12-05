@@ -149,6 +149,30 @@ def test_the_dry_run_reports_the_same_counts_as_the_apply_that_follows(env, stor
     assert {s: counts(x) for s, x in dry.items()} == {s: counts(x) for s, x in applied.items()}
 
 
+# ------------------------------------------------------------------------------------------------ the dry run says so
+NO_SERVER = "postgresql://skillforge:x@127.0.0.1:1/skillforge"       # nothing listens there: no database is needed here
+
+
+def messages(caplog, *argv):
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        daily().main(list(argv))
+    return [r.getMessage() for r in caplog.records]
+
+
+@pytest.mark.parametrize("argv", [(), ("--storage",), ("--retention",)])
+def test_a_dry_run_says_before_anything_else_that_its_changes_are_rolled_back(store, caplog, monkeypatch, argv):
+    monkeypatch.setenv("DATABASE_URL", NO_SERVER)
+    first = messages(caplog, *argv)[0]
+    assert first.startswith("DRY RUN") and "rolled back" in first and "cleared the key" in first
+
+
+@pytest.mark.parametrize("argv", [("--apply",), ("--checks",)])
+def test_a_run_that_rolls_nothing_back_does_not_say_dry_run(store, caplog, monkeypatch, argv):
+    monkeypatch.setenv("DATABASE_URL", NO_SERVER)
+    assert not any("DRY RUN" in m for m in messages(caplog, *argv))
+
+
 # ------------------------------------------------------------------------------------------------ choosing the steps
 def test_with_no_step_option_all_three_run_in_order(env, store, caplog):
     code, steps = run(caplog)
