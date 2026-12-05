@@ -17,6 +17,10 @@ ignore: [date, created, run, latency_ms, mean_ms, index_seconds, query_ms, usage
 data_files:
   - path: ai/evaluation/injection/reports/llm-verdicts-test-2026-11-02.json
     why: the saved LLM-screen verdicts of the 2 Nov live run; an input of E6, not a report
+  - path: ai/evaluation/trigger/profiles/e15-descriptions.json
+    why: "E18's source (AI-17): the AI-14 trigger descriptions of E15:architect-seed-2026-11-29, a byte copy of its run folder's descriptions.json (sha256 09675472d917d6258499ede7d377f04b39b1b2ba175a60441d8fa740d44831d8; the folder's raw predictions.jsonl matches E15's tracked_run.source_sha256 b5427d28...). No model call, $0. Provenance: ai/evaluation/trigger/profiles/README.md"
+  - path: ai/evaluation/trigger/profiles/seed-1.0.0.json
+    why: "E18's input (AI-17 --profiles): the 19 seed 1.0.0 skill/target pairs from e15-descriptions.json, text unchanged (sha256 3569eb6e10f9c413c52286db04029146aa14f82a8df2ba526a05b3b04be9840b). Left out explain-medical-results/codex (not a release pair). No model call, $0"
 experiments:
   - id: E1:extraction-2026-10-25
     experiment: E1
