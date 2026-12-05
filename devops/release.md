@@ -1,0 +1,151 @@
+# Release process (OPS-15)
+
+How SkillForge is versioned, how a release is built, checked and approved, and how to cut one.
+
+**In short:** merge a changelog PR, push an annotated tag `vX.Y.Z` (or `vX.Y.Z-rc.N`), and the release workflow
+does the rest:
+
+```
+tag push ─► meta ─► ci ─► staging ─► production
+            check    the full   the whole stack,   waits for approval
+            tag and  CI         built with the     (environment `production`),
+            changelog           version's images,  then "deploys" (a no-op until OPS-16)
+                                health + smoke     and publishes the GitHub Release
+```
+
+## Versions and tags
+
+- **SemVer tags:** `vMAJOR.MINOR.PATCH`, for example `v0.1.0`. Pre-releases are `vMAJOR.MINOR.PATCH-rc.N`, for
+  example `v0.1.0-rc.1`. No other form is accepted: no leading zeros, no `-beta`, no build suffix. The workflow
+  rejects any other `v*` tag.
+- **While the version is 0.x** (before the production launch, P4): MINOR for new features, PATCH for fixes only.
+  `v1.0.0` is the production launch.
+- **Release candidates come first.** Tag `vX.Y.Z-rc.1`, let it pass staging, then tag `vX.Y.Z` on the **same
+  commit** once you're happy. A fix means a new commit and the next rc (`-rc.2`).
+- **Tags are annotated** (`git tag -a`), and they are **never moved or deleted**. A bad release is followed by a
+  new one, never repaired in place: other people may already have fetched the tag.
+- **Final releases come from `main` only.** The workflow checks that the tagged commit is on `main`. A pre-release
+  may come from any branch, for testing a change before it reaches `main`.
+- **Who tags:** the DevOps lead, or the backup when the lead is away (the same people who approve production,
+  [secrets.md](secrets.md#github-environments)).
+
+## Changelog
+
+`CHANGELOG.md`, at the repository root, has one section per tag, newest first. `devops/release/changelog.py`
+writes the sections. It uses Python's standard library and `git` only, so no new tool is needed, and it works
+offline.
+
+- **Where the entries come from:** every PR merged since the previous **final** release tag. A PR's merge commit
+  is `<PR title> (#N)` (the repository's merge-commit setting, `setup-org.sh`), so the script reads the titles from
+  `git log` and needs no API. Merges without `(#N)`, such as `Merge branch 'main' into X`, are left out, and so are
+  pull requests merged in the old repository before the move. PRs merged into a department branch count too.
+- **Pre-releases are cumulative:** `v0.2.0-rc.2` lists everything since `v0.1.0`, the same as `v0.2.0` will.
+- **The first release** has no previous tag, so it lists every PR in the repository's history.
+- **Grouping:** by the title's prefix: `AI…` → AI, `BE…` → Backend, `DE…` → Data Engineering, `FE…` or
+  `feat(frontend)` → Frontend, `OPS…` → DevOps, `chore(deps)` → Dependencies, anything else → Other.
+- **The changelog is part of the release:** its section is committed **before** the tag. The workflow's first job
+  checks that the tagged commit's `CHANGELOG.md` has a section for the tag that lists exactly the PRs `git` says
+  were merged. The one PR it may leave out is the PR whose merge commit is the tagged commit itself, which is the
+  changelog PR. The GitHub Release's notes are that section. You may reword entries; keep the `(#N)` links.
+
+```bash
+python3 devops/release/changelog.py notes  v0.2.0-rc.1   # print the section, change nothing
+python3 devops/release/changelog.py update v0.2.0-rc.1   # write it into CHANGELOG.md
+python3 devops/release/changelog.py check  v0.2.0-rc.1   # what the workflow runs (default: the tag, else HEAD)
+python3 devops/release/changelog.py --selftest           # the script's own tests (CI runs these)
+```
+
+## The release workflow
+
+`.github/workflows/release.yml` runs on every pushed `v*` tag. Run it again for an existing tag with **Actions →
+release → Run workflow**, choosing the tag under "Use workflow from". It refuses to run on a branch.
+
+| Job | What it does | Fails when |
+|---|---|---|
+| `meta` | Reads the version from the tag; for a final release, checks the commit is on `main`; checks the pinned sources (`release/sources.sh`) and runs `changelog.py check` | The tag isn't `vX.Y.Z` / `vX.Y.Z-rc.N`, a final release isn't on `main`, a source isn't pinned to a full SHA, or the changelog is missing or stale |
+| `ci` | The whole CI (`ci.yml`, called as a reusable workflow) on the tagged commit: every department's tests, `repo-checks` and `secret-scan` | Any CI job fails |
+| `staging` | Environment `staging`. Starts the **full stack** on the runner with `devops/demo/demo.sh` in fake LLM mode: postgres, redis, migrate, api, model-init, worker and web, plus the seed and health table. Images are tagged with the version (`skillforge-api:0.1.0-rc.1`, …). Then `devops/release/smoke.sh` runs | A service isn't healthy, an image doesn't carry the version, or the smoke test fails |
+| `production` | Environment `production`: **waits for a reviewer's approval** in the GitHub UI. Then the deploy step, a documented no-op until OPS-16, and the **GitHub Release** with the changelog section as notes (marked pre-release for an rc) | The approval is rejected, or the release can't be published |
+
+The workflow holds no secret. The LLM runs in fake mode, so a release never spends money, and `GITHUB_TOKEN` can
+write only in the `production` job, after the approval, to publish the GitHub Release.
+
+### Staging is the stack on the runner
+
+There is no cloud host, so `staging` is the same stack the Codespaces demo runs, started on the GitHub runner and
+thrown away at the end. It is checked in two ways:
+
+- **Health:** `demo.sh` waits for every health check, runs the seed, and fails unless its health table is all up.
+- **Smoke test** (`devops/release/smoke.sh`):
+  - the API answers `/health`;
+  - a project goes through a full round trip on the API (create, read, delete, then a 404);
+  - the web app serves its page and its static assets;
+  - every SkillForge container runs the image tagged with the version under test.
+
+You can run it locally after `demo.sh`: `SKILLFORGE_IMAGE_TAG=local bash devops/release/smoke.sh`.
+
+**What it is not:** a long-lived environment with real data. No data survives the run, and there are no live
+model calls.
+
+### Production: the gate is real, the deploy is not (yet)
+
+The `production` job waits until a required reviewer approves it in the GitHub UI: **Actions → the run → Review
+deployments → production → Approve or Reject**. The reviewers are listed in
+[secrets.md](secrets.md#github-environments). A rejection stops the release: no deploy and no GitHub Release.
+
+Until OPS-16 brings a host, the deploy step only prints what it would deploy. The images are built and checked in
+`staging`, but they are not pushed anywhere, because nothing would pull them yet. OPS-16 adds both: pushing the
+version's images to a registry, and the deploy itself, in this same job, behind the same gate.
+
+### Where the images come from
+
+`compose.yaml` names the images `skillforge-<name>:${SKILLFORGE_IMAGE_TAG:-local}`. The workflow sets
+`SKILLFORGE_IMAGE_TAG` to the version, and local work keeps `:local`.
+
+`backend/` and `frontend/` are not on `main` yet, so the demo exports them from their department branches
+(`devops/demo/fetch-sources.sh`). A branch head moves, and can be broken: on 5 Dec 2026 the `Frontend` head
+(`6e9f27c`) imported a file that was never committed, so its web build failed. So a release **pins** them:
+`devops/release/sources.env` holds the full commit SHA of each, committed in the changelog PR, and the tag then
+fixes every source. `meta` checks the file, and `staging` builds exactly those commits
+(`devops/release/sources.sh`). The commits are also recorded in the `staging` summary and the GitHub Release notes.
+Once a folder is on `main`, it comes from the tag itself and its line is ignored.
+
+## How to cut a release
+
+1. **Pick the version** (above), for example `v0.2.0-rc.1`.
+2. **Changelog PR:** from an up-to-date branch,
+   `python3 devops/release/changelog.py update v0.2.0-rc.1`, review `CHANGELOG.md`, and set the backend and
+   frontend commits in `devops/release/sources.env`. Pick commits that build and pass their department's CI, and
+   ask Backend and Frontend which ones. Open a PR titled `Release v0.2.0-rc.1` and merge it with a merge commit.
+   If other PRs were merged while it was open, run `update` again first: `meta` would fail otherwise.
+3. **Tag the merge commit and push the tag:**
+   ```bash
+   git fetch origin
+   git tag -a v0.2.0-rc.1 -m "v0.2.0-rc.1" <merge commit>
+   git push origin v0.2.0-rc.1
+   ```
+4. **Watch the run** (Actions → release). `meta`, `ci` and `staging` run on their own, in about 20–30 minutes.
+5. **Approve production** when `staging` is green and nothing else is going on: Review deployments → production →
+   Approve. Reject if anything looks wrong.
+6. **Check** the GitHub Release (Releases page): its notes and its pre-release flag.
+7. **Final release:** when the rc is good, `update vX.Y.Z` in a new changelog PR, then tag its merge commit.
+
+### When something fails
+
+- **`meta` fails:** the message says why: the tag's form, a final release not on `main`, or the changelog. Never
+  move the tag. Fix the cause, then tag the next rc (or the next patch).
+- **`ci` or `staging` fails:** read the job log (the `staging` job prints the stack's logs on failure). For a
+  flaky step, use **Re-run failed jobs**. Otherwise fix it and tag the next rc.
+- **Rejected at `production`:** nothing was deployed or published. Tag the next rc after the fix.
+- **A published release is wrong:** publish a new one. Never delete or edit a tag or release without the DevOps
+  lead's OK.
+
+## How OPS-15's "done when" is met
+
+**Done when: rehearsed end to end on staging.** The rehearsal results are recorded below.
+
+## Open decision: the `production` rule and tags
+
+`production` accepts deployments from the `main` **branch** only (OPS-05). A run started by a tag runs on
+`refs/tags/v…`, which is not a branch, so GitHub refuses the `production` job before it even asks for approval.
+This needs a decision before the rehearsal can pass the gate; until then the rule is unchanged.

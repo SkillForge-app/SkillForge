@@ -92,7 +92,7 @@ services:
     build:
       context: .
       dockerfile: devops/docker/worker.Dockerfile
-    image: skillforge-worker:local
+    image: skillforge-worker:${SKILLFORGE_IMAGE_TAG:-local}
     # Not the image's entrypoint (it only reads the worker's key, which this service never gets).
     entrypoint:
       - python
@@ -180,7 +180,7 @@ services:
     <<: *hardening
     restart: "no"
     profiles: [monitoring-test]
-    image: skillforge-worker:local
+    image: skillforge-worker:${SKILLFORGE_IMAGE_TAG:-local}
     pull_policy: never
     entrypoint: ["python", "/ops/synthetic_ai_events.py"]
     command: []
