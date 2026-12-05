@@ -888,3 +888,40 @@ experiments:
       - "Fixture passages, not the real retriever: run with SKILLFORGE_RETRIEVER=fake, so the passages are tests/fixtures/knowledge/passages.yaml 1.1.0 (the FakeRetriever; the report names it and its sha256). DE's knowledge store does not hold the seed domains yet; a real-retriever seed run follows once it does."
       - "Spot-check: the AI Lead judged all 10 sampled claims (seed 20261119) supported, recorded with review-spot-check on 2026-11-30 (human_review). The bar, 9 of 10, was fixed before the run."
       - "Weakly supported (support below 0.67): 25 of 195 claims (13%), reported, not gated."
+  - id: E18:trigger-accuracy-2026-12-05
+    experiment: E18
+    task: AI-17
+    question: "How accurately does the AI-14 trigger classifier select each seed skill for its test requests and avoid selecting it for unrelated and near-miss requests, by SkillSpec target?"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/trigger/reports/ai-17-e18-20261205.json
+    recorded_at: 23c61f66addc8a21d21f6c3d77e41a0a1c350cf7
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run against the seed 1.0.0 prompt labels; all aggregate and per-skill/target metrics match."
+    tracked_run:
+      path: ai/evaluation/trigger/reports/runs/e18-20261205/predictions.jsonl
+      source_sha256: ad52e3ec1a22aa497f18225f069476048c94c86aec93f4717ebd686e85f5c14f
+      sha256: 2bd50507f31009463c180579e66ca52a7dd7c74443eb91e239678fc9b1be4a6f
+      lines: 266
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: evaluation/trigger v2
+    cost_usd: 0.4257
+    command: ["python", "-m", "evaluation.trigger", "run", "--profiles", "evaluation/trigger/profiles/seed-1.0.0.json", "--live", "--max-cost", "1.00", "--concurrency", "1"]
+    inputs:
+      - path: ai/evaluation/benchmarks/seed/releases/1.0.0/manifest.json
+        sha256: e06c7fd1d39b1b0a46dc96b0fbd724e26eb25747f89d89a5c2d32ea5660b4ed5
+      - path: ai/evaluation/benchmarks/seed/releases/1.0.0/skills.jsonl
+        sha256: 9275e8457986502733a94df1c178fae1e00cf029dfda7332c35e287108c5fed2
+      - path: ai/evaluation/benchmarks/seed/releases/1.0.0/prompts.jsonl
+        sha256: 5ac74c30988d41cb587bf2f4d1a62fbadd7f6be10cbf792e309fd91ec4ad44e0
+      - path: ai/evaluation/trigger/profiles/seed-1.0.0.json
+        sha256: 3569eb6e10f9c413c52286db04029146aa14f82a8df2ba526a05b3b04be9840b
+      - path: ai/prompts/evaluation/trigger.md
+        sha256: a091d841b8fc816572ff99f6f298fd72887ca1aa6eaf7be5bd98a68edc0405fa
+      - path: ai/core/llm/models.yaml
+        sha256: 9520ac90b50a6332fb5afc21aff1f77be9f18330d4b0dc936be5e62691b2b932
+    limitations:
+      - "All 19 profile entries use identical description text across Claude and Codex where both targets exist; this run does not compare target-specific description quality."
+      - "The release has no Codex pair for explain-medical-results; its Claude pair is included. Results are classifier evaluation only and define no pass/fail threshold."
+      - "The run did not measure AI-16 judge calibration; AI-18 must still use its separate calibration evidence."

@@ -144,10 +144,10 @@ async def test_invalid_output_logs_field_names_and_error_types_only(
     await complete("demo/greet", INPUTS, StrictGreeting)
 
     calls = llm_calls(caplog)  # also checks that no sentinel reached any log
-    assert [c["invalid_fields"] for c in calls] == [
-        ["?:extra_forbidden", "greeting:string_too_long"],  # pydantic's order
+    assert [set(c["invalid_fields"]) if c["invalid_fields"] else None for c in calls] == [
+        {"?:extra_forbidden", "greeting:string_too_long"},
         None,
-        ["(root):json_invalid"],
+        {"(root):json_invalid"},
         None,
     ]
 

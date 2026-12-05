@@ -3,6 +3,8 @@
 The harness uses an immutable AI-04 release. For each `test` prompt it generates one answer
 with the compiler-generated skill instructions and one without them, then grades both answers
 against the skill's rubric. The `should_not_trigger` set is evaluated separately by AI-17.
+See [AI-17 trigger accuracy](ai-17-trigger-accuracy.md) for the trigger-classifier run and its
+target-specific AI-14 description inputs.
 
 ## Run a benchmark
 
