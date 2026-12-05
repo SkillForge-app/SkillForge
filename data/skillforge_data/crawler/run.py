@@ -23,6 +23,7 @@ from ..interfaces import NormaliseUrl
 from ..licensing import web_page_licence
 from ..pipeline.process import RawPage
 from ..store import bump_crawl_run, finish_crawl_run, start_crawl_run, upsert_source
+from ..takedown import UrlDenyList
 from .fetcher import FetchConfig, PageFetcher, Validators
 from .license import detect_license
 
@@ -112,6 +113,7 @@ class Crawler:
         config: FetchConfig,
         pipeline_version: str,
         validators: ValidatorStore | None = None,
+        denied: UrlDenyList | None = None,      # removed URLs; give the fetcher `url_denied` too, for redirects
     ) -> None:
         self._conn = conn
         self._fetcher = fetcher
@@ -119,6 +121,7 @@ class Crawler:
         self._config = config
         self._pipeline_version = pipeline_version
         self._validators = validators or ValidatorStore()
+        self._denied = denied
 
     def run(
         self,
@@ -152,6 +155,12 @@ class Crawler:
             canonical = self._normalise(url)
         except ValueError as exc:
             self._failed(summary, url, f"not an http(s) URL: {exc}")
+            return
+        if self._denied is not None and canonical in self._denied:
+            # Nothing is requested and no source row is written: a row would bring the URL back. No URL in the log either.
+            summary.blocked += 1
+            bump_crawl_run(self._conn, summary.run_id, "pages_blocked")
+            logger.info("blocked: a URL on the deny-list")
             return
         host = (urlsplit(canonical).hostname or "").lower()
         known = self._validators.get(canonical)

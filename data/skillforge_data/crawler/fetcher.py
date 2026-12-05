@@ -98,6 +98,7 @@ class HttpFetcher:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] | None = None,
+        url_denied: Callable[[str], bool] | None = None,      # single URLs that were removed (takedown.UrlDenyList)
     ) -> None:
         config = config or FetchConfig()
         self.config = config
@@ -109,6 +110,7 @@ class HttpFetcher:
         self._limiter = HostRateLimiter(config.min_interval, clock=clock, sleep=sleep)
         self._robots = RobotsPolicy(self._fetch_robots, clock=clock)
         self._now = now or (lambda: datetime.now().astimezone())
+        self._url_denied = url_denied
 
     def close(self) -> None:
         self._client.close()
@@ -190,6 +192,11 @@ class HttpFetcher:
             if parts.hostname.lower() in self.config.denylist:
                 result.outcome, result.error = "blocked", f"host {parts.hostname} is on the deny-list"
                 result.cause = "denylist"
+                result.robots_allowed = result.robots_checked_at = None
+                return result
+            if self._url_denied is not None and self._url_denied(current):      # before robots.txt: no request at all
+                result.outcome, result.error = "blocked", "the URL is on the deny-list"      # never the URL itself
+                result.cause, result.cause_detail = "denylist", "url"
                 result.robots_allowed = result.robots_checked_at = None
                 return result
             verdict = self._robots.check(current)
