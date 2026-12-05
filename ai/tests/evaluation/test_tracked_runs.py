@@ -226,7 +226,7 @@ def test_the_committed_tracked_runs_are_clean() -> None:
         assert all(set(line) <= set(FIELDS) for line in lines)
         files.add(entry.tracked_run.path)
     # Derived from the registry, not pinned (as #50 did for test_reproduce): a pinned count makes
-    # the second of two branches that register runs merge cleanly and then fail. 16 before E15.
+    # the second of two branches that register runs merge cleanly and then fail. 16 before E14/E15.
     registered = {e.tracked_run.path for e in load_registry().experiments if e.tracked_run}
     assert files == registered and len(files) >= 16
 

@@ -69,7 +69,7 @@ def test_every_live_report_md_is_what_its_json_renders_to() -> None:
             assert markdown_issues(entry, REPO) == [], entry.id
             checked += 1
     # Derived from the registry, not pinned (as #50 did for test_reproduce): every live report
-    # that is not pending a merge is on this branch and checked. 16 before E15.
+    # that is not pending a merge is on this branch and checked. 16 before E14/E15.
     live = [e for e in entries if e.kind == "live" and e.status != "pending-merge"]
     assert checked == len(live) and checked >= 16
 

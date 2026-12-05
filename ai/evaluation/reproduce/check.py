@@ -199,9 +199,19 @@ def _check_entry(
             issues.append(Issue(where, "missing_markdown", f"{twin} does not exist"))
     if entry.report.endswith(".json"):
         try:
-            loads_unique((repo / entry.report).read_text(encoding="utf-8"))
+            report = loads_unique((repo / entry.report).read_text(encoding="utf-8"))
         except DuplicateKeyError as exc:
             return [*issues, Issue(where, "report_duplicate_key", str(exc))]
+        given = report.get("rerun_reason") if isinstance(report, dict) else None
+        if given != entry.rerun_reason:  # a sealed hold-out run again (safety/sealed.py)
+            issues.append(
+                Issue(
+                    where,
+                    "rerun_reason_mismatch",
+                    "the report's rerun_reason and the entry's must be the same text "
+                    "(both absent unless a sealed hold-out was run again)",
+                )
+            )
     if entry.kind == "offline" and not entry.command:
         issues.append(Issue(where, "no_command", "an offline entry needs its command"))
     if entry.kind == "offline" and entry.reproduces is not None:

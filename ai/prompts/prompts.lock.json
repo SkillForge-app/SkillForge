@@ -4,8 +4,8 @@
     "version": 3
   },
   "analysis/safety": {
-    "sha256": "dfa42e383ae2e1a3d29bafa95ede6011b83991b4a29e7c4701b057cbe0223a0e",
-    "version": 1
+    "sha256": "d0f7a7aab7c198f7bf5f88a1d1e586fe80468c82be89d44867fb05d36e657582",
+    "version": 3
   },
   "architect/generate": {
     "sha256": "0b8581b16cecb583b6d2b58ab8c0a285d185dd03b13a9125e01d183265831800",
