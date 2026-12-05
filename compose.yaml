@@ -2,7 +2,9 @@
 #   cp .env.example .env     # once
 #   docker compose up -d
 # How to stop, reset and connect: devops/compose.md
-# Every image is pinned by digest to a release at least two weeks old.
+# Every image is pinned by digest to a release at least two weeks old. SkillForge's own images are
+# built here and tagged ${SKILLFORGE_IMAGE_TAG:-local}: the release workflow sets the version
+# (devops/release.md), so a release's images are skillforge-api:0.1.0 and so on.
 name: skillforge
 
 services:
@@ -55,7 +57,7 @@ services:
     build:
       context: ./backend
       dockerfile: ../devops/docker/api.Dockerfile
-    image: skillforge-api:local
+    image: skillforge-api:${SKILLFORGE_IMAGE_TAG:-local}
     command: ["alembic", "-c", "backend/alembic.ini", "upgrade", "head"]
     environment:
       DATABASE_URL: postgresql+psycopg://skillforge:${POSTGRES_PASSWORD}@postgres:5432/skillforge
@@ -66,7 +68,7 @@ services:
 
   api:
     profiles: [api]
-    image: skillforge-api:local  # built by `migrate`
+    image: skillforge-api:${SKILLFORGE_IMAGE_TAG:-local}  # built by `migrate`
     pull_policy: never
     environment:
       DATABASE_URL: postgresql+psycopg://skillforge:${POSTGRES_PASSWORD}@postgres:5432/skillforge
@@ -107,7 +109,7 @@ services:
     build:
       context: .
       dockerfile: devops/docker/worker.Dockerfile
-    image: skillforge-worker:local
+    image: skillforge-worker:${SKILLFORGE_IMAGE_TAG:-local}
     command: ["python", "-m", "core.llm.local_embed", "download"]
     volumes:
       - models:/models
@@ -125,7 +127,7 @@ services:
   # AI's rate limits are per process: total provider rate = worker processes x the limits.
   worker:
     profiles: [worker]
-    image: skillforge-worker:local  # built by `model-init`
+    image: skillforge-worker:${SKILLFORGE_IMAGE_TAG:-local}  # built by `model-init`
     pull_policy: never
     init: true
     environment:
@@ -152,7 +154,7 @@ services:
         # Baked into the browser code at build time: the URL the BROWSER calls, so a host URL,
         # not a service name. Changing it needs a rebuild (--build).
         NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
-    image: skillforge-web:local
+    image: skillforge-web:${SKILLFORGE_IMAGE_TAG:-local}
     init: true
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
@@ -211,7 +213,7 @@ services:
     build:
       context: ./devops/objectstore
       dockerfile: ../docker/s3tools.Dockerfile
-    image: skillforge-s3tools:local
+    image: skillforge-s3tools:${SKILLFORGE_IMAGE_TAG:-local}
     command: ["init"]
     environment:
       S3_ENDPOINT: http://objectstore:8333

@@ -73,13 +73,13 @@ Created on 5 Dec 2026, and in `devops/github/setup-org.sh` (section "Environment
 | Environment | Approval | Branches that may deploy |
 |---|---|---|
 | `staging` | None | Any |
-| `production` | One of `zaid2658a-debug` (the lead) or `engyousefk04-dot` (the on-call backup) must approve each deployment (`PRODUCTION_REVIEWERS` in `setup-org.sh`). Self-review is allowed, so either can deploy while the other is away | `main` only |
+| `production` | One of `zaid2658a-debug` (the lead) or `engyousefk04-dot` (the on-call backup) must approve each deployment (`PRODUCTION_REVIEWERS` in `setup-org.sh`). Self-review is allowed, so either can deploy while the other is away | `main`, and release tags `v*` (OPS-15, [release.md](release.md)) |
 
 A deploy job (OPS-16) names its environment and reads that environment's secrets:
 
 ```yaml
 deploy:
-  environment: production   # waits for approval; refused from any branch but main
+  environment: production   # waits for approval; refused from anything but main or a v* tag
   runs-on: ubuntu-24.04
   steps:
     - run: ./deploy.sh

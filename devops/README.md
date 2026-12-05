@@ -11,6 +11,7 @@ places (listed below).
 | `github/ruleset-main.json` | Protection for `main`: PR required, code owner approval, no force push, no deletion. The org owner may bypass it on PRs |
 | `github/ruleset-main-ci.json` | `main` requires the `ci-ok` check. No bypass, not even for the owner |
 | `github/ruleset-departments.json` | Protection for the 5 department branches: no force push, no deletion |
+| `github/ruleset-release-tags-create.json`, `github/ruleset-release-tags-immutable.json` | Release tags `v*` (OPS-15): only org owners create them; nobody moves or deletes them |
 | `github/mirror.sh` | The one-time copy from `mmtrabya/AgentForge` (kept for the record) |
 | `ci/changed-folders.sh` | CI: which department folders a PR changed |
 | `ci/run-project.sh` | CI skeleton for backend/, frontend/, data/: install, lint, test if they exist |
@@ -18,6 +19,7 @@ places (listed below).
 | `ci/gitleaksignore` | Individual gitleaks findings a person checked and confirmed are not secrets (by fingerprint, with the reason) |
 | `security.md` | Security scanning (OPS-11): what runs, where results show up, who handles alerts |
 | `secrets.md` | Secrets management (OPS-05): every secret, where it lives, the `staging`/`production` environments, rotation, leaks |
+| `release.md`, `release/` | The release process (OPS-15): version tags, `CHANGELOG.md` (`release/changelog.py`), the pinned backend/frontend commits (`release/sources.env`), the release workflow (`.github/workflows/release.yml`: CI, staging on the runner with `release/smoke.sh`, the production approval) |
 | `compose.md` | The local stack (OPS-03): start, stop, reset the data, connect |
 | `compose/postgres-initdb/` | First-start init for the local postgres: pgvector, then Data Engineering's `data/db/` SQL |
 | `docker/web.Dockerfile` (+ `.dockerignore`) | The web app image, built from `frontend/` (Frontend's code). DevOps-owned |
