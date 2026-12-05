@@ -119,7 +119,8 @@ def test_a_robots_txt_over_512_kb_is_unavailable_and_disallows_the_whole_origin(
     fetcher = _fetcher(body)
     with caplog.at_level("WARNING"):
         result = fetcher.fetch("https://example.org/page")
-    assert result.outcome == "blocked" and result.robots_allowed is False
+    assert result.outcome == "blocked" and result.cause == "robots_unreachable"
+    assert result.robots_allowed is None, "we could not read the rules: that is not a rule that forbids"
     assert any(re.search(r"\blarger than\b", r.getMessage()) and re.search(r"\bexample\.org\b", r.getMessage()) for r in caplog.records), "the decision is logged"
 
 
