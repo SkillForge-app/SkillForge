@@ -57,12 +57,19 @@ MEMBERS=(
 )
 
 # Deployment environments (OPS-05, devops/secrets.md). staging: no rules. production: one of these
-# users must approve each deployment, and only `main` may deploy. The lead, and the on-call backup
-# (devops/oncall.md) for when the lead is away. prevent_self_review stays off: with it on, a
+# users must approve each deployment, and only the refs below may deploy. The lead, and the on-call
+# backup (devops/oncall.md) for when the lead is away. prevent_self_review stays off: with it on, a
 # deployment either of them starts would wait for the other one.
 PRODUCTION_REVIEWERS=(
   "zaid2658a-debug"
   "engyousefk04-dot"
+)
+# "name|type". Release tags (OPS-15, devops/release.md) run on refs/tags/v..., not on a branch. Only org
+# owners may create them and nobody may move or delete them (ruleset-release-tags-*.json), and
+# release.yml refuses a final release whose commit is not on main.
+PRODUCTION_REFS=(
+  "main|branch"
+  "v*|tag"
 )
 
 # Labels: "name|color|description"
@@ -166,13 +173,17 @@ production="$production\"deployment_branch_policy\":{\"protected_branches\":fals
 printf '+ production environment: %s\n' "$production"
 [ "$DRY_RUN" = 1 ] || printf '%s' "$production" \
   | gh api -X PUT "repos/$ORG/$REPO/environments/production" --silent --input -
-if gh api "repos/$ORG/$REPO/environments/production/deployment-branch-policies" \
-    --jq '.branch_policies[] | select(.type == "branch") | .name' 2>/dev/null | grep -qx main; then
-  echo "   production deploys from main"
-else
-  run gh api -X POST "repos/$ORG/$REPO/environments/production/deployment-branch-policies" --silent \
-    -f name=main -f type=branch
-fi
+policies="$(gh api "repos/$ORG/$REPO/environments/production/deployment-branch-policies" \
+  --jq '.branch_policies[] | "\(.name)|\(.type)"' 2>/dev/null)" || policies=""
+for policy in "${PRODUCTION_REFS[@]}"; do
+  IFS='|' read -r name type <<<"$policy"
+  if printf '%s\n' "$policies" | grep -qxF "$policy"; then
+    echo "   production accepts the $type $name"
+  else
+    run gh api -X POST "repos/$ORG/$REPO/environments/production/deployment-branch-policies" --silent \
+      -f name="$name" -f type="$type"
+  fi
+done
 
 echo "== Labels"
 for entry in "${LABELS[@]}"; do
@@ -182,7 +193,10 @@ done
 
 echo "== Rulesets"
 # ruleset-main-ci.json has no bypass actors: CI is required for everyone, the owner included.
-for file in "$HERE/ruleset-main.json" "$HERE/ruleset-main-ci.json" "$HERE/ruleset-departments.json"; do
+# Release tags v* (OPS-15): only org owners create them (release-tags-create), and nobody, owners
+# included, moves or deletes them (release-tags-immutable, no bypass; disable it on purpose if ever needed).
+for file in "$HERE/ruleset-main.json" "$HERE/ruleset-main-ci.json" "$HERE/ruleset-departments.json" \
+  "$HERE/ruleset-release-tags-create.json" "$HERE/ruleset-release-tags-immutable.json"; do
   name="$(sed -n 's/^  "name": "\(.*\)",$/\1/p' "$file")"
   id="$(gh api "repos/$ORG/$REPO/rulesets" --jq ".[] | select(.name == \"$name\") | .id")"
   if [ -n "$id" ]; then

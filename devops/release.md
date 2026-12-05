@@ -22,12 +22,14 @@ tag push ─► meta ─► ci ─► staging ─► production
   `v1.0.0` is the production launch.
 - **Release candidates come first.** Tag `vX.Y.Z-rc.1`, let it pass staging, then tag `vX.Y.Z` on the **same
   commit** once you're happy. A fix means a new commit and the next rc (`-rc.2`).
-- **Tags are annotated** (`git tag -a`), and they are **never moved or deleted**. A bad release is followed by a
-  new one, never repaired in place: other people may already have fetched the tag.
+- **Tags are annotated** (`git tag -a`), and they are **never moved or deleted**: the `release-tags-immutable`
+  ruleset enforces it (see "Release tags and the `production` rule" below). A bad release is followed by a new one,
+  never repaired in place: other people may already have fetched the tag.
 - **Final releases come from `main` only.** The workflow checks that the tagged commit is on `main`. A pre-release
   may come from any branch, for testing a change before it reaches `main`.
-- **Who tags:** the DevOps lead, or the backup when the lead is away (the same people who approve production,
-  [secrets.md](secrets.md#github-environments)).
+- **Who tags:** the DevOps lead. Only org owners can create `v*` tags (the `release-tags-create` ruleset). The
+  backup approves `production` when the lead is away ([secrets.md](secrets.md#github-environments)) but asks the
+  lead to tag.
 
 ## Changelog
 
@@ -144,8 +146,19 @@ Once a folder is on `main`, it comes from the tag itself and its line is ignored
 
 **Done when: rehearsed end to end on staging.** The rehearsal results are recorded below.
 
-## Open decision: the `production` rule and tags
+## Release tags and the `production` rule
 
-`production` accepts deployments from the `main` **branch** only (OPS-05). A run started by a tag runs on
-`refs/tags/v…`, which is not a branch, so GitHub refuses the `production` job before it even asks for approval.
-This needs a decision before the rehearsal can pass the gate; until then the rule is unchanged.
+A run started by a tag runs on `refs/tags/v…`, which is not a branch. `production` accepted deployments from the
+`main` branch only (OPS-05), so GitHub would have refused the `production` job before even asking for approval. On
+5 Dec 2026 the DevOps lead chose to allow release tags, and to protect the tags instead. All of this is in
+`devops/github/setup-org.sh`:
+
+| Setting | What it does |
+|---|---|
+| `production` deployment refs: the branch `main` and the tag pattern `v*` | A release tag's run can reach the approval. A required reviewer still has to approve every deployment |
+| Ruleset `release-tags-create` (`ruleset-release-tags-create.json`) | Only org owners can create a `v*` tag |
+| Ruleset `release-tags-immutable` (`ruleset-release-tags-immutable.json`) | Nobody, owners included, can move or delete a `v*` tag. To remove one anyway, the lead disables this ruleset on purpose, then enables it again |
+| `meta` in `release.yml` | A final release (`vX.Y.Z`) must be on `main`. A pre-release may come from any branch |
+
+When OPS-16 makes `production` a real deployment, decide whether pre-releases should still deploy there or stop at
+`staging`.

@@ -11,6 +11,7 @@ places (listed below).
 | `github/ruleset-main.json` | Protection for `main`: PR required, code owner approval, no force push, no deletion. The org owner may bypass it on PRs |
 | `github/ruleset-main-ci.json` | `main` requires the `ci-ok` check. No bypass, not even for the owner |
 | `github/ruleset-departments.json` | Protection for the 5 department branches: no force push, no deletion |
+| `github/ruleset-release-tags-create.json`, `github/ruleset-release-tags-immutable.json` | Release tags `v*` (OPS-15): only org owners create them; nobody moves or deletes them |
 | `github/mirror.sh` | The one-time copy from `mmtrabya/AgentForge` (kept for the record) |
 | `ci/changed-folders.sh` | CI: which department folders a PR changed |
 | `ci/run-project.sh` | CI skeleton for backend/, frontend/, data/: install, lint, test if they exist |
