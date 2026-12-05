@@ -16,7 +16,7 @@ Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, **merged into `AI` on 29 November,
 | D7 | The rebuild job **screens every chunk with AI's `screen_block`** before the swap (30 November: sentence by sentence, not `screen_text` on the whole chunk); **any finding** sends the whole chunk to quarantine automatically. | step 6 |
 | D8 | A page that still fails **temporarily** (5% or less, no whole site) is **removed from the live index at the swap**: its v1 does not stay, because search must not return v1 and v2 together. Its URL stays on the re-fetch list and it comes back as v2 at the first re-crawl (DE-09 schedule). v1 (7 days) is **for rollback only**. The number of such pages goes into the rebuild report. | "Pages removed at the swap" |
 | D9 | `robots.txt` answered with **401 or 403 is permanent**. `robots.txt` not available for another reason (**429, over 512 KB, redirect problems**) is **temporary**, like a 5xx or a timeout (Zaid, recorded 5 December). | step 2, `de-refetch-job.md` |
-| D10 | The **"whole site" rule applies only to a host with 3 or more pages that needed a re-fetch**. A host with fewer follows the rules of a single page (recorded 5 December). | step 2, `de-refetch-job.md` |
+| D10 | The **"whole site" rule applies only to a host with 3 or more pages that needed a re-fetch**. A host with fewer follows the rules of a single page (agreed with Zaid, 30 Nov, his review of PR #52). | step 2, `de-refetch-job.md` |
 
 D1 agrees with `ai/docs/ai/extraction.md`, line 77 on `AI` (expired pages "are re-fetched first").
 

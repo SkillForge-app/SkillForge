@@ -11,7 +11,7 @@ Where a row, a reading or a question further down says otherwise, these two rule
 1. **`robots.txt` answers (Zaid).** 401 or 403 is **permanent**. Not available for another reason (**429, over 512 KB, redirect problems**) is **temporary**, like a 5xx or a
    timeout. This settles the `robots.txt` rows of "The fetcher's results" and the `robots.txt` part of questions 1 and 2. **Still open:** a deny-listed host; 401, 403 or 451
    on the page itself; `too_large` pages.
-2. **"A whole site".** The rule applies only to a host with **3 or more pages that needed a re-fetch**. A host with fewer follows the rules of a single page. This replaces
+2. **"A whole site"** (agreed with Zaid, 30 Nov, his review of PR #52). The rule applies only to a host with **3 or more pages that needed a re-fetch**. A host with fewer follows the rules of a single page. This replaces
    DE's reading that a host with one such page stops the switch by itself. **Still open (question 6):** whether permanent failures count towards a failed site.
 
 The crawler already keeps the two cases of rule 1 apart (`cause` is `robots_refused` or `robots_unreachable`, below). No code on this branch applies the stop rule.
