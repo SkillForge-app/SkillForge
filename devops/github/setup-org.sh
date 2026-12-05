@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Applies the OPS-01 GitHub settings to SkillForge-app/SkillForge: org defaults, repo settings,
-# teams (sends invites), team access, labels and both rulesets. Safe to re-run.
+# teams (sends invites), team access, deployment environments (OPS-05), labels and the rulesets.
+# Safe to re-run.
 #
 # Needs: gh logged in as an org owner with scopes repo, admin:org, workflow.
 # Usage (Git Bash, from the repo root):
@@ -53,6 +54,13 @@ MEMBERS=(
   "devops zaid2658a-debug maintainer"
   "devops engyousefk04-dot member"
   "devops mmtrabya member"
+)
+
+# Deployment environments (OPS-05, devops/secrets.md). staging: no rules. production: these users
+# must approve each deployment, and only `main` may deploy. prevent_self_review stays off: the lead
+# is the only reviewer, so with it on nobody could approve the lead's own deployments.
+PRODUCTION_REVIEWERS=(
+  "zaid2658a-debug"
 )
 
 # Labels: "name|color|description"
@@ -143,6 +151,26 @@ for entry in "${TEAMS[@]}"; do
     fi
   done
 done
+
+echo "== Environments"
+run gh api -X PUT "repos/$ORG/$REPO/environments/staging" --silent
+reviewers=""
+for user in "${PRODUCTION_REVIEWERS[@]}"; do
+  id="$(gh api "users/$user" --jq .id)"
+  reviewers="${reviewers:+$reviewers,}{\"type\":\"User\",\"id\":$id}"
+done
+production="{\"wait_timer\":0,\"prevent_self_review\":false,\"reviewers\":[$reviewers],"
+production="$production\"deployment_branch_policy\":{\"protected_branches\":false,\"custom_branch_policies\":true}}"
+printf '+ production environment: %s\n' "$production"
+[ "$DRY_RUN" = 1 ] || printf '%s' "$production" \
+  | gh api -X PUT "repos/$ORG/$REPO/environments/production" --silent --input -
+if gh api "repos/$ORG/$REPO/environments/production/deployment-branch-policies" \
+    --jq '.branch_policies[] | select(.type == "branch") | .name' 2>/dev/null | grep -qx main; then
+  echo "   production deploys from main"
+else
+  run gh api -X POST "repos/$ORG/$REPO/environments/production/deployment-branch-policies" --silent \
+    -f name=main -f type=branch
+fi
 
 echo "== Labels"
 for entry in "${LABELS[@]}"; do

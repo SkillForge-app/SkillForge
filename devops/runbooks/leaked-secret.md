@@ -1,7 +1,7 @@
 # A secret leaked
 
 Index: [README.md](README.md). On-call policy: [../oncall.md](../oncall.md). Scanning and who triages:
-[../security.md](../security.md).
+[../security.md](../security.md). Every secret, where it lives, and rotation: [../secrets.md](../secrets.md).
 
 ## What it means
 A credential is somewhere it must not be: a commit (on any branch, even a closed PR's), a PR or issue comment, a

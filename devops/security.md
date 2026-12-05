@@ -1,6 +1,7 @@
 # Security scanning (OPS-11)
 
-What checks the repository for security problems, where the results show up, and who handles them.
+What checks the repository for security problems, where the results show up, and who handles them. Where each
+secret lives and how to rotate it: [secrets.md](secrets.md) (OPS-05).
 
 ## What runs
 
