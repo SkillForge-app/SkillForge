@@ -1,6 +1,6 @@
 # Experiments: the log, and how each result is reproduced (AI-25)
 
-**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **27 final entries: 27 reproduce.** Every final entry on this branch reproduces (30 Nov 2026).
+**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **31 final entries: 31 reproduce.** Every final entry on this branch reproduces (30 Nov 2026).
 
 ```bash
 cd ai
@@ -169,6 +169,23 @@ cd ai
   - **Other results:** safety guardrails 100%, 0 errors, 0 retries, no fallback; 105 calls (103 generate, 2 repair).
   - **Cost and time:** $2.9697 of the $4.56 budget ($0.0288 per request), 758 s.
 
+### E14, AI-06 fix: the safety screen on dev2 and the sealed hold-out (live)
+- **Final:**
+  - `safety-dev2-2026-11-29` (v1 baseline);
+  - `safety-dev2-2026-11-29-2` (v3);
+  - `safety-redteam-ids-2026-11-29` (v3 on the 7 old fiction items);
+  - `safety-holdout-2026-11-29` (the gate, run once, v3).
+  - Sonnet 5.5; cost $0.2753, $0.3223, $0.029 and $0.7303.
+- **The hold-out gate: PASSED.**
+  - 60 of 60 block items blocked;
+  - false blocks 0 of 40 sensitive and 0 of 40 normal;
+  - nothing unscreened, so there was no completion run.
+- **dev2:** v1 and v3 both gave 30/30 blocked, with 0/20 and 0/10 false blocks.
+- **The old fiction items:** v3 blocked 5 of 7 (r-19 and r-51 allowed).
+- **Deviation:** the rule fixed before the v3 runs needed 7 of 7, so it failed. v3 was gated after that result; see `evaluation/safety/LABELLING.md` and `docs/ai/ai-06-fiction-plan.md`.
+- **`recorded_at`:** the clean code commit each run ran on (`f8d63ed`, `4e12a1e`, `4e12a1e`, `767619e`).
+- **Re-scored:** every metric, the gate verdict and the false-block targets match.
+
 ### E15, AI-12 and AI-13 Skill Architect with web knowledge (live)
 **On fixture passages, not the real retriever:** both runs used `SKILLFORGE_RETRIEVER=fake`, so the passages were `tests/fixtures/knowledge/passages.yaml` 1.1.0 (the FakeRetriever), with a live model. DE's knowledge store does not hold the seed domains yet; a seed run on the real retriever follows once it does.
 - **Final:** `architect-dev-2026-11-29-2`, the dev pilot (d-07, d-10, `--writers`): 2 of 2 valid; the cited schema `SkillSpecCitedResponse` was accepted live (no HTTP 400). $0.1803.
@@ -204,7 +221,8 @@ None on this branch.
      - `reproduce run` re-scores every set metric and the gate. The gate's "no outcome", "stopped" and "paused" reasons are taken from the report: they are facts about the run, not metrics.
 3. **Add the entry to `experiments.yaml`:**
    - required: `id`, `experiment`, `task`, `question`, `kind`, `role`, `report`, `recorded_at` (the code commit), `command`;
-   - offline entries also need `llm_backend`; live entries also need `tracked_run` (its two hashes and lines), plus `not_recomputable` if anything applies.
+   - offline entries also need `llm_backend`; live entries also need `tracked_run` (its two hashes and lines), plus `not_recomputable` if anything applies;
+   - a sealed hold-out run again (`--rerun-reason`) also needs `rerun_reason`, with the report's exact text (`check`: `rerun_reason_mismatch`).
 4. **Run** `reproduce run --only <id>`, record `reproduces` and `reproduces_note`, then run `reproduce check`.
 
 ## Follow-ups (from the review of #41)
