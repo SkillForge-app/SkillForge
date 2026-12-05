@@ -23,6 +23,8 @@ def get_job_lock_key(job_id: UUID) -> int:
 def acquire_job_lock(
     engine: Engine,
     job_id: UUID,
+    *,
+    wait: bool = False,
 ) -> Iterator[bool]:
     """Hold an exclusive job lock without a long-running transaction."""
 
@@ -34,14 +36,19 @@ def acquire_job_lock(
         )
 
         try:
-            acquired = bool(
+            if wait:
                 connection.execute(
-                    text(
-                        "SELECT pg_try_advisory_lock(:lock_key)"
-                    ),
+                    text("SELECT pg_advisory_lock(:lock_key)"),
                     {"lock_key": lock_key},
-                ).scalar_one()
-            )
+                )
+                acquired = True
+            else:
+                acquired = bool(
+                    connection.execute(
+                        text("SELECT pg_try_advisory_lock(:lock_key)"),
+                        {"lock_key": lock_key},
+                    ).scalar_one()
+                )
 
         except Exception:
             connection.invalidate()

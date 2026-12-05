@@ -15,6 +15,7 @@ Statuses (what the API shows):
 """
 
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,6 +34,7 @@ class RunStateError(RuntimeError):
 @dataclass
 class RunState:
     status: str = "queued"
+    skill_id: str | None = None
     step: str | None = None
     analyzed: dict[str, Any] | None = None
     spec: dict[str, Any] | None = None
@@ -54,6 +56,18 @@ Save = Callable[[RunState], None]
 
 def _noop(_: RunState) -> None:
     return None
+
+
+def _budget_context(pipeline: DesignPipeline, state: RunState):
+    factory = getattr(pipeline, "budget_context", None)
+
+    if factory is None:
+        return nullcontext()
+
+    return factory(
+        state.skill_id,
+        float(state.usage.get("cost_usd", 0)),
+    )
 
 
 def _add_usage(state: RunState, usage: dict[str, Any]) -> None:
@@ -90,7 +104,8 @@ async def start(
 
     _begin(state, "analyze")
     save(state)
-    outcome = await pipeline.analyze(text, list(targets))
+    with _budget_context(pipeline, state):
+        outcome = await pipeline.analyze(text, list(targets))
     _add_usage(state, outcome.usage)
 
     if not _apply_analysis(state, outcome):
@@ -112,7 +127,8 @@ async def answer(
 
     _begin(state, "clarify")
     save(state)
-    outcome = await pipeline.clarify(state.analyzed, list(answers))
+    with _budget_context(pipeline, state):
+        outcome = await pipeline.clarify(state.analyzed, list(answers))
     _add_usage(state, outcome.usage)
 
     # The AI contract asks at most one round of questions, so a second needs_input is a failure.
@@ -170,7 +186,8 @@ async def _design(
             state.progress.append(event)
             save(state)
 
-    outcome = await pipeline.design(state.analyzed, list(existing_names), on_progress)
+    with _budget_context(pipeline, state):
+        outcome = await pipeline.design(state.analyzed, list(existing_names), on_progress)
     _add_usage(state, outcome.usage)
 
     if outcome.status == "ok" and outcome.value is not None:

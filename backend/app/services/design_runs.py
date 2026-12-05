@@ -22,7 +22,8 @@ from rq.timeouts import JobTimeoutException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from backend.app.db.models import DesignRun, SpecVersion
+from backend.app.db.models import DesignRun, Project, SpecVersion
+from backend.app.services.job_lock import acquire_job_lock
 from backend.app.pipeline import runner
 from backend.app.pipeline.outcome import DesignPipeline
 from backend.app.pipeline.runner import TERMINAL_STATUSES, RunState
@@ -108,6 +109,7 @@ def existing_skill_names(db: Session, project_id: UUID) -> list[str]:
 def to_state(run: DesignRun) -> RunState:
     return RunState(
         status=run.status,
+        skill_id=str(run.id),
         step=run.step,
         analyzed=copy.deepcopy(run.analyzed) if run.analyzed is not None else None,
         progress=list(run.progress or []),
@@ -134,6 +136,11 @@ def apply_state(run: DesignRun, state: RunState) -> None:
 
 
 def add_spec_version(db: Session, project_id: UUID, spec: dict[str, Any]) -> SpecVersion:
+    # Serialize version allocation for the same project.
+    db.query(Project).filter(
+        Project.id == project_id
+    ).with_for_update().one()
+
     latest = (
         db.query(func.max(SpecVersion.version_number))
         .filter(SpecVersion.project_id == project_id)
@@ -236,6 +243,8 @@ def _mark_pipeline_initialization_failed(run_id: UUID) -> None:
 def _is_current_queue_execution(
     run_id: UUID,
     expected_status: str,
+    *,
+    expected_step: str | None = None,
 ) -> bool:
     job = get_current_job()
 
@@ -243,6 +252,9 @@ def _is_current_queue_execution(
         run = db.get(DesignRun, run_id)
 
         if run is None or run.status != expected_status:
+            return False
+
+        if expected_step is not None and run.step != expected_step:
             return False
 
         if job is not None and run.queue_job_id != job.id:
@@ -255,7 +267,7 @@ def _is_current_queue_execution(
         return True
 
 
-def execute_start_job(run_id: str) -> None:
+def _execute_start_job_locked(run_id: str) -> None:
     parsed_run_id = UUID(run_id)
 
     if not _is_current_queue_execution(parsed_run_id, "queued"):
@@ -282,13 +294,17 @@ def execute_start_job(run_id: str) -> None:
     )
 
 
-def execute_answers_job(
+def _execute_answers_job_locked(
     run_id: str,
     answers: list[dict[str, Any]],
 ) -> None:
     parsed_run_id = UUID(run_id)
 
-    if not _is_current_queue_execution(parsed_run_id, "running"):
+    if not _is_current_queue_execution(
+        parsed_run_id,
+        "running",
+        expected_step="analyze",
+    ):
         return
 
     try:
@@ -311,3 +327,30 @@ def execute_answers_job(
             answers,
         )
     )
+
+def execute_start_job(run_id: str) -> None:
+    from backend.app.db.session import engine
+
+    parsed_run_id = UUID(run_id)
+
+    with acquire_job_lock(engine, parsed_run_id) as acquired:
+        if not acquired:
+            logger.warning(
+                "Ignoring concurrent start for design run %s",
+                parsed_run_id,
+            )
+            return
+
+        _execute_start_job_locked(run_id)
+
+
+def execute_answers_job(
+    run_id: str,
+    answers: list[dict[str, Any]],
+) -> None:
+    from backend.app.db.session import engine
+
+    parsed_run_id = UUID(run_id)
+
+    with acquire_job_lock(engine, parsed_run_id, wait=True):
+        _execute_answers_job_locked(run_id, answers)

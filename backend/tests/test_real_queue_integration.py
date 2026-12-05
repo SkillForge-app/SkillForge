@@ -215,3 +215,113 @@ def test_real_worker_exhausts_initialization_retries(monkeypatch):
 
         db.commit()
         db.close()
+
+
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Requires the Linux RQ signal-based timeout",
+)
+def test_answers_worker_timeout_while_waiting_for_lock(monkeypatch):
+    from backend.app.db.session import engine
+    from backend.app.services.job_lock import acquire_job_lock
+
+    if os.getenv("BE06_REDIS_INTEGRATION") != "1":
+        pytest.skip("Redis integration test is not enabled")
+
+    assert engine.url.database == "skillforge_test"
+    assert redis_connection.ping()
+
+    queue = Queue(
+        f"be07-lock-timeout-{uuid4().hex}",
+        connection=redis_connection,
+    )
+
+    project_id = None
+    run_id = None
+    job = None
+
+    try:
+        with SessionLocal() as db:
+            project = Project(name=f"BE07 Lock Timeout {uuid4()}")
+            db.add(project)
+            db.commit()
+            project_id = project.id
+
+            run = design_runs.create_run(
+                db,
+                project_id,
+                "Create a Python assistant",
+                ["claude"],
+            )
+
+            run_id = run.id
+            run.status = "running"
+            run.step = "analyze"
+            queue_job_id = run.queue_job_id
+            db.commit()
+
+        def unexpected_pipeline():
+            raise AssertionError("Pipeline must not start while locked")
+
+        monkeypatch.setattr(
+            design_runs,
+            "get_pipeline",
+            unexpected_pipeline,
+        )
+
+        job = queue.enqueue(
+            "backend.app.services.design_runs.execute_answers_job",
+            str(run_id),
+            [],
+            job_id=queue_job_id,
+            job_timeout=2,
+            on_failure=handle_queue_failure,
+            result_ttl=60,
+            failure_ttl=60,
+        )
+
+        with acquire_job_lock(engine, run_id) as acquired:
+            assert acquired is True
+
+            worker = SimpleWorker(
+                [queue],
+                connection=redis_connection,
+            )
+
+            worker.work(burst=True)
+
+            job.refresh()
+
+            assert job.get_status() == JobStatus.FAILED
+            assert "JobTimeoutException" in (job.exc_info or "")
+
+        with SessionLocal() as db:
+            updated = db.get(DesignRun, run_id)
+
+            assert updated is not None
+            assert updated.status == "failed"
+            assert updated.error_code == "job_timeout"
+            assert updated.completed_at is not None
+            assert updated.spec_version_id is None
+
+        with acquire_job_lock(engine, run_id) as acquired:
+            assert acquired is True
+
+    finally:
+        if job is not None:
+            job.delete()
+
+        queue.delete()
+
+        with SessionLocal() as db:
+            if run_id is not None:
+                db.query(DesignRun).filter(
+                    DesignRun.id == run_id
+                ).delete()
+
+            if project_id is not None:
+                db.query(Project).filter(
+                    Project.id == project_id
+                ).delete()
+
+            db.commit()
