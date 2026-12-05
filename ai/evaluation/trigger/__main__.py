@@ -6,10 +6,12 @@ python -m evaluation.trigger run --profiles <AI-14 profiles.json> --live
 
 import argparse
 import asyncio
+import math
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from core.llm import skill_run
 from evaluation.common import AI_ROOT, live_guard, model_for
 from evaluation.trigger.data import (
     TriggerProfile,
@@ -50,23 +52,33 @@ def check_data(args: argparse.Namespace) -> int:
 
 
 def run_command(args: argparse.Namespace) -> int:
+    if not math.isfinite(args.max_cost) or args.max_cost <= 0:
+        raise ValueError("--max-cost must be a finite number greater than zero")
+    if args.concurrency != 1:
+        raise ValueError(
+            "--max-cost requires --concurrency 1 so only one call can finish past the cap"
+        )
     refused = live_guard(args.live, PROMPT_ID)
     if refused is not None:
         return refused
     release, profiles = _data(args)
     prompt_count = len(build_cases(release, profiles))
-    print(f"about to classify {prompt_count} prompts with {model_for(PROMPT_ID)}")
+    print(
+        f"about to classify {prompt_count} prompts with {model_for(PROMPT_ID)}; "
+        f"spend limit ${args.max_cost:.2f}"
+    )
     if args.live:
         print("Live calls may incur provider cost.")
-    report, outcomes = asyncio.run(
-        run_evaluation(
-            release,
-            profiles,
-            profiles_sha256(args.profiles),
-            live=args.live,
-            concurrency=args.concurrency,
+    with skill_run("ai-17-trigger-evaluation", budget_usd=args.max_cost):
+        report, outcomes = asyncio.run(
+            run_evaluation(
+                release,
+                profiles,
+                profiles_sha256(args.profiles),
+                live=args.live,
+                concurrency=args.concurrency,
+            )
         )
-    )
     out = args.out or RUNS_DIR / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     write_report(report, outcomes, out)
     print(render_markdown(report), end="")
@@ -84,7 +96,13 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--release", type=Path, default=DEFAULT_RELEASE)
     run.add_argument("--profiles", type=Path, required=True)
     run.add_argument("--out", type=Path)
-    run.add_argument("--concurrency", type=int, default=2)
+    run.add_argument("--concurrency", type=int, default=1)
+    run.add_argument(
+        "--max-cost",
+        type=float,
+        default=1.0,
+        help="USD spend limit (default: 1.00); one in-flight call may finish past it",
+    )
     run.add_argument("--live", action="store_true", help="call the real classifier model")
     args = parser.parse_args(argv)
     try:

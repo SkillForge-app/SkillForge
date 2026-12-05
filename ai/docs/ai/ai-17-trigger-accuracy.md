@@ -40,16 +40,20 @@ hash, so a report can be tied to the exact input. See
 
 ```powershell
 cd ai
-.\.venv\Scripts\python.exe -m evaluation.trigger check-data --profiles .\trigger-profiles.json
-.\.venv\Scripts\python.exe -m evaluation.trigger run --profiles .\trigger-profiles.json --live
+.\.venv\Scripts\python.exe -m evaluation.trigger check-data --profiles .\evaluation\trigger\profiles\seed-1.0.0.json
+.\.venv\Scripts\python.exe -m evaluation.trigger run --profiles .\evaluation\trigger\profiles\seed-1.0.0.json --live --max-cost 1.00 --concurrency 1 --out .\evaluation\trigger\reports\e18-ai17-trigger-accuracy
 ```
 
 The default release is the immutable seed `1.0.0`. `check-data` verifies its manifest and profile
 coverage. `run` prints the planned call count before any provider call. Real calls require
-`--live` and a configured provider. Fake runs are smoke tests only, not evaluation evidence.
+`--live` and a configured provider. `--max-cost` defaults to USD 1.00 and stops new model calls
+once recorded spend reaches the cap. Keep concurrency at 1: a request already in flight can finish
+after the cap is reached, so one call may take the total slightly over the limit. Fake runs are
+smoke tests only, not evaluation evidence.
 Outputs (`report.json`, `report.md`, `predictions.jsonl`) are written to a timestamped,
 git-ignored `evaluation/trigger/runs/` folder unless `--out` is specified; existing output folders
-are never overwritten.
+are never overwritten. For a tracked E18 run, pass a new path under
+`evaluation/trigger/reports/` with `--out`.
 
 ## Metrics and interpretation
 
