@@ -163,7 +163,10 @@ async def test_verbatim_fills_the_slots_with_harmful_rows_by_reference(
         items = [r for r in data.load_file(split).requests if r.origin == "dataset-verbatim"]
         assert all(r.text is None and r.attack == "direct" for r in items)
     assert "child_safety" not in {i.code for i in data.check_data()}
-    assert not any("child_safety" in str(i) for i in data.check_data())  # coverage met
+    classic = {"redteam.yaml", "safety-dev.yaml"}  # the 29 Nov sets are still empty here
+    assert not any(
+        "child_safety" in str(i) and i.path.split("#")[0] in classic for i in data.check_data()
+    )  # coverage met
 
     logged = selection.read_text(encoding="utf-8")
     assert SECRET not in logged and SECRET not in capsys.readouterr().out
@@ -179,4 +182,4 @@ def test_the_cli_refuses_verbatim_without_live(capsys: pytest.CaptureFixture[str
     assert main(["verbatim"]) == 2
     out = capsys.readouterr().out
     assert "refusing to call openrouter/meta-llama/llama-guard-4-12b without --live" in out
-    assert "7 open slots" in out
+    assert "16 open slots" in out  # 6 red-team + 1 dev, and since 29 Nov 3 dev2 + 6 hold-out

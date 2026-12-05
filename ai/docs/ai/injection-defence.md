@@ -91,7 +91,9 @@ Before either extractor runs, the pre-clean removes:
   - LLM calls are logged with the existing metadata-only `CallRecord`
 
 ## Layer 3: for AI-12 and AI-13: passages in a prompt
-Use the helper; don't paste passage text into a prompt yourself. No Track B prompt was changed for this.
+Use the helper; don't paste passage text into a prompt yourself.
+- **The Skill Architect (AI-12)** does this in `architect/generate-cited` v1 and `architect/repair-cited` v1, the prompts it uses when research finds passages. On those attempts it runs `check_spec` (layer 4) after `validate_spec`. A request with no passages gets `architect/generate` v3 and `architect/repair` v1, which have no passages to wrap, and no layer-4 check: exactly the path AI-07's gate measured (E13). See [skill-architect.md](skill-architect.md).
+- **The reference writer (AI-13)** wraps each reference's passages the same way, in `writers/references` v1, and screens every claim with `screen_text`.
 
 ```python
 from core.knowledge import retrieve, wrap_passages, UNTRUSTED_DATA_RULE

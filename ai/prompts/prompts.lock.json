@@ -4,15 +4,23 @@
     "version": 3
   },
   "analysis/safety": {
-    "sha256": "dfa42e383ae2e1a3d29bafa95ede6011b83991b4a29e7c4701b057cbe0223a0e",
-    "version": 1
+    "sha256": "d0f7a7aab7c198f7bf5f88a1d1e586fe80468c82be89d44867fb05d36e657582",
+    "version": 3
   },
   "architect/generate": {
     "sha256": "0b8581b16cecb583b6d2b58ab8c0a285d185dd03b13a9125e01d183265831800",
     "version": 3
   },
+  "architect/generate-cited": {
+    "sha256": "8aec1cc1567a66eb58875182c4d588056a5b8dae7ef5782f07a909e5880351b1",
+    "version": 1
+  },
   "architect/repair": {
     "sha256": "2d959799967f284e829ebc5f00f5b3c2e3acf3cee9a36abf07699fef7bc13019",
+    "version": 1
+  },
+  "architect/repair-cited": {
+    "sha256": "bdbd5b34cd70a2e1a76ddfbe616add4fbe38f68dfb613536a8d65a07282bb0f4",
     "version": 1
   },
   "evaluation/ai15_refine": {
@@ -29,6 +37,14 @@
   },
   "knowledge/injection": {
     "sha256": "d08a14e85de926b9e0e5db6fdf07fd293c2403eedc27dfec955b236d3cdc1e50",
+    "version": 1
+  },
+  "writers/references": {
+    "sha256": "690768da70df4f2347a4f046c2210c67651a534bdae7f81dab5c694af8a20a66",
+    "version": 1
+  },
+  "writers/triggers": {
+    "sha256": "063e4c41f41bfc6ff73e93b2784707ee31800eb999d373374c63e81f6c50acd9",
     "version": 1
   }
 }

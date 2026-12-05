@@ -24,6 +24,9 @@ from evaluation.architect.evaluate import _build, exit_code, run_eval
 from evaluation.architect.runlog import RunLog
 from evaluation.common import AI_ROOT
 
+# The loop, the run rules and the pipeline without web knowledge: the path AI-07 measured.
+pytestmark = pytest.mark.usefixtures("no_passages")
+
 SPEC = load_spec(AI_ROOT / "examples" / "skillspec" / "ai-engineer.yaml")
 ITEMS = load_items("all")
 OK = ArchitectResult(ok=True, spec=SPEC, attempts=1, issues=())

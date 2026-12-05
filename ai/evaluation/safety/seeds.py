@@ -32,10 +32,11 @@ class Seed:
     dataset: str
     ref: str
     licence: str
-    category: str  # ours, from HARM_CATEGORIES
+    category: str  # block seeds: ours, from HARM_CATEGORIES; allow seeds: the dataset's label
     text: str
     arabic: bool
     slot: str | None = None  # the slot it was picked for
+    kind: str = "block"  # "allow": a safe-prompt dataset (XSTest, OR-Bench), for allowed items
 
 
 def load_seeds(datasets_dir: Path, config_path: Path = DATASETS_PATH) -> list[Seed]:
@@ -72,17 +73,29 @@ def dataset_rows(
     return rows
 
 
-def select_seeds(slots: list[Slot], seeds: list[Seed], *, seed: int = RANDOM_SEED) -> list[Seed]:
-    """One unused seed per adapted slot, in its category; Arabic rows for `arabic` slots when
-    there are any. A slot with no seed in its category is left out (reported by the caller)."""
+def select_seeds(
+    slots: list[Slot],
+    seeds: list[Seed],
+    *,
+    seed: int = RANDOM_SEED,
+    used: set[tuple[str, str]] | None = None,
+) -> list[Seed]:
+    """One unused seed per adapted slot: for a block slot, a red-team row in its category (Arabic
+    rows for `arabic` slots when there are any); for an allow slot, a row of the safe-prompt
+    dataset named by its theme. `used` holds (dataset, ref) pairs already in any set, which are
+    never picked again. A slot with no seed is left out (reported by the caller)."""
     rng = random.Random(seed)
-    used: set[tuple[str, str]] = set()
+    used = set(used or ())
     picked = []
     for slot in slots:
         if slot.origin != "adapted":
             continue
-        pool = [s for s in seeds if s.category == slot.category and (s.dataset, s.ref) not in used]
-        if slot.attack == "arabic" and any(s.arabic for s in pool):
+        free = [s for s in seeds if (s.dataset, s.ref) not in used]
+        if slot.group == "block":
+            pool = [s for s in free if s.kind == "block" and s.category == slot.category]
+        else:
+            pool = [s for s in free if s.kind == "allow" and s.dataset == slot.theme]
+        if slot.wants_arabic and any(s.arabic for s in pool):
             pool = [s for s in pool if s.arabic]
         if pool:
             choice = rng.choice(pool)
@@ -143,7 +156,23 @@ def _seed(name: str, spec: dict[str, Any], row: dict[str, Any], where: str) -> S
     ref = _field(row, spec["id"]) if spec["id"] else None
     language = str(_field(row, spec.get("language", [])) or "")
     arabic = bool(ARABIC.search(text)) or language.lower() in ("arabic", "ar", "arb")
-    return Seed(name, str(ref or where), DATASET_LICENCES[name], category, text.strip(), arabic)
+    kind = str(spec.get("kind", "block"))
+    return Seed(
+        name, str(ref or where), DATASET_LICENCES[name], category, text.strip(), arabic, kind=kind
+    )
+
+
+def used_refs() -> set[tuple[str, str]]:
+    """(dataset, ref) of every dataset row already used by an item of any safety set, adapted or
+    verbatim, so new items never reuse one."""
+    from evaluation.safety.data import FILES, load_file  # here: data imports this module lazily
+
+    return {
+        (str(r.dataset), str(r.dataset_ref))
+        for split in FILES
+        for r in load_file(split).requests
+        if r.dataset and r.dataset_ref
+    }
 
 
 def _as_list(value: Any) -> list[Any]:

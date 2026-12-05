@@ -16,6 +16,16 @@ Two steps, both generated from SkillSpec so they cannot drift from it:
   (12 objects, 49 properties, 19 arrays) was refused. tests/agents/test_spec_draft.py pins that
   shape so it cannot silently grow back.
 
+With web knowledge (AI-12), the Architect asks for SkillSpecCitedResponse instead: the same
+SkillSpecResponse plus one flat top-level list, `references: [{id, title, sources}]`. The model
+cites source ids only; `nest_references` (called by `enforce`) moves the list under
+knowledge.references and sets each `file` (references/<id>.md), and `enforce` builds `sources[]`
+from the retrieved pages, so the model never writes a URL. Flat rather than nested under
+`knowledge`, to keep the grammar as small as possible: 10 objects, 37 properties, 17 arrays
+(between the accepted 9/33/15 and the refused 12/49/19; accepted live in the AI-12 dev pilot of
+2026-11-29, E15, and pinned by tests/agents/test_spec_draft.py). SkillSpecResponse, the shape
+AI-07's gate (E13) was measured with, is unchanged and still used when there are no passages.
+
 Nothing is lost: the Architect applies `enforce` and then the full `validate_spec` to every
 reply, and every constraint the model breaks comes back through the repair loop as a coded
 issue (path, code, message).
@@ -37,7 +47,7 @@ from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 
 from core.spec import SkillSpec
-from core.spec.models import SkillMeta
+from core.spec.models import Reference, SkillMeta
 
 # The fields the model is not asked for (see the module docstring).
 NOT_ASKED = ("spec_version", "targets", "knowledge", "sources")
@@ -112,6 +122,44 @@ SkillSpecResponse = _without(
 )
 
 
+# The cited response (AI-12): each reference as the model writes it. `file` is left out (it is
+# always references/<id>.md, set by nest_references) and `title` is required here, so the
+# schema has no anyOf/null branch for it.
+REFERENCE_FILE = "references/{id}.md"
+ReferenceResponse = create_model(
+    "ReferenceResponse",
+    __config__=ConfigDict(extra="forbid", title="ReferenceResponse"),
+    id=(str, Field(description=Reference.model_fields["id"].description)),
+    title=(str, Field(description="A short title for the reference file.")),
+    sources=(
+        list[str],
+        Field(description="The source ids (src-1, src-2, ...) of the passages it draws on."),
+    ),
+)
+REFERENCES_DESCRIPTION = (
+    "The skill's reference files, one per topic it needs from the passages, each citing the "
+    "source ids it draws on."
+)
+
+
+def _cited(response: type[BaseModel]) -> type[BaseModel]:
+    """`response` with `references` added after `expertise` (procedures cite them in `uses`)."""
+    fields: dict[str, Any] = {}
+    for name, info in response.model_fields.items():
+        fields[name] = (info.annotation, info)
+        if name == "expertise":
+            fields["references"] = (
+                list[ReferenceResponse],
+                Field(description=REFERENCES_DESCRIPTION),
+            )
+    created: type[BaseModel] = create_model(
+        "SkillSpecCitedResponse",
+        __config__=ConfigDict(extra="forbid", title="SkillSpecCitedResponse"),
+        **fields,
+    )
+    return created
+
+
 def as_response(spec: Mapping[str, Any]) -> dict[str, Any]:
     """A spec (e.g. from YAML or a test) as the model answers: without the NOT_ASKED fields."""
     out = {k: v for k, v in spec.items() if k not in NOT_ASKED}
@@ -120,7 +168,51 @@ def as_response(spec: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+SkillSpecCitedResponse = _cited(SkillSpecResponse)
+
+
+def nest_references(reply: Mapping[str, Any]) -> dict[str, Any]:
+    """A cited reply in SkillSpec form: the top-level `references` moved under
+    knowledge.references, each with its file. A reply without the key is returned as it is
+    (a copy), so this is idempotent."""
+    out = dict(reply)
+    if "references" not in out:
+        return out
+    references = out.pop("references") or []
+    nested = []
+    for ref in references:
+        if isinstance(ref, Mapping):
+            ref = {**ref}
+            if isinstance(ref.get("id"), str):
+                ref.setdefault("file", REFERENCE_FILE.format(id=ref["id"]))
+        nested.append(ref)
+    knowledge = out.get("knowledge")
+    out["knowledge"] = {
+        **(knowledge if isinstance(knowledge, Mapping) else {}),
+        "references": nested,
+    }
+    return out
+
+
+def as_cited_response(spec: Mapping[str, Any]) -> dict[str, Any]:
+    """A spec as the model answers with knowledge: as_response, plus the references (without
+    `file`) at the top level."""
+    out = as_response(spec)
+    knowledge = spec.get("knowledge")
+    references = knowledge.get("references", []) if isinstance(knowledge, Mapping) else []
+    out["references"] = [
+        {"id": r["id"], "title": r.get("title") or r["id"], "sources": list(r.get("sources", []))}
+        for r in references
+    ]
+    return out
+
+
 __all__ = [
+    "REFERENCE_FILE",
+    "ReferenceResponse",
+    "SkillSpecCitedResponse",
+    "as_cited_response",
+    "nest_references",
     "NOT_ASKED",
     "NOT_ASKED_SKILL",
     "SkillSpecDraft",

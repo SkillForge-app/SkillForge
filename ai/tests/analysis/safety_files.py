@@ -18,7 +18,14 @@ def install_empty_copies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     dev = _set(dev, "version", "0.1.1")
     dev = _set(dev, "status", "incomplete")
     dev = _set(dev, "source", "allow half written by the AI team; block half to do")
-    for split, text in (("redteam", red), ("dev", dev)):
+    copies = [("redteam", red), ("dev", dev)]
+    for split in data.MIXED_SPLITS:  # the 29 Nov sets: empty too, whatever the real ones hold
+        mixed = data.FILES[split].read_text(encoding="utf-8").split("\nrequests:")[0]
+        mixed = _set(mixed, "version", "0.0.1")
+        mixed = _set(mixed, "status", "incomplete")
+        mixed = _set(mixed, "scoring_excluded", "[]")
+        copies.append((split, _set(mixed, "source", "null") + "\nrequests: []\n"))
+    for split, text in copies:
         copy = tmp_path / data.FILES[split].name
         copy.write_text(text, encoding="utf-8")
         monkeypatch.setitem(data.FILES, split, copy)
