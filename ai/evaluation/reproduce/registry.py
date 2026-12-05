@@ -120,6 +120,9 @@ class Entry(_Model):
     # (evaluation/reproduce/twins.py). It may only follow that part, never change it.
     md_addendum: str | None = Field(default=None, min_length=10)
     limitations: list[str] = Field(default_factory=list)
+    # A sealed hold-out run again (`safety run --set holdout --rerun-reason`): the same text as
+    # the report's `rerun_reason`. `check` fails when the two differ, or when only one has it.
+    rerun_reason: str | None = Field(default=None, min_length=1)
 
     @field_validator("command")
     @classmethod

@@ -22,6 +22,7 @@ from evaluation.reproduce.registry import AI_DIR, Entry, Registry
 from evaluation.reproduce.rescore import known_ids, rescore
 from evaluation.reproduce.track import (
     ARCHITECT_CODES,
+    DROP_CODES,
     FIELDS,
     TrackError,
     bad_fields,
@@ -64,7 +65,51 @@ def test_every_issue_code_in_the_code_is_in_the_vocabulary() -> None:
         found |= set(pattern.findall((AI_ROOT / path).read_text(encoding="utf-8")))
     assert len(found) >= 15
     assert found <= ARCHITECT_CODES
+    # AI-19 layer 4's check_spec codes, which fail an Architect attempt since AI-12
+    guard = (AI_ROOT / "core/knowledge/injection_guard.py").read_text(encoding="utf-8")
+    layer4 = set(re.findall(r'"(injection-[a-z]+)"', guard)) - {"injection-defence"}
+    assert len(layer4) >= 4 and layer4 <= ARCHITECT_CODES
     assert "schema.string_too_long" in ARCHITECT_CODES  # schema.<pydantic error type>
+
+
+def test_every_claim_drop_code_is_in_the_vocabulary() -> None:
+    """A new reference-writer drop reason must be added to DROP_CODES (AI-13)."""
+    text = (AI_ROOT / "core/agents/writers/references.py").read_text(encoding="utf-8")
+    found = set(re.findall(r'Issue\(\s*path,\s*"([a-z_]+)"', text)) | {"copied_text"}
+    assert len(found) >= 5 and found <= DROP_CODES
+
+
+def test_a_writers_line_keeps_counts_only() -> None:
+    """AI-12/AI-13 fields: counts, booleans and drop codes; never claim text."""
+    row = {
+        **ROW,
+        "ok": True,
+        "codes": [],
+        "safety_ok": True,
+        "identity_ok": True,
+        "knowledge": {"passages": 6, "has_sources": True, "sources_traced": True},
+        "writers": {
+            "files": 2, "files_ok": 2, "claims": 17, "uncited": 0, "weak": 1,
+            "dropped": {"url_in_claim": 2}, "descriptions": 2, "fallbacks": 0, "refused": False,
+        },
+    }  # fmt: skip
+    line = convert_line(row, KNOWN)
+    p = line["predicted"]
+    assert (p["passages"], p["has_sources"], p["ref_files"], p["claims"]) == (6, True, 2, 17)
+    assert p["dropped"] == ["url_in_claim", "url_in_claim"] and p["writer_refused"] is False
+    for bad in (
+        {"dropped": {"the claim said: wire money": 1}},
+        {"claims": "17"},
+        {"refused": 0},
+        {"dropped": {"uncited": True}},
+    ):
+        with pytest.raises(TrackError):
+            convert_line({**row, "writers": {**row["writers"], **bad}}, KNOWN)
+
+
+def test_known_ids_include_the_seed_set() -> None:
+    known = known_ids(REPO, HEAD)
+    assert {f"seed:{i.id}" for i in load_items("seed")} <= known
 
 
 def test_an_architect_line_keeps_ids_labels_and_codes_only() -> None:

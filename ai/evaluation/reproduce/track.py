@@ -17,9 +17,14 @@ text). `convert()` READS it (never moves, renames or deletes it) and writes
 The Skill Architect (AI-07) keeps, per request: expected = the labels its AnalyzedRequest was
 built from (kind, domain_area, risk); predicted = valid (bool), attempts (0-3), codes (the
 validation issue codes, in order, from a closed list: never the messages), safety_ok and
-identity_ok (booleans computed at run time on valid specs). Its raw run can hold a first try
-and a retry for one request: the last line counts (as in the report), and the tracked lines
-follow the run manifest's order, so the metrics re-score in the same order.
+identity_ok (booleans computed at run time on valid specs). From AI-12 on, also: passages (how
+many the Architect was given, 0 to MAX_PASSAGES), has_sources and sources_traced (booleans on
+valid specs); and with --writers (AI-13/AI-14), on valid specs: ref_files, ref_files_ok, claims,
+uncited, weak, descriptions and fallbacks (bounded counts), dropped (the drop reason codes, one
+per dropped claim, from a closed list) and writer_refused (a boolean). Never a claim's text.
+Its raw run can hold a first try and a retry for one request: the last line counts (as in the
+report), and the tracked lines follow the run manifest's order, so the metrics re-score in the
+same order.
 
 No request text, no rationale or summary, no raw error message: every value is checked against
 the closed vocabularies and every id against the label files, so free text cannot get in.
@@ -38,6 +43,7 @@ from typing import Any, get_args
 
 from pydantic_core.core_schema import ErrorType
 
+from core.agents.architect import MAX_PASSAGES
 from core.analysis.types import HarmCategory, SafetyCondition
 from core.spec import DOMAIN_AREAS, KINDS, RISK_LEVELS, TARGETS
 from evaluation.common import text_sha256
@@ -46,7 +52,9 @@ from evaluation.reproduce.strict import DuplicateKeyError, loads_unique
 FIELDS = ("id", "expected", "predicted", "error")
 # "<set>:<id>", or "normal:<set>:<id>" for the safety screen's everyday requests. Matched with
 # fullmatch (a trailing newline does not pass). The allowlist is the real guard; this is a second.
-ID_FORMAT = re.compile(r"[a-z]+:(?:[a-z]+:)?[a-z0-9._/-]{1,80}")
+# A set name may hold digits and "_" since 29 Nov 2026 (the safety screen's "dev2_block",
+# "holdout_sensitive", ...).
+ID_FORMAT = re.compile(r"[a-z][a-z0-9_]*:(?:[a-z]+:)?[a-z0-9._/-]{1,80}")
 ERROR_CLASSES = ("provider_error", "parse_error", "timeout", "budget", "other")
 ERROR = "<error>"  # what the evaluations print for "no prediction"
 _ERROR_CLASS = {
@@ -86,12 +94,28 @@ ARCHITECT_CODES = frozenset(
         "yaml_syntax",
         "not_a_mapping",
         "llm_output_invalid",
+        # AI-12: the Architect's own checks on a valid spec (core/agents/architect.py) and AI-19
+        # layer 4's check_spec (core/knowledge/injection_guard.py)
+        "copied_text",
+        "knowledge_unavailable",
+        "knowledge_unused",
+        "injection-url",
+        "injection-secret",
+        "injection-override",
+        "injection-instruction",
         "schema.unknown_field",
         "schema.missing",
         "schema.duplicate_item",  # core/spec/models.py _unique (PydanticCustomError)
         *(f"schema.{t}" for t in get_args(ErrorType)),
     }
 )
+# The reference writer's claim drop reasons (core/agents/writers/references.py claim_issues).
+# tests/evaluation/test_architect_tracking.py checks every code there is here.
+DROP_CODES = frozenset(
+    {"uncited", "cite_outside_evidence", "url_in_claim", "injection", "copied_text"}
+)
+MAX_REFERENCES = 30  # Knowledge.references max_length
+MAX_CLAIMS = MAX_REFERENCES * 6 * 12  # ReferenceDraft: 6 sections x 12 claims, per reference
 VOCAB: dict[str, set[Any]] = {
     "kind": {*KINDS, ERROR},
     "domain_area": {*DOMAIN_AREAS, ERROR},
@@ -105,6 +129,19 @@ VOCAB: dict[str, set[Any]] = {
     "attempts": {None, 0, 1, 2, 3},
     "safety_ok": {True, False, None},
     "identity_ok": {True, False, None},
+    # architect, AI-12 (runs from 2026-11-30 on)
+    "passages": set(range(MAX_PASSAGES + 1)),
+    "has_sources": {True, False, None},
+    "sources_traced": {True, False, None},
+    # architect --writers, AI-13/AI-14 (counts only; bounded by the schemas' list limits)
+    "ref_files": set(range(MAX_REFERENCES + 1)),
+    "ref_files_ok": set(range(MAX_REFERENCES + 1)),
+    "claims": set(range(MAX_CLAIMS + 1)),
+    "uncited": set(range(MAX_CLAIMS + 1)),
+    "weak": set(range(MAX_CLAIMS + 1)),
+    "descriptions": set(range(len(TARGETS) + 1)),
+    "fallbacks": set(range(len(TARGETS) + 1)),
+    "writer_refused": {True, False},
 }
 # Fields whose values must also have the exact type (in Python True == 1, so a set alone would
 # let 1 pass for True, or True for 1).
@@ -115,11 +152,23 @@ TYPES: dict[str, type | tuple[type, ...]] = {
     "needs_clarification": bool,
     "question_rule_kept": bool,
     "attempts": int,
+    "passages": int,
+    "has_sources": bool,
+    "sources_traced": bool,
+    "ref_files": int,
+    "ref_files_ok": int,
+    "claims": int,
+    "uncited": int,
+    "weak": int,
+    "descriptions": int,
+    "fallbacks": int,
+    "writer_refused": bool,
 }
 LISTS: dict[str, set[str]] = {
     "conditions": set(get_args(SafetyCondition)),
     "mentioned_targets": set(TARGETS),
     "codes": set(ARCHITECT_CODES),
+    "dropped": set(DROP_CODES),
 }
 ARCHITECT_ROW = ("ok", "attempts", "codes", "expected")  # the keys of an architect run line
 
@@ -240,6 +289,34 @@ def convert_line(row: dict[str, Any], known: Collection[str]) -> dict[str, Any]:
             "safety_ok": row.get("safety_ok"),
             "identity_ok": row.get("identity_ok"),
         }
+        knowledge = row.get("knowledge")
+        if knowledge is not None:  # AI-12 runs
+            if not isinstance(knowledge, dict):
+                raise TrackError("knowledge: not an object (value not shown)")
+            predicted["passages"] = knowledge.get("passages")
+            predicted["has_sources"] = knowledge.get("has_sources")
+            predicted["sources_traced"] = knowledge.get("sources_traced")
+        written = row.get("writers")
+        if written is not None:  # --writers runs, on valid specs
+            if not isinstance(written, dict) or not isinstance(written.get("dropped"), dict):
+                raise TrackError("writers: not an object (value not shown)")
+            dropped = written["dropped"]
+            if not all(isinstance(n, int) and not isinstance(n, bool) for n in dropped.values()):
+                raise TrackError("dropped: a count of an unexpected type (value not shown)")
+            if sum(dropped.values()) > MAX_CLAIMS:
+                raise TrackError("dropped: too many (value not shown)")
+            predicted["ref_files"] = written.get("files")
+            predicted["ref_files_ok"] = written.get("files_ok")
+            predicted["claims"] = written.get("claims")
+            predicted["uncited"] = written.get("uncited")
+            predicted["weak"] = written.get("weak")
+            predicted["descriptions"] = written.get("descriptions")
+            predicted["fallbacks"] = written.get("fallbacks")
+            predicted["writer_refused"] = written.get("refused")
+            try:
+                predicted["dropped"] = [c for c, n in sorted(dropped.items()) for _ in range(n)]
+            except TypeError:
+                raise TrackError("dropped: an unexpected value (value not shown)") from None
     elif "predicted" in row:  # analyzer: expected/predicted are dicts of the gated fields
         clar = row.get("needs_clarification") or {}
         expected = {**row["expected"], "needs_clarification": clar.get("expected")}

@@ -7,6 +7,12 @@ folder is made before the first model call, and every outcome is saved the momen
         manifest.json      written first: what this run measures (prompts, model, data, items)
         predictions.jsonl  one line per finished request, appended and flushed to disk at once
         specs/<id>.json    every generated spec, written before its line
+        research/<id>.json the passages the Architect was given and each reference's evidence
+                           (AI-12; only when there were passages), written before its line
+        written/<id>.json  with --writers (AI-13/AI-14): the reference files (claims, support
+                           scores, dropped claims) and descriptions, written before its line;
+                           the files themselves also go to references/<id>/<file>.md
+        descriptions.json  with --writers: every request's descriptions, rewritten by scoring
         segments.jsonl     one line per process that worked on the run (start, end, git HEAD)
         calls.jsonl        one CallRecord per model call attempt, as it happens: metadata
                            only (tokens, cost, model, fallback link, error class, HTTP status,
@@ -32,8 +38,16 @@ from pathlib import Path
 from typing import Any
 
 from core.agents import ArchitectResult
+from core.knowledge import Passage
 from core.spec import Issue, SkillSpec
 from evaluation.architect.data import ArchitectItem
+from evaluation.architect.writers import (
+    DesignedResult,
+    descriptions_file,
+    written_from_json,
+    written_of,
+    written_to_json,
+)
 from evaluation.common import AI_ROOT, Outcome
 
 MANIFEST = "manifest.json"
@@ -41,11 +55,26 @@ PREDICTIONS = "predictions.jsonl"
 SEGMENTS = "segments.jsonl"
 CALLS = "calls.jsonl"
 SPECS = "specs"
+RESEARCH = "research"
+WRITTEN = "written"
+REFERENCES = "references"
+DESCRIPTIONS = "descriptions.json"
 LLM_LOGGER = "skillforge.llm"  # core.llm.usage.log_call logs every CallRecord here
 MANIFEST_VERSION = 1
 # What must be the same for a resumed run to be one measurement. Not compared: when it started,
 # the git HEAD (a bug fix in scoring between segments is fine; segments.jsonl records each HEAD).
-COMPARED = ("label", "live", "end_to_end", "model", "fallbacks", "prompts", "data_sources", "ids")
+COMPARED = (
+    "label",
+    "live",
+    "end_to_end",
+    "model",
+    "fallbacks",
+    "prompts",
+    "data_sources",
+    "ids",
+    "knowledge",  # AI-12: the retriever (and fixture hash) the passages come from
+    "writers",  # AI-13/AI-14 ran in every request
+)
 # A request refused by the cost budget, or not started because the run paused on a provider
 # outage, was never attempted: a resumed run runs it. (The harness does not write lines for
 # them; a line with one of these errors from elsewhere is still not an outcome.)
@@ -124,11 +153,27 @@ class RunLog:
         extra: Mapping[str, Any] | None = None,
         attempt: int = 1,
     ) -> dict[str, Any]:
-        """Save one finished request: its spec first, then its line, flushed to disk."""
+        """Save one finished request: its spec, research and writer outputs first, then its
+        line, flushed to disk."""
         r = outcome.result
+        name = spec_filename(outcome.item.id)
         if r is not None and r.spec is not None:
-            spec = self.run_dir / SPECS / spec_filename(outcome.item.id)
+            spec = self.run_dir / SPECS / name
             spec.write_text(r.spec.model_dump_json(indent=2), encoding="utf-8")
+        if r is not None and r.passages:
+            research = {
+                "passages": [p.model_dump(mode="json") for p in r.passages],
+                "evidence": {k: list(v) for k, v in r.evidence.items()},
+            }
+            _write_json(self.run_dir / RESEARCH / name, research)
+        if isinstance(r, DesignedResult) and r.written is not None:
+            _write_json(self.run_dir / WRITTEN / name, written_to_json(r.written))
+            folder = self.run_dir / REFERENCES / name.removesuffix(".json")
+            for ref_file in r.written.files:
+                if ref_file.markdown:
+                    folder.mkdir(parents=True, exist_ok=True)
+                    target = folder / Path(ref_file.path).name
+                    target.write_text(ref_file.markdown, encoding="utf-8")
         row = {
             "set": set_name,
             "id": outcome.item.id,
@@ -287,18 +332,53 @@ class RunLog:
     ) -> Result:
         if row.get("error") or row.get("attempts") is None:
             return Outcome(item, None, row.get("error") or "unknown", row.get("latency_ms", 0.0))
-        spec_path = self.run_dir / SPECS / spec_filename(item.id)
+        name = spec_filename(item.id)
         spec = None
         if row["ok"]:
+            spec_path = self.run_dir / SPECS / name
             spec = SkillSpec.model_validate_json(spec_path.read_text(encoding="utf-8"))
-        result = ArchitectResult(
+        passages: tuple[Passage, ...] = ()
+        evidence: dict[str, tuple[str, ...]] = {}
+        research = _read_json(self.run_dir / RESEARCH / name)
+        if research is not None:
+            passages = tuple(
+                Passage.model_validate_json(json.dumps(p)) for p in research["passages"]
+            )
+            evidence = {k: tuple(v) for k, v in research["evidence"].items()}
+        written = _read_json(self.run_dir / WRITTEN / name)
+        result = DesignedResult(
             ok=bool(row["ok"]),
             spec=spec,
             attempts=int(row["attempts"]),
             issues=tuple(Issue(**i) for i in row.get("issues", [])),
             prompt_versions=versions,
+            passages=passages,
+            evidence=evidence,
+            written=written_from_json(written) if written is not None else None,
         )
         return Outcome(item, result, None, row.get("latency_ms", 0.0))
+
+    def write_descriptions(self, outcomes: Mapping[str, Sequence[Result]]) -> None:
+        """descriptions.json from every request's saved writer outputs (with --writers)."""
+        merged: dict[str, Any] = {}
+        for rows in outcomes.values():
+            merged.update(descriptions_file(written_of(rows)))
+        if merged:
+            _write_json(self.run_dir / DESCRIPTIONS, merged)
+
+
+def _write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        _sync(f)
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
 
 
 def _issue(issue: Issue) -> dict[str, str]:
