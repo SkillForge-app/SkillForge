@@ -1,0 +1,5 @@
+{
+    "name": "codex",
+    "instruction_file": "AGENTS.md",
+    "config_file": ".codex/config.toml"
+}

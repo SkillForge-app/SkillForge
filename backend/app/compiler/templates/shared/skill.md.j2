@@ -1,0 +1,87 @@
+# {{ spec.skill.title }}
+
+> {{ spec.skill.summary }}
+
+**Name:** {{ spec.skill.name }}
+**Version:** {{ spec.skill.version }}
+**Kind:** {{ spec.skill.kind }}
+**Domain:** {{ spec.skill.domain }}
+**Platform:** {{ platform }}
+
+## When to use
+{% for item in spec.triggers.use_when %}
+- {{ item }}
+{% endfor %}
+
+## When not to use
+{% for item in spec.triggers.avoid_when %}
+- {{ item }}
+{% endfor %}
+
+## Principles
+{% for item in spec.expertise.principles %}
+- {{ item }}
+{% endfor %}
+{% for procedure in spec.procedures %}
+
+## Procedure: {{ procedure.title }}
+
+{% for step in procedure.steps %}
+{{ loop.index }}. {{ step }}
+{% endfor %}
+{% if procedure.produces %}
+
+**Produces:** {{ procedure.produces | join(", ") }}
+{% endif %}
+{% endfor %}
+{% for output in spec.outputs %}
+
+## Output: {{ output.title }}
+{% if output.template %}
+Template: `{{ output.template }}`
+{% endif %}
+{% for section in output.sections %}
+- {{ section }}
+{% endfor %}
+{% endfor %}
+
+## Guardrails
+{% for guardrail in spec.guardrails %}
+- **{{ guardrail.severity | upper }} ({{ guardrail.category }}):** {{ guardrail.rule }}
+{% endfor %}
+
+## Tools
+{% for tool in spec.tools.required %}
+- Required: `{{ tool }}`
+{% endfor %}
+{% for tool in spec.tools.optional %}
+- Optional: `{{ tool }}`
+{% endfor %}
+{% if spec.knowledge.references %}
+
+## References
+{% for reference in spec.knowledge.references %}
+- **{{ reference.title }}** — `{{ reference.file }}`
+{% endfor %}
+{% endif %}
+{% if spec.sources %}
+
+## Sources
+{% for source in spec.sources %}
+- {{ source.title }}: {{ source.url }}
+{% endfor %}
+{% endif %}
+{% if spec.evaluation.test_prompts %}
+
+## Evaluation prompts
+{% for prompt in spec.evaluation.test_prompts %}
+- {{ prompt }}
+{% endfor %}
+{% endif %}
+{% if spec.evaluation.should_not_trigger %}
+
+## Should not trigger
+{% for item in spec.evaluation.should_not_trigger %}
+- {{ item }}
+{% endfor %}
+{% endif %}

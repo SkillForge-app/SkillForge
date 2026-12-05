@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import socket
@@ -108,10 +109,21 @@ def test_compile_job_saves_artifacts_and_workspace(
 
     # Compilation must not make network connections.
     def fail_network(*args, **kwargs):
-        raise AssertionError("Compilation attempted a network connection.")
+        raise AssertionError(
+            "Compilation attempted a network connection."
+        )
 
-    monkeypatch.setattr(socket, "create_connection", fail_network)
-    monkeypatch.setattr(socket.socket, "connect", fail_network)
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        fail_network,
+    )
+
+    monkeypatch.setattr(
+        socket.socket,
+        "connect",
+        fail_network,
+    )
 
     compile_job(db, job_id)
 
@@ -135,10 +147,12 @@ def test_compile_job_saves_artifacts_and_workspace(
             ".claude/commands/build-eval-set.md",
             ".claude/commands/design-rag.md",
             ".claude/commands/review-ai-risk.md",
+            ".claude/skills/ai-engineer/SKILL.md",
         },
         "codex": {
             "AGENTS.md",
             ".codex/config.toml",
+            ".agents/skills/ai-engineer/SKILL.md",
         },
     }
 
@@ -146,13 +160,23 @@ def test_compile_job_saves_artifacts_and_workspace(
         artifact.file_path for artifact in artifacts
     } == expected_files[platform]
 
+    # Verify artifact storage and content integrity.
     for artifact in artifacts:
         assert artifact.content_hash
         assert len(artifact.content_hash) == 64
         assert artifact.storage_url
-        assert (tmp_path / artifact.storage_url).is_file()
 
-    # Verify the workspace exists and contains the same files.
+        artifact_path = tmp_path / artifact.storage_url
+
+        assert artifact_path.is_file()
+
+        actual_hash = hashlib.sha256(
+            artifact_path.read_bytes()
+        ).hexdigest()
+
+        assert artifact.content_hash == actual_hash
+
+    # Verify the workspace contains the same files.
     workspace_dir = (
         tmp_path / "workspaces" / str(compilation_id)
     )
@@ -179,25 +203,54 @@ def test_compile_job_saves_artifacts_and_workspace(
 
     assert artifact_output == workspace_output
 
-    # Simulate an old artifact record that is no longer generated.
+    # Verify the generated native skill is stored.
+    skill_paths = {
+        "claude_code": (
+            ".claude/skills/ai-engineer/SKILL.md"
+        ),
+        "codex": (
+            ".agents/skills/ai-engineer/SKILL.md"
+        ),
+    }
+
+    skill_path = skill_paths[platform]
+
+    assert skill_path in workspace_output
+
+    skill_content = workspace_output[
+        skill_path
+    ].decode("utf-8")
+
+    assert skill_content.startswith("---\n")
+    assert "name: ai-engineer" in skill_content
+    assert "description:" in skill_content
+    assert "# AI Engineer" in skill_content
+
+    # Simulate an old artifact record.
     old_artifact = artifacts[0]
-    original_file_path = old_artifact.file_path
     old_artifact.file_path = "stale-file.txt"
 
-    # Add a stale file to verify that recompilation cleans old output.
+    # Add a stale workspace file.
     stale_file = workspace_dir / "stale-file.txt"
-    stale_file.write_text("stale", encoding="utf-8")
+
+    stale_file.write_text(
+        "stale",
+        encoding="utf-8",
+    )
 
     db.commit()
 
     # Run the same compilation again.
     job.status = "running"
     compilation.status = "running"
+
     db.commit()
 
     compile_job(db, job_id)
 
-    second_output = _read_workspace_files(workspace_dir)
+    second_output = _read_workspace_files(
+        workspace_dir
+    )
 
     # Same spec must produce byte-identical output.
     assert first_output == second_output
@@ -205,7 +258,7 @@ def test_compile_job_saves_artifacts_and_workspace(
     # Old files must not remain.
     assert not stale_file.exists()
 
-    # Old artifact database records must be removed.
+    # Old artifact records must be removed.
     updated_artifacts = db.execute(
         select(Artifact).where(
             Artifact.compilation_id == compilation_id
@@ -213,7 +266,8 @@ def test_compile_job_saves_artifacts_and_workspace(
     ).scalars().all()
 
     assert {
-        artifact.file_path for artifact in updated_artifacts
+        artifact.file_path
+        for artifact in updated_artifacts
     } == expected_files[platform]
 
     assert all(
@@ -222,7 +276,11 @@ def test_compile_job_saves_artifacts_and_workspace(
     )
 
     assert db.get(Job, job_id).status == "completed"
-    assert db.get(Compilation, compilation_id).status == "completed"
+
+    assert (
+        db.get(Compilation, compilation_id).status
+        == "completed"
+    )
 
 
 def test_compile_job_marks_unsupported_platform_failed(
@@ -247,7 +305,10 @@ def test_compile_job_marks_unsupported_platform_failed(
     assert job.status == "failed"
     assert compilation.status == "failed"
 
-    assert "Unsupported target platform" in job.error_message
+    assert (
+        "Unsupported target platform"
+        in job.error_message
+    )
 
     artifacts = db.execute(
         select(Artifact).where(
@@ -262,6 +323,8 @@ def test_compile_job_marks_unsupported_platform_failed(
     )
 
     assert not workspace_dir.exists()
+
+
 @pytest.mark.parametrize("recover", [True, False])
 def test_compilation_retry_lifecycle(
     db,
