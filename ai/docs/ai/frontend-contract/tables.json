@@ -223,87 +223,87 @@
     "issue_codes": [
       {
         "code": "description_too_long",
-        "source": "ai/core/spec/validator.py:338"
+        "source": "ai/core/spec/validator.py:351"
       },
       {
         "code": "duplicate_file",
-        "source": "ai/core/spec/validator.py:273"
+        "source": "ai/core/spec/validator.py:286"
       },
       {
         "code": "duplicate_id",
-        "source": "ai/core/spec/validator.py:227"
+        "source": "ai/core/spec/validator.py:240"
       },
       {
         "code": "high_risk_needs_disclaimer",
-        "source": "ai/core/spec/validator.py:288"
+        "source": "ai/core/spec/validator.py:301"
       },
       {
         "code": "high_risk_needs_human_review",
-        "source": "ai/core/spec/validator.py:295"
+        "source": "ai/core/spec/validator.py:308"
       },
       {
         "code": "name_taken",
-        "source": "ai/core/spec/validator.py:211"
+        "source": "ai/core/spec/validator.py:224"
       },
       {
         "code": "not_a_mapping",
-        "source": "ai/core/spec/validator.py:118"
+        "source": "ai/core/spec/validator.py:125"
       },
       {
         "code": "reserved_name",
-        "source": "ai/core/spec/validator.py:326"
+        "source": "ai/core/spec/validator.py:339"
       },
       {
         "code": "role_needs_guardrail",
-        "source": "ai/core/spec/validator.py:281"
+        "source": "ai/core/spec/validator.py:294"
       },
       {
         "code": "schema.<kind>",
-        "source": "ai/core/spec/validator.py:165"
+        "source": "ai/core/spec/validator.py:178"
       },
       {
         "code": "schema.missing",
-        "source": "ai/core/spec/validator.py:160"
+        "source": "ai/core/spec/validator.py:173"
       },
       {
         "code": "schema.unknown_field",
-        "source": "ai/core/spec/validator.py:158"
+        "source": "ai/core/spec/validator.py:171"
       },
       {
         "code": "target_not_available_in_v1",
-        "source": "ai/core/spec/validator.py:317"
+        "source": "ai/core/spec/validator.py:330"
       },
       {
         "code": "tool_listed_twice",
-        "source": "ai/core/spec/validator.py:307"
+        "source": "ai/core/spec/validator.py:320"
       },
       {
         "code": "unknown_output",
-        "source": "ai/core/spec/validator.py:251"
+        "source": "ai/core/spec/validator.py:264"
       },
       {
         "code": "unknown_reference",
-        "source": "ai/core/spec/validator.py:258"
+        "source": "ai/core/spec/validator.py:271"
       },
       {
         "code": "unknown_source",
-        "source": "ai/core/spec/validator.py:243"
+        "source": "ai/core/spec/validator.py:256"
       },
       {
         "code": "unused_output",
-        "source": "ai/core/spec/validator.py:359"
+        "source": "ai/core/spec/validator.py:372"
       },
       {
         "code": "unused_source",
-        "source": "ai/core/spec/validator.py:350"
+        "source": "ai/core/spec/validator.py:363"
       },
       {
         "code": "xml_in_text",
-        "source": "ai/core/spec/validator.py:334"
+        "source": "ai/core/spec/validator.py:347"
       },
       {
         "code": "yaml_syntax",
-        "source": "ai/core/spec/validator.py:116"
+        "source": "ai/core/spec/validator.py:123"
       }
     ]
   },

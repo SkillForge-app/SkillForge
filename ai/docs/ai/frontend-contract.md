@@ -2,9 +2,10 @@
 
 For Frontend (FE-08 questions, FE-09 gap check, FE-10 progress, FE-11 spec form, FE-25/FE-26 later). This page states what the AI code returns, field by field, with the source `file:line` of each fact, and what the UI should do with it. Sections marked **Backend owns** are Backend's to confirm (Abdo). The AI-16 and AI-23 sections are Yousef's.
 
-- **Written 26 Nov 2026** against `origin/AI` 672be98, which includes **#39** (merged 26 Nov: the pipeline input rules and the closing progress event, marked *(#39)* below), plus the still-open **#40** (2a00a70, the extraction contract). Lines marked *(#40)* exist only on #40's branch until it merges.
+- **Written 26 Nov 2026; AI facts re-checked 5 Dec 2026** against `origin/AI` 0191472. That includes **#39** (merged 26 Nov: the pipeline input rules and the closing progress event, marked *(#39)* below), **#40** (merged 29 Nov, e83d265: the extraction contract, marked *(#40)*), **#54** (merged 1 Dec, e71d799: AI-12, the design step uses web knowledge) and **#55** (merged 5 Dec: AI-24, contract A5 = B4).
+- **Backend lines** (`backend/…`) are still those of origin/Backend a1caf3b, and were not re-checked on 5 Dec. origin/Backend has moved on since (b1826fe, BE-02 to BE-05), so they're Backend's to confirm.
 - **Every example is generated, never hand-written.** `python -m evaluation.contract export` (and `export --gap`, which uses the local embedding model) writes them to [frontend-contract/](frontend-contract/), and CI fails when one is out of date (`tests/evaluation/test_frontend_contract.py`).
-  - **How they're made:** the pipeline examples run `RealPipeline` with a fake model gateway, whose answers are the fixture files in `ai/tests/fixtures/llm/` and the examples in `ai/examples/`. The AI-16 examples run the harness with a fake answer and judge model. The gap examples run `check_gap` with the real local model over `ai/tests/fixtures/gap/skills.yaml`.
+  - **How they're made:** the pipeline examples run `RealPipeline` with a fake model gateway, whose answers are the fixture files in `ai/tests/fixtures/llm/` and the examples in `ai/examples/`. The design examples pin the knowledge index: an empty one, except `design-ok-with-sources`, which uses the fixture passages. The AI-16 examples run the harness with a fake answer and judge model. The gap examples run `check_gap` with the real local model over `ai/tests/fixtures/gap/skills.yaml`.
   - **So the text inside them is fixture text** ("Fake answer with the skill."), but every field, status, code and message comes from the code.
 - **Generated tables:** [frontend-contract/tables.json](frontend-contract/tables.json) lists every enum, message and error code read from the code, each with its `file:line`. If this page and `tables.json` ever disagree, `tables.json` is right.
 - **Schemas:** [frontend-contract/schemas/](frontend-contract/schemas/) (from the Pydantic models). The canonical A3 and SkillSpec schemas stay where they are: `ai/core/analysis/analyzed_request.schema.json` and `ai/core/spec/schema.json`.
@@ -28,9 +29,9 @@ For Frontend (FE-08 questions, FE-09 gap check, FE-10 progress, FE-11 spec form,
 | 2 | AI-08 gap checker | The function, yes. **Not a pipeline step**; Backend doesn't call it yet | AI (function), Backend (the call, the registry) |
 | 3 | Job progress | Events, yes (#39). **Live push (BE-08 SSE): not built**; Backend saves events on the run, so poll `GET /design-runs/{id}` | AI (events), Backend (delivery, job state) |
 | 4 | Validation states, generation errors | Yes (#39) | AI; Backend's own validator is Backend's |
-| 5 | Extraction / injection (#40) | Yes; **nothing reaches the user** | AI, DE |
+| 5 | Extraction / injection (#40) | Yes; **rejection reasons never reach the user** | AI, DE |
 | 6 | AI-16 evaluation reports | Harness, yes. **No calibrated report exists** (no human labels yet) | Yousef |
-| 7 | AI-23 optimizer | **No** | Yousef |
+| 7 | AI-23 optimizer | **No.** Its date is conditional (section 7) | Yousef |
 | 8 | SkillSpec v0.2 | Yes, unchanged | AI |
 
 ---
@@ -96,7 +97,7 @@ For Frontend (FE-08 questions, FE-09 gap check, FE-10 progress, FE-11 spec form,
 - **Only the top match decides** (`decide`, `gap_checker.py:265`). The other matches are for display.
 - **What is user-facing:** the code defines the **verdict** as the decision. The thresholds are internal, and nothing in the code or docs says to show the score.
   - **AI's recommendation, not code:** show the verdict and the top card (title, description, source). Don't show the cosine score as a percentage: 0.81 doesn't mean "81% the same".
-- **Precision of `exists` on the test set:** 92.3% (24/26, 95% CI 76–98%), recall 70.6% (`docs/ai/gap-checker.md`). So about 1 in 13 "already exists" answers is wrong: **always offer "generate new" as well**.
+- **Precision of `exists` on the test set:** 92.3% (24/26, 95% CI 76–98%), recall 70.6% (`docs/ai/gap-checker.md:61`). So about 1 in 13 "already exists" answers is wrong: **always offer "generate new" as well**.
 
 **Examples** (the real local model, fixture cards)
 
@@ -151,10 +152,17 @@ Until Backend calls it, FE-09 has no data. **Not available yet: owner Backend (B
 - **Live push to the browser (BE-08, Server-Sent Events) is not built:** origin/Backend has no event stream. **Owner Backend; the plan put BE-08 in P1 (by 4 Dec 2026).** Until then, poll the run.
 
 **Which source data may be shown**
-- **During progress: none.** The design step (Skill Architect v0) uses no web knowledge (`ai/core/agents/architect.py:1`; its prompt keeps `sources` empty, `ai/prompts/architect/generate.md:31-32`). No event carries a source.
-- **"Sources being read" (FE-10): not available yet.** Owner AI (AI-12, Skill Architect v1, which uses retrieved knowledge); the plan puts it in P2 (7 Dec 2026 – 1 Jan 2027). It needs a new event field, which means a contract change (AI + BE). BE-08 must carry it.
+- **During progress: none.** Since AI-12 (#54), the design step (Skill Architect v1) first retrieves web knowledge (`research`, `ai/core/agents/architect.py:246`). The pipeline uses it by default: `build_spec` is called without `knowledge=False` (`interface.py:265`, `architect.py:687`).
+  - But `research` sends no progress event. Events come only from the writing attempts (`architect.py:578`) and the close (`:713`), so **no event carries a source**.
+- **"Sources being read" (FE-10): not available.** It needs a new event field, which means a contract change (AI + BE), and BE-08 must carry it. AI-12 (#54) didn't add one, and **no date is set**. Owner: AI (the field) with Backend (BE-08).
 - **After `ok`:** the `SkillSpec.sources[]` may be shown: `id`, `url`, `retrieved` (date), `title?`, `licence?` (`ai/core/spec/models.py:213`). Link to `url`.
-  - Today's v0 specs have `sources: []`. [design-ok.result.json](frontend-contract/examples/design-ok.result.json) shows three, because its model answer is the hand-made `review-nda` example spec (fixture), not v0 output.
+  - **When the knowledge index has passages for the request,** `sources[]` lists the pages the spec's references cite (`src-1`, `src-2`, …). The code builds it from the retrieved passages; the model only cites ids and never writes a URL (`enforce`, `architect.py:400`; `docs/ai/skill-architect.md`, "enforce").
+  - **When the index is empty, or nothing is found,** `sources` and `knowledge.references` are `[]`. An empty index also adds a `knowledge_unavailable` warning at `/sources` (`architect.py:256`, `:626-627`).
+  - Which index a deployment reads is set by `SKILLFORGE_VECTOR_STORE` (`ai/core/knowledge/store.py:45`).
+  - **Examples.** Both use the same model answer, the hand-made `review-nda` example spec (fixture):
+    - [design-ok-with-sources.result.json](frontend-contract/examples/design-ok-with-sources.result.json) runs over the fixture passages (`FakeRetriever`). It shows two sources (`src-1`, `src-2`), each cited by one reference.
+    - [design-ok.result.json](frontend-contract/examples/design-ok.result.json) runs with an empty index. `enforce` drops the fixture spec's three sources, so it shows `sources: []` and the `knowledge_unavailable` warning.
+  - The reference files themselves (`references/*.md`, AI-13's writer in `ai/core/agents/writers/references.py`) are **not** produced by the pipeline's design step: `interface.py` doesn't call the writers.
 
 **Failure reasons:** the `design` part of the table in section 4.
 
@@ -170,7 +178,8 @@ Until Backend calls it, FE-09 has no data. **Not available yet: owner Backend (B
 
 | Case | Result | Events |
 |---|---|---|
-| ok | [design-ok.result.json](frontend-contract/examples/design-ok.result.json) | [design-ok.events.json](frontend-contract/examples/design-ok.events.json) |
+| ok (empty knowledge index) | [design-ok.result.json](frontend-contract/examples/design-ok.result.json) | [design-ok.events.json](frontend-contract/examples/design-ok.events.json) |
+| ok, with sources (fixture passages) | [design-ok-with-sources.result.json](frontend-contract/examples/design-ok-with-sources.result.json) | [design-ok-with-sources.events.json](frontend-contract/examples/design-ok-with-sources.events.json) |
 | `retry_later` / `deadline_exceeded` | [design-retry-later.result.json](frontend-contract/examples/design-retry-later.result.json) | [design-retry-later.events.json](frontend-contract/examples/design-retry-later.events.json) (closes with "Paused") |
 | `blocked.other` | [design-blocked.result.json](frontend-contract/examples/design-blocked.result.json) | [design-blocked.events.json](frontend-contract/examples/design-blocked.events.json) |
 
@@ -197,7 +206,7 @@ Until Backend calls it, FE-09 has no data. **Not available yet: owner Backend (B
 | `needs_input` | `open_questions` | design | See below | See below |
 | `blocked` | `blocked.<category>` | analyze, clarify | The safety screen refused it. Categories: `cyber_attack`, `fraud_scams`, `weapons`, `violence_harassment`, `self_harm`, `child_safety`, `hate_extremism`, `privacy_surveillance`, `illegal_drugs`, `disinformation`, `other` (`ai/core/analysis/types.py:30`) | Show `user_message` (it is category-specific, and `self_harm` includes help resources). No retry |
 | `blocked` | `blocked.other` | design | The design model refused | Show `user_message`. No retry |
-| `retry_later` | `provider_unavailable` | any | A model provider or the safety screen was down | Show `user_message` (section 3, retry) |
+| `retry_later` | `provider_unavailable` | any | A model provider or the safety screen was down; in `design`, also the knowledge store or the embedding model (`architect.py:260-261`) | Show `user_message` (section 3, retry) |
 | `retry_later` | `deadline_exceeded` | any | The step passed its time limit (analyze/clarify 120 s, design 600 s) *(#39)* | Same as `provider_unavailable` |
 | `failed` | `invalid_request` | analyze, clarify | The input broke a rule in section 1. No model was called *(#39)* | Show `user_message`, and let the user edit |
 | `failed` | `analysis_failed.<ErrorType>` | analyze, clarify | The analysis could not be used | Show `user_message` |
@@ -221,6 +230,10 @@ Backend adds its own codes on top (for example `empty_result`, `runner.py:154`, 
   - `schema.missing`, `schema.unknown_field`, `schema.<pydantic error type>` (e.g. `schema.string_too_long`);
   - `target_not_available_in_v1`, `tool_listed_twice`, `unknown_output`, `unknown_reference`, `unknown_source`, `unused_output`, `unused_source`, `xml_in_text`;
   - `not_a_mapping` and `yaml_syntax`, which come only from loading a YAML file, never from the pipeline.
+- **The design step adds codes of its own** (the Skill Architect; all but `llm_output_invalid` came with v1, #54). They aren't in `tables.json`, which reads `validator.py` only:
+  - warnings on an `ok` spec: `knowledge_unavailable` (an empty index, `ai/core/agents/architect.py:626-627`), `knowledge_unused` (passages found, none cited, `:635-636`), and `check_spec`'s `injection-instruction` (`ai/core/knowledge/injection_guard.py:757-762`);
+  - errors, which send the spec to repair and, after 3 attempts, end in `failed` / `invalid_spec`: `llm_output_invalid` (the reply didn't fit the schema, path `""`, `architect.py:646`), `copied_text` (12 or more words copied from a passage, `:355`), and `check_spec`'s `injection-url`, `injection-secret` and `injection-override` (`injection_guard.py:748-756`, `:789-801`).
+  - `copied_text` and `check_spec` run only when research found passages (`architect.py:620-622`). Their messages are fixed strings, and never include the text (`:334`).
 - **When FE-11 sees them:**
   - On a design `failed` / `invalid_spec`: internal only, see the table above.
   - When the user edits a spec: Backend validates the edit with its own validator (`backend/app/spec/validator.py`). That validator and its API response are **Backend's**.
@@ -252,17 +265,17 @@ Backend adds its own codes on top (for example `empty_result`, `runner.py:154`, 
 
 **`extraction_error` never reaches the user**
 - It is one of 7 reasons a scraped page is rejected: `empty`, `paywall_or_login`, `boilerplate`, `wrong_language`, `too_short`, `injection`, `extraction_error` (`ai/core/knowledge/extract.py:50`). `extraction_error` means the page passed every check but its chunks could not be built (`extract.py:325`).
-- `extract_page` runs only in Data Engineering's offline ingest, which records rejections in its ingest report and logs (`ai/core/knowledge/ingest.py:98`, `:118`). No pipeline step extracts pages. Design v0 uses no web knowledge.
+- `extract_page` runs only in Data Engineering's offline ingest, which records rejections in its ingest report and logs (`ai/core/knowledge/ingest.py:98`, `:118`). No pipeline step extracts pages: the design step only reads chunks already in the index (section 3).
 
 **The injection rules don't show either**
-- A flagged sentence is removed, and a page with too many findings is rejected, before anything becomes a chunk (`docs/ai/injection-defence.md`). The user sees neither.
-- The spec-level check (`check_spec`, layer 4) is exported, but **no pipeline step calls it** yet.
-- **When AI-12 adds web knowledge,** a rejected page is simply not among the sources. **Per-page rejection reasons in the UI are not planned.**
+- A flagged sentence is removed, and a page with too many findings is rejected, before anything becomes a chunk (`docs/ai/injection-defence.md:10`, `:77-80`). The user sees neither.
+- The spec-level check (`check_spec`, layer 4) now runs in the design step, but only when research found passages (`ai/core/agents/architect.py:620-622`). Its errors send the spec to repair (section 4); the user sees at most `failed` / `invalid_spec`.
+- **With AI-12's web knowledge (#54),** a rejected page is never in the index, so it's never among the sources. **Per-page rejection reasons in the UI are not planned.**
 
 **Pinned extraction version for Data's re-chunk:**
 - `EXTRACTION_VERSION = 2` (`extract.py:108`);
 - default config fingerprint `474bd237fac3dc9db4018f1f0ad2b337cd4d99c4ec33b2b61feaad59c79d79c5` (`ai/tests/knowledge/test_fingerprint.py:14`; `tables.json` → `extraction`).
-- Re-chunk from `AI` after #40 merges, not from an earlier checkout of #40's branch.
+- #40 is merged (29 Nov, e83d265): re-chunk from `AI`, not from an earlier checkout of #40's branch.
 
 ## 6. AI-16 / FE-25: evaluation reports (Yousef)
 
@@ -311,22 +324,30 @@ Backend adds its own codes on top (for example `empty_result`, `runner.py:154`, 
 
 ## 7. AI-23 / FE-26: optimizer history (Yousef)
 
-- **Exists now:** no optimizer code on any AI branch. Only AI-04's rule exists: "a new version of a skill must beat the old one on the same benchmark version" (`docs/ai/seed-benchmark.md:8`).
-- **Not available yet; owner Yousef.** Yousef's estimate (26 Nov):
-  - **7 Dec 2026**, if the AI-16 outputs, the B4 agreement and AI credits are in place by 1 Dec;
-  - otherwise about **10 Dec**.
+- **Exists now:** no optimizer code on `AI` (0191472), and no AI-23 branch. What exists:
+  - AI-04's rule: "a new version of a skill must beat the old one on the same benchmark version" (`docs/ai/seed-benchmark.md:8`);
+  - the optimizer's ratings input, contract A5 = B4 (#55): `ai/core/feedback/`, `docs/ai/ratings-priorities.md`, and a fake priorities file for AI-23, `ai/examples/optimizer-priorities/priorities.json`.
+- **Not available yet; owner Yousef. Conditional: 7 Dec 2026** if the conditions below are met, **otherwise about 10 Dec** (Yousef to confirm).
+- **The conditions** (Yousef's estimate of 26 Nov), as of 5 Dec 2026:
+
+  | Condition | Status |
+  |---|---|
+  | The B4 agreement | **Met.** Merged in #55 (0191472, 5 Dec), approved by Yousef. B4 is agreed when Yousef approves that pull request (`docs/ai/ratings-priorities.md:5`) |
+  | AI credits | **Available** |
+  | The calibrated AI-16 outputs | **Pending** (Yousef). No human labels exist yet (`docs/ai/ai-16-human-labeling.md:3-8`; section 6) |
+
 - **FE-26** treats the optimization history as not available until then. Its fields are to be confirmed by Yousef, and are not defined here.
 
 ## 8. SkillSpec v0.2: unchanged
 
 - **The schema file:** `ai/core/spec/schema.json`, `$id` `urn:skillforge:skillspec:0.2`, sha256 `13e7120c68db54c7069963d9200a16b3bec363562ec2bd18e706bba991b40e36` (as Git stores it; `tables.json` → `skillspec`).
-  - It's the same on `AI`, #39, #40, #44 and `main`. The last change was e56f9ed (2 Nov). **No new copy is needed.**
+  - It's the same on `AI` (0191472) and `main`. The last change was e56f9ed (2 Nov); #39, #40, #44, #54 and #55 don't touch it. **No new copy is needed.**
 - **Backend's copy** (`backend/app/spec/schema.json`, origin/Backend): the same JSON, with a UTF-8 BOM added.
 - **Frontend's copy** (`frontend/apps/web/lib/skillspec/schema.json`, origin/Frontend e237e04):
   - the same structure, reformatted;
   - one description string predates e56f9ed (`Source.licence`'s description: AI's says "an SPDX id preferred, e.g. CC-BY-4.0").
   - Validation is identical. A refresh is optional.
-- **#44 (open)** doesn't touch the schema or `interface.py`.
+- `interface.py` is also unchanged since 26 Nov: #44, #54 and #55 don't touch it.
 
 ## Open points for Backend (Abdo)
 
@@ -344,6 +365,6 @@ Listed, not decided here. All lines are origin/Backend a1caf3b unless they start
 |---|---|---|
 | Gap check in the pipeline / FE-09 data | Backend (BE-11) with AI (AI-08) | Plan: P2 (7 Dec 2026 – 1 Jan 2027) |
 | Live progress push (SSE) | Backend (BE-08) | Plan: P1 (by 4 Dec 2026) |
-| Sources during progress, sources in generated specs | AI (AI-12) | Plan: P2 (7 Dec 2026 – 1 Jan 2027) |
+| Sources during progress (FE-10) | AI (the event field) with Backend (BE-08) | No date set. Sources in generated specs came with AI-12 (#54, section 3) |
 | Calibrated AI-16 reports | Yousef (AI-16) | Not stated; Yousef to confirm |
-| Optimizer history (FE-26) | Yousef (AI-23) | 7 Dec 2026, or about 10 Dec (see section 7) |
+| Optimizer history (FE-26) | Yousef (AI-23) | Conditional: 7 Dec 2026 if the conditions in section 7 are met, otherwise about 10 Dec (Yousef to confirm) |

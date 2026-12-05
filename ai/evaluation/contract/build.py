@@ -31,7 +31,9 @@ from core.analysis.gap_checker import (
     load_cards,
     load_settings,
 )
-from core.knowledge import extract
+from core.knowledge import FakeRetriever, Passage, extract, set_retriever
+from core.knowledge.real import EMPTY_INDEX, EmptyIndexError
+from core.knowledge.retrieval import Retriever
 from core.llm import FakeGateway, LLMUnavailable, load_prompt, use_fake
 from core.llm.errors import ConfigError, DeadlineExceeded, LLMRefused
 from core.llm.gateway import BACKEND_ENV
@@ -142,6 +144,24 @@ def _env(**values: str | None) -> Iterator[None]:
 # ------------------------------------------------------------------ pipeline examples
 
 
+class _EmptyIndex:
+    """A knowledge index with no chunks: the design step designs without web knowledge."""
+
+    async def retrieve(self, query: str, domain: str, k: int = 5) -> list[Passage]:
+        raise EmptyIndexError(EMPTY_INDEX)
+
+
+@contextmanager
+def _retriever(retriever: Retriever) -> Iterator[None]:
+    """The design step retrieves first (AI-12), so the examples pin the knowledge index rather
+    than read whichever one SKILLFORGE_RETRIEVER / SKILLFORGE_VECTOR_STORE point at."""
+    previous = set_retriever(retriever)
+    try:
+        yield
+    finally:
+        set_retriever(previous)
+
+
 async def _design(
     analyzed: AnalyzedRequest, gateway: FakeGateway, existing_names: Sequence[str] = ()
 ) -> tuple[StepResult[SkillSpec], list[ProgressEvent]]:
@@ -206,21 +226,26 @@ async def pipeline_examples() -> Files:
             await RealPipeline().clarify(asked, twice)
         )
 
-    # design: the architect's answers are the fixtures (a review-nda SkillSpec).
+    # design: the architect's answers are the fixtures (a review-nda SkillSpec), over an empty
+    # knowledge index, so the architect/generate prompt the errors are registered on is used.
     review = example_request("review-nda")
-    _with_events(files, "design-ok", await _design(review, FakeGateway()))
-    _with_events(
-        files,
-        "design-invalid-spec",
-        await _design(review, FakeGateway(), existing_names=[review.skill_name or ""]),
-    )
-    gateway = FakeGateway()
-    gateway.register_error("architect/generate", DeadlineExceeded("step deadline passed"))
-    _with_events(files, "design-retry-later", await _design(review, gateway))
-    gateway = FakeGateway()
-    gateway.register_error("architect/generate", LLMRefused("refused"))
-    _with_events(files, "design-blocked", await _design(review, gateway))
-    _with_events(files, "design-needs-input-no-value", await _design(first_pass, FakeGateway()))
+    with _retriever(_EmptyIndex()):
+        _with_events(files, "design-ok", await _design(review, FakeGateway()))
+        _with_events(
+            files,
+            "design-invalid-spec",
+            await _design(review, FakeGateway(), existing_names=[review.skill_name or ""]),
+        )
+        gateway = FakeGateway()
+        gateway.register_error("architect/generate", DeadlineExceeded("step deadline passed"))
+        _with_events(files, "design-retry-later", await _design(review, gateway))
+        gateway = FakeGateway()
+        gateway.register_error("architect/generate", LLMRefused("refused"))
+        _with_events(files, "design-blocked", await _design(review, gateway))
+        _with_events(files, "design-needs-input-no-value", await _design(first_pass, FakeGateway()))
+    # design with web knowledge (AI-12): the fixture passages, so sources[] is filled.
+    with _retriever(FakeRetriever()):
+        _with_events(files, "design-ok-with-sources", await _design(review, FakeGateway()))
     return files
 
 

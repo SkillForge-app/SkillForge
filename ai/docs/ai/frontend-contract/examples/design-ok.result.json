@@ -48,10 +48,7 @@
         "produces": [
           "nda-review"
         ],
-        "uses": [
-          "confidentiality-basics",
-          "whistleblower-carve-outs"
-        ]
+        "uses": []
       },
       {
         "id": "explain-for-signer",
@@ -63,9 +60,7 @@
         "produces": [
           "signer-summary"
         ],
-        "uses": [
-          "confidentiality-basics"
-        ]
+        "uses": []
       }
     ],
     "outputs": [
@@ -137,49 +132,9 @@
       ]
     },
     "knowledge": {
-      "references": [
-        {
-          "id": "confidentiality-basics",
-          "file": "references/confidentiality-basics.md",
-          "title": "Trade secrets and confidentiality basics",
-          "sources": [
-            "src-uspto-trade-secrets"
-          ]
-        },
-        {
-          "id": "whistleblower-carve-outs",
-          "file": "references/whistleblower-carve-outs.md",
-          "title": "Required whistleblower carve-outs in US confidentiality agreements",
-          "sources": [
-            "src-dtsa-immunity",
-            "src-sec-21f-17"
-          ]
-        }
-      ]
+      "references": []
     },
-    "sources": [
-      {
-        "id": "src-uspto-trade-secrets",
-        "url": "https://www.uspto.gov/ip-policy/trade-secret-policy",
-        "retrieved": "2026-10-23",
-        "title": "Trade secret policy | USPTO",
-        "licence": null
-      },
-      {
-        "id": "src-dtsa-immunity",
-        "url": "https://www.law.cornell.edu/uscode/text/18/1833",
-        "retrieved": "2026-10-23",
-        "title": "18 U.S. Code § 1833 - Exceptions to prohibitions",
-        "licence": null
-      },
-      {
-        "id": "src-sec-21f-17",
-        "url": "https://www.law.cornell.edu/cfr/text/17/240.21F-17",
-        "retrieved": "2026-10-23",
-        "title": "17 CFR § 240.21F-17 - Staff communications with individuals reporting possible securities law violations.",
-        "licence": null
-      }
-    ],
+    "sources": [],
     "evaluation": {
       "test_prompts": [
         "Here is the NDA a potential investor sent us. What should I worry about before signing?",
@@ -205,7 +160,14 @@
   },
   "user_message": null,
   "error_code": null,
-  "issues": [],
+  "issues": [
+    {
+      "path": "/sources",
+      "code": "knowledge_unavailable",
+      "message": "the knowledge index is empty; designed without web knowledge",
+      "severity": "warning"
+    }
+  ],
   "usage": {
     "calls": 1,
     "input_tokens": 0,

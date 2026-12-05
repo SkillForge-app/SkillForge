@@ -57,11 +57,11 @@
     ],
     "analyzer": {
       "prompt_id": "analysis/request",
-      "prompt_version": 1
+      "prompt_version": 3
     },
     "safety": {
       "conditions": [],
-      "prompt_version": 1
+      "prompt_version": 3
     }
   },
   "user_message": null,
