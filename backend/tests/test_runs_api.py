@@ -181,3 +181,67 @@ def test_download_returns_the_compiled_files_as_a_zip(client, tmp_path, monkeypa
             on_disk = (tmp_path / run["id"] / name).read_bytes()
             assert archive.read(name) == on_disk
             assert hashlib.sha256(on_disk).hexdigest()
+@pytest.mark.parametrize(
+    "job_status,compilation_status",
+    [
+        ("running", "running"),
+        ("queued", "pending"),
+    ],
+)
+def test_worker_managed_run_rejects_external_result(
+    client,
+    job_status,
+    compilation_status,
+):
+    from uuid import UUID
+
+    from backend.app.db.models import Compilation, Job, Artifact
+
+    run = create_run(client)
+    run_id = UUID(run["id"])
+
+    db = next(app.dependency_overrides[get_db]())
+
+    compilation = db.get(Compilation, run_id)
+
+    job = (
+        db.query(Job)
+        .filter(Job.compilation_id == run_id)
+        .one()
+    )
+
+    compilation.status = compilation_status
+
+    job.status = job_status
+    job.attempts = 1
+
+    db.commit()
+
+    response = client.post(
+        f"/api/v1/runs/{run_id}/result",
+        json={
+            "status": "completed",
+            "artifacts": {
+                "CLAUDE.md": "unexpected/CLAUDE.md",
+            },
+        },
+    )
+
+    assert response.status_code == 409
+
+    assert response.json()["detail"] == (
+        "Run is managed by the background worker"
+    )
+
+    db.expire_all()
+
+    assert job.status == job_status
+    assert job.attempts == 1
+    assert compilation.status == compilation_status
+
+    assert (
+        db.query(Artifact)
+        .filter(Artifact.compilation_id == run_id)
+        .count()
+        == 0
+    )

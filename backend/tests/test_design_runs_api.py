@@ -384,7 +384,7 @@ def test_worker_marks_run_failed_when_pipeline_initialization_fails(
     session.refresh(run)
 
     assert run.status == "failed"
-    assert run.error_code == "internal_error"
+    assert run.error_code == "pipeline_initialization_failed"
     assert run.completed_at is not None
     assert "Pipeline initialization failed" not in run.user_message
 

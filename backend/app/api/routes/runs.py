@@ -136,29 +136,49 @@ def submit_run_result(
     payload: RunResultCreate,
     db: Session = Depends(get_db),
 ) -> RunResponse:
-    compilation = db.query(Compilation).filter(
-        Compilation.id == run_id
-    ).first()
-
-    if compilation is None:
-        raise HTTPException(status_code=404, detail="Run not found")
-
-    if compilation.status not in ("pending", "running"):
-        raise HTTPException(
-            status_code=409,
-            detail="Invalid run status transition",
+    try:
+        # Lock jobs before the compilation, matching worker lock order.
+        jobs = (
+            db.query(Job)
+            .filter(Job.compilation_id == run_id)
+            .order_by(Job.id)
+            .with_for_update()
+            .all()
         )
 
-    now = datetime.now(timezone.utc)
+        compilation = (
+            db.query(Compilation)
+            .filter(Compilation.id == run_id)
+            .with_for_update()
+            .first()
+        )
 
-    try:
+        if compilation is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Run not found",
+            )
+
+        if compilation.status not in ("pending", "running"):
+            raise HTTPException(
+                status_code=409,
+                detail="Invalid run status transition",
+            )
+
+        if compilation.status == "running" or any(
+            job.status == "running" or job.attempts > 0
+            for job in jobs
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Run is managed by the background worker",
+            )
+
+        now = datetime.now(timezone.utc)
+
         compilation.status = payload.status
         compilation.error_message = payload.error
         compilation.completed_at = now
-
-        jobs = db.query(Job).filter(
-            Job.compilation_id == compilation.id
-        ).all()
 
         for job in jobs:
             job.status = payload.status
@@ -168,6 +188,7 @@ def submit_run_result(
 
             job.completed_at = now
             job.error_message = payload.error
+            job.next_attempt_at = None
 
         for name, value in payload.artifacts.items():
             artifact = Artifact(

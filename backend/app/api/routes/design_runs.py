@@ -1,6 +1,6 @@
 import logging
 from datetime import datetime, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -12,6 +12,7 @@ from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
 from backend.app.queues import skills_queue
+from backend.app.services.queue_failure import handle_queue_failure
 from backend.app.schemas.design_runs import (
     DesignRunAnswers,
     DesignRunCreate,
@@ -122,6 +123,8 @@ def create_design_run(
         skills_queue.enqueue(
             "backend.app.services.design_runs.execute_start_job",
             str(run.id),
+            job_id=run.queue_job_id,
+            on_failure=handle_queue_failure,
         )
     except Exception:
         logger.exception(
@@ -233,7 +236,9 @@ def answer_design_run(
             detail=f"Answers to questions that were not asked: {', '.join(unknown)}",
         )
 
-    if not claim_for_answers(db, run_id):
+    queue_job_id = str(uuid4())
+
+    if not claim_for_answers(db, run_id, queue_job_id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This run is already continuing",
@@ -246,6 +251,8 @@ def answer_design_run(
             "backend.app.services.design_runs.execute_answers_job",
             str(run_id),
             answers,
+            job_id=queue_job_id,
+            on_failure=handle_queue_failure,
         )
     except Exception:
         logger.exception(

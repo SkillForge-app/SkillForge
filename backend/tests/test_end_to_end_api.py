@@ -1,7 +1,8 @@
 ﻿import json
 import os
+import subprocess
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import yaml
@@ -20,6 +21,7 @@ if not DATABASE_URL.endswith("/skillforge_test"):
 from backend.app.main import app
 from backend.app.db.session import get_db
 from backend.app.db.models import Artifact, Job
+from backend.app.services.compilation_service import compile_job
 
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
@@ -29,7 +31,11 @@ engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 def client_and_db():
     connection = engine.connect()
     transaction = connection.begin()
-    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+
+    session = Session(
+        bind=connection,
+        join_transaction_mode="create_savepoint",
+    )
 
     def override_get_db():
         yield session
@@ -39,6 +45,7 @@ def client_and_db():
     try:
         with TestClient(app) as test_client:
             yield test_client, session, connection
+
     finally:
         app.dependency_overrides.pop(get_db, None)
         session.close()
@@ -48,9 +55,12 @@ def client_and_db():
 
 def load_valid_spec():
     path = Path(__file__).parent / "fixtures" / "skillspec.yaml"
+
     return json.loads(
         json.dumps(
-            yaml.safe_load(path.read_text(encoding="utf-8-sig")),
+            yaml.safe_load(
+                path.read_text(encoding="utf-8-sig")
+            ),
             default=str,
         )
     )
@@ -69,31 +79,39 @@ def test_design_spec_compile_end_to_end(
         "/api/v1/projects",
         json={
             "name": f"End-to-End Test {uuid4()}",
-            "description": "Design to SkillSpec to compiler integration test",
+            "description": (
+                "Design to SkillSpec to compiler integration test"
+            ),
         },
     )
+
     assert project_response.status_code == 201, project_response.text
+
     project_id = project_response.json()["id"]
 
-    # 2. Validate the SkillSpec through the API.
+    # 2. Validate the SkillSpec.
     validation_response = client.post(
         "/api/v1/specs/validate",
         json={"spec": spec},
     )
-    assert validation_response.status_code == 200, validation_response.text
+
+    assert validation_response.status_code == 200
     assert validation_response.json()["valid"] is True
     assert validation_response.json()["errors"] == []
 
-    # 3. Save a version of the validated SkillSpec.
+    # 3. Save the validated SkillSpec.
     version_response = client.post(
         f"/api/v1/projects/{project_id}/versions",
         json={"spec": spec},
     )
+
     assert version_response.status_code == 201, version_response.text
+
     version = version_response.json()
+
     assert version["version_number"] == 1
 
-    # 4. Request a Claude Code compilation through the API.
+    # 4. Request a Claude Code compilation.
     run_response = client.post(
         "/api/v1/runs",
         json={
@@ -102,16 +120,23 @@ def test_design_spec_compile_end_to_end(
             "target_platform": "claude_code",
         },
     )
+
     assert run_response.status_code == 201, run_response.text
+
     run = run_response.json()
     run_id = run["id"]
+
     assert run["status"] == "pending"
 
-    # 5. Run the real worker using the test transaction's connection.
+    # 5. Execute the worker inside the isolated test transaction.
     from backend.app import worker
     from backend.app.core.config import settings
 
-    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setattr(
+        settings,
+        "ARTIFACTS_DIR",
+        tmp_path,
+    )
 
     def test_session_factory():
         return Session(
@@ -119,32 +144,107 @@ def test_design_spec_compile_end_to_end(
             join_transaction_mode="create_savepoint",
         )
 
-    monkeypatch.setattr(worker, "SessionLocal", test_session_factory)
+    monkeypatch.setattr(
+        worker,
+        "SessionLocal",
+        test_session_factory,
+    )
+
+    executor_calls = []
+
+    def test_subprocess_run(
+        command,
+        *,
+        timeout,
+        check,
+    ):
+        assert command[1:3] == [
+            "-m",
+            "backend.app.compilation_executor",
+        ]
+
+        assert timeout == settings.JOB_TIMEOUT_SECONDS
+        assert check is True
+
+        job_id = UUID(command[-2])
+        assert int(command[-1]) == 1
+
+        executor_calls.append(job_id)
+
+        executor_db = test_session_factory()
+
+        try:
+            compile_job(executor_db, job_id)
+
+        finally:
+            executor_db.close()
+
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=0,
+        )
+
+    monkeypatch.setattr(
+        worker.subprocess,
+        "run",
+        test_subprocess_run,
+    )
 
     assert worker.process_one_job() is True
+    assert len(executor_calls) == 1
 
-    # 6. Verify the completed run through the API.
-    completed_response = client.get(f"/api/v1/runs/{run_id}")
+    # Refresh database state after worker execution.
+    session.expire_all()
+
+    # 6. Verify the completed run.
+    completed_response = client.get(
+        f"/api/v1/runs/{run_id}"
+    )
+
     assert completed_response.status_code == 200
-    assert completed_response.json()["status"] == "completed"
 
-    # 7. Verify the job was completed successfully.
+    assert (
+        completed_response.json()["status"]
+        == "completed"
+    )
+
+    # 7. Verify successful job completion.
     job = session.query(Job).filter_by(
         compilation_id=run_id,
     ).one()
+
+    assert job.id == executor_calls[0]
     assert job.status == "completed"
     assert job.attempts == 1
+    assert job.error_message is None
+    assert job.next_attempt_at is None
+    assert job.completed_at is not None
 
-    # 8. Verify the artifact record and generated file.
+    # 8. Verify artifact records.
     artifacts = session.query(Artifact).filter_by(
         compilation_id=run_id,
     ).all()
 
     assert artifacts
-    assert any(Path(artifact.file_path).name == "CLAUDE.md" for artifact in artifacts)
-    assert any(artifact.content_hash for artifact in artifacts)
 
-    generated_files = list(tmp_path.rglob("CLAUDE.md"))
+    assert any(
+        Path(artifact.file_path).name == "CLAUDE.md"
+        for artifact in artifacts
+    )
+
+    assert all(
+        artifact.content_hash
+        for artifact in artifacts
+    )
+
+    # 9. Verify generated files.
+    generated_files = list(
+        tmp_path.rglob("CLAUDE.md")
+    )
+
     assert generated_files
     assert generated_files[0].is_file()
-    assert generated_files[0].read_text(encoding="utf-8").strip()
+
+    assert generated_files[0].read_text(
+        encoding="utf-8"
+    ).strip()

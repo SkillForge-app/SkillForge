@@ -1,4 +1,4 @@
-import os
+﻿import os
 from pathlib import Path
 
 
@@ -34,6 +34,27 @@ class Settings:
 
     # OAuth Session Configuration
     SESSION_SECRET_KEY = os.getenv("SESSION_SECRET_KEY", "")
+
+    # Background job configuration
+    JOB_MAX_ATTEMPTS = int(
+        os.getenv("JOB_MAX_ATTEMPTS", "3")
+    )
+
+    JOB_TIMEOUT_SECONDS = int(
+        os.getenv("JOB_TIMEOUT_SECONDS", "300")
+    )
+
+    JOB_RETRY_DELAY_SECONDS = int(
+        os.getenv("JOB_RETRY_DELAY_SECONDS", "10")
+    )
+
+    JOB_RETRY_MAX_DELAY_SECONDS = int(
+        os.getenv("JOB_RETRY_MAX_DELAY_SECONDS", "30")
+    )
+
+    JOB_POLL_INTERVAL_SECONDS = float(
+        os.getenv("JOB_POLL_INTERVAL_SECONDS", "3")
+    )
 
 
 settings = Settings()
