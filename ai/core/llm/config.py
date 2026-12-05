@@ -56,8 +56,9 @@ class ModelRole(BaseModel):
     local: LocalModel | None = None  # required for a "local/..." model
     query_prefix: str = ""  # embedding roles: put before a search query (e.g. BGE's instruction)
     # Provider prompt caching (AI-20): mark the system message as a cache breakpoint, so calls
-    # within the cache lifetime (5 minutes) read the static prefix at 0.1x the input price
-    # instead of paying for it again. The prompt text is sent unchanged.
+    # within the cache lifetime (5 minutes) read the static prefix at the model's cache-read
+    # price instead of paying for it again (priced per model in models.yaml's model_info, e.g.
+    # Sonnet 5.5 $0.10/M, 0.05x input). The prompt text is sent unchanged.
     prompt_cache: bool = False
 
     @model_validator(mode="after")
