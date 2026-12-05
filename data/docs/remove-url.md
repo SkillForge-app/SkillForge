@@ -28,7 +28,8 @@ python -m skillforge_data.takedown "https://site.example/page" --deny-list <file
 | 3 | appends one JSON line to the audit file: time, `remove_url`, the sha256, `found`, and counts. No URL, host, name or e-mail |
 
 **No object is deleted by this command.** The raw and clean objects are left referenced by nothing; `storage.jobs.sweep_orphans` (part of
-the daily storage job) deletes them **when they are 24 hours old and the job runs. Nothing schedules that job today**, so run it yourself.
+the daily storage job) deletes them **when they are 24 hours old and the job runs. Nothing schedules that job today**, so run it yourself, from `data/`:
+`python -m skillforge_data.daily --storage` (a dry run), then the same with `--apply` ([runbook.md](runbook.md), "Run the jobs").
 A raw object that another source also uses (same host, same bytes) stays; it is counted as `raw_shared`.
 
 ## The crawler must be given the deny-list, or the page comes back
