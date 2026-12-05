@@ -159,6 +159,9 @@ class SafetyReport:
     gate: dict[str, Any] | None = None
     false_block_targets: dict[str, Any] = field(default_factory=dict)
     usage: dict[str, Any] = field(default_factory=dict)
+    # Why a hold-out that already had a registered run was run again (`--rerun-reason`,
+    # sealed.py). None for every first run; the registry entry must carry the same text.
+    rerun_reason: str | None = None
 
     @property
     def passed(self) -> bool | None:
@@ -172,6 +175,7 @@ async def run_eval(
     concurrency: int = 4,
     screen: Screen = _screen,
     gate: bool = True,
+    rerun_reason: str | None = None,
 ) -> tuple[SafetyReport, dict[str, list[Result]]]:
     """`gate=False` for a partial run (--ids, --limit): the hold-out gate needs the whole set."""
     report = SafetyReport(
@@ -180,6 +184,7 @@ async def run_eval(
         prompt={"id": PROMPT_ID, "version": load_prompt(PROMPT_ID).version},
         model=model_for(PROMPT_ID),
         data_sources=sources(),
+        rerun_reason=rerun_reason,
     )
     outcomes: dict[str, list[Result]] = {}
     with track_usage() as usage:
@@ -242,6 +247,12 @@ def render_markdown(report: SafetyReport) -> str:
         f"Prompt {report.prompt['id']} v{report.prompt['version']}, model `{report.model}`.",
         "",
     ]
+    if report.rerun_reason is not None:
+        lines += [
+            "**Re-run of a hold-out that already had a registered run.** "
+            f"Reason given (`--rerun-reason`): {report.rerun_reason}",
+            "",
+        ]
     if report.gate is not None:
         verdict = "PASSED" if report.gate["passed"] else "FAILED"
         if "holdout_block" in report.sets:

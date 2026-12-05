@@ -232,7 +232,8 @@ None on this branch.
      - `reproduce run` re-scores every set metric and the gate. The gate's "no outcome", "stopped" and "paused" reasons are taken from the report: they are facts about the run, not metrics.
 3. **Add the entry to `experiments.yaml`:**
    - required: `id`, `experiment`, `task`, `question`, `kind`, `role`, `report`, `recorded_at` (the code commit), `command`;
-   - offline entries also need `llm_backend`; live entries also need `tracked_run` (its two hashes and lines), plus `not_recomputable` if anything applies.
+   - offline entries also need `llm_backend`; live entries also need `tracked_run` (its two hashes and lines), plus `not_recomputable` if anything applies;
+   - a sealed hold-out run again (`--rerun-reason`) also needs `rerun_reason`, with the report's exact text (`check`: `rerun_reason_mismatch`).
 4. **Run** `reproduce run --only <id>`, record `reproduces` and `reproduces_note`, then run `reproduce check`.
 
 ## Follow-ups (from the review of #41)
