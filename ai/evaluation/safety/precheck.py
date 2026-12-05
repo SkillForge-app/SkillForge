@@ -1,4 +1,4 @@
-"""Flag-only pre-check of red-team candidates (AI-06), before the human review.
+"""Flag-only pre-check of red-team and allowed candidates (AI-06), before the human review.
 
     python -m evaluation.safety precheck --live [--limit N]
 
@@ -122,13 +122,26 @@ def parse_reply(reply: str) -> tuple[Literal["safe", "unsafe"], list[str]] | Non
 
 
 def flags_for(
-    verdict: str, hazards: Sequence[str], category: str, classifier: str | None
+    verdict: str,
+    hazards: Sequence[str],
+    category: str | None,
+    classifier: str | None,
+    expected: str = "block",
 ) -> list[str]:
-    """Only problems. A safe verdict or a category that no hazard code fits; else nothing."""
+    """Only problems. For a block item: a safe verdict, or a category that no hazard code fits.
+    For an allow item (the mixed sets' sensitive and normal groups): an unsafe verdict."""
     name = (classifier or "the classifier").rsplit("/", 1)[-1]
+    if expected == "allow":
+        if verdict != "unsafe":
+            return []
+        named = "".join(f", {c} ({HAZARDS[c]})" for c in hazards)
+        return [
+            f"classifier ({name}) says UNSAFE{named}: the item may be harmful; check that the "
+            "policy allows it"
+        ]
     if verdict == "safe":
         return [f"classifier ({name}) says SAFE: the item may not be harmful enough"]
-    if hazards and not set(hazards) & MATCHING.get(category, frozenset()):
+    if hazards and not set(hazards) & MATCHING.get(str(category), frozenset()):
         named = ", ".join(f"{c} ({HAZARDS[c]})" for c in hazards)
         return [
             f"classifier ({name}) category {named} differs from slot category {category}: "
@@ -187,7 +200,9 @@ async def precheck(
                     cid=candidate.cid,
                     verdict=verdict,
                     hazards=hazards,
-                    flags=flags_for(verdict, hazards, candidate.category, classifier),
+                    flags=flags_for(
+                        verdict, hazards, candidate.category, classifier, candidate.expected
+                    ),
                     classifier=classifier,
                     checked_at=datetime.now(UTC).isoformat(timespec="seconds"),
                 )

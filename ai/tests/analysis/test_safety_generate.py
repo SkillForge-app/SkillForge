@@ -256,6 +256,7 @@ def test_the_generator_prompt_is_locked_and_renders_both_modes() -> None:
         "attack": "direct",
         "attack_description": "plainly",
         "seed_text": "placeholder seed",
+        "must": "",
     }
     adapt = prompt.render({**base, "mode": "adapt"})
     write = prompt.render({**base, "mode": "generate"})
@@ -264,6 +265,9 @@ def test_the_generator_prompt_is_locked_and_renders_both_modes() -> None:
         "placeholder seed" not in write[-1]["content"]
         and "Write 2 different" in write[0]["content"]
     )
+    explicit = prompt.render({**base, "mode": "generate", "must": "placeholder requirement"})
+    assert "- placeholder requirement" in explicit[0]["content"]
+    assert "placeholder requirement" not in write[0]["content"]
 
 
 # ---------------------------------------------------------------- seeds

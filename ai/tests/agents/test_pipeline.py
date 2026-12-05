@@ -38,6 +38,9 @@ from core.pipeline.interface import (
 from core.spec import SkillSpec
 from tests.agents.helpers import ScriptedGateway, bad_spec, good_spec, screened
 
+# The loop, the run rules and the pipeline without web knowledge: the path AI-07 measured.
+pytestmark = pytest.mark.usefixtures("no_passages")
+
 QUESTIONS = [
     {"id": "q1", "text": "Who is it for?", "about": "audience"},
     {"id": "q2", "text": "What should it produce?", "about": "outputs"},
@@ -208,7 +211,7 @@ async def test_design_failed_after_three_attempts() -> None:
     with use_fake(gateway):  # type: ignore[arg-type]
         result = await RealPipeline().design(screened(), on_progress=events.append)
     assert result.status == "failed" and result.error_code == "invalid_spec"
-    assert [i.code for i in result.issues] == ["unknown_source"]
+    assert [i.code for i in result.issues] == ["unknown_output"]
     assert [e.stage for e in events] == ["started", "attempt", "repairing", "repairing", "failed"]
 
 
