@@ -22,7 +22,7 @@
 
 The JSON contract and generated types remain from `be-03-openapi-contract`. BE-08's streaming route and event behavior are documented on branch [`be-08-progress-events`](https://github.com/SkillForge-app/SkillForge/blob/be-08-progress-events/backend/docs/progress-events.md). The route is not yet in the checked-in generated OpenAPI snapshot, so the browser uses `EventSource` directly. The status endpoint remains the source of truth; the UI checks known values and handles unknown statuses safely.
 
-The screen currently displays the number of questions for `needs_input`; wiring those questions to the real answer flow belongs to the questions task/contract. Recovery for failed or blocked runs starts a new request. Real source records are not included because the current progress contract does not provide them.
+The screen currently displays the number of questions for `needs_input`; wiring those questions to the real answer flow belongs to the questions task/contract. Recovery for failed or blocked runs starts a new request. AI's updated contract in PR #45 adds `SkillSpec.sources[]` to successful design output when retrieved passages are cited. Sources are not progress events, so this page does not show them while generation is running. They can be shown with the saved spec after the version data is loaded; an empty knowledge index returns `sources: []` and a `knowledge_unavailable` warning.
 
 ## Remaining integration check
 
