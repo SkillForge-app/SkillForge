@@ -13,7 +13,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Protocol
 
-logger = logging.getLogger("skillforge_data.monitoring")
+logger = logging.getLogger("skillforge.data.monitoring")
 
 
 class Severity(StrEnum):

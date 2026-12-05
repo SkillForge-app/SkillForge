@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 import psycopg
 
 from ..crawler.ratelimit import HostRateLimiter
-from ..licensing import check_skill_file_licence, register_skill_file
+from ..licensing import UNKNOWN, check_skill_file_licence, register_skill_file
 from ..storage.base import BUCKET_RAW, ObjectStorage
 from ..storage.keys import raw_key
 from .github import GitHubClient, SkillFileHit
@@ -42,7 +42,8 @@ class CorpusReport:
     unchanged: int = 0               # allowed files whose content was already stored
     updated: int = 0                 # allowed files whose content changed (a new document version)
     refused: int = 0                 # refused by the policy: nothing about them was stored
-    withdrawn: int = 0               # stored earlier, now refused: removed
+    withdrawn: int = 0               # stored earlier, now refused (the licence is known and not open): removed
+    kept_unknown: int = 0            # stored earlier, licence unknown right now (None, NOASSERTION...): kept, not fetched again
     failed: int = 0
     refused_by_licence: Counter[str] = field(default_factory=Counter)      # "GPL-3.0-only" or "unknown": counts only
     errors: list[str] = field(default_factory=list)
@@ -98,7 +99,13 @@ class CorpusCollector:
         if not decision.allowed:
             report.refused += 1
             report.refused_by_licence[decision.license] += 1
-            if self._withdraw(hit.url):
+            if decision.license == UNKNOWN:
+                # "we do not know the licence now" is not "the licence is refused": a missing answer from GitHub (None, NOASSERTION)
+                # must not delete a file we stored under a known open licence. Keep it; only an explicit refusal withdraws it.
+                if self._is_stored(hit.url):
+                    report.kept_unknown += 1
+                    logger.warning("corpus: %s kept: the licence of %s is unknown right now, so nothing is withdrawn", hit.url, hit.repo)
+            elif self._withdraw(hit.url):
                 report.withdrawn += 1
             return                                               # the file is not even downloaded
 
@@ -129,6 +136,10 @@ class CorpusCollector:
             report.updated += 1
         else:
             report.stored += 1
+
+    def _is_stored(self, url: str) -> bool:
+        return self._conn.execute(
+            "SELECT 1 FROM knowledge.sources WHERE url = %s AND source_type = 'skill_md'", (url,)).fetchone() is not None
 
     def _withdraw(self, url: str) -> bool:
         """A refused file that is already stored is removed (its documents go with it). True if something was removed."""

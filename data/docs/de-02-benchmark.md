@@ -60,7 +60,7 @@ the parallel build works (40.3 s for 100k). Staging and production containers ne
 
 The scripts in [data/bench/](../bench/) use one container, named by the variable `BENCH_CONTAINER` (default `skillforge-bench-pg`,
 set on the first line of `create_db.sh`, `drop_db.sh` and `run.sh`). Each script refuses to run if the name does not contain `bench`,
-so none of them can touch `skillforge-postgres` (the local stack) by mistake.
+so none of them can touch the local stack's `postgres` service (`docker compose ps -q postgres`) by mistake.
 
 Start it (same image and digest as `compose.yaml`; run from any shell with Docker, one flag per line is for readability):
 

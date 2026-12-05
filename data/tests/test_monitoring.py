@@ -192,7 +192,7 @@ def test_a_check_that_crashes_becomes_an_alert_and_the_others_still_run(db):
 
 def test_log_notifier_writes_structured_json(db, caplog):
     add_run(db, status="failed", error="HTTP 500")
-    with caplog.at_level(logging.INFO, logger="skillforge_data.monitoring"):
+    with caplog.at_level(logging.INFO, logger="skillforge.data.monitoring"):
         run_checks(db, LogNotifier(), now=NOW, checks=(c.failed_runs,))
     lines = [json.loads(r.getMessage()) for r in caplog.records]
     alert = next(x for x in lines if x["event"] == "monitoring.alert")

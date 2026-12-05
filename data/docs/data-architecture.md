@@ -393,10 +393,13 @@ version in `active_config`. What differs from a real table:
 the domain filter touch one table and the view needs no subquery. A GIN index on `domains` serves
 `domains && ARRAY[...]`. It is a copy, so it can go stale:
 
-- When `source_domains` of a source changes, the pipeline updates `embeddings.domains` for that source's chunks in
-  the same transaction.
-- DE-11 should run a consistency check: any embedding whose `domains` differs from the sorted `source_domains` of its
-  source is a failure.
+- **What the code does today (22 November 2026):** when an unchanged page is asked for by a new domain, the pipeline adds
+  that domain to `embeddings.domains` of the page's chunks in the same transaction, without embedding again
+  (`_add_domains_to_embeddings` in `pipeline/process.py`). A new or changed version is embedded with the domains of the
+  request that brought it, not with all of `source_domains`; a domain removed from a source is not removed from its
+  embeddings. So the copy can still differ from `source_domains` in those two cases.
+- **Not built:** DE-11's consistency check (any embedding whose `domains` differs from the sorted `source_domains` of its
+  source is a failure). `monitoring/checks.py` does not have it.
 
 ### How AI filters by domain
 
@@ -681,11 +684,11 @@ store sets every transaction READ ONLY; `SET LOCAL` is allowed there.
 | Data | Where | Keep | Then |
 |---|---|---|---|
 | Raw HTML | object storage | 30 days after the first upload (a re-fetch of unchanged content does not extend it; see [object-storage.md](object-storage.md)) | Daily DE-05 job: set `raw_deleted_at`, clear `raw_object_key`, then delete the object; keep the document row |
-| Clean text | object storage | Until the page is crawled again and a newer version is stored (not a fixed number of days). AI asked for it to outlive the raw HTML so they can re-chunk or re-embed without a re-crawl; this satisfies it | Delete the old version's object, set `clean_deleted_at` |
+| Clean text | object storage | Until the page is crawled again and a newer version is stored (not a fixed number of days). AI asked for it to outlive the raw HTML so they can re-chunk or re-embed without a re-crawl. **It is enough for re-embedding only:** when `EXTRACTION_VERSION` changes the raw page is needed, because the clean text is the output of the old rules | Delete the old version's object, set `clean_deleted_at` |
 | Chunks and embeddings of a superseded version | `chunks`, `embeddings` | Until newer clean text replaces it (agreed in review). **Backend's condition:** never before the new version has been processed and stored successfully, in the same transaction | Delete as soon as the new version's chunks and embeddings are stored; see the DE-05 TODO below |
 | Superseded documents (`is_current = false`) | `documents` | 90 days (AI agreed) | Delete row (its chunks and embeddings are already gone). **Enforced** by `storage/retention.py` since 17 Nov 2026; age counted from `fetched_at` (no "superseded at" column) |
 | Chunks and embeddings of a current document, active config | `chunks`, `embeddings` | While the document exists | Cascade with the document |
-| Chunks of an inactive chunk config, embeddings of an inactive version | `chunks`, `embeddings` | 30 days after `active_config` switched away from them | Delete |
+| Chunks of an inactive chunk config, embeddings of an inactive version | `chunks`, `embeddings` | **7 days** after the swap that switched `active_config` away from them (AI, 29 November 2026; was 30). Where they are kept in those days: [proposals/de-rebuild-after-extraction-change.md](proposals/de-rebuild-after-extraction-change.md) | Delete (no job does this yet) |
 | Sources never fetched, or not fetched for 12 months | `sources` | 12 months | Delete (cascades to `source_domains`, `documents`) |
 | `crawl_runs` | `crawl_runs` | 12 months (AI agreed) | Delete; `documents.crawl_run_id` becomes NULL. **Enforced** by `storage/retention.py` (365 days from `started_at`; a running run is kept) |
 | Crawl and pipeline logs | logs | 90 days | Delete |

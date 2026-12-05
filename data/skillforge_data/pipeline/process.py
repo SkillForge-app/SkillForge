@@ -126,6 +126,9 @@ def _process(conn, page, config, extract, embed, normalise_url, storage, dedup=N
     if existing is not None and existing["is_current"] and existing["processed"]:
         with conn.transaction():
             _record_version(conn, source_id, content_hash, page, existing["title"], config, None)
+            # The page is the same, but it may be asked for by a new domain: add it to the embeddings of this document (no
+            # new embedding is computed), in the same transaction as the fetch-time update.
+            _add_domains_to_embeddings(conn, existing["id"], domains)
         return ProcessResult(status="unchanged", source_id=source_id, document_id=existing["id"],
                              active=_is_active(conn, config))
 
@@ -194,6 +197,15 @@ def _process(conn, page, config, extract, embed, normalise_url, storage, dedup=N
     )
     _after_commit(conn, storage, config, extracted, result, stale_clean_keys)
     return result
+
+
+def _add_domains_to_embeddings(conn, document_id, domains: Sequence[str]) -> None:
+    """Add `domains` to embeddings.domains of one document's chunks (a set union: no repeats, a domain already there is kept)."""
+    conn.execute(
+        "UPDATE knowledge.embeddings e SET domains = ARRAY(SELECT DISTINCT d FROM unnest(e.domains || %s::text[]) d ORDER BY d) "
+        "FROM knowledge.chunks c WHERE c.id = e.chunk_id AND c.document_id = %s AND NOT (e.domains @> %s::text[])",
+        (list(domains), document_id, list(domains)),
+    )
 
 
 def _canonical_url(url: str, normalise_url: NormaliseUrl) -> str:

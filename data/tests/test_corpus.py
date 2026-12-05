@@ -115,6 +115,36 @@ def test_a_file_stored_earlier_is_withdrawn_when_its_repository_licence_becomes_
     assert count(db, "SELECT count(*) FROM knowledge.sources") == 0 and count(db, "SELECT count(*) FROM knowledge.documents") == 0
 
 
+@pytest.mark.parametrize("unknown", [None, "NOASSERTION", "other"])
+def test_a_stored_file_is_kept_when_the_licence_is_unknown_right_now(db, unknown, caplog):
+    client = FakeGitHub({"a/lib": ("MIT", b"content")})
+    collector(db, client).run()
+    client.repos["a/lib"] = (unknown, b"content")                # GitHub has no answer today: not the same as "refused"
+    with caplog.at_level("WARNING"):
+        report = collector(db, client).run()
+    assert (report.refused, report.withdrawn, report.kept_unknown) == (1, 0, 1)
+    assert count(db, "SELECT count(*) FROM knowledge.sources") == 1 and count(db, "SELECT count(*) FROM knowledge.documents") == 1
+    assert any("kept" in r.getMessage() and "unknown" in r.getMessage() for r in caplog.records), "the decision is logged"
+
+
+def test_a_licence_lookup_that_fails_does_not_withdraw_a_stored_file(db):
+    client = FakeGitHub({"a/lib": ("MIT", b"content")})
+    collector(db, client).run()
+
+    def broken(repo):
+        raise RuntimeError("GitHub is down")
+
+    client.repo_licence = broken
+    report = collector(db, client).run()
+    assert (report.failed, report.withdrawn) == (1, 0)
+    assert count(db, "SELECT count(*) FROM knowledge.sources") == 1 and count(db, "SELECT count(*) FROM knowledge.documents") == 1
+
+
+def test_an_unknown_licence_for_a_file_never_stored_counts_nothing_as_kept(db):
+    report = collector(db, FakeGitHub({"a/new": (None, b"x")})).run()
+    assert (report.refused, report.kept_unknown, report.withdrawn) == (1, 0, 0)
+
+
 def test_the_licence_of_a_repository_is_asked_once_per_run(db):
     client = FakeGitHub({"a/mit": ("MIT", b"x")})
     other = SkillFileHit("a/mit", "other/SKILL.md", "https://github.com/a/mit/blob/main/other/SKILL.md")

@@ -1,144 +1,174 @@
-# Proposal: versioned evaluation datasets and labels (DE-10)
+# Proposal: versioned evaluation datasets and labels (DE-10), version 3 (after AI-04 and Backend's reply)
 
-Status: proposal, **not applied**. `db/schema-draft.sql` and the views were not changed. 17 November 2026.
-DE-10 in the task plan: *versioned benchmark sets and human labels*. **Done when: every evaluation run records its dataset version.** Needs: AI-04 (the seed benchmark:
-10 seed skills with test prompts and rubrics).
+> **Backend asked to review these proposals before any pull request is opened** (from Backend's reply). Nothing is opened or applied until they have.
 
-**Who must approve: Backend** (a new schema is part of the shared database) **and AI** (they produce the data and the runs, and define what an item and a label are).
-After it is applied the local database volume must be reset (`docker compose down -v`, then `up -d`): the root `compose.yaml` runs the schema files only on the first start.
+Status: proposal v3 (22 November 2026: Backend's reply, a separate `evaluation` schema accepted **on condition**, see "Who owns what"). **Not applied**. `db/schema-draft.sql` and the views were not changed. First version 17 November 2026; rewritten on the real shape of AI-04 (seed benchmark 1.0.0, PR #25) in the P6 round.
+DE-10 in the task plan: *versioned benchmark sets and human labels*. **Done when: every evaluation run records its dataset version.**
 
-## What I know and what I do not
+**Who must approve: Backend** (a new schema is part of the shared database) **and AI** (they produce the releases and the runs).
+After it is applied the local database volume must be reset (`docker compose down -v`, then `up -d`).
 
-Known: the format of AI-04 is "10 seed skills, each with test prompts and rubrics". I have **not seen it**: nothing of AI-04 is in this repository on main (checked: no
-benchmark file under `ai/`), so the tables below are a **guess of the shape** and every column that depends on it is marked *(depends on AI-04)*. The questions are at the end.
+## What AI-04 really is (read from `ai/evaluation/benchmarks/seed/releases/1.0.0/`)
 
-## Design in one paragraph
+A release is an immutable folder, frozen by `python -m evaluation.benchmarks release`:
 
-A **dataset** has many **versions**; a version is a frozen list of **items** (a prompt, a rubric, the skill it belongs to). Humans (and AI's judge) attach **labels** to items.
-An **evaluation run** always points to exactly one dataset version (`NOT NULL` foreign key: this is the "Done when", enforced by the database, not by discipline), and records what
-was evaluated (code and config versions) and the results. A released version can no longer change: a change is a new version.
+| File | Content |
+|---|---|
+| `manifest.json` | `dataset` (`skillforge-seed-benchmark`), `version` (`1.0.0`), `created`, `skillspec_version`, `counts`, `review`, `files` (path to sha256) and `dataset_sha256` |
+| `skills.jsonl` | 10 seed skills |
+| `prompts.jsonl` | 140 prompts: 80 `test` and 60 `should_not_trigger` (ids like `ai-engineer/tp-3`) |
+| `rubrics.jsonl` | 62 rubric items (`critical` = must pass) |
+| `requests.jsonl` | 30 **labelled requests** (`kind`, `domain`, `risk`, `targets`): ground truth for AI-05, the Request Analyzer |
+| `README.md` | the data card |
+| `schemas/*.schema.json` | JSON Schema of each record type (4 files) |
 
-## Proposed SQL (a separate schema `evaluation`; draft, untested against real AI-04 data)
+**How AI computes `dataset_sha256`** (`ai/evaluation/benchmarks/dataset.py`, `write_release`, `verify_release` and `_dataset_hash`): sha256 of the UTF-8 text made of one line `<path>:<file sha256>` plus a newline for every file
+in the manifest's `files`, **sorted by path**. The list has the 9 files above (README and the four schemas included) and **not** `manifest.json`. Each file digest is the sha256 of its bytes.
+I recomputed it: the value in the manifest is `67bb9b8c...b605` and it matches the files. `skillforge_data/datasets/loader.py` does the same, and also refuses a missing file, a file that is not listed, a changed file and unsafe paths.
+
+**The 30 labelled requests are not "human labels".** They are synthetic ground truth for the Request Analyzer, written by the AI team inside the release. AI's data card says the human labels (for calibrating the LLM judge in AI-16) will come
+**later as a new MINOR release with a new file**. So at version 1.0.0 there is nothing to store in a `labels` table; the table below is for that later release.
+
+How AI records a run today: the analyzer report (`ai/evaluation/analyzer/reports/*.json`) has `data_sources`: a **list** of `{name, version, sha256}` (the seed release's `dataset_sha256`, plus the dev and test files, each with the sha256 of the file). So a run uses
+**several** data sources, not one: the schema below is a link table, not one column.
+
+## Design
+
+- `datasets` and `dataset_versions`: one row per release, with `dataset_sha256` from the manifest. Frozen: never updated.
+- `dataset_files`: the 9 files with their verified sha256 (and the key of the bytes in object storage, question 3).
+- `runs` and `run_datasets`: a run is committed only with at least one dataset version (a deferred constraint trigger: this is the "Done when", enforced by the database).
+- `labels`: for the later human-label release; keyed by AI's stable item id (`ai-engineer/tp-3`), so no table of items is needed (the items stay in the stored JSONL).
+- **Checking the sha256 at load time:** `load_release(folder)` verifies every file and `dataset_sha256` first and raises `DatasetError` on any difference; only a verified release is inserted. Inserting an existing `(name, version)` with the same sha256 is a no-op;
+  with a **different** sha256 it is an error (releases are immutable: AI must publish a new version). The loader needs no network. Later the caller can pass `expected_sha256` (the value recorded with a run) to refuse a release that changed.
+
+## Proposed SQL (a separate schema `evaluation`)
 
 ```sql
 CREATE SCHEMA evaluation;
 
+-- One row per dataset family, e.g. 'skillforge-seed-benchmark' (manifest.json "dataset").
 CREATE TABLE evaluation.datasets (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    name        text        NOT NULL UNIQUE CHECK (name ~ '^[a-z0-9][a-z0-9_.-]*$'),   -- e.g. 'seed-benchmark'
+    name        text        NOT NULL UNIQUE CHECK (name ~ '^[a-z0-9][a-z0-9_.-]*$'),
     description text        NOT NULL DEFAULT '',
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
+-- One row per frozen release (manifest.json). Never updated: a change is a new MINOR version made by AI.
 CREATE TABLE evaluation.dataset_versions (
-    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    dataset_id    uuid        NOT NULL REFERENCES evaluation.datasets (id),
-    version       integer     NOT NULL CHECK (version >= 1),               -- 1, 2, 3...; or a label such as '2026-11-seed'? (question 4)
-    status        text        NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'released', 'retired')),
-    content_hash  text        CHECK (content_hash ~ '^[0-9a-f]{64}$'),     -- sha256 over the items, set when released: two equal versions are detectable
-    source_ref    text,                                                    -- where the version came from: a file path or commit of AI-04 (depends on AI-04)
-    created_at    timestamptz NOT NULL DEFAULT now(),
-    released_at   timestamptz,
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    dataset_id       uuid        NOT NULL REFERENCES evaluation.datasets (id),
+    version          text        NOT NULL CHECK (version ~ '^[0-9]+\.[0-9]+\.[0-9]+$'),
+    dataset_sha256   text        NOT NULL CHECK (dataset_sha256 ~ '^[0-9a-f]{64}$'),
+    released_at      date        NOT NULL,                       -- manifest.json "created"
+    skillspec_version text,
+    counts           jsonb       NOT NULL DEFAULT '{}'::jsonb,   -- manifest.json "counts", as AI writes it
+    review           jsonb       NOT NULL DEFAULT '{}'::jsonb,   -- manifest.json "review"
+    loaded_at        timestamptz NOT NULL DEFAULT now(),         -- when DE verified and stored it
     UNIQUE (dataset_id, version),
-    CHECK ((status = 'draft') = (released_at IS NULL) OR status = 'retired'),
-    CHECK (status = 'draft' OR content_hash IS NOT NULL)
+    UNIQUE (dataset_id, dataset_sha256)
 );
 
-CREATE TABLE evaluation.items (
-    id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    dataset_version_id uuid        NOT NULL REFERENCES evaluation.dataset_versions (id) ON DELETE CASCADE,
-    item_key           text        NOT NULL CHECK (btrim(item_key) <> ''),  -- a stable id inside the dataset, e.g. 'seed-03/prompt-2' (depends on AI-04)
-    skill_domain       text,                                                -- the domain of the skill, if AI-04 gives one
-    prompt             text        NOT NULL CHECK (btrim(prompt) <> ''),    -- the test request
-    rubric             jsonb       NOT NULL,                                -- AI's rubric, stored as AI writes it (depends on AI-04)
-    UNIQUE (dataset_version_id, item_key)
+-- The files of a release, with the sha256 the loader checked. object_key points to the bytes in object storage (question 3).
+CREATE TABLE evaluation.dataset_files (
+    dataset_version_id uuid   NOT NULL REFERENCES evaluation.dataset_versions (id) ON DELETE CASCADE,
+    path               text   NOT NULL CHECK (path !~ '(^/|\.\.|\\)' AND path <> 'manifest.json'),
+    sha256             text   NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    size_bytes         bigint NOT NULL CHECK (size_bytes >= 0),
+    record_count       integer CHECK (record_count >= 0),         -- lines of a .jsonl file, NULL for the others
+    object_key         text,
+    PRIMARY KEY (dataset_version_id, path)
 );
 
+-- Labels that come later (AI-16: human labels as a new MINOR release). item_key is AI's stable id, e.g. 'ai-engineer/tp-3'.
 CREATE TABLE evaluation.labels (
-    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    item_id     uuid        NOT NULL REFERENCES evaluation.items (id) ON DELETE CASCADE,
-    label_kind  text        NOT NULL CHECK (label_kind IN ('human', 'judge')),   -- human label or an automatic judge's
-    value       jsonb       NOT NULL,                                            -- score(s) as AI defines them (depends on AI-04)
-    labeler_ref text,                                                            -- a pseudonym or a role, NEVER a name or an email (question 6)
-    note        text,
-    created_at  timestamptz NOT NULL DEFAULT now(),
-    superseded_by uuid REFERENCES evaluation.labels (id)                        -- a corrected label replaces, it does not overwrite
-);
-
-CREATE TABLE evaluation.runs (
     id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    dataset_version_id uuid        NOT NULL REFERENCES evaluation.dataset_versions (id),   -- the "Done when": no run without a dataset version
-    started_at         timestamptz NOT NULL DEFAULT now(),
-    finished_at        timestamptz,
-    code_version       text        NOT NULL,         -- git commit of the evaluated pipeline
-    pipeline_version   text,                         -- knowledge pipeline_version used for retrieval
-    chunk_config_hash  text,                         -- the active chunk config (knowledge.active_config) at the time
-    embedding_version  text,
-    settings           jsonb       NOT NULL DEFAULT '{}'::jsonb,   -- model ids, prompts' versions, seeds (what AI needs to repeat the run)
-    metrics            jsonb       NOT NULL DEFAULT '{}'::jsonb,   -- scores, cost, latency (depends on AI)
-    status             text        NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'succeeded', 'failed')),
-    CHECK (finished_at IS NULL OR finished_at >= started_at)
+    dataset_version_id uuid        NOT NULL REFERENCES evaluation.dataset_versions (id),
+    item_key           text        NOT NULL CHECK (btrim(item_key) <> ''),
+    label_kind         text        NOT NULL CHECK (label_kind IN ('human', 'judge')),
+    value              jsonb       NOT NULL,
+    labeler_ref        text,                                      -- a pseudonym or a role, never a name or an email
+    created_at         timestamptz NOT NULL DEFAULT now(),
+    superseded_by      uuid REFERENCES evaluation.labels (id)
 );
 
-CREATE TABLE evaluation.run_items (               -- one row per item of a run: the result for that item
-    run_id   uuid NOT NULL REFERENCES evaluation.runs (id) ON DELETE CASCADE,
-    item_id  uuid NOT NULL REFERENCES evaluation.items (id),
-    result   jsonb NOT NULL,
-    PRIMARY KEY (run_id, item_id)
+-- The evaluation side of a run. The run itself (who, when, status, how long, the code version) is Backend's and stays in Backend's schema:
+-- this row points to it by ID and does not copy it. NO foreign key across schemas until Backend names its table (question B4).
+CREATE TABLE evaluation.runs (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    backend_run_id uuid        NOT NULL UNIQUE,                   -- the ID of the run in Backend's schema; its data is not repeated here
+    run_kind       text        NOT NULL CHECK (btrim(run_kind) <> ''),
+    settings       jsonb       NOT NULL DEFAULT '{}'::jsonb,      -- only what is specific to the evaluation (AI decides the keys)
+    metrics        jsonb       NOT NULL DEFAULT '{}'::jsonb,      -- the evaluation result; AI decides its shape
+    created_at     timestamptz NOT NULL DEFAULT now()
 );
 
--- A released version is frozen: no item of it can be inserted, changed or deleted, and a run can only point to a released version.
-CREATE FUNCTION evaluation.guard_frozen_version() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE v_status text;
-BEGIN
-    SELECT status INTO v_status FROM evaluation.dataset_versions
-    WHERE id = COALESCE(NEW.dataset_version_id, OLD.dataset_version_id);
-    IF v_status <> 'draft' THEN
-        RAISE EXCEPTION 'dataset version is % and cannot change; create a new version', v_status;
-    END IF;
-    RETURN COALESCE(NEW, OLD);
-END $$;
-CREATE TRIGGER items_frozen BEFORE INSERT OR UPDATE OR DELETE ON evaluation.items
-    FOR EACH ROW EXECUTE FUNCTION evaluation.guard_frozen_version();
+-- Which dataset versions a run used. AI's reports list several (the seed release plus the dev and test files), so it is a link table.
+CREATE TABLE evaluation.run_datasets (
+    run_id             uuid NOT NULL REFERENCES evaluation.runs (id) ON DELETE CASCADE,
+    dataset_version_id uuid NOT NULL REFERENCES evaluation.dataset_versions (id),
+    PRIMARY KEY (run_id, dataset_version_id)
+);
 
-CREATE FUNCTION evaluation.guard_run_version() RETURNS trigger LANGUAGE plpgsql AS $$
+-- The "Done when": a run cannot be committed without at least one dataset version.
+CREATE FUNCTION evaluation.require_run_dataset() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF (SELECT status FROM evaluation.dataset_versions WHERE id = NEW.dataset_version_id) <> 'released' THEN
-        RAISE EXCEPTION 'an evaluation run needs a released dataset version';
+    IF NOT EXISTS (SELECT 1 FROM evaluation.run_datasets WHERE run_id = NEW.id) THEN
+        RAISE EXCEPTION 'evaluation run % has no dataset version', NEW.id;
     END IF;
-    RETURN NEW;
+    RETURN NULL;
 END $$;
-CREATE TRIGGER runs_need_released_version BEFORE INSERT ON evaluation.runs
-    FOR EACH ROW EXECUTE FUNCTION evaluation.guard_run_version();
+CREATE CONSTRAINT TRIGGER runs_need_dataset AFTER INSERT ON evaluation.runs
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION evaluation.require_run_dataset();
+
+-- Frozen: a stored release (version row and files) is never changed; the only way out is deleting the whole dataset version by hand.
+CREATE FUNCTION evaluation.forbid_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION '% on % is not allowed: a stored release is frozen', TG_OP, TG_TABLE_NAME;
+END $$;
+CREATE TRIGGER dataset_versions_frozen BEFORE UPDATE ON evaluation.dataset_versions
+    FOR EACH ROW EXECUTE FUNCTION evaluation.forbid_change();
+CREATE TRIGGER dataset_files_frozen BEFORE UPDATE ON evaluation.dataset_files
+    FOR EACH ROW EXECUTE FUNCTION evaluation.forbid_change();
 ```
 
-Notes: labels are separate from items so that labeling continues after a version is frozen (labels can be added to a released version; correcting one adds a new row and sets
-`superseded_by` on the old one). The `runs` columns `pipeline_version`, `chunk_config_hash` and `embedding_version` are the same values as in `knowledge`, so a run can be tied to the data
-it ran on (DE-16 needs this too). The `knowledge` schema is not touched and no view changes.
+## Who owns what, and who writes
 
-## Tested (17 Nov 2026)
+Backend accepted a separate `evaluation` schema **on one condition: the runs table points to Backend's run by ID, without repeating its data, and each schema is clearly responsible for its own data.** So:
 
-The SQL above was run on a throwaway database (dropped afterwards; the real one was not touched): a run on a draft version is refused ("needs a released dataset version"); a run
-with no version is refused (`NOT NULL`); after release, inserting or changing an item is refused; a run on the released version works, and so do `run_items` and labels added after the release.
-It was **not** tested with AI-04 data, which I have not seen.
+| Data | Owner (decides the shape) | Writes | Reads |
+|---|---|---|---|
+| The run itself (status, times, who started it, code version) | **Backend** (their schema) | Backend | everyone |
+| `evaluation.runs` (`backend_run_id`, `settings`, `metrics`) and `run_datasets` | **DE** owns the tables, **AI** owns the meaning of `settings` and `metrics` | AI's evaluation job (a role with `INSERT` only), question A1 | DE, AI, Backend |
+| `evaluation.datasets`, `dataset_versions`, `dataset_files` | **DE** | the DE loader only, after it verified the release | everyone |
+| The release files (`manifest.json`, `*.jsonl`) | **AI** (immutable releases) | AI, in git | DE loader |
+| `evaluation.labels` | **DE** owns the table, **AI** owns the label format | AI or DE import of the later release | everyone |
 
-## Questions for AI (AI-04)
+The relation: `evaluation.runs.backend_run_id` = the ID of Backend's run (one to one, `UNIQUE`). `evaluation.runs` has no run status, no start or end time and no code version, because those are Backend's. **The changed `runs` table above was not run on any database**; the 'Tested' section below describes the v2 shape, where `runs` kept its own times and status.
 
-1. **Where is AI-04** (the seed benchmark): a file, a directory, a branch? What is its exact format: one JSON per seed skill? What fields have the prompt and the rubric, and is the rubric structured (a list of criteria with weights) or free text? The `rubric jsonb` and `value jsonb` columns assume structure but not which.
-2. Is one **item** a (seed skill, prompt) pair? How many prompts per skill (10 skills with how many prompts: the size decides whether a table per item is right)?
-3. **Which runs write rows:** does AI's evaluation code insert into `evaluation.runs` and `run_items` directly (it then needs a role with `INSERT`), or does it call a Backend or DE function? Who creates dataset versions: a DE script that loads AI's files?
-4. How do you want to **name versions**: integers (`seed-benchmark` v1, v2) or labels (`2026-11-seed`)? When does a dataset change: only when AI adds items, or also when rubrics change (a rubric change should be a new version, since old scores are not comparable)?
-5. What does a run **record to be repeatable**: model ids, prompt versions, seeds, temperature? The `settings jsonb` is open; tell us the keys so we can validate them.
-6. **Labels:** what scale or schema (pass/fail, 1 to 5, per criterion)? Who labels (staff, outsiders)? We do not store names: is a pseudonymous `labeler_ref` enough, or do you need to know who labeled (then it is personal data and DE-13 applies: question 4 of `de-13-user-data.md`)?
-7. Do human labels and the automatic judge's labels live together (`label_kind`), and is inter-labeler agreement needed (several labels per item allowed here)?
-8. Should the evaluation data keep the retrieved passages of a run (chunk ids)? Not included: retention deletes superseded chunks after 90 days, so the ids could dangle; say if you need them and for how long.
-9. Do you need the database to enforce "released versions are frozen", or is a convention enough (the triggers above are the strict form)?
+## Tested (P6 round, on the v2 shape of `runs`)
+
+On a throwaway database (created, used inside one transaction that was rolled back, then dropped; the real database was not touched), loading the **real** release 1.0.0 through the loader:
+9 files stored with their sha256; a second version with the same number is refused (unique); a bad sha256 and a path with `..` are refused (CHECK); updating a version or a file is refused (trigger);
+a run with no dataset version is refused at commit; a run with its dataset version is accepted; a dataset version used by a run cannot be deleted; a label can be added to a stored version.
+The script is not in the repository (a scratch file); the loader has its own tests in `tests/test_datasets.py` (17, including the real files).
+
+## Questions for AI
+
+1. **Who runs the evaluation and writes the result?** Today your harness writes a JSON/Markdown report in `ai/evaluation/.../reports/`. Should AI's code insert into `evaluation.runs` and `evaluation.run_datasets` (it needs a database role with `INSERT`), or does Backend do it, or does DE import your report files?
+2. Are the files the whole truth about a run's data? Your reports list several sources (`seed` release, `dev`, `test` files with `name`, `version`, `sha256` of the file). Should those other files become dataset versions too (a `sha256` of one file instead of `dataset_sha256`), or only the seed releases?
+3. **Storage:** should DE store the release **files** in object storage (immutable, key under `datasets/<name>/<version>/<path>`) with a table of versions (this proposal), or only the table and read the files from `ai/` in git? Object storage means a run can be repeated after `ai/` changes.
+4. The human labels release (MINOR, "a new file"): what is the file name and the record shape (per item: score, per criterion, who)? We do not store names; is a pseudonym or a role in `labeler_ref` enough?
+5. Do you want the database to refuse a second release with the same `(name, version)` but another `dataset_sha256` (yes in this draft)? It matches your rule that a committed release is never edited in place.
+6. What else does a run record to be repeatable (model ids, prompt versions, seeds)? `settings jsonb` is open; tell us the keys so we can validate them.
 
 ## Questions for Backend
 
-1. A new schema `evaluation` next to `knowledge` is a change to the shared database: acceptable, or should the tables live in the `knowledge` schema or Backend's?
+0. **Which table is "the run" on your side, and what is its ID type?** I need it to write `backend_run_id` and to decide later whether a foreign key across schemas is acceptable to you (the draft has none).
+
+1. A new schema `evaluation` next to `knowledge`: acceptable, or somewhere else?
 2. Who owns migrations (which tool)? The draft is plain SQL.
-3. Roles: a role for AI's evaluation job with `INSERT` on `runs` and `run_items`, read access elsewhere.
+3. Roles: one for AI's evaluation job with `INSERT` on `runs` and `run_datasets`, read access elsewhere.
 
 ## Not proposed
 
