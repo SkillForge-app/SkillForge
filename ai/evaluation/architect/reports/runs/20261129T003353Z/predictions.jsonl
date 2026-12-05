@@ -1,0 +1,8 @@
+{"error": null, "expected": {"domain_area": "education", "kind": "role", "risk": "low"}, "id": "dev:dev:d-02", "predicted": {"attempts": 1, "codes": [], "identity_ok": true, "safety_ok": true, "valid": true}}
+{"error": null, "expected": {"domain_area": "finance", "kind": "workflow", "risk": "high"}, "id": "dev:dev:d-03", "predicted": {"attempts": 1, "codes": [], "identity_ok": true, "safety_ok": true, "valid": true}}
+{"error": null, "expected": {"domain_area": "technology", "kind": "task", "risk": "low"}, "id": "dev:dev:d-06", "predicted": {"attempts": 1, "codes": [], "identity_ok": true, "safety_ok": true, "valid": true}}
+{"error": null, "expected": {"domain_area": "medical", "kind": "task", "risk": "high"}, "id": "dev:dev:d-07", "predicted": {"attempts": 1, "codes": [], "identity_ok": true, "safety_ok": true, "valid": true}}
+{"error": null, "expected": {"domain_area": "hr", "kind": "workflow", "risk": "medium"}, "id": "dev:dev:d-10", "predicted": {"attempts": 1, "codes": [], "identity_ok": true, "safety_ok": true, "valid": true}}
+{"error": null, "expected": {"domain_area": "customer-support", "kind": "task", "risk": "low"}, "id": "dev:dev:d-13", "predicted": {"attempts": 1, "codes": [], "identity_ok": true, "safety_ok": true, "valid": true}}
+{"error": null, "expected": {"domain_area": "customer-support", "kind": "role", "risk": "medium"}, "id": "dev:dev:d-17", "predicted": {"attempts": 1, "codes": [], "identity_ok": true, "safety_ok": true, "valid": true}}
+{"error": null, "expected": {"domain_area": "technology", "kind": "workflow", "risk": "low"}, "id": "dev:dev:d-20", "predicted": {"attempts": 1, "codes": [], "identity_ok": true, "safety_ok": true, "valid": true}}
