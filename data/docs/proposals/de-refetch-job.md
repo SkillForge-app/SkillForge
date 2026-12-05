@@ -4,6 +4,18 @@ Status: **draft, version 2, 29 November 2026. A proposal only: no code was writt
 It includes AI's decisions on permanent and temporary failures (Zaid, relayed on 29 November). Where it says **DE's reading**, Zaid did not say it.
 Read from the code: `skillforge_data/crawler/` (`fetcher.py`, `run.py`, `robots.py`, `ratelimit.py`) and `pipeline/process.py`.
 
+## Rules recorded on 5 December 2026
+
+Where a row, a reading or a question further down says otherwise, these two rules count. The text below was not changed.
+
+1. **`robots.txt` answers (Zaid).** 401 or 403 is **permanent**. Not available for another reason (**429, over 512 KB, redirect problems**) is **temporary**, like a 5xx or a
+   timeout. This settles the `robots.txt` rows of "The fetcher's results" and the `robots.txt` part of questions 1 and 2. **Still open:** a deny-listed host; 401, 403 or 451
+   on the page itself; `too_large` pages.
+2. **"A whole site".** The rule applies only to a host with **3 or more pages that needed a re-fetch**. A host with fewer follows the rules of a single page. This replaces
+   DE's reading that a host with one such page stops the switch by itself. **Still open (question 6):** whether permanent failures count towards a failed site.
+
+The crawler already keeps the two cases of rule 1 apart (`cause` is `robots_refused` or `robots_unreachable`, below). No code on this branch applies the stop rule.
+
 ## Why a job is needed
 
 For unchanged, already processed content the pipeline only refreshes the fetch time and returns **before** the raw upload (`process.py`). So a normal re-crawl does not bring an expired raw page back. AI decided that expired pages are fetched again before the rebuild.
@@ -77,7 +89,7 @@ A redirect to another page (for example the home page for a removed article) end
 
 ## Telling "robots forbids" from "robots cannot be reached"
 
-**Changed on 30 November 2026** (branch `fix/fetcher-robots-state`; option 2 of the earlier draft). Both are still `outcome = "blocked"`, and
+**Changed on 30 November 2026** (`crawler/fetcher.py` and `robots.py`; option 2 of the earlier draft). Both are still `outcome = "blocked"`, and
 `FetchResult` now says why in fields. The job reads `cause`, never the text of `error`.
 
 | `robots.txt` answer | `cause` | `cause_detail` | `robots_allowed` | Remembered for |
