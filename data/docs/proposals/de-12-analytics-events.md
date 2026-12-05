@@ -7,6 +7,22 @@
 
 Status: proposal v4, 22 November 2026 (v1: 17 November, v2: 21 November, v3: Frontend's reply). **Frontend and Backend have answered about the events** (Backend: events come from both sides, see "Who writes"); the five events below come from Frontend's reply, as I understood it. Nothing is agreed until the pull request is approved by both.
 Updated 26 November 2026 with AI's reply of 25 November about the cost (see below the events table); who writes `skill_request_completed` and `skill_request_failed` is **open**.
+Updated 2 December 2026 with Backend's answers (next section). **Nothing in the SQL or in the JSON Schemas was changed or run by that update.**
+
+## Backend's answers (2 December 2026)
+
+| Subject | Backend's answer | State |
+|---|---|---|
+| schema `analytics` in the shared database | accepted **in principle** ("مبدئيًا") | not final: the pull request and the migration tool are still to come |
+| who owns what | **Backend owns the write interface and the validation; DE owns the table and the JSON Schemas** | agreed in the answer. **Open:** whether the interface is the SQL function `analytics.record_event` or a Python package (question 8) |
+| `actor_key` | `HMAC-SHA256` over the **`internal_user_id`**; **the secret is at Backend** (option (b) of "Who writes") | answered. Effect: Backend can compute the key to delete a user's events; whoever holds the secret can link events to a user, and changing the secret cuts the link to old events |
+| `request_id` | **not** the same as `actor_key` | answered |
+| `cost_usd` | **LLM calls only**, in dollars, **6 decimals** | as AI had said |
+| cost of a failed request (`budget_exceeded`) | **open** | open |
+| a retry | **the same `event_id` and the same `occurred_at`** | answers question 9 (needed by `ON CONFLICT (event_id, occurred_at)`) |
+| retention | **13 months raw and 24 months aggregated are not approved** | open: no number is agreed |
+
+**Still open in this file:** who writes `skill_request_completed` and `skill_request_failed`; the cost of a failed request; what to send when a model's price is unknown; retention; where the write goes (a role with `INSERT` only or a queue, question 3); Frontend's answers; the dashboard tool; the weekly review owner.
 DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboard is used in the weekly review.** Needs: BE-18.
 
 ## Design
@@ -82,7 +98,7 @@ $$;
 ```
 
   The alternative is a Python interface (one function in a shared package) that does the same insert; both need the JSON Schema check of the properties, which a SQL function cannot do by itself. **Who owns the shared writer is Backend question 8.** My view: Backend owns it (they own the API and the worker), DE owns the table and the JSON Schemas.
-- **`actor_key`** (the pseudonymous key): either **(a)** a random UUID that Backend generates for an account, kept in a mapping table at Backend (no email or username in analytics), or **(b)** `hex(HMAC-SHA256(secret, internal_user_id))`, computed by Backend from an **internal** user id, never from an email or a username; the secret stays in Backend's secret store.
+- **`actor_key`**: **Backend chose (b) on 2 December** (HMAC-SHA256 of `internal_user_id`, secret at Backend); the text of both options stays for the record. The pseudonymous key: either **(a)** a random UUID that Backend generates for an account, kept in a mapping table at Backend (no email or username in analytics), or **(b)** `hex(HMAC-SHA256(secret, internal_user_id))`, computed by Backend from an **internal** user id, never from an email or a username; the secret stays in Backend's secret store.
   **Effect on DE-13 (deleting a user's data):** with **(b)** the key can be recomputed from the user id, so deleting is `DELETE FROM analytics.events WHERE actor_key = <computed>` with no mapping to keep; but whoever has the secret can link events to a user, and rotating the secret breaks the link to old events. With **(a)** nothing can be computed: Backend deletes the mapping row (user to key), after which the events are unlinkable (anonymous), and a hard delete of the events needs the key from that mapping **before** it is removed. Which one is Backend question 2.
 
 ## The five events (Frontend's reply; v1 of each; **each still needs its producer's yes**)
@@ -165,14 +181,14 @@ A note from the v2 test (which ran an older, simpler query on a throwaway databa
 ## Questions for Backend (BE-18)
 
 1. Do you already log requests and costs somewhere? Is analytics a copy of that or a new source? Two sources give two answers to the same question.
-2. **`actor_key`: (a) a random UUID you generate and keep a mapping for, or (b) HMAC-SHA256(secret, internal user id) in hex?** Which one, who holds the secret or the mapping, and is there an internal user id that is not an email or a username? Either way no email or username in analytics. (The effect on DE-13 is described in "Who writes".)
+2. ~~`actor_key`~~ **answered 2 December: (b), HMAC-SHA256 over `internal_user_id`, secret at Backend.** Still open: whether the internal user id is neither an email nor a username, and how the secret is rotated. Original question: **(a) a random UUID you generate and keep a mapping for, or (b) HMAC-SHA256(secret, internal user id) in hex?** Which one, who holds the secret or the mapping, and is there an internal user id that is not an email or a username? Either way no email or username in analytics. (The effect on DE-13 is described in "Who writes".)
 3. Where do events go: your service inserts into `analytics.events` (a role with `INSERT` only), or into a queue that a DE job reads?
 4. Who produces `skill_request_completed` and `skill_request_failed`: the worker that runs AI's pipeline, or your service when the worker reports back?
 5. A new schema `analytics` in the shared database: acceptable? Who owns migrations (which tool) and who runs the monthly partition job?
-6. Retention of events (assumption: 13 months raw, 24 months aggregates; nobody has agreed a number) and the deletion path (question 3 of `de-13-user-data.md`).
+6. Retention of events (assumption: 13 months raw, 24 months aggregates; **Backend, 2 December: these numbers are not approved**) and the deletion path (question 3 of `de-13-user-data.md`).
 7. **Cost:** AI answered the unit (USD, 6 decimals, model calls only, once per request). **Open:** how does `cost_usd` reach `skill_request_completed`: the worker's event already carries it, or your service writes it? And is `skill_request_failed` (including `budget_exceeded`) recorded with its cost?
 8. **The shared writer:** is a SQL function `analytics.record_event(...)` (above) acceptable, or do you prefer a Python interface in a shared package? **Who owns it?** And please confirm the API and the worker both call it (and with which database role).
-9. **Idempotency:** can a producer resend the same `occurred_at` for a retry (needed by `ON CONFLICT (event_id, occurred_at)` on a partitioned table)?
+9. **Idempotency:** can a producer resend the same `occurred_at` for a retry (needed by `ON CONFLICT (event_id, occurred_at)` on a partitioned table)? **Answered 2 December: yes, the same `event_id` and the same `occurred_at`.**
 
 ## Question for the owner
 
