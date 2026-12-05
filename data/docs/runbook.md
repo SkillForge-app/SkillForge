@@ -6,11 +6,56 @@ from the real `LogNotifier`.
 
 ## What is wired today (read this first)
 
-- **Nobody is alerted today.** No scheduler and no command calls `run_checks()`, and the only notifier that leaves the
-  process is `LogNotifier`, which writes a log line. DE's checks are not in Prometheus or Alertmanager. The `page` and
-  `ticket` below are what they **should** become when wired.
+- **Nobody is alerted today.** A command calls `run_checks()` (see "Run the jobs"), but **nothing schedules it**, and the
+  only notifier that leaves the process is `LogNotifier`, which writes a log line. DE's checks are not in Prometheus or
+  Alertmanager. The `page` and `ticket` below are what they **should** become when wired.
 - The thresholds in `MonitoringConfig` are **assumptions**, not measured on real crawls.
-- If the database cannot be reached before `run_checks()` is called, nothing in this module reports it.
+- If the database cannot be reached, `monitoring` itself reports nothing; the command logs the failed step and exits with 1.
+
+## Run the jobs
+
+One command, from `data/`. It runs once and ends.
+
+```
+python -m skillforge_data.daily [--storage] [--retention] [--checks] [--apply]
+```
+
+| Option | What runs | With `--apply` |
+|---|---|---|
+| `--storage` | `run_daily_storage_job`: raw pages older than 30 days, repair, orphan sweep | deletes |
+| `--retention` | `run_daily_jobs`: **everything of `--storage`**, and also superseded documents (90 days) and crawl runs (12 months) | deletes |
+| `--checks` | `run_checks` with `LogNotifier` | only reads, with or without it |
+
+With none of the three, all three run.
+
+**Environment:** `DATABASE_URL` (required, there is no default), and for `--storage` and `--retention` also `S3_ENDPOINT`,
+`S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION` (optional).
+
+**Without `--apply` nothing is deleted (dry run).** The real functions run in a database transaction that is rolled back, and
+the object store is only read. The rows they would change are **locked until the run ends**, and the database user needs the
+same rights as for an apply. The log lines of the jobs themselves (`storage job: ...`) look the same as in a real run: the
+`mode` field of the `daily.step` line is what tells them apart.
+
+**Output:** one line per step on stderr, logger `skillforge.data.daily`, event `daily.step`, with the counts, `mode`, `ok`,
+`started_at` and `seconds`. **Exit code** 0 when every step ran without an error, 1 otherwise. **An alert alone does not give 1**
+(a check that crashes, or an alert that cannot be sent, does): whoever schedules `--checks` has to read the log for alerts.
+
+**Before the first `--apply` on a store:** run the dry run and read `rows_cleared`. The repair step clears the key of every row
+whose object is not found, so a store address or bucket that is wrong but answers would clear them all (read from
+`storage/jobs.py`, not tried).
+
+**When (scheduling is DevOps's: a cron job or a compose service; DE schedules nothing and none exists today):**
+
+| How often | Command |
+|---|---|
+| once a day | `python -m skillforge_data.daily --retention --apply` (it includes the work of `--storage`) |
+| every 15 minutes | `python -m skillforge_data.daily --checks` |
+
+`LogNotifier` does not drop repeats: a problem that lasts is logged again at every run. Two runs at the same time were not
+tried; the schedule should not start one while another still runs.
+
+Tried on a temporary database with an in-memory object store (`tests/test_daily_entrypoint.py`). **Not tried:** a real S3 or
+SeaweedFS store, the database roles of production, a large database.
 
 ## Priority and owner
 
