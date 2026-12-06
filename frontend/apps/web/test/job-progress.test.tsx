@@ -75,7 +75,7 @@ describe("FE-10 live Design Run progress", () => {
 
     const liveUpdates = await screen.findByText(/التحديثات المباشرة متصلة/);
     expect(liveUpdates).toBeInTheDocument();
-    expect(MockEventSource.instances[0]?.url).toBe("/backend/api/v1/design-runs/run-123/events");
+    expect(MockEventSource.instances[0]?.url).toBe("/api/v1/design-runs/run-123/events");
 
     act(() => MockEventSource.instances[0]?.emit("progress", {
       step: "analyze",

@@ -109,7 +109,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
       return;
     }
 
-    const stream = new EventSource(`/backend/api/v1/design-runs/${encodeURIComponent(jobId)}/events`);
+    const stream = new EventSource(`/api/v1/design-runs/${encodeURIComponent(jobId)}/events`);
     setStreamState("connecting");
 
     const onOpen = () => setStreamState("connected");

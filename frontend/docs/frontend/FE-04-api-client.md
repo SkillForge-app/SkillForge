@@ -1,15 +1,19 @@
 # FE-04 — Generated API client
 
-**Status:** Generated client and typed Projects/Repositories CRUD calls are ready  
-**Contract:** [`openapi/openapi.json`](../../openapi/openapi.json), OpenAPI 3.1.0, AgentForge Backend 0.1.0  
-**Source:** [Backend branch](https://github.com/SkillForge-app/SkillForge/blob/Backend/openapi-backend-current.json)
+**Status:** Generated API types now include Design Runs, SkillSpec versions, Compilation Runs, and Benchmark operations.
+
+**Contract:** [`openapi/openapi.json`](../../openapi/openapi.json), OpenAPI 3.1.0, AgentForge Backend 0.1.0
+
+**Source:** [Backend contract branch](https://github.com/SkillForge-app/SkillForge/blob/be-03-openapi-contract/backend/contracts/openapi.v1.json), commit `284dbd4d39183a184061b1737192500155e7583d`
 
 ## What FE-04 adds
 
 - `openapi-typescript` generates `apps/web/lib/api/schema.d.ts` from the backend contract.
 - `openapi-fetch` creates a typed HTTP client from the generated paths and operations.
-- `projectsApi` and `repositoriesApi` expose typed CRUD calls for the endpoints currently
-  available in the contract.
+- `projectsApi` and `repositoriesApi` expose typed calls for project and repository operations.
+- `designRunsApi` exposes create, read, and answer operations for Design Runs.
+- Generated paths also include SkillSpec versions and diff, Compilation Runs and ZIP download,
+  Benchmark tasks/runs, and scorecards.
 - `npm run api:generate` regenerates the types after an OpenAPI change.
 - `npm run api:check` regenerates them and checks for a stale generated file.
 - Frontend CI runs that check on every pull request and push to `main`.
@@ -20,9 +24,12 @@ operation request bodies; they do not duplicate the wire schemas.
 
 ## Using the client
 
-Copy `apps/web/.env.example` to `apps/web/.env.local` for local development. It uses the local
-backend origin `http://127.0.0.1:8000`. Staging has no confirmed URL yet. The environment variable
-is `NEXT_PUBLIC_API_BASE_URL`.
+Browser requests use the same-origin `/api` path by default (`NEXT_PUBLIC_API_BASE_URL` is empty).
+Next.js rewrites that path to the API server, so a Codespaces browser never needs to reach the
+private `api:8000` service directly. During local `next dev`, the default rewrite target is
+`http://127.0.0.1:8000`; Docker builds set it to `http://api:8000`. Set `API_INTERNAL_URL` only
+when the server-side target differs. Set `NEXT_PUBLIC_API_BASE_URL` only when intentionally calling
+an external API origin directly.
 
 ```ts
 import { createApiClient } from "@/lib/api/client";
@@ -47,15 +54,27 @@ should handle loading, validation errors, network failures, and success before u
 - In `PATCH`, omitted fields stay unchanged. `null` clears Project `description` or Repository
   `default_branch`; `name`, `provider`, and `repository_url` cannot be null.
 - `provider` is currently a free string from 1 to 50 characters.
-- Local development uses `http://127.0.0.1:8000`; the staging origin is still pending.
+- Local development proxies `/api/*` to `http://127.0.0.1:8000`; Compose and Codespaces proxy `/api/*`
+  to the private `api:8000` service. DevOps does not have a fixed staging hostname; each Codespace receives
+  its own web URL.
 
-## OpenAPI update requested
+## Current contract boundary
 
-The current generated OpenAPI file does not list the confirmed `404` and `409` responses, and its
-validation error schema describes `detail` as an array only. Backend should add the `404` and `409`
-response schemas and describe `detail` as either a string or a validation-error array. Until that
-updated file arrives, the UI can inspect the HTTP status and treat unrecognized error bodies as
-unknown data; it must not assume the generated error type completely describes these cases.
+The local contract was copied from the `be-03-openapi-contract` branch at the source commit listed
+above. It is the Frontend's current contract snapshot; re-fetch it and regenerate the types when
+Backend updates or merges the contract. Do not hand-write `schema.d.ts`.
+
+## Contract items to confirm with Backend
+
+- The updated contract now correctly makes `ProjectUpdate.name`, `RepositoryUpdate.provider`, and
+  `RepositoryUpdate.repository_url` optional but non-nullable, and gives
+  `DesignRunResponse.status` the agreed enum. The regenerated types reflect both fixes.
+- `DesignRunResponse.progress`, `questions`, and `issues` are still arrays of arbitrary objects
+  (`additionalProperties: true`). Please confirm whether this is intentional for v1 or publish
+  typed item schemas so the generated client can validate the fields the progress and question UIs
+  consume.
+- Error responses now include `404`/`409` where defined, and validation `detail` supports a string
+  or an array. Continue handling unknown response bodies safely.
 
 List operations currently return arrays without pagination. This is fine for an initial small
 workspace; add pagination before project/repository lists can grow large.

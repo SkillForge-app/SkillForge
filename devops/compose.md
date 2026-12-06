@@ -103,9 +103,13 @@ docker compose --profile web down             # stop it
 - **Open** `http://127.0.0.1:3000` (change the port with `WEB_PORT` in `.env`).
 - **Rebuild after a frontend change** (`--build`): the image holds a production build, not the dev server. For
   fast edit-and-reload work, Frontend's `npm run dev` in `frontend/` is still the tool.
-- **`NEXT_PUBLIC_API_BASE_URL`** (in `.env`, default `http://localhost:8000`):
-  - It's the API URL the **browser** calls, so it's a URL on your machine, not a service name.
-  - Next.js bakes it into the browser code at build time, so changing it needs a rebuild.
+- **`NEXT_PUBLIC_API_BASE_URL`** (in `.env`, default empty):
+  - Leave it empty to make the browser call same-origin `/api/*`; Next.js rewrites that path to
+    `api:8000` inside Compose, so browser requests do not need CORS.
+  - Set an absolute URL only when intentionally bypassing the proxy. Next.js bakes it into browser
+    code at build time, so changing it needs a rebuild.
+- **`API_INTERNAL_URL`** (build arg, default `http://api:8000`): the API URL the Next.js server uses
+  for its `/api/*` rewrite. For `npm run dev` on the host, the default is `http://127.0.0.1:8000`.
 - **The image** (`skillforge-web:local`):
   - three stages: dependencies, build, runtime;
   - it runs Frontend's standalone Next.js server (`output: "standalone"`, the server that `npm run start`

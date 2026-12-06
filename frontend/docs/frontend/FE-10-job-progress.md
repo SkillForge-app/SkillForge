@@ -5,8 +5,8 @@
 
 ## Implemented
 
-- Loads `GET /api/v1/design-runs/{run_id}` through the typed `designRunsApi` client and same-origin `/backend` rewrite.
-- Opens `GET /api/v1/design-runs/{run_id}/events` through the same-origin `/backend` rewrite while the Design Run is `queued` or `running`.
+- Loads `GET /api/v1/design-runs/{run_id}` through the typed `designRunsApi` client and same-origin `/api` rewrite.
+- Opens `GET /api/v1/design-runs/{run_id}/events` through the same-origin `/api` rewrite while the Design Run is `queued` or `running`.
 - Receives `progress`, `status`, `done`, `reset`, and `run_error` events. Progress is ordered and deduplicated by SSE event ID; `reset` clears the cursor-backed list before replay.
 - Leaves the native `EventSource` open on transient network errors so the browser reconnects with `Last-Event-ID`.
 - Refreshes `GET /api/v1/design-runs/{run_id}` on `status` and `done`; the returned Design Run status remains authoritative for completion and failure.
