@@ -76,12 +76,13 @@ services:
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     healthcheck:
-      # The slim image has no curl; Python's urllib does the same.
+      # The slim image has no curl; Python's urllib does the same. /health, not /openapi.json:
+      # Backend turns the docs and the schema off outside dev (devops/security.md, OPS-11).
       test:
         - CMD
         - python
         - -c
-        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=4).status == 200 else 1)"
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"
       interval: 10s
       timeout: 5s
       retries: 12

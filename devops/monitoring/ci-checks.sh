@@ -23,6 +23,20 @@ fail() { printf 'monitoring-ci: ERROR: %s\n' "$*" >&2; exit 1; }
 step "compose files are valid"
 dc config --quiet
 
+# The overlay only takes effect in a codespace (monitor.sh adds it when CODESPACES=true), so it is
+# checked here with stand-in codespace variables, and must be refused without them.
+step "the codespace HTTPS overlay (OPS-11): valid, Grafana's https root URL, refused outside a codespace"
+read -r -a python <<< "${PYTHON:-python3}"
+dc_https() { dc -f devops/monitoring/compose.monitoring.https.yaml "$@"; }
+root_url="$(CODESPACE_NAME=ci-check GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN=app.github.dev \
+  dc_https config --format json grafana \
+  | "${python[@]}" -c 'import json, sys; print(json.load(sys.stdin)["services"]["grafana"]["environment"]["GF_SERVER_ROOT_URL"])')"
+[ "${root_url}" = "https://ci-check-3001.app.github.dev/" ] || fail "GF_SERVER_ROOT_URL is '${root_url}'"
+echo "GF_SERVER_ROOT_URL in a codespace: ${root_url}"
+if (unset CODESPACE_NAME GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN; dc_https config --quiet 2> /dev/null); then
+  fail "the HTTPS overlay was accepted outside a codespace"
+fi
+
 step "every image is pinned by digest"
 images="$(dc config --images)"
 printf '%s\n' "${images}"
@@ -63,7 +77,6 @@ amtool template render --template.glob=/etc/alertmanager/telegram.tmpl \
   --template.text='{{ template "skillforge.telegram.message" . }}'
 
 step "the exporter applies AI's metric rules exactly (self-test)"
-read -r -a python <<< "${PYTHON:-python3}"
 PYTHONPATH="${ROOT}/ai" "${python[@]}" devops/monitoring/exporter/ai_log_exporter.py \
   --selftest devops/monitoring/tests/fixture.jsonl
 

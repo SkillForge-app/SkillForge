@@ -275,7 +275,22 @@ jobs:
           version="$(sql 'SELECT version_num FROM alembic_version')"
           echo "alembic version ${version}"
           [ -n "${version}" ]
-          curl -fsS -o /dev/null -w 'HTTP %{http_code} /openapi.json\n' http://127.0.0.1:8000/openapi.json
+          # /health, not /openapi.json: Backend turns the docs and the schema off outside dev (OPS-11).
+          curl -fsS -o /dev/null -w 'HTTP %{http_code} /health\n' http://127.0.0.1:8000/health
+          # OPS-11 (devops/security.md, "HTTPS"): no "server: uvicorn" header, and proxy headers
+          # trusted only from the compose network's subnet(s), never `*`.
+          if curl -sS -D - -o /dev/null http://127.0.0.1:8000/health | grep -qi '^server:'; then
+            echo "::error::the API sends a server header"
+            exit 1
+          fi
+          cmdline="$(docker compose --profile api exec -T api python -c "print(open('/proc/1/cmdline').read().replace(chr(0), ' '))")"
+          echo "api: ${cmdline}"
+          trusted="$(printf '%s\n' "${cmdline}" | sed -nE 's/.*--forwarded-allow-ips ([^ ]+).*/\1/p')"
+          # Subnets only (no `*`, no plain addresses), and none of them /0.
+          if ! [[ "${trusted}" =~ ^[0-9.]+/[0-9]+(,[0-9.]+/[0-9]+)*$ ]] || [[ ",${trusted}," == *"/0,"* ]]; then
+            echo "::error::--forwarded-allow-ips is '${trusted}', not the compose subnet(s)"
+            exit 1
+          fi
           uid="$(docker compose --profile api exec -T api id -u)"
           echo "uid ${uid}"
           [ "${uid}" != 0 ]

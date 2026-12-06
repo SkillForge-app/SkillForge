@@ -49,7 +49,8 @@ updates:
       prefix: chore
       include: scope
 
-  # backend/ (uv, backend/uv.lock).
+  # backend/ (uv, backend/uv.lock). Like frontend/ below: not on main yet, so this entry's update
+  # runs report "no dependency files" until Backend merges; it then covers backend/ with no edit.
   - package-ecosystem: uv
     directory: /backend
     schedule:
@@ -95,12 +96,27 @@ updates:
       prefix: chore
       include: scope
 
-  # Enable this once frontend/ is on main.
-  # - package-ecosystem: npm
-  #   directory: /frontend
-  #   schedule: {interval: weekly, day: monday, time: "06:00", timezone: Africa/Cairo}
-  #   cooldown: {default-days: 14}
-  #   open-pull-requests-limit: 3
-  #   groups: {frontend: {patterns: ["*"], update-types: [minor, patch]}}
-  #   labels: [dependencies, frontend]
-  #   commit-message: {prefix: chore, include: scope}
+  # frontend/ (npm workspaces: frontend/package.json + frontend/package-lock.json, app in apps/web).
+  # Enabled ahead of the merge (OPS-11): until frontend/ is on main its update runs report "no
+  # dependency files"; once Frontend merges, updates and security updates start with no edit.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Cairo
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 3
+    groups:
+      frontend:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      frontend-major:
+        patterns: ["*"]
+        update-types: [major]
+    labels: [dependencies, frontend]
+    commit-message:
+      prefix: chore
+      include: scope

@@ -257,7 +257,8 @@ uses the same Python base; its boto3 is pinned by hash in `devops/objectstore/re
 To test another branch's `data/db/`, `frontend/` or `backend/` (e.g. before Data Engineering, Frontend or
 Backend merges): Actions → compose → Run workflow, with `data-ref`, `frontend-ref` or `backend-ref` set to
 the branch. The `api` job builds the image, runs the migration, and checks that `alembic_version` is set,
-`/openapi.json` answers and it doesn't run as root. The `web` job builds
+`/health` answers, it sends no `server` header, it trusts proxy headers only from the compose
+network (OPS-11) and it doesn't run as root. The `web` job builds
 the image, starts it, and checks three things:
 - the app answers;
 - it doesn't run as root;

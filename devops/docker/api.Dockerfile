@@ -52,6 +52,42 @@ WORKDIR /app
 COPY --from=deps /app/.venv /app/.venv
 # Read-only for the app user: the API writes nothing to its own files.
 COPY . /app/backend
+
+# OPS-11: who may set X-Forwarded-Proto / X-Forwarded-For. Prints the IPv4 subnets this container
+# is directly attached to (its compose network), from the routing table, comma-separated. Those
+# are the only peers that can reach it: the web container (the Next.js /api rewrite) and the
+# network's gateway, which is where traffic to the 127.0.0.1-published port (and so Codespaces'
+# HTTPS forwarding) comes from. Read at start rather than pinned in compose.yaml: a fixed subnet
+# would clash when a second project runs from the same file (devops/backup drills, -p <name>).
+# Never the default route and never 0.0.0.0/0, so it can't widen to `*`; exits non-zero if it
+# finds nothing, and then the API does not start. devops/security.md, "HTTPS".
+# Run with `python` (no shebang): a Windows checkout gives this file CRLF line ends, and Python
+# reads those; a shebang line would not.
+COPY --chmod=0444 <<'EOF' /usr/local/lib/compose_subnets.py
+import ipaddress
+import socket
+import struct
+import sys
+
+RTF_GATEWAY = 0x2
+nets = []
+with open("/proc/net/route") as table:
+    next(table)
+    for line in table:
+        iface, dest, _gateway, flags, _, _, _, mask = line.split()[:8]
+        if iface == "lo" or int(flags, 16) & RTF_GATEWAY or int(mask, 16) == 0:
+            continue
+        addr = socket.inet_ntoa(struct.pack("<I", int(dest, 16)))
+        netmask = socket.inet_ntoa(struct.pack("<I", int(mask, 16)))
+        nets.append(str(ipaddress.ip_network(f"{addr}/{netmask}")))
+if not nets:
+    sys.exit("compose_subnets: no directly attached IPv4 network")
+print(",".join(sorted(set(nets))))
+EOF
+
 USER app
 EXPOSE 8000
-CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --proxy-headers: the scheme and client address come from X-Forwarded-* (Codespaces terminates
+# TLS), but only from the subnets above, never `*`. --no-server-header: no "server: uvicorn".
+# Shell form only to fill in the subnets; `exec` replaces the shell, so uvicorn gets the signals.
+CMD ["sh", "-c", "trusted=\"$(python /usr/local/lib/compose_subnets.py)\" && exec uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips \"$trusted\" --no-server-header"]
