@@ -2,9 +2,9 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import NoResultFound
 
 from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
 from backend.app.db.models import Project, SpecVersion
@@ -18,6 +18,7 @@ from backend.app.schemas.spec_versions import (
     SpecVersionDiffResponse,
 )
 from backend.app.spec.validator import validate_spec
+from backend.app.services.design_runs import add_spec_version
 
 
 router = APIRouter(prefix="/api/v1", tags=["SkillSpec Versions"])
@@ -93,23 +94,16 @@ def create_spec_version(
 
     spec_data = result.spec.model_dump(mode="json")
 
-    latest_version = (
-        db.query(func.max(SpecVersion.version_number))
-        .filter(SpecVersion.project_id == project_id)
-        .scalar()
-    )
-
-    version = SpecVersion(
-        project_id=project_id,
-        version_number=(latest_version or 0) + 1,
-        spec_data=spec_data,
-    )
-
-    db.add(version)
-
     try:
+        version = add_spec_version(db, project_id, spec_data)
         db.commit()
         db.refresh(version)
+    except NoResultFound:
+        db.rollback()
+        raise HTTPException(
+            status_code=404,
+            detail="Project not found",
+        )
     except IntegrityError:
         db.rollback()
         raise HTTPException(

@@ -1,8 +1,9 @@
 import logging
 from datetime import datetime, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import TypeAdapter
 
@@ -12,6 +13,8 @@ from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
 from backend.app.queues import skills_queue
+from backend.app.core.config import settings
+from backend.app.services.queue_failure import handle_queue_failure
 from backend.app.schemas.design_runs import (
     DesignRunAnswers,
     DesignRunCreate,
@@ -21,7 +24,9 @@ from backend.app.schemas.design_runs import (
     ProgressEvent,
     IssueRecord,
 )
+from backend.app.services.progress_events import stream_progress
 from backend.app.services.design_runs import (
+    session_scope,
     claim_for_answers,
     create_run,
 )
@@ -122,6 +127,9 @@ def create_design_run(
         skills_queue.enqueue(
             "backend.app.services.design_runs.execute_start_job",
             str(run.id),
+            job_id=run.queue_job_id,
+            job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
+            on_failure=handle_queue_failure,
         )
     except Exception:
         logger.exception(
@@ -233,7 +241,9 @@ def answer_design_run(
             detail=f"Answers to questions that were not asked: {', '.join(unknown)}",
         )
 
-    if not claim_for_answers(db, run_id):
+    queue_job_id = str(uuid4())
+
+    if not claim_for_answers(db, run_id, queue_job_id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This run is already continuing",
@@ -246,6 +256,9 @@ def answer_design_run(
             "backend.app.services.design_runs.execute_answers_job",
             str(run_id),
             answers,
+            job_id=queue_job_id,
+            job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
+            on_failure=handle_queue_failure,
         )
     except Exception:
         logger.exception(
@@ -269,3 +282,65 @@ def answer_design_run(
     db.refresh(run)
 
     return _response(db, run)
+
+@router.get(
+    "/design-runs/{run_id}/events",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "Design run progress stream",
+            "content": {"text/event-stream": {}},
+        },
+        404: {"description": "Design run not found"},
+    },
+)
+def design_run_events(
+    run_id: UUID,
+    request: Request,
+    last_event_id: str | None = Header(
+        default=None,
+        alias="Last-Event-ID",
+    ),
+):
+    """Stream persisted design run progress in chronological order."""
+
+    cursor = 0
+
+    if last_event_id is not None:
+        try:
+            cursor = int(last_event_id)
+            if cursor < 0:
+                raise ValueError
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid Last-Event-ID",
+            ) from exc
+
+    def load_snapshot():
+        with session_scope() as db:
+            run = db.get(DesignRun, run_id)
+
+            if run is None:
+                return None
+
+            return _response(db, run).model_dump(mode="json")
+
+    if load_snapshot() is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Design run not found",
+        )
+
+    return StreamingResponse(
+        stream_progress(
+            load_snapshot,
+            request.is_disconnected,
+            cursor,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )

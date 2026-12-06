@@ -1,4 +1,3 @@
-
 import unittest
 
 from backend.app.compiler.schema_loader import load_platform_schema
@@ -13,7 +12,17 @@ class TestSchemaLoader(unittest.TestCase):
         self.assertEqual(schema.instruction_file, "CLAUDE.md")
         self.assertEqual(
             schema.config_file,
-            ".claude/settings.json"
+            ".claude/settings.json",
+        )
+
+    def test_load_codex_schema(self):
+        schema = load_platform_schema("codex")
+
+        self.assertEqual(schema.name, "codex")
+        self.assertEqual(schema.instruction_file, "AGENTS.md")
+        self.assertEqual(
+            schema.config_file,
+            ".codex/config.toml",
         )
 
     def test_missing_schema(self):
@@ -23,4 +32,3 @@ class TestSchemaLoader(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

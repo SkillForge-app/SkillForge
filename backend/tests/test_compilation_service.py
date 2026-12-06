@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import socket
@@ -8,9 +9,9 @@ from sqlalchemy.orm import Session
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not DATABASE_URL.endswith(("/skillforge_test", "/skillforge_be10_test")):
     pytest.skip(
-        "Tests require DATABASE_URL pointing to skillforge_test",
+        "Tests require a dedicated SkillForge test database",
         allow_module_level=True,
     )
 
@@ -108,10 +109,21 @@ def test_compile_job_saves_artifacts_and_workspace(
 
     # Compilation must not make network connections.
     def fail_network(*args, **kwargs):
-        raise AssertionError("Compilation attempted a network connection.")
+        raise AssertionError(
+            "Compilation attempted a network connection."
+        )
 
-    monkeypatch.setattr(socket, "create_connection", fail_network)
-    monkeypatch.setattr(socket.socket, "connect", fail_network)
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        fail_network,
+    )
+
+    monkeypatch.setattr(
+        socket.socket,
+        "connect",
+        fail_network,
+    )
 
     compile_job(db, job_id)
 
@@ -135,10 +147,12 @@ def test_compile_job_saves_artifacts_and_workspace(
             ".claude/commands/build-eval-set.md",
             ".claude/commands/design-rag.md",
             ".claude/commands/review-ai-risk.md",
+            ".claude/skills/ai-engineer/SKILL.md",
         },
         "codex": {
             "AGENTS.md",
             ".codex/config.toml",
+            ".agents/skills/ai-engineer/SKILL.md",
         },
     }
 
@@ -146,13 +160,23 @@ def test_compile_job_saves_artifacts_and_workspace(
         artifact.file_path for artifact in artifacts
     } == expected_files[platform]
 
+    # Verify artifact storage and content integrity.
     for artifact in artifacts:
         assert artifact.content_hash
         assert len(artifact.content_hash) == 64
         assert artifact.storage_url
-        assert (tmp_path / artifact.storage_url).is_file()
 
-    # Verify the workspace exists and contains the same files.
+        artifact_path = tmp_path / artifact.storage_url
+
+        assert artifact_path.is_file()
+
+        actual_hash = hashlib.sha256(
+            artifact_path.read_bytes()
+        ).hexdigest()
+
+        assert artifact.content_hash == actual_hash
+
+    # Verify the workspace contains the same files.
     workspace_dir = (
         tmp_path / "workspaces" / str(compilation_id)
     )
@@ -179,25 +203,54 @@ def test_compile_job_saves_artifacts_and_workspace(
 
     assert artifact_output == workspace_output
 
-    # Simulate an old artifact record that is no longer generated.
+    # Verify the generated native skill is stored.
+    skill_paths = {
+        "claude_code": (
+            ".claude/skills/ai-engineer/SKILL.md"
+        ),
+        "codex": (
+            ".agents/skills/ai-engineer/SKILL.md"
+        ),
+    }
+
+    skill_path = skill_paths[platform]
+
+    assert skill_path in workspace_output
+
+    skill_content = workspace_output[
+        skill_path
+    ].decode("utf-8")
+
+    assert skill_content.startswith("---\n")
+    assert "name: ai-engineer" in skill_content
+    assert "description:" in skill_content
+    assert "# AI Engineer" in skill_content
+
+    # Simulate an old artifact record.
     old_artifact = artifacts[0]
-    original_file_path = old_artifact.file_path
     old_artifact.file_path = "stale-file.txt"
 
-    # Add a stale file to verify that recompilation cleans old output.
+    # Add a stale workspace file.
     stale_file = workspace_dir / "stale-file.txt"
-    stale_file.write_text("stale", encoding="utf-8")
+
+    stale_file.write_text(
+        "stale",
+        encoding="utf-8",
+    )
 
     db.commit()
 
     # Run the same compilation again.
     job.status = "running"
     compilation.status = "running"
+
     db.commit()
 
     compile_job(db, job_id)
 
-    second_output = _read_workspace_files(workspace_dir)
+    second_output = _read_workspace_files(
+        workspace_dir
+    )
 
     # Same spec must produce byte-identical output.
     assert first_output == second_output
@@ -205,7 +258,7 @@ def test_compile_job_saves_artifacts_and_workspace(
     # Old files must not remain.
     assert not stale_file.exists()
 
-    # Old artifact database records must be removed.
+    # Old artifact records must be removed.
     updated_artifacts = db.execute(
         select(Artifact).where(
             Artifact.compilation_id == compilation_id
@@ -213,7 +266,8 @@ def test_compile_job_saves_artifacts_and_workspace(
     ).scalars().all()
 
     assert {
-        artifact.file_path for artifact in updated_artifacts
+        artifact.file_path
+        for artifact in updated_artifacts
     } == expected_files[platform]
 
     assert all(
@@ -222,7 +276,11 @@ def test_compile_job_saves_artifacts_and_workspace(
     )
 
     assert db.get(Job, job_id).status == "completed"
-    assert db.get(Compilation, compilation_id).status == "completed"
+
+    assert (
+        db.get(Compilation, compilation_id).status
+        == "completed"
+    )
 
 
 def test_compile_job_marks_unsupported_platform_failed(
@@ -247,7 +305,10 @@ def test_compile_job_marks_unsupported_platform_failed(
     assert job.status == "failed"
     assert compilation.status == "failed"
 
-    assert "Unsupported target platform" in job.error_message
+    assert (
+        "Unsupported target platform"
+        in job.error_message
+    )
 
     artifacts = db.execute(
         select(Artifact).where(
@@ -262,3 +323,285 @@ def test_compile_job_marks_unsupported_platform_failed(
     )
 
     assert not workspace_dir.exists()
+
+
+@pytest.mark.parametrize("recover", [True, False])
+def test_compilation_retry_lifecycle(
+    db,
+    tmp_path,
+    monkeypatch,
+    recover,
+):
+    from datetime import datetime, timedelta, timezone
+
+    from backend.app.core.config import settings
+    from backend.app.services.compilation_service import COMPILERS
+    from backend.app.services.job_service import claim_next_job
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "JOB_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(settings, "JOB_RETRY_DELAY_SECONDS", 10)
+    monkeypatch.setattr(settings, "JOB_RETRY_MAX_DELAY_SECONDS", 30)
+
+    job_id, compilation_id = create_running_job(db)
+
+    original_compiler = COMPILERS["claude_code"]
+
+    class TemporaryFailureCompiler:
+        def compile(self, *args, **kwargs):
+            raise TimeoutError("Temporary compilation failure")
+
+    monkeypatch.setitem(
+        COMPILERS,
+        "claude_code",
+        TemporaryFailureCompiler,
+    )
+
+    compile_job(db, job_id)
+
+    job = db.get(Job, job_id)
+    compilation = db.get(Compilation, compilation_id)
+
+    assert job.status == "queued", (
+        f"Job status: {job.status}, "
+        f"Error: {job.error_message}, "
+        f"Attempts: {job.attempts}, "
+        f"Compilation status: {compilation.status}"
+    )
+    assert job.attempts == 1
+    assert job.next_attempt_at is not None
+    assert job.completed_at is None
+    assert compilation.status == "pending"
+    assert "Temporary compilation failure" in job.error_message
+
+    # The retry must not run before its scheduled time.
+    assert claim_next_job(db) is None
+
+    # Simulate the retry delay passing.
+    job.next_attempt_at = (
+        datetime.now(timezone.utc) - timedelta(seconds=1)
+    )
+    db.commit()
+
+    claimed = claim_next_job(db)
+
+    assert claimed is not None
+    assert claimed.id == job_id
+    assert claimed.attempts == 2
+
+    if recover:
+        monkeypatch.setitem(
+            COMPILERS,
+            "claude_code",
+            original_compiler,
+        )
+
+        compile_job(db, job_id)
+
+        assert job.status == "completed"
+        assert compilation.status == "completed"
+        assert job.next_attempt_at is None
+        assert job.error_message is None
+
+    else:
+        compile_job(db, job_id)
+
+        assert job.status == "queued"
+        assert job.attempts == 2
+        assert job.next_attempt_at is not None
+
+        job.next_attempt_at = (
+            datetime.now(timezone.utc) - timedelta(seconds=1)
+        )
+        db.commit()
+
+        claimed = claim_next_job(db)
+
+        assert claimed is not None
+        assert claimed.attempts == 3
+
+        compile_job(db, job_id)
+
+        assert job.status == "failed"
+        assert compilation.status == "failed"
+        assert job.attempts == 3
+        assert job.next_attempt_at is None
+        assert job.completed_at is not None
+        assert "Temporary compilation failure" in job.error_message
+        assert claim_next_job(db) is None
+
+
+@pytest.mark.parametrize("platform", ["claude_code", "codex"])
+def test_compile_job_persists_package(
+    db, tmp_path, monkeypatch, platform
+):
+    import hashlib
+    import io
+    import zipfile
+    from unittest.mock import Mock
+
+    from sqlalchemy import select
+
+    from backend.app.db.models import CompilationPackage
+    from backend.app.services.compilation_service import compile_job
+    from backend.app.services.package_storage import PackageStorage
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setenv("PACKAGE_STORAGE_ENABLED", "true")
+
+    storage = Mock()
+
+    monkeypatch.setattr(
+        PackageStorage,
+        "from_env",
+        lambda: storage,
+    )
+
+    job_id, compilation_id = create_running_job(db, platform)
+
+    compile_job(db, job_id)
+
+    job = db.get(Job, job_id)
+
+    assert job is not None
+    assert job.status == "completed", job.error_message
+
+    record = db.scalar(
+        select(CompilationPackage).where(
+            CompilationPackage.compilation_id == compilation_id
+        )
+    )
+
+    assert record is not None
+    assert record.size_bytes > 0
+    assert record.file_count > 0
+
+    storage.upload.assert_called_once()
+
+    key, uploaded = storage.upload.call_args.args
+
+    assert key == record.object_key
+    assert record.checksum == uploaded.checksum
+    assert record.checksum == hashlib.sha256(
+        uploaded.data
+    ).hexdigest()
+
+    assert record.size_bytes == len(uploaded.data)
+
+    with zipfile.ZipFile(io.BytesIO(uploaded.data)) as archive:
+        assert archive.testzip() is None
+        assert len(archive.namelist()) == record.file_count
+
+
+@pytest.mark.parametrize(
+    "failure,attempts,expected_status",
+    [
+        ("connection", 1, "queued"),
+        ("timeout", 1, "queued"),
+        ("503", 1, "queued"),
+        ("429", 1, "queued"),
+        ("403", 1, "failed"),
+        ("503", 3, "failed"),
+    ],
+)
+def test_package_storage_failure_retry(
+    db, tmp_path, monkeypatch, failure, attempts, expected_status
+):
+    from unittest.mock import Mock
+
+    from botocore.exceptions import (
+        ClientError,
+        EndpointConnectionError,
+        ReadTimeoutError,
+    )
+
+    from backend.app.core.config import settings
+    from backend.app.db.models import CompilationPackage
+    from backend.app.services.package_storage import PackageStorage
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "JOB_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(settings, "JOB_RETRY_DELAY_SECONDS", 10)
+    monkeypatch.setattr(settings, "JOB_RETRY_MAX_DELAY_SECONDS", 30)
+    monkeypatch.setenv("PACKAGE_STORAGE_ENABLED", "true")
+
+    endpoint = "http://storage.invalid"
+
+    if failure == "connection":
+        error = EndpointConnectionError(endpoint_url=endpoint)
+    elif failure == "timeout":
+        error = ReadTimeoutError(endpoint_url=endpoint)
+    else:
+        codes = {
+            "503": "ServiceUnavailable",
+            "429": "Throttling",
+            "403": "AccessDenied",
+        }
+
+        error = ClientError(
+            {
+                "Error": {
+                    "Code": codes[failure],
+                    "Message": "Sensitive storage error",
+                },
+                "ResponseMetadata": {
+                    "HTTPStatusCode": int(failure),
+                },
+            },
+            "PutObject",
+        )
+
+    storage = Mock()
+    storage.upload.side_effect = error
+
+    monkeypatch.setattr(
+        PackageStorage,
+        "from_env",
+        lambda: storage,
+    )
+
+    job_id, compilation_id = create_running_job(db)
+
+    job = db.get(Job, job_id)
+    job.attempts = attempts
+    db.commit()
+
+    compile_job(db, job_id)
+
+    job = db.get(Job, job_id)
+    compilation = db.get(Compilation, compilation_id)
+
+    storage.upload.assert_called_once()
+
+    assert job.status == expected_status
+    assert job.attempts == attempts
+    assert job.error_message
+    assert "Sensitive storage error" not in job.error_message
+    assert endpoint not in job.error_message
+
+    if expected_status == "queued":
+        assert compilation.status == "pending"
+        assert job.next_attempt_at is not None
+        assert job.completed_at is None
+    else:
+        assert compilation.status == "failed"
+        assert job.next_attempt_at is None
+        assert job.completed_at is not None
+
+    assert db.scalar(
+        select(CompilationPackage).where(
+            CompilationPackage.compilation_id == compilation_id
+        )
+    ) is None
+
+    assert db.execute(
+        select(Artifact).where(
+            Artifact.compilation_id == compilation_id
+        )
+    ).scalars().all() == []
+
+    assert not (tmp_path / str(compilation_id)).exists()
+    assert not (
+        tmp_path / "workspaces" / str(compilation_id)
+    ).exists()

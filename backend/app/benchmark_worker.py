@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
+from rq.timeouts import JobTimeoutException
 ROOT = Path(__file__).resolve().parents[2]
 AI_ROOT = ROOT / "ai"
 if str(AI_ROOT) not in sys.path:
@@ -32,6 +33,9 @@ from backend.app.db.models import (  # noqa: E402
     SpecVersion,
 )
 from backend.app.db.session import SessionLocal  # noqa: E402
+from backend.app.services.initialization_retry import (  # noqa: E402
+    retry_initialization,
+)
 logger = logging.getLogger("skillforge.benchmark_worker")
 COMPILERS = {
     "claude_code": (ClaudeCompiler, CLAUDE_CODE_SCHEMA),
@@ -98,7 +102,9 @@ def run_benchmark_job(run_id: str) -> None:
         )
         if not release_dir.is_absolute():
             release_dir = (AI_ROOT / release_dir).resolve()
-        benchmark = load_skill(release_dir, skill_name)
+        benchmark = retry_initialization(
+            lambda: load_skill(release_dir, skill_name)
+        )
         output_dir = (
             Path(settings.ARTIFACTS_DIR)
             / "benchmark_runs"
@@ -213,6 +219,9 @@ def run_benchmark_job(run_id: str) -> None:
             report.status,
             report_sha256,
         )
+    except JobTimeoutException:
+        db.rollback()
+        raise
     except Exception as exc:
         db.rollback()
         run = db.get(EvaluationRun, UUID(run_id))
@@ -225,10 +234,7 @@ def run_benchmark_job(run_id: str) -> None:
     finally:
         db.close()
 if __name__ == "__main__":
+    from backend.app.services.worker_runtime import run_queue_worker
+
     logging.basicConfig(level=logging.INFO)
-    from rq import SimpleWorker
-    from backend.app.queues import redis_connection, skills_queue
-    SimpleWorker(
-        [skills_queue],
-        connection=redis_connection,
-    ).work()
+    run_queue_worker()

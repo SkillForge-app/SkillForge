@@ -1,17 +1,33 @@
 import hashlib
 import mimetypes
-import shutil
-from datetime import datetime, timezone
+import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
+from botocore.exceptions import (
+    ClientError,
+    ConnectionError as S3ConnectionError,
+    HTTPClientError,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
 from backend.app.compiler.compilers.codex_compiler import CodexCompiler
 from backend.app.core.config import settings
+
+
+from backend.app.services.package_service import persist_package
+from backend.app.services.package_storage import PackageStorage
+
 from backend.app.db.models import Artifact, Compilation, Job, SpecVersion
+from backend.app.services.output_cleanup import cleanup_compilation_output
+from backend.app.services.retry_policy import (
+    get_retry_delay,
+    should_retry,
+    validate_job_settings,
+)
 
 
 COMPILERS = {
@@ -51,15 +67,26 @@ def _write_generated_files(
         output_path.write_bytes(content.encode("utf-8"))
 
 
+def _is_retryable_error(exc: Exception) -> bool:
+    """Identify temporary errors that can safely be retried."""
+
+    return isinstance(
+        exc,
+        (
+            TimeoutError,
+            ConnectionError,
+        ),
+    )
+
+
 def compile_job(db: Session, job_id: UUID) -> None:
     """Compile a claimed job and persist its generated artifacts.
 
-    Generated files are stored in both:
-    - ARTIFACTS_DIR/<compilation_id>
-    - ARTIFACTS_DIR/workspaces/<compilation_id>
-
-    The workspace is local and requires no network access.
+    Temporary failures are retried according to the configured
+    retry policy. Permanent failures are marked as failed.
     """
+
+    validate_job_settings()
 
     job = db.get(Job, job_id)
 
@@ -74,49 +101,71 @@ def compile_job(db: Session, job_id: UUID) -> None:
     compilation_id = compilation.id
 
     artifacts_root = Path(settings.ARTIFACTS_DIR).resolve()
+
     compilation_dir = artifacts_root / str(compilation_id)
+
     workspace_dir = (
         artifacts_root / "workspaces" / str(compilation_id)
     )
 
     try:
-        spec_version = db.get(SpecVersion, compilation.spec_version_id)
+        spec_version = db.get(
+            SpecVersion,
+            compilation.spec_version_id,
+        )
 
         if spec_version is None:
-            raise ValueError("Associated spec version was not found.")
+            raise ValueError(
+                "Associated spec version was not found."
+            )
 
-        compiler_class = COMPILERS.get(compilation.target_platform)
+        compiler_class = COMPILERS.get(
+            compilation.target_platform
+        )
 
         if compiler_class is None:
             raise ValueError(
-                f"Unsupported target platform: {compilation.target_platform}"
+                f"Unsupported target platform: "
+                f"{compilation.target_platform}"
             )
 
-        generated_files = compiler_class().compile(spec_version.spec_data)
+        generated_files = compiler_class().compile(
+            spec_version.spec_data
+        )
 
         if not generated_files:
-            raise ValueError("Compiler returned no output files.")
+            raise ValueError(
+                "Compiler returned no output files."
+            )
 
         # Validate all generated files before writing anything.
         for filename, content in generated_files.items():
             if not isinstance(filename, str) or not isinstance(content, str):
-                raise ValueError("Compiler returned an invalid output file.")
+                raise ValueError(
+                    "Compiler returned an invalid output file."
+                )
 
             _safe_output_path(compilation_dir, filename)
             _safe_output_path(workspace_dir, filename)
 
-        artifacts_root.mkdir(parents=True, exist_ok=True)
+        artifacts_root.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
 
-        # Remove previous output to prevent stale files.
-        if compilation_dir.exists():
-            shutil.rmtree(compilation_dir)
+        # Remove previous output safely.
+        cleanup_compilation_output(compilation_id)
 
-        if workspace_dir.exists():
-            shutil.rmtree(workspace_dir)
+        # Write identical artifacts and workspace files.
+        _write_generated_files(
+            compilation_dir,
+            generated_files,
+        )
 
-        # Write identical output to the artifact store and task workspace.
-        _write_generated_files(compilation_dir, generated_files)
-        _write_generated_files(workspace_dir, generated_files)
+        _write_generated_files(
+            workspace_dir,
+            generated_files,
+        )
 
         existing_artifacts = db.execute(
             select(Artifact).where(
@@ -129,16 +178,19 @@ def compile_job(db: Session, job_id: UUID) -> None:
             for artifact in existing_artifacts
         }
 
-        # Remove database records for files no longer generated.
+        # Remove records for files no longer generated.
         for filename, stale_artifact in artifacts_by_path.items():
             if filename not in generated_files:
                 db.delete(stale_artifact)
 
-        # Create or update records for generated files.
+        # Create or update artifact records.
         for filename in sorted(generated_files):
             content = generated_files[filename]
 
-            output_path = _safe_output_path(compilation_dir, filename)
+            output_path = _safe_output_path(
+                compilation_dir,
+                filename,
+            )
 
             relative_path = output_path.relative_to(
                 artifacts_root
@@ -151,6 +203,7 @@ def compile_job(db: Session, job_id: UUID) -> None:
                     compilation_id=compilation_id,
                     file_path=filename,
                 )
+
                 db.add(artifact)
 
             content_bytes = content.encode("utf-8")
@@ -168,9 +221,59 @@ def compile_job(db: Session, job_id: UUID) -> None:
 
         now = datetime.now(timezone.utc)
 
+
+        if os.getenv("PACKAGE_STORAGE_ENABLED", "false").lower() == "true":
+            try:
+                persist_package(
+                    db=db,
+                    compilation_id=compilation.id,
+                    project_id=compilation.project_id,
+                    files={
+                        name: content.encode("utf-8")
+                        for name, content in generated_files.items()
+                    },
+                    storage=PackageStorage.from_env(),
+                )
+
+            except (
+                TimeoutError,
+                ConnectionError,
+                S3ConnectionError,
+                HTTPClientError,
+            ):
+                raise ConnectionError(
+                    "Package storage temporarily unavailable"
+                ) from None
+            except ClientError as exc:
+                status = exc.response.get(
+                    "ResponseMetadata", {}
+                ).get("HTTPStatusCode")
+                code = exc.response.get("Error", {}).get("Code")
+
+                if status in {429, 500, 502, 503, 504} or code in {
+                    "SlowDown",
+                    "RequestTimeout",
+                    "ServiceUnavailable",
+                    "InternalError",
+                    "Throttling",
+                    "ThrottlingException",
+                }:
+                    raise ConnectionError(
+                        "Package storage temporarily unavailable"
+                    ) from None
+
+                raise RuntimeError(
+                    "Package creation or storage failed"
+                ) from None
+            except Exception:
+                raise RuntimeError(
+                    "Package creation or storage failed"
+                ) from None
+
         job.status = "completed"
         job.error_message = None
         job.completed_at = now
+        job.next_attempt_at = None
 
         compilation.status = "completed"
         compilation.error_message = None
@@ -181,25 +284,66 @@ def compile_job(db: Session, job_id: UUID) -> None:
     except Exception as exc:
         db.rollback()
 
-        if compilation_dir.exists():
-            shutil.rmtree(compilation_dir)
+        error_message = str(exc) or type(exc).__name__
 
-        if workspace_dir.exists():
-            shutil.rmtree(workspace_dir)
+        cleanup_failed = False
+
+        # Remove incomplete output safely.
+        try:
+            cleanup_compilation_output(compilation_id)
+
+        except (OSError, ValueError) as cleanup_error:
+            cleanup_failed = True
+            error_message += (
+                f"; Output cleanup failed: {cleanup_error}"
+            )
 
         job = db.get(Job, job_id)
-        compilation = db.get(Compilation, compilation_id)
+
+        compilation = db.get(
+            Compilation,
+            compilation_id,
+        )
 
         now = datetime.now(timezone.utc)
 
-        if job is not None:
-            job.status = "failed"
-            job.error_message = str(exc)
-            job.completed_at = now
+        if job is None or compilation is None:
+            db.rollback()
+            raise RuntimeError(
+                "Could not restore job or compilation state."
+            ) from exc
 
-        if compilation is not None:
+        # Retry only temporary errors within the attempt limit.
+        retry_allowed = (
+            not cleanup_failed
+            and _is_retryable_error(exc)
+            and should_retry(job.attempts)
+        )
+
+        if retry_allowed:
+            retry_delay = get_retry_delay(job.attempts)
+
+            job.status = "queued"
+            job.error_message = error_message
+            job.completed_at = None
+
+            job.next_attempt_at = (
+                now + timedelta(seconds=retry_delay)
+            )
+
+            compilation.status = "pending"
+            compilation.error_message = error_message
+            compilation.completed_at = None
+
+        else:
+            # Permanent failure or exhausted retry attempts.
+            job.status = "failed"
+            job.error_message = error_message
+            job.completed_at = now
+            job.next_attempt_at = None
+
             compilation.status = "failed"
-            compilation.error_message = str(exc)
+            compilation.error_message = error_message
             compilation.completed_at = now
 
         db.commit()
