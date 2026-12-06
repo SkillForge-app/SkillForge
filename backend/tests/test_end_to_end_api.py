@@ -1,4 +1,4 @@
-﻿import json
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -28,7 +28,7 @@ engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
 @pytest.fixture
-def client_and_db():
+def client_and_db(auth_headers_factory):
     connection = engine.connect()
     transaction = connection.begin()
 
@@ -44,6 +44,9 @@ def client_and_db():
 
     try:
         with TestClient(app) as test_client:
+            test_client.headers.update(
+                auth_headers_factory(session, role="user")
+            )
             yield test_client, session, connection
 
     finally:

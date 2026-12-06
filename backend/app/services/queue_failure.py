@@ -28,7 +28,7 @@ def handle_queue_failure(
     try:
         run_id = UUID(str(job.args[0]))
     except (ValueError, TypeError):
-        logger.exception(
+        logger.error(
             "Invalid run ID for queue job %s",
             job.id,
         )
@@ -137,7 +137,7 @@ def handle_queue_failure(
     except Exception:
         db.rollback()
 
-        logger.exception(
+        logger.error(
             "Could not persist queue failure for job %s",
             job.id,
         )

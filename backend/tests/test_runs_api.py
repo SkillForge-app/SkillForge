@@ -1,4 +1,4 @@
-﻿import json
+import json
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -25,7 +25,7 @@ engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
 @pytest.fixture
-def client():
+def client(auth_headers_factory):
     connection = engine.connect()
     transaction = connection.begin()
     session = Session(bind=connection, join_transaction_mode="create_savepoint")
@@ -37,6 +37,9 @@ def client():
 
     try:
         with TestClient(app) as test_client:
+            test_client.headers.update(
+                auth_headers_factory(session, role="admin")
+            )
             yield test_client
     finally:
         app.dependency_overrides.pop(get_db, None)
@@ -245,3 +248,118 @@ def test_worker_managed_run_rejects_external_result(
         .count()
         == 0
     )
+
+def test_compilation_cross_user_authorization(
+    client,
+    auth_headers_factory,
+):
+    db = next(app.dependency_overrides[get_db]())
+
+    owner_headers = auth_headers_factory(db, role="user")
+    other_headers = auth_headers_factory(db, role="user")
+    admin_headers = auth_headers_factory(db, role="admin")
+
+    client.headers.update(owner_headers)
+
+    run = create_run(client)
+    run_id = run["id"]
+
+    for method, suffix in (
+        ("GET", ""),
+        ("GET", "/download"),
+        ("POST", "/download-link"),
+    ):
+        response = client.request(
+            method,
+            f"/api/v1/runs/{run_id}{suffix}",
+            headers=other_headers,
+        )
+
+        assert response.status_code == 404, response.text
+
+    response = client.post(
+        f"/api/v1/runs/{run_id}/result",
+        headers=owner_headers,
+        json={"status": "completed"},
+    )
+
+    assert response.status_code == 403, response.text
+
+    response = client.get(
+        f"/api/v1/runs/{run_id}",
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending"
+
+    response = client.get(
+        f"/api/v1/runs/{run_id}",
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 200
+
+    client.headers.pop("Authorization", None)
+
+    response = client.get(f"/api/v1/runs/{run_id}")
+
+    assert response.status_code == 401
+
+
+def test_compilation_cross_user_authorization(
+    client,
+    auth_headers_factory,
+):
+    db = next(app.dependency_overrides[get_db]())
+
+    owner_headers = auth_headers_factory(db, role="user")
+    other_headers = auth_headers_factory(db, role="user")
+    admin_headers = auth_headers_factory(db, role="admin")
+
+    client.headers.update(owner_headers)
+
+    run = create_run(client)
+    run_id = run["id"]
+
+    for method, suffix in (
+        ("GET", ""),
+        ("GET", "/download"),
+        ("POST", "/download-link"),
+    ):
+        response = client.request(
+            method,
+            f"/api/v1/runs/{run_id}{suffix}",
+            headers=other_headers,
+        )
+
+        assert response.status_code == 404, response.text
+
+    response = client.post(
+        f"/api/v1/runs/{run_id}/result",
+        headers=owner_headers,
+        json={"status": "completed"},
+    )
+
+    assert response.status_code == 403, response.text
+
+    response = client.get(
+        f"/api/v1/runs/{run_id}",
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending"
+
+    response = client.get(
+        f"/api/v1/runs/{run_id}",
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 200
+
+    client.headers.pop("Authorization", None)
+
+    response = client.get(f"/api/v1/runs/{run_id}")
+
+    assert response.status_code == 401

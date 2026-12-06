@@ -29,6 +29,12 @@ def oauth_client(monkeypatch):
         "test-only-oauth-session-secret",
     )
 
+    monkeypatch.setattr(
+        settings,
+        "PUBLIC_BASE_URL",
+        "https://skillforge.example.com",
+    )
+
     provider_client = Mock()
 
     provider_client.authorize_redirect = AsyncMock(
@@ -68,8 +74,8 @@ def test_oauth_login_redirect(provider, oauth_client):
         oauth_client.authorize_redirect.await_args.args[1]
     )
 
-    assert redirect_uri.endswith(
-        f"/api/v1/auth/{provider}/callback"
+    assert redirect_uri == (
+        f"https://skillforge.example.com/api/v1/auth/{provider}/callback"
     )
 
 
@@ -291,3 +297,78 @@ def test_oauth_verified_identity_reaches_service(
             call.args[0]
             for call in oauth_client.get.await_args_list
         ] == ["user", "user/emails"]
+
+
+
+def test_oauth_ignores_untrusted_host(oauth_client):
+    response = client.get(
+        "/api/v1/auth/github/login",
+        headers={
+            "Host": "untrusted.example.com",
+            "X-Forwarded-Host": "untrusted.example.com",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+
+    assert oauth_client.authorize_redirect.await_args.args[1] == (
+        "https://skillforge.example.com/api/v1/auth/github/callback"
+    )
+
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "",
+        "http://skillforge.example.com",
+        "https://user:password@example.com",
+        "https://example.com/path",
+        "https://example.com?query=value",
+        "https://example.com#fragment",
+        "https://example.com:invalid",
+        "ftp://example.com",
+        "not-a-url",
+    ],
+)
+def test_oauth_rejects_invalid_public_url(
+    base_url, oauth_client, monkeypatch
+):
+    monkeypatch.setattr(settings, "DEBUG", False)
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", base_url)
+
+    response = client.get(
+        "/api/v1/auth/github/login",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "OAuth public URL is not configured"
+    )
+
+    oauth_client.authorize_redirect.assert_not_awaited()
+
+
+def test_oauth_allows_local_development_url(
+    oauth_client, monkeypatch
+):
+    monkeypatch.setattr(settings, "DEBUG", True)
+    monkeypatch.setattr(
+        settings,
+        "PUBLIC_BASE_URL",
+        "http://localhost:3000",
+    )
+
+    response = client.get(
+        "/api/v1/auth/google/login",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+
+    assert oauth_client.authorize_redirect.await_args.args[1] == (
+        "http://localhost:3000/api/v1/auth/google/callback"
+    )

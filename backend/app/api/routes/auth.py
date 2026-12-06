@@ -1,3 +1,4 @@
+from urllib.parse import urlsplit
 
 from fastapi import Depends
 from sqlalchemy.orm import Session
@@ -67,9 +68,41 @@ async def oauth_login(
             detail="OAuth provider is unavailable",
         )
 
-    redirect_uri = request.url_for(
-        "oauth_callback",
-        provider=provider,
+    base_url = settings.PUBLIC_BASE_URL.rstrip("/")
+
+    try:
+        parsed = urlsplit(base_url)
+        valid_base_url = (
+            parsed.scheme in {"http", "https"}
+            and bool(parsed.hostname)
+            and parsed.username is None
+            and parsed.password is None
+            and not parsed.query
+            and not parsed.fragment
+            and not parsed.path
+            and (
+                parsed.scheme == "https"
+                or (
+                    settings.DEBUG
+                    and parsed.hostname in {"localhost", "127.0.0.1"}
+                )
+            )
+        )
+
+        # Validate malformed port values.
+        _ = parsed.port
+
+    except ValueError:
+        valid_base_url = False
+
+    if not valid_base_url:
+        raise HTTPException(
+            status_code=503,
+            detail="OAuth public URL is not configured",
+        )
+
+    redirect_uri = (
+        f"{base_url}/api/v1/auth/{provider}/callback"
     )
 
     response: Response = await client.authorize_redirect(

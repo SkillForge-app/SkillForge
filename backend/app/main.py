@@ -1,4 +1,7 @@
-from fastapi import FastAPI
+from collections.abc import Awaitable, Callable
+
+from fastapi import FastAPI, Request
+from starlette.responses import Response
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -30,7 +33,55 @@ logger = setup_logging()
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
+    docs_url="/docs" if settings.DEBUG else None,
+    redoc_url="/redoc" if settings.DEBUG else None,
+    openapi_url="/openapi.json" if settings.DEBUG else None,
 )
+
+
+DOCS_PATHS = {
+    "/docs",
+    "/docs/oauth2-redirect",
+    "/redoc",
+    "/openapi.json",
+}
+
+
+@app.middleware("http")
+async def security_headers(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    response = await call_next(request)
+
+    headers = response.headers
+
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("X-Frame-Options", "DENY")
+    headers.setdefault("Referrer-Policy", "no-referrer")
+    headers.setdefault(
+        "Cross-Origin-Resource-Policy",
+        "same-origin",
+    )
+
+    if request.url.path not in DOCS_PATHS or not settings.DEBUG:
+        headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'none'",
+        )
+
+    if (
+        request.url.path.startswith("/api/v1/auth")
+        or "authorization" in request.headers
+    ):
+        if response.headers.get(
+            "Content-Type", ""
+        ).startswith("text/event-stream"):
+            headers["Cache-Control"] = "no-store, no-transform"
+        else:
+            headers["Cache-Control"] = "no-store"
+
+    return response
 
 
 if settings.SESSION_SECRET_KEY:

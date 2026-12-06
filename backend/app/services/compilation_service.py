@@ -284,7 +284,19 @@ def compile_job(db: Session, job_id: UUID) -> None:
     except Exception as exc:
         db.rollback()
 
-        error_message = str(exc) or type(exc).__name__
+        if isinstance(exc, TimeoutError):
+            error_message = "Compilation execution exceeded its time limit."
+        elif isinstance(exc, ConnectionError):
+            error_message = "Compilation dependency temporarily unavailable."
+            if str(exc) == "Package storage temporarily unavailable":
+                error_message = "Package storage temporarily unavailable"
+        elif (
+            isinstance(exc, RuntimeError)
+            and str(exc) == "Package creation or storage failed"
+        ):
+            error_message = "Package creation or storage failed"
+        else:
+            error_message = "Compilation execution failed unexpectedly."
 
         cleanup_failed = False
 
@@ -292,11 +304,9 @@ def compile_job(db: Session, job_id: UUID) -> None:
         try:
             cleanup_compilation_output(compilation_id)
 
-        except (OSError, ValueError) as cleanup_error:
+        except (OSError, ValueError):
             cleanup_failed = True
-            error_message += (
-                f"; Output cleanup failed: {cleanup_error}"
-            )
+            error_message += "; Output cleanup failed."
 
         job = db.get(Job, job_id)
 

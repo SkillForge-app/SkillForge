@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 
 import pytest
 
@@ -119,7 +119,8 @@ def test_disconnected_client():
     assert asyncio.run(consume()) == []
 
 
-def test_sse_endpoint(monkeypatch):
+@pytest.mark.parametrize("expire_during_stream", [False, True])
+def test_sse_endpoint(monkeypatch, expire_during_stream):
     from contextlib import nullcontext
     from types import SimpleNamespace
     from uuid import uuid4
@@ -140,8 +141,36 @@ def test_sse_endpoint(monkeypatch):
         ],
     }
 
+    from backend.app.core.auth_dependencies import get_current_user
+    from backend.app.db.models import DesignRun, Project, User
+
+    user_id = uuid4()
+    project_id = uuid4()
+
+    user = SimpleNamespace(
+        id=user_id,
+        role="user",
+        is_active=True,
+    )
+
+    project = SimpleNamespace(
+        id=project_id,
+        owner_id=user_id,
+    )
+
+    run = SimpleNamespace(
+        id=run_id,
+        project_id=project_id,
+    )
+
+    records = {
+        (DesignRun, run_id): run,
+        (Project, project_id): project,
+        (User, user_id): user,
+    }
+
     db = SimpleNamespace(
-        get=lambda model, key: object() if key == run_id else None
+        get=lambda model, key: records.get((model, key))
     )
 
     monkeypatch.setattr(
@@ -160,9 +189,70 @@ def test_sse_endpoint(monkeypatch):
 
     app = FastAPI()
     app.include_router(design_runs.router)
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    from secrets import token_urlsafe
+
+    from backend.app.core.config import settings
+    from backend.app.core.security import create_access_token
+
+    monkeypatch.setattr(
+        settings,
+        "JWT_SECRET_KEY",
+        token_urlsafe(48),
+    )
 
     with TestClient(app) as client:
+        client.headers["Authorization"] = (
+            f"Bearer {create_access_token(user_id)}"
+        )
         url = f"/api/v1/design-runs/{run_id}/events"
+
+        if expire_during_stream:
+            import jwt
+
+            from datetime import datetime, timedelta, timezone
+
+            real_decode = design_runs.decode_access_token
+            calls = 0
+
+            def decode_with_expiration(token):
+                nonlocal calls
+                calls += 1
+
+                if calls >= 3:
+                    class FutureDateTime(datetime):
+                        @classmethod
+                        def now(cls, tz=None):
+                            return (
+                                datetime.now(timezone.utc)
+                                + timedelta(days=1)
+                            )
+
+                    with monkeypatch.context() as patch:
+                        patch.setattr(
+                            jwt.api_jwt,
+                            "datetime",
+                            FutureDateTime,
+                        )
+                        return real_decode(token)
+
+                return real_decode(token)
+
+            monkeypatch.setattr(
+                design_runs,
+                "decode_access_token",
+                decode_with_expiration,
+            )
+
+            response = client.get(url)
+
+            assert response.status_code == 200
+            assert calls >= 3
+            assert "event: run_error" in response.text
+            assert "event: progress" not in response.text
+            assert "event: done" not in response.text
+            return
 
         response = client.get(url)
 
@@ -196,7 +286,7 @@ def test_sse_endpoint(monkeypatch):
 
         assert missing.status_code == 404
 
-        schema = client.get("/openapi.json").json()
+        schema = app.openapi()
         operation = schema["paths"][
             "/api/v1/design-runs/{run_id}/events"
         ]["get"]
@@ -204,3 +294,17 @@ def test_sse_endpoint(monkeypatch):
         assert "text/event-stream" in operation[
             "responses"
         ]["200"]["content"]
+
+
+
+def test_stream_stops_when_access_is_revoked(monkeypatch):
+    monkeypatch.setattr(progress_events, "POLL_INTERVAL", 0)
+
+    events = collect([
+        snapshot("running", [{"message": "Authorized progress"}]),
+        None,
+    ])
+
+    assert "Authorized progress" in events[0]
+    assert "event: run_error" in events[-1]
+    assert not any("event: done" in event for event in events)

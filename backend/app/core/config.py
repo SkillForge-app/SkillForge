@@ -35,6 +35,11 @@ class Settings:
     # OAuth Session Configuration
     SESSION_SECRET_KEY = os.getenv("SESSION_SECRET_KEY", "")
 
+    PUBLIC_BASE_URL = os.getenv(
+        "PUBLIC_BASE_URL",
+        "http://localhost:3000" if DEBUG else "",
+    )
+
     # Background job configuration
     JOB_MAX_ATTEMPTS = int(
         os.getenv("JOB_MAX_ATTEMPTS", "3")

@@ -64,7 +64,7 @@ def execute_job(job_id: UUID, attempt: int) -> int:
         except Exception:
             db.rollback()
 
-            logger.exception(
+            logger.error(
                 "Compilation executor failed for job %s",
                 job_id,
             )

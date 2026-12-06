@@ -25,7 +25,7 @@ engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
 @pytest.fixture
-def client():
+def client(auth_headers_factory):
     connection = engine.connect()
     transaction = connection.begin()
     session = Session(bind=connection, join_transaction_mode="create_savepoint")
@@ -37,6 +37,9 @@ def client():
 
     try:
         with TestClient(app) as test_client:
+            test_client.headers.update(
+                auth_headers_factory(session, role="user")
+            )
             yield test_client
     finally:
         app.dependency_overrides.pop(get_db, None)

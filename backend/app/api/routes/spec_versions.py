@@ -7,7 +7,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import NoResultFound
 
 from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
-from backend.app.db.models import Project, SpecVersion
+from backend.app.core.auth_dependencies import get_current_user
+from backend.app.core.authorization import require_project_access
+from backend.app.db.models import SpecVersion, User
 from backend.app.db.session import get_db
 from backend.app.schemas.spec_versions import (
     SpecValidationRequest,
@@ -21,7 +23,16 @@ from backend.app.spec.validator import validate_spec
 from backend.app.services.design_runs import add_spec_version
 
 
-router = APIRouter(prefix="/api/v1", tags=["SkillSpec Versions"])
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["SkillSpec Versions"],
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
+    },
+)
 
 
 def _validate(data: dict[str, Any]):
@@ -54,7 +65,10 @@ def _validate(data: dict[str, Any]):
     "/specs/validate",
     response_model=SpecValidationResponse,
 )
-def validate_skillspec(payload: SpecValidationRequest):
+def validate_skillspec(
+    payload: SpecValidationRequest,
+    user: User = Depends(get_current_user),
+):
     result, errors, warnings = _validate(payload.spec)
 
     return SpecValidationResponse(
@@ -78,11 +92,9 @@ def create_spec_version(
     project_id: UUID,
     payload: SpecVersionCreate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    project = db.get(Project, project_id)
-
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    require_project_access(db, project_id, user)
 
     result, errors, _ = _validate(payload.spec)
 
@@ -124,11 +136,9 @@ def create_spec_version(
 def list_spec_versions(
     project_id: UUID,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    project = db.get(Project, project_id)
-
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    require_project_access(db, project_id, user)
 
     return (
         db.query(SpecVersion)
@@ -177,11 +187,9 @@ def diff_spec_versions(
     from_version: int = Query(ge=1),
     to_version: int = Query(ge=1),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    project = db.get(Project, project_id)
-
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    require_project_access(db, project_id, user)
 
     if from_version == to_version:
         raise HTTPException(

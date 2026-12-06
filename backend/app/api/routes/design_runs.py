@@ -8,7 +8,19 @@ from sqlalchemy.orm import Session
 from pydantic import TypeAdapter
 
 from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
-from backend.app.db.models import DesignRun, Project, SpecVersion
+from backend.app.core.auth_dependencies import (
+    get_current_user,
+    unauthorized,
+)
+from backend.app.core.security import (
+    InvalidTokenError,
+    decode_access_token,
+)
+from backend.app.core.authorization import (
+    can_access_project,
+    require_project_access,
+)
+from backend.app.db.models import DesignRun, Project, SpecVersion, User
 from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
@@ -38,18 +50,27 @@ QUEUE_ERROR_MESSAGE = (
     "The design service is temporarily unavailable. Please try again."
 )
 
-router = APIRouter(prefix="/api/v1", tags=["Design Runs"])
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["Design Runs"],
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
+    },
+)
 
 
 def pipeline_dependency() -> DesignPipeline:
     """Ensure the AI pipeline is available."""
     try:
         return get_pipeline()
-    except PipelineUnavailable as exc:
+    except PipelineUnavailable:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
-        ) from exc
+            detail=QUEUE_ERROR_MESSAGE,
+        ) from None
 
 
 def _response(db: Session, run: DesignRun) -> DesignRunResponse:
@@ -83,7 +104,11 @@ def _response(db: Session, run: DesignRun) -> DesignRunResponse:
     )
 
 
-def _get_run(db: Session, run_id: UUID) -> DesignRun:
+def _get_run(
+    db: Session,
+    run_id: UUID,
+    user: User,
+) -> DesignRun:
     run = db.get(DesignRun, run_id)
 
     if run is None:
@@ -91,6 +116,8 @@ def _get_run(db: Session, run_id: UUID) -> DesignRun:
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Design run not found",
         )
+
+    require_project_access(db, run.project_id, user)
 
     return run
 
@@ -107,14 +134,11 @@ def _get_run(db: Session, run_id: UUID) -> DesignRun:
 def create_design_run(
     payload: DesignRunCreate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
     pipeline: DesignPipeline = Depends(pipeline_dependency),
 ):
     """Create a design run and enqueue its execution in RQ."""
-    if db.get(Project, payload.project_id) is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Project not found",
-        )
+    require_project_access(db, payload.project_id, user)
 
     run = create_run(
         db,
@@ -132,7 +156,7 @@ def create_design_run(
             on_failure=handle_queue_failure,
         )
     except Exception:
-        logger.exception(
+        logger.error(
             "Failed to enqueue design run %s",
             run.id,
         )
@@ -166,8 +190,9 @@ def create_design_run(
 def get_design_run(
     run_id: UUID,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    run = _get_run(db, run_id)
+    run = _get_run(db, run_id, user)
     db.refresh(run)
 
     return _response(db, run)
@@ -183,12 +208,9 @@ def get_design_run(
 def list_design_runs(
     project_id: UUID,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    if db.get(Project, project_id) is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Project not found",
-        )
+    require_project_access(db, project_id, user)
 
     runs = (
         db.query(DesignRun)
@@ -215,10 +237,11 @@ def answer_design_run(
     run_id: UUID,
     payload: DesignRunAnswers,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
     pipeline: DesignPipeline = Depends(pipeline_dependency),
 ):
     """Submit answers and enqueue continuation of the design run in RQ."""
-    run = _get_run(db, run_id)
+    run = _get_run(db, run_id, user)
 
     if run.status != "needs_input":
         raise HTTPException(
@@ -261,7 +284,7 @@ def answer_design_run(
             on_failure=handle_queue_failure,
         )
     except Exception:
-        logger.exception(
+        logger.error(
             "Failed to enqueue answers for design run %s",
             run_id,
         )
@@ -297,6 +320,7 @@ def answer_design_run(
 def design_run_events(
     run_id: UUID,
     request: Request,
+    user: User = Depends(get_current_user),
     last_event_id: str | None = Header(
         default=None,
         alias="Last-Event-ID",
@@ -317,11 +341,42 @@ def design_run_events(
                 detail="Invalid Last-Event-ID",
             ) from exc
 
+    user_id = user.id
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, token = authorization.partition(" ")
+
+    def token_is_valid() -> bool:
+        if scheme.lower() != "bearer" or not token:
+            return False
+
+        try:
+            payload = decode_access_token(token)
+            return UUID(payload["sub"]) == user_id
+        except (InvalidTokenError, ValueError, TypeError, KeyError):
+            return False
+
+    if not token_is_valid():
+        raise unauthorized()
+
     def load_snapshot():
+        if not token_is_valid():
+            return None
+
         with session_scope() as db:
             run = db.get(DesignRun, run_id)
 
             if run is None:
+                return None
+
+            current_user = db.get(User, user_id)
+            project = db.get(Project, run.project_id)
+
+            if (
+                current_user is None
+                or not current_user.is_active
+                or project is None
+                or not can_access_project(project, current_user)
+            ):
                 return None
 
             return _response(db, run).model_dump(mode="json")
@@ -340,7 +395,7 @@ def design_run_events(
         ),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache, no-transform",
+            "Cache-Control": "no-store, no-transform",
             "X-Accel-Buffering": "no",
         },
     )

@@ -205,27 +205,20 @@ def validate_package(
                 files[schema.config_file]
             )
 
-            if config.get("approval_policy") not in {
-                "on-request",
-                "never",
-            }:
+            approval_policy = config.get("approval_policy")
+            if not isinstance(approval_policy, str) or approval_policy not in ('on-request', 'never'):
                 raise PackageValidationError(
                     "Invalid Codex approval policy."
                 )
 
-            if config.get("sandbox_mode") not in {
-                "read-only",
-                "workspace-write",
-            }:
+            sandbox_mode = config.get("sandbox_mode")
+            if not isinstance(sandbox_mode, str) or sandbox_mode not in ('read-only', 'workspace-write'):
                 raise PackageValidationError(
                     "Invalid Codex sandbox mode."
                 )
 
-            if config.get("web_search") not in {
-                "disabled",
-                "cached",
-                "live",
-            }:
+            web_search = config.get("web_search")
+            if not isinstance(web_search, str) or web_search not in ('disabled', 'cached', 'live'):
                 raise PackageValidationError(
                     "Invalid Codex web search mode."
                 )

@@ -37,7 +37,7 @@ def test_pipeline_dependency_unavailable(monkeypatch):
         design_runs.pipeline_dependency()
 
     assert error.value.status_code == 503
-    assert error.value.detail == "Pipeline unavailable"
+    assert error.value.detail == design_runs.QUEUE_ERROR_MESSAGE
 
 
 def test_create_design_run_queue_failure(monkeypatch):
@@ -82,6 +82,7 @@ def test_create_design_run_queue_failure(monkeypatch):
         design_runs.create_design_run(
             payload,
             database,
+            Mock(role="admin"),
             Mock(),
         )
 
@@ -114,6 +115,7 @@ def test_answers_claim_conflict(monkeypatch):
 
     database.get.return_value = SimpleNamespace(
         id=run_id,
+        project_id=uuid4(),
         status="needs_input",
         analyzed={"questions": []},
     )
@@ -139,6 +141,7 @@ def test_answers_claim_conflict(monkeypatch):
             run_id,
             payload,
             database,
+            Mock(role="admin"),
             Mock(),
         )
 
@@ -155,6 +158,7 @@ def test_answers_queue_failure(monkeypatch):
 
     run = SimpleNamespace(
         id=run_id,
+        project_id=uuid4(),
         status="needs_input",
         analyzed={"questions": []},
         error_code=None,
@@ -192,6 +196,7 @@ def test_answers_queue_failure(monkeypatch):
             run_id,
             payload,
             database,
+            Mock(role="admin"),
             Mock(),
         )
 
@@ -237,6 +242,7 @@ def test_invalid_sse_cursor(cursor, monkeypatch):
         design_runs.design_run_events(
             uuid4(),
             Mock(),
+            Mock(role="admin"),
             last_event_id=cursor,
         )
 
