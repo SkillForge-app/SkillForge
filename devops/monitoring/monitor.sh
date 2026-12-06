@@ -24,6 +24,11 @@ ROOT="$(git rev-parse --show-toplevel)"
 cd "${ROOT}"
 
 FILES=(-f compose.yaml -f devops/monitoring/compose.monitoring.yaml)
+# In a codespace Grafana is reached over HTTPS: secure cookie, HSTS, CSP, its https root URL
+# (OPS-11, compose.monitoring.https.yaml). On a laptop it stays plain http://127.0.0.1:3001.
+if [ "${CODESPACES:-}" = true ]; then
+  FILES+=(-f devops/monitoring/compose.monitoring.https.yaml)
+fi
 SERVICES=(prometheus alertmanager ai-metrics docker-socket-proxy redis-exporter blackbox grafana)
 TEST_ALERT=AIAlertPipelineTest
 

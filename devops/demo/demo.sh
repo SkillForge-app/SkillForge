@@ -31,6 +31,10 @@ export DEMO_ROOT="${ROOT}"
 # The monitoring file is always listed, so its services belong to the project: `up
 # --remove-orphans` must not delete a running monitoring stack. They start only with its profile.
 FILES=(-f compose.yaml -f devops/demo/compose.demo.yaml -f devops/monitoring/compose.monitoring.yaml)
+# The same files as monitor.sh: in a codespace, Grafana's HTTPS settings (OPS-11).
+if [ "${CODESPACES:-}" = true ]; then
+  FILES+=(-f devops/monitoring/compose.monitoring.https.yaml)
+fi
 PROFILES=(--profile api --profile worker --profile web)
 SEED_PROJECT="SkillForge demo"
 

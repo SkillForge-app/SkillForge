@@ -17,7 +17,7 @@ places (listed below).
 | `ci/run-project.sh` | CI skeleton for backend/, frontend/, data/: install, lint, test if they exist |
 | `ci/gitleaks.toml` | CI secret scan config: default rules plus allowlisted test sentinels |
 | `ci/gitleaksignore` | Individual gitleaks findings a person checked and confirmed are not secrets (by fingerprint, with the reason) |
-| `security.md` | Security scanning (OPS-11): what runs, where results show up, who handles alerts |
+| `security.md` | Security (OPS-11): what runs, where results show up, who handles alerts, the HTTPS model, the same-origin API, and what each department adds |
 | `secrets.md` | Secrets management (OPS-05): every secret, where it lives, the `staging`/`production` environments, rotation, leaks |
 | `release.md`, `release/` | The release process (OPS-15): version tags, `CHANGELOG.md` (`release/changelog.py`), the pinned backend/frontend commits (`release/sources.env`), the release workflow (`.github/workflows/release.yml`: CI, staging on the runner with `release/smoke.sh`, the production approval) |
 | `compose.md` | The local stack (OPS-03): start, stop, reset the data, connect |
@@ -52,8 +52,10 @@ none is a required check. `frontend.yml` runs Frontend's `npm ci`, checks and bu
 ## Security (OPS-11)
 
 See [security.md](security.md). In short: `.github/workflows/codeql.yml` (CodeQL) and `trivy.yml` (Trivy) report to
-the Security tab and are **not** required checks; `.github/dependabot.yml` opens grouped weekly update PRs for
-GitHub Actions, `ai/`, `backend/` and `data/`; Dependabot alerts, security updates, secret scanning and push protection are on.
+the Security tab and are **not** required checks; `trivy-branches.yml` scans PRs into the department branches and
+fails on a CRITICAL; `.github/dependabot.yml` opens grouped weekly update PRs for GitHub Actions, `ai/`, `backend/`,
+`data/` and `frontend/`; Dependabot alerts, security updates, secret scanning and push protection are on. In a codespace,
+Grafana gets its HTTPS settings from `monitoring/compose.monitoring.https.yaml`.
 
 ## CI (OPS-02)
 
