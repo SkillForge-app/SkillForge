@@ -25,6 +25,10 @@ from backend.app.compiler.platform_schema import (  # noqa: E402
     CODEX_SCHEMA,
 )
 from backend.app.core.config import settings  # noqa: E402
+from backend.app.core.benchmark_security import (  # noqa: E402
+    validate_benchmark_config,
+    validate_dataset_version,
+)
 from backend.app.db.models import (  # noqa: E402
     EvaluationArtifact,
     EvaluationRun,
@@ -87,21 +91,30 @@ def run_benchmark_job(run_id: str) -> None:
         db.commit()
         config = dict(task.config or {})
         config.update(run.config or {})
+        validate_benchmark_config(config)
+
         skill_name = config.get("skill_name", "ai-engineer")
-        dataset_version = (
+
+        dataset_version = validate_dataset_version(
             task.dataset_version
             or config.get("dataset_version")
             or "1.0.0"
         )
-        release_dir = Path(
-            config.get(
-                "release_dir",
-                AI_ROOT / "evaluation" / "benchmarks"
-                / "seed" / "releases" / dataset_version,
-            )
-        )
-        if not release_dir.is_absolute():
-            release_dir = (AI_ROOT / release_dir).resolve()
+
+        releases_root = (
+            AI_ROOT / "evaluation" / "benchmarks"
+            / "seed" / "releases"
+        ).resolve()
+
+        expected_release = releases_root / dataset_version
+        release_dir = expected_release.resolve()
+
+        if release_dir != expected_release:
+            raise ValueError("Invalid benchmark release directory.")
+
+        if not release_dir.is_relative_to(releases_root):
+            raise ValueError("Invalid benchmark release directory.")
+
         benchmark = retry_initialization(
             lambda: load_skill(release_dir, skill_name)
         )
@@ -111,14 +124,14 @@ def run_benchmark_job(run_id: str) -> None:
             / str(run.id)
         )
         output_dir.mkdir(parents=True, exist_ok=False)
-        budget_usd = config.get("budget_usd")
+        budget_usd = config.get("budget_usd", 1.0)
         concurrency = int(config.get("concurrency", 2))
         previous_backend = os.environ.get(BACKEND_ENV)
         os.environ[BACKEND_ENV] = "litellm" if run.live else "fake"
         set_gateway(None)
         try:
             with skill_run(
-                str(task.id),
+                str(run.id),
                 budget_usd=budget_usd,
             ) as usage_context:
                 report, results = asyncio.run(
@@ -227,10 +240,14 @@ def run_benchmark_job(run_id: str) -> None:
         run = db.get(EvaluationRun, UUID(run_id))
         if run is not None:
             run.status = "failed"
-            run.error_message = str(exc)
+            run.error_message = "Benchmark execution failed unexpectedly."
             run.completed_at = datetime.now(timezone.utc)
             db.commit()
-        logger.exception("Benchmark run %s failed", run_id)
+        logger.error(
+            "Benchmark run %s failed: %s",
+            run_id,
+            type(exc).__name__,
+        )
     finally:
         db.close()
 if __name__ == "__main__":

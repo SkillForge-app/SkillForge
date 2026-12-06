@@ -1,16 +1,33 @@
-﻿from datetime import datetime
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from backend.app.core.benchmark_security import (
+    validate_benchmark_config,
+    validate_dataset_version,
+)
 
 
 class BenchmarkTaskCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     task_type: str = Field(min_length=1, max_length=100)
     description: str | None = None
-    dataset_version: str | None = Field(default=None, max_length=255)
+    dataset_version: str | None = Field(default=None, max_length=64)
+
+    @field_validator("dataset_version")
+    @classmethod
+    def validate_version(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validate_dataset_version(value)
     config: dict = Field(default_factory=dict)
+
+    @field_validator("config")
+    @classmethod
+    def validate_config(cls, value: dict) -> dict:
+        return validate_benchmark_config(value)
 
 
 class BenchmarkTaskResponse(BaseModel):
@@ -35,6 +52,11 @@ class BenchmarkRunCreate(BaseModel):
     split: str | None = Field(default=None, max_length=100)
     live: bool = False
     config: dict = Field(default_factory=dict)
+
+    @field_validator("config")
+    @classmethod
+    def validate_config(cls, value: dict) -> dict:
+        return validate_benchmark_config(value)
 
 
 class BenchmarkRunResponse(BaseModel):

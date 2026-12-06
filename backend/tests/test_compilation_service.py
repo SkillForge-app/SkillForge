@@ -306,8 +306,7 @@ def test_compile_job_marks_unsupported_platform_failed(
     assert compilation.status == "failed"
 
     assert (
-        "Unsupported target platform"
-        in job.error_message
+        job.error_message == "Compilation execution failed unexpectedly."
     )
 
     artifacts = db.execute(
@@ -372,7 +371,7 @@ def test_compilation_retry_lifecycle(
     assert job.next_attempt_at is not None
     assert job.completed_at is None
     assert compilation.status == "pending"
-    assert "Temporary compilation failure" in job.error_message
+    assert job.error_message == "Compilation execution exceeded its time limit."
 
     # The retry must not run before its scheduled time.
     assert claim_next_job(db) is None
@@ -427,7 +426,7 @@ def test_compilation_retry_lifecycle(
         assert job.attempts == 3
         assert job.next_attempt_at is None
         assert job.completed_at is not None
-        assert "Temporary compilation failure" in job.error_message
+        assert job.error_message == "Compilation execution exceeded its time limit."
         assert claim_next_job(db) is None
 
 

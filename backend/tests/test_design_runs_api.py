@@ -45,7 +45,7 @@ def session():
 
 
 @pytest.fixture
-def make_client(session, monkeypatch):
+def make_client(session, monkeypatch, auth_headers_factory):
     """Build a test client and execute queued jobs synchronously."""
 
     def build(pipeline):
@@ -90,7 +90,11 @@ def make_client(session, monkeypatch):
             lambda: (lambda: nullcontext(session))
         )
 
-        return TestClient(app)
+        client = TestClient(app)
+        client.headers.update(
+            auth_headers_factory(session, role="user")
+        )
+        return client
 
     try:
         yield build
@@ -440,3 +444,136 @@ def test_a_completed_run_can_be_queued_for_compilation(make_client):
 
     assert response.status_code == 201, response.text
     assert response.json()["status"] == "pending"
+
+def test_design_run_cross_user_authorization(
+    make_client,
+    session,
+    auth_headers_factory,
+):
+    pipeline = questions_pipeline()
+    client = make_client(pipeline)
+
+    project_id = create_project(client)
+
+    response = start_run(client, project_id)
+    assert response.status_code == 202, response.text
+
+    run_id = response.json()["id"]
+
+    other_headers = auth_headers_factory(
+        session,
+        role="user",
+    )
+
+    response = client.get(
+        f"/api/v1/design-runs/{run_id}",
+        headers=other_headers,
+    )
+
+    assert response.status_code == 404
+
+    response = client.post(
+        f"/api/v1/design-runs/{run_id}/answers",
+        headers=other_headers,
+        json={
+            "answers": [
+                {"question_id": "q1", "text": "Unauthorized"}
+            ]
+        },
+    )
+
+    assert response.status_code == 404
+
+    response = client.post(
+        "/api/v1/design-runs",
+        headers=other_headers,
+        json={
+            "project_id": project_id,
+            "request": "Unauthorized request",
+        },
+    )
+
+    assert response.status_code == 404
+
+    response = client.get(
+        f"/api/v1/design-runs/{run_id}/events",
+        headers=other_headers,
+    )
+
+    assert response.status_code == 404
+
+    response = client.get(
+        f"/api/v1/design-runs/{run_id}"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "needs_input"
+
+    assert pipeline.steps == ["analyze"]
+
+
+def test_design_run_cross_user_authorization(
+    make_client,
+    session,
+    auth_headers_factory,
+):
+    pipeline = questions_pipeline()
+    client = make_client(pipeline)
+
+    project_id = create_project(client)
+
+    response = start_run(client, project_id)
+    assert response.status_code == 202, response.text
+
+    run_id = response.json()["id"]
+
+    other_headers = auth_headers_factory(
+        session,
+        role="user",
+    )
+
+    response = client.get(
+        f"/api/v1/design-runs/{run_id}",
+        headers=other_headers,
+    )
+
+    assert response.status_code == 404
+
+    response = client.post(
+        f"/api/v1/design-runs/{run_id}/answers",
+        headers=other_headers,
+        json={
+            "answers": [
+                {"question_id": "q1", "text": "Unauthorized"}
+            ]
+        },
+    )
+
+    assert response.status_code == 404
+
+    response = client.post(
+        "/api/v1/design-runs",
+        headers=other_headers,
+        json={
+            "project_id": project_id,
+            "request": "Unauthorized request",
+        },
+    )
+
+    assert response.status_code == 404
+
+    response = client.get(
+        f"/api/v1/design-runs/{run_id}/events",
+        headers=other_headers,
+    )
+
+    assert response.status_code == 404
+
+    response = client.get(
+        f"/api/v1/design-runs/{run_id}"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "needs_input"
+
+    assert pipeline.steps == ["analyze"]

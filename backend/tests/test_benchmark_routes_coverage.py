@@ -114,13 +114,19 @@ def test_benchmark_queue_failure(
     configure_database(
         database,
         {
-            EvaluationTask: Mock(),
+            EvaluationTask: Mock(
+                config={},
+                dataset_version="1.0.0",
+            ),
             SpecVersion: Mock(),
         },
     )
 
     enqueue = Mock(
-        side_effect=ConnectionError("Queue unavailable")
+        side_effect=ConnectionError(
+            "redis://internal-host:6379/0 "
+            "sensitive-test-marker"
+        )
     )
 
     monkeypatch.setattr(
@@ -143,7 +149,12 @@ def test_benchmark_queue_failure(
 
     assert isinstance(run, EvaluationRun)
     assert run.status == "failed"
-    assert run.error_message
+    assert run.error_message == (
+        "Benchmark worker queue is unavailable."
+    )
+    assert "internal-host" not in run.error_message
+    assert "sensitive-test-marker" not in run.error_message
+    assert "sensitive-test-marker" not in error.value.detail
     assert database.commit.call_count == 2
 
     enqueue.assert_called_once()

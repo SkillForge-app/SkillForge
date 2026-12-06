@@ -5,7 +5,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
-from backend.app.db.models import Project, Repository
+from backend.app.core.auth_dependencies import get_current_user
+from backend.app.core.authorization import require_project_access
+from backend.app.db.models import Repository, User
 from backend.app.db.session import get_db
 from backend.app.schemas.repositories import (
     RepositoryCreate,
@@ -16,7 +18,31 @@ from backend.app.schemas.repositories import (
 router = APIRouter(
     prefix="/api/v1",
     tags=["Repositories"],
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
+    },
 )
+
+
+def _require_repository_access(
+    db: Session,
+    repository_id: UUID,
+    user: User,
+) -> Repository:
+    repository = db.get(Repository, repository_id)
+
+    if repository is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Repository not found",
+        )
+
+    require_project_access(db, repository.project_id, user)
+
+    return repository
 
 
 @router.post(
@@ -31,14 +57,9 @@ def create_repository(
     project_id: UUID,
     payload: RepositoryCreate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    project = db.get(Project, project_id)
-
-    if project is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Project not found",
-        )
+    require_project_access(db, project_id, user)
 
     repository = Repository(
         project_id=project_id,
@@ -69,12 +90,9 @@ def create_repository(
 def list_repositories(
     project_id: UUID,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    if db.get(Project, project_id) is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Project not found",
-        )
+    require_project_access(db, project_id, user)
 
     statement = select(Repository).where(
         Repository.project_id == project_id
@@ -93,14 +111,11 @@ def list_repositories(
 def get_repository(
     repository_id: UUID,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    repository = db.get(Repository, repository_id)
-
-    if repository is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Repository not found",
-        )
+    repository = _require_repository_access(
+        db, repository_id, user
+    )
 
     return repository
 
@@ -117,11 +132,11 @@ def update_repository(
     repository_id: UUID,
     payload: RepositoryUpdate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    repository = db.get(Repository, repository_id)
-
-    if repository is None:
-        raise HTTPException(status_code=404, detail="Repository not found")
+    repository = _require_repository_access(
+        db, repository_id, user
+    )
 
     changes = payload.model_dump(exclude_unset=True)
 
@@ -154,11 +169,11 @@ def update_repository(
 def delete_repository(
     repository_id: UUID,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    repository = db.get(Repository, repository_id)
-
-    if repository is None:
-        raise HTTPException(status_code=404, detail="Repository not found")
+    repository = _require_repository_access(
+        db, repository_id, user
+    )
 
     db.delete(repository)
     db.commit()

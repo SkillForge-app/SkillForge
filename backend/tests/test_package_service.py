@@ -128,7 +128,7 @@ def test_download_link(monkeypatch):
     response = Response()
 
     result = create_package_download_link(
-        run_id, response, db
+        run_id, response, db, Mock(role="admin")
     )
 
     assert result.compilation_id == run_id
@@ -148,7 +148,7 @@ def test_missing_run():
     db.get.return_value = None
 
     with pytest.raises(HTTPException) as error:
-        create_package_download_link(uuid4(), Response(), db)
+        create_package_download_link(uuid4(), Response(), db, Mock(role="admin"))
 
     assert error.value.status_code == 404
 
@@ -158,7 +158,7 @@ def test_incomplete_run():
     db.get.return_value.status = "running"
 
     with pytest.raises(HTTPException) as error:
-        create_package_download_link(uuid4(), Response(), db)
+        create_package_download_link(uuid4(), Response(), db, Mock(role="admin"))
 
     assert error.value.status_code == 409
 
@@ -169,7 +169,7 @@ def test_missing_package():
     db.scalar.return_value = None
 
     with pytest.raises(HTTPException) as error:
-        create_package_download_link(uuid4(), Response(), db)
+        create_package_download_link(uuid4(), Response(), db, Mock(role="admin"))
 
     assert error.value.status_code == 404
 
@@ -188,7 +188,7 @@ def test_storage_unavailable(monkeypatch):
     )
 
     with pytest.raises(HTTPException) as error:
-        create_package_download_link(uuid4(), Response(), db)
+        create_package_download_link(uuid4(), Response(), db, Mock(role="admin"))
 
     assert error.value.status_code == 503
 
@@ -198,7 +198,7 @@ def test_download_link_http(monkeypatch):
 
     from backend.app.main import app
     from backend.app.api.routes.runs import get_db
-    from backend.app.core.auth_dependencies import require_admin
+    from backend.app.core.auth_dependencies import get_current_user
 
     run_id = uuid4()
     db = Mock()
@@ -232,7 +232,7 @@ def test_download_link_http(monkeypatch):
 
     monkeypatch.setitem(
         app.dependency_overrides,
-        require_admin,
+        get_current_user,
         lambda: Mock(role="admin"),
     )
 
@@ -255,7 +255,7 @@ def test_download_link_http(monkeypatch):
 
 @pytest.mark.parametrize(
     ("role", "expected_status"),
-    [(None, 401), ("user", 403)],
+    [(None, 401), ("user", 404)],
 )
 def test_download_link_access_denied(
     monkeypatch, role, expected_status
@@ -286,4 +286,8 @@ def test_download_link_access_denied(
         )
 
     assert response.status_code == expected_status
-    db.get.assert_not_called()
+    if role is None:
+        db.get.assert_not_called()
+    else:
+        db.get.assert_called()
+        db.scalar.assert_not_called()

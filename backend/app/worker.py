@@ -1,4 +1,4 @@
-﻿import argparse
+import argparse
 import logging
 import subprocess
 import sys
@@ -92,7 +92,7 @@ def handle_execution_failure(
                     f"; Output cleanup failed: {cleanup_error}"
                 )
 
-                logger.exception(
+                logger.error(
                     "Output cleanup failed for job %s",
                     job_id,
                 )
@@ -163,7 +163,7 @@ def process_one_job() -> bool:
         attempt = job.attempts
 
     except Exception:
-        logger.exception("Could not claim a job")
+        logger.error("Could not claim a job")
         return False
 
     finally:
@@ -234,7 +234,7 @@ def process_one_job() -> bool:
         )
 
     except OSError:
-        logger.exception(
+        logger.error(
             "Could not start executor for job %s",
             job_id,
         )
@@ -301,7 +301,7 @@ def main() -> None:
                 processed = process_one_job()
 
             except Exception:
-                logger.exception(
+                logger.error(
                     "Worker failed while processing a job"
                 )
                 processed = False

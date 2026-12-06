@@ -61,7 +61,11 @@ def create_skill_request(
     check_outcome(outcome)
 
     analyzed = outcome.value
-    assert analyzed is not None
+    if analyzed is None:
+        raise HTTPException(
+            status_code=502,
+            detail="Analysis failed",
+        )
 
     questions = []
 

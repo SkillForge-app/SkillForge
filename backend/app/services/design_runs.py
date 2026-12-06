@@ -211,7 +211,7 @@ async def _execute(session_factory: SessionFactory, run_id: UUID, call: Callable
             raise
         except Exception:
             # Details go to the log only; the user gets the generic message.
-            logger.exception("Design run %s crashed", run_id)
+            logger.error("Design run %s crashed", run_id)
             db.rollback()
             run = db.get(DesignRun, run_id)
             if run is not None:
@@ -278,7 +278,7 @@ def _execute_start_job_locked(run_id: str) -> None:
     except JobTimeoutException:
         raise
     except Exception:
-        logger.exception(
+        logger.error(
             "Failed to initialize pipeline for design run %s",
             parsed_run_id,
         )
@@ -312,7 +312,7 @@ def _execute_answers_job_locked(
     except JobTimeoutException:
         raise
     except Exception:
-        logger.exception(
+        logger.error(
             "Failed to initialize pipeline for design run %s",
             parsed_run_id,
         )

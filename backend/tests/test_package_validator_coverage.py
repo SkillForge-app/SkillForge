@@ -248,3 +248,91 @@ def test_invalid_native_skill_directory(
         match="Invalid skill directory structure",
     ):
         validate_package(files, platform)
+
+
+@pytest.mark.parametrize(
+    "field,message",
+    [
+        ("approval_policy", "Invalid Codex approval policy"),
+        ("sandbox_mode", "Invalid Codex sandbox mode"),
+        ("web_search", "Invalid Codex web search mode"),
+    ],
+)
+@pytest.mark.parametrize(
+    "invalid_value",
+    [
+        '["invalid"]',
+        '{ invalid = true }',
+        "123",
+        "true",
+    ],
+)
+def test_codex_configuration_rejects_invalid_types(
+    field,
+    message,
+    invalid_value,
+):
+    files = CodexCompiler().compile(load_valid_spec())
+
+    config = {
+        "approval_policy": '"on-request"',
+        "sandbox_mode": '"read-only"',
+        "web_search": '"disabled"',
+    }
+
+    config[field] = invalid_value
+
+    files[".codex/config.toml"] = "\n".join(
+        f"{key} = {value}"
+        for key, value in config.items()
+    )
+
+    with pytest.raises(
+        PackageValidationError,
+        match=message,
+    ):
+        validate_package(files, "codex")
+
+
+@pytest.mark.parametrize(
+    "field,message",
+    [
+        ("approval_policy", "Invalid Codex approval policy"),
+        ("sandbox_mode", "Invalid Codex sandbox mode"),
+        ("web_search", "Invalid Codex web search mode"),
+    ],
+)
+@pytest.mark.parametrize(
+    "invalid_value",
+    [
+        '["invalid"]',
+        '{ invalid = true }',
+        "123",
+        "true",
+    ],
+)
+def test_codex_configuration_rejects_invalid_types(
+    field,
+    message,
+    invalid_value,
+):
+    files = CodexCompiler().compile(load_valid_spec())
+
+    config = {
+        "approval_policy": '"on-request"',
+        "sandbox_mode": '"read-only"',
+        "web_search": '"disabled"',
+    }
+
+    config[field] = invalid_value
+
+    files[".codex/config.toml"] = "\n".join(
+        f"{key} = {value}"
+        for key, value in config.items()
+    )
+
+    with pytest.raises(
+        PackageValidationError,
+        match=message,
+    ):
+        validate_package(files, "codex")

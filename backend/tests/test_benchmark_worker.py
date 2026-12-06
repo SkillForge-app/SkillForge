@@ -1,4 +1,4 @@
-﻿from contextlib import contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -259,7 +259,7 @@ def test_worker_marks_run_failed_when_platform_is_unsupported(worker_setup):
     worker.run_benchmark_job(str(run_id))
 
     assert run.status == "failed"
-    assert "Unsupported platform" in run.error_message
+    assert run.error_message == "Benchmark execution failed unexpectedly."
     assert run.completed_at is not None
     assert db.rollbacks == 1
     assert gateway_resets == []
@@ -345,7 +345,7 @@ def test_benchmark_fails_after_exhausting_retries(
 
     assert loader.call_count == 3
     assert run.status == "failed"
-    assert "Dataset unavailable" in run.error_message
+    assert run.error_message == "Benchmark execution failed unexpectedly."
     assert run.completed_at is not None
     assert db.rollbacks == 1
     assert gateway_resets == []
@@ -372,3 +372,110 @@ def test_benchmark_does_not_repeat_ai_execution(
     assert run.completed_at is not None
     assert gateway_resets == [None, None]
     assert db.closed
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"release_dir": "../private"},
+        {"dataset_version": "../secret"},
+        {"skill_name": "../../secret"},
+        {"concurrency": 100},
+        {"budget_usd": -10},
+        {"budget_usd": float("inf")},
+    ],
+)
+def test_worker_rejects_unsafe_configuration(
+    worker_setup, monkeypatch, config
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    run.config = config
+
+    loader = Mock()
+    benchmark = Mock()
+
+    monkeypatch.setattr(worker, "load_skill", loader)
+    monkeypatch.setattr(worker, "run_benchmark", benchmark)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    assert run.completed_at is not None
+    assert db.rollbacks == 1
+    assert db.closed
+
+    loader.assert_not_called()
+    benchmark.assert_not_called()
+
+
+def test_worker_rejects_unsafe_stored_dataset_version(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    db.task.dataset_version = "../private"
+
+    loader = Mock()
+
+    monkeypatch.setattr(worker, "load_skill", loader)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    assert db.closed
+
+    loader.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "config, expected_budget, expected_concurrency",
+    [
+        ({}, 1.0, 2),
+        ({"budget_usd": 0.5}, 0.5, 2),
+        ({"budget_usd": 5, "concurrency": 8}, 5, 8),
+    ],
+)
+def test_worker_passes_bounded_execution_settings(
+    worker_setup,
+    monkeypatch,
+    config,
+    expected_budget,
+    expected_concurrency,
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    run.config = config
+
+    usage = Mock(wraps=worker.skill_run)
+    monkeypatch.setattr(worker, "skill_run", usage)
+
+    original_benchmark = worker.run_benchmark
+
+    async def checked_benchmark(*args, **kwargs):
+        assert kwargs["concurrency"] == expected_concurrency
+        return await original_benchmark(*args, **kwargs)
+
+    monkeypatch.setattr(
+        worker,
+        "run_benchmark",
+        checked_benchmark,
+    )
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "completed"
+    assert db.closed
+
+    usage.assert_called_once()
+
+    assert (
+        usage.call_args.kwargs["budget_usd"]
+        == expected_budget
+    )
