@@ -119,9 +119,7 @@ async def test_classifies_each_prompt_for_each_target_without_expected_label(
     release, profiles = sample_release()
     gateway = TriggerGateway()
     with use_fake(gateway):  # type: ignore[arg-type]
-        report, outcomes = await run_evaluation(
-            release, profiles, "b" * 64, live=False
-        )
+        report, outcomes = await run_evaluation(release, profiles, "b" * 64, live=False)
 
     assert len(build_cases(release, profiles)) == 4
     assert len(outcomes) == len(gateway.calls) == 4
@@ -141,9 +139,7 @@ async def test_report_and_predictions_obey_schema_and_exclude_raw_text(
     monkeypatch.setenv("SKILLFORGE_LLM_BACKEND", "fake")
     release, profiles = sample_release(include_failure=True)
     with use_fake(TriggerGateway()):  # type: ignore[arg-type]
-        report, outcomes = await run_evaluation(
-            release, profiles, "b" * 64, live=False
-        )
+        report, outcomes = await run_evaluation(release, profiles, "b" * 64, live=False)
     out = write_report(report, outcomes, tmp_path / "run")
     schema_path = (
         Path(__file__).resolve().parents[2] / "evaluation" / "trigger" / "report.schema.json"

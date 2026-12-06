@@ -739,18 +739,20 @@ def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], li
     if "/trigger/" in entry.report:
         labels, metadata, near_miss = trigger_labels(repo, entry.recorded_at)
         got = _trigger_report(rows, labels, metadata, near_miss)
-        want = {
+        trigger_want: dict[str, Any] = {
             "metrics": report["metrics"],
             "by_skill_target": report["by_skill_target"],
         }
-        want["metrics"]["errors"] = _trigger_error_counts(want["metrics"].get("errors", {}))
-        for metrics in want["by_skill_target"].values():
+        trigger_want["metrics"]["errors"] = _trigger_error_counts(
+            trigger_want["metrics"].get("errors", {})
+        )
+        for metrics in trigger_want["by_skill_target"].values():
             metrics["errors"] = _trigger_error_counts(metrics.get("errors", {}))
-        allowed = {x.metric for x in entry.not_recomputable}
-        diffs: list[str] = []
-        left: list[str] = []
-        _compare(want, got, "", allowed, diffs, left)
-        return diffs, left
+        trigger_allowed = {x.metric for x in entry.not_recomputable}
+        trigger_diffs: list[str] = []
+        trigger_left: list[str] = []
+        _compare(trigger_want, got, "", trigger_allowed, trigger_diffs, trigger_left)
+        return trigger_diffs, trigger_left
     if "/architect/" in entry.report:
         writers = bool(report.get("writers"))
         got["sets"] = {s: architect_metrics(v, writers=writers) for s, v in by_set.items()}

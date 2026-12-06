@@ -7,7 +7,7 @@ Checked for both backends: the fake, and the real LiteLLM gateway with litellm m
 
 import json
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -144,7 +144,8 @@ async def test_invalid_output_logs_field_names_and_error_types_only(
     await complete("demo/greet", INPUTS, StrictGreeting)
 
     calls = llm_calls(caplog)  # also checks that no sentinel reached any log
-    assert [set(c["invalid_fields"]) if c["invalid_fields"] else None for c in calls] == [
+    invalid = [cast("list[str] | None", c["invalid_fields"]) for c in calls]
+    assert [set(fields) if fields else None for fields in invalid] == [
         {"?:extra_forbidden", "greeting:string_too_long"},
         None,
         {"(root):json_invalid"},

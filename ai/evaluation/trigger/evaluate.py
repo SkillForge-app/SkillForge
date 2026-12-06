@@ -166,9 +166,7 @@ async def run_evaluation(
     cases = build_cases(release, profiles)
     with track_usage() as usage:
         raw = await run_all(cases, _classify, concurrency=concurrency)
-    outcomes = [
-        TriggerOutcome(row.item, row.result, row.error, row.latency_ms) for row in raw
-    ]
+    outcomes = [TriggerOutcome(row.item, row.result, row.error, row.latency_ms) for row in raw]
     grouped: dict[str, list[TriggerOutcome]] = {}
     for row in outcomes:
         key = f"{row.case.skill.name}/{row.case.profile.target}"
@@ -178,8 +176,10 @@ async def run_evaluation(
         for key, rows in sorted(grouped.items())
     }
     completed = sum(row.result is not None for row in outcomes)
-    status = "completed" if completed == len(outcomes) else (
-        "completed_with_errors" if completed else "failed"
+    status = (
+        "completed"
+        if completed == len(outcomes)
+        else ("completed_with_errors" if completed else "failed")
     )
     report = TriggerReport(
         report_type="trigger_accuracy",
@@ -243,9 +243,7 @@ def _percent(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1%}"
 
 
-def write_report(
-    report: TriggerReport, outcomes: Sequence[TriggerOutcome], out: Path
-) -> Path:
+def write_report(report: TriggerReport, outcomes: Sequence[TriggerOutcome], out: Path) -> Path:
     """Write JSON, Markdown and id-only predictions without overwriting existing output."""
     out.mkdir(parents=True, exist_ok=False)
     payload = asdict(report)

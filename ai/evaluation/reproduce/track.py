@@ -309,7 +309,8 @@ def convert_line(row: dict[str, Any], known: Collection[str]) -> dict[str, Any]:
         if problem:
             raise TrackError(problem)
     if row.get("record_type") == "trigger_prediction":  # AI-17: trigger classifier
-        line_id = f"trigger_{_trigger_slug(row.get('skill'))}_{row.get('target')}:{row.get('prompt_id')}"
+        slug = _trigger_slug(row.get("skill"))
+        line_id = f"trigger_{slug}_{row.get('target')}:{row.get('prompt_id')}"
         problem = id_problem(line_id, known)
         if problem:
             raise TrackError(problem)
