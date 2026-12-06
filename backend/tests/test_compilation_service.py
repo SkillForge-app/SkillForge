@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not DATABASE_URL.endswith(("/skillforge_test", "/skillforge_be10_test")):
     pytest.skip(
-        "Tests require DATABASE_URL pointing to skillforge_test",
+        "Tests require a dedicated SkillForge test database",
         allow_module_level=True,
     )
 
@@ -429,3 +429,179 @@ def test_compilation_retry_lifecycle(
         assert job.completed_at is not None
         assert "Temporary compilation failure" in job.error_message
         assert claim_next_job(db) is None
+
+
+@pytest.mark.parametrize("platform", ["claude_code", "codex"])
+def test_compile_job_persists_package(
+    db, tmp_path, monkeypatch, platform
+):
+    import hashlib
+    import io
+    import zipfile
+    from unittest.mock import Mock
+
+    from sqlalchemy import select
+
+    from backend.app.db.models import CompilationPackage
+    from backend.app.services.compilation_service import compile_job
+    from backend.app.services.package_storage import PackageStorage
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setenv("PACKAGE_STORAGE_ENABLED", "true")
+
+    storage = Mock()
+
+    monkeypatch.setattr(
+        PackageStorage,
+        "from_env",
+        lambda: storage,
+    )
+
+    job_id, compilation_id = create_running_job(db, platform)
+
+    compile_job(db, job_id)
+
+    job = db.get(Job, job_id)
+
+    assert job is not None
+    assert job.status == "completed", job.error_message
+
+    record = db.scalar(
+        select(CompilationPackage).where(
+            CompilationPackage.compilation_id == compilation_id
+        )
+    )
+
+    assert record is not None
+    assert record.size_bytes > 0
+    assert record.file_count > 0
+
+    storage.upload.assert_called_once()
+
+    key, uploaded = storage.upload.call_args.args
+
+    assert key == record.object_key
+    assert record.checksum == uploaded.checksum
+    assert record.checksum == hashlib.sha256(
+        uploaded.data
+    ).hexdigest()
+
+    assert record.size_bytes == len(uploaded.data)
+
+    with zipfile.ZipFile(io.BytesIO(uploaded.data)) as archive:
+        assert archive.testzip() is None
+        assert len(archive.namelist()) == record.file_count
+
+
+@pytest.mark.parametrize(
+    "failure,attempts,expected_status",
+    [
+        ("connection", 1, "queued"),
+        ("timeout", 1, "queued"),
+        ("503", 1, "queued"),
+        ("429", 1, "queued"),
+        ("403", 1, "failed"),
+        ("503", 3, "failed"),
+    ],
+)
+def test_package_storage_failure_retry(
+    db, tmp_path, monkeypatch, failure, attempts, expected_status
+):
+    from unittest.mock import Mock
+
+    from botocore.exceptions import (
+        ClientError,
+        EndpointConnectionError,
+        ReadTimeoutError,
+    )
+
+    from backend.app.core.config import settings
+    from backend.app.db.models import CompilationPackage
+    from backend.app.services.package_storage import PackageStorage
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "JOB_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(settings, "JOB_RETRY_DELAY_SECONDS", 10)
+    monkeypatch.setattr(settings, "JOB_RETRY_MAX_DELAY_SECONDS", 30)
+    monkeypatch.setenv("PACKAGE_STORAGE_ENABLED", "true")
+
+    endpoint = "http://storage.invalid"
+
+    if failure == "connection":
+        error = EndpointConnectionError(endpoint_url=endpoint)
+    elif failure == "timeout":
+        error = ReadTimeoutError(endpoint_url=endpoint)
+    else:
+        codes = {
+            "503": "ServiceUnavailable",
+            "429": "Throttling",
+            "403": "AccessDenied",
+        }
+
+        error = ClientError(
+            {
+                "Error": {
+                    "Code": codes[failure],
+                    "Message": "Sensitive storage error",
+                },
+                "ResponseMetadata": {
+                    "HTTPStatusCode": int(failure),
+                },
+            },
+            "PutObject",
+        )
+
+    storage = Mock()
+    storage.upload.side_effect = error
+
+    monkeypatch.setattr(
+        PackageStorage,
+        "from_env",
+        lambda: storage,
+    )
+
+    job_id, compilation_id = create_running_job(db)
+
+    job = db.get(Job, job_id)
+    job.attempts = attempts
+    db.commit()
+
+    compile_job(db, job_id)
+
+    job = db.get(Job, job_id)
+    compilation = db.get(Compilation, compilation_id)
+
+    storage.upload.assert_called_once()
+
+    assert job.status == expected_status
+    assert job.attempts == attempts
+    assert job.error_message
+    assert "Sensitive storage error" not in job.error_message
+    assert endpoint not in job.error_message
+
+    if expected_status == "queued":
+        assert compilation.status == "pending"
+        assert job.next_attempt_at is not None
+        assert job.completed_at is None
+    else:
+        assert compilation.status == "failed"
+        assert job.next_attempt_at is None
+        assert job.completed_at is not None
+
+    assert db.scalar(
+        select(CompilationPackage).where(
+            CompilationPackage.compilation_id == compilation_id
+        )
+    ) is None
+
+    assert db.execute(
+        select(Artifact).where(
+            Artifact.compilation_id == compilation_id
+        )
+    ).scalars().all() == []
+
+    assert not (tmp_path / str(compilation_id)).exists()
+    assert not (
+        tmp_path / "workspaces" / str(compilation_id)
+    ).exists()

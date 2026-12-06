@@ -1,15 +1,26 @@
 import hashlib
 import mimetypes
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
+from botocore.exceptions import (
+    ClientError,
+    ConnectionError as S3ConnectionError,
+    HTTPClientError,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
 from backend.app.compiler.compilers.codex_compiler import CodexCompiler
 from backend.app.core.config import settings
+
+
+from backend.app.services.package_service import persist_package
+from backend.app.services.package_storage import PackageStorage
+
 from backend.app.db.models import Artifact, Compilation, Job, SpecVersion
 from backend.app.services.output_cleanup import cleanup_compilation_output
 from backend.app.services.retry_policy import (
@@ -210,7 +221,55 @@ def compile_job(db: Session, job_id: UUID) -> None:
 
         now = datetime.now(timezone.utc)
 
-        # Successful completion.
+
+        if os.getenv("PACKAGE_STORAGE_ENABLED", "false").lower() == "true":
+            try:
+                persist_package(
+                    db=db,
+                    compilation_id=compilation.id,
+                    project_id=compilation.project_id,
+                    files={
+                        name: content.encode("utf-8")
+                        for name, content in generated_files.items()
+                    },
+                    storage=PackageStorage.from_env(),
+                )
+
+            except (
+                TimeoutError,
+                ConnectionError,
+                S3ConnectionError,
+                HTTPClientError,
+            ):
+                raise ConnectionError(
+                    "Package storage temporarily unavailable"
+                ) from None
+            except ClientError as exc:
+                status = exc.response.get(
+                    "ResponseMetadata", {}
+                ).get("HTTPStatusCode")
+                code = exc.response.get("Error", {}).get("Code")
+
+                if status in {429, 500, 502, 503, 504} or code in {
+                    "SlowDown",
+                    "RequestTimeout",
+                    "ServiceUnavailable",
+                    "InternalError",
+                    "Throttling",
+                    "ThrottlingException",
+                }:
+                    raise ConnectionError(
+                        "Package storage temporarily unavailable"
+                    ) from None
+
+                raise RuntimeError(
+                    "Package creation or storage failed"
+                ) from None
+            except Exception:
+                raise RuntimeError(
+                    "Package creation or storage failed"
+                ) from None
+
         job.status = "completed"
         job.error_message = None
         job.completed_at = now

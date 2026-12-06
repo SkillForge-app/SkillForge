@@ -13,6 +13,7 @@ from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
 from backend.app.queues import skills_queue
+from backend.app.core.config import settings
 from backend.app.services.queue_failure import handle_queue_failure
 from backend.app.schemas.design_runs import (
     DesignRunAnswers,
@@ -127,6 +128,7 @@ def create_design_run(
             "backend.app.services.design_runs.execute_start_job",
             str(run.id),
             job_id=run.queue_job_id,
+            job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
             on_failure=handle_queue_failure,
         )
     except Exception:
@@ -255,6 +257,7 @@ def answer_design_run(
             str(run_id),
             answers,
             job_id=queue_job_id,
+            job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
             on_failure=handle_queue_failure,
         )
     except Exception:

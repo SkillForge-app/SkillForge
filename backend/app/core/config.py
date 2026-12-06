@@ -1,4 +1,4 @@
-﻿import os
+import os
 from pathlib import Path
 
 
@@ -42,6 +42,10 @@ class Settings:
 
     JOB_TIMEOUT_SECONDS = int(
         os.getenv("JOB_TIMEOUT_SECONDS", "300")
+    )
+
+    DESIGN_JOB_TIMEOUT_SECONDS = int(
+        os.getenv("DESIGN_JOB_TIMEOUT_SECONDS", "900")
     )
 
     JOB_RETRY_DELAY_SECONDS = int(
