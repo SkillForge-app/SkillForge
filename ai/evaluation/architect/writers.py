@@ -15,6 +15,7 @@ recorded (`review-spot-check`) the verdict is pending, so not passed. The weakly
 reported with no gate. A fake run never counts.
 """
 
+import asyncio
 import dataclasses
 import random
 from collections import Counter
@@ -78,14 +79,21 @@ async def write_for(result: ArchitectResult) -> Written | None:
     raised: the provider failed, and the run rules retry the whole request."""
     if not result.ok or result.spec is None:
         return None
-    try:
-        files = await write_references(result.spec, result.passages, result.evidence)
-    except WriterRefused:
+    # Both writers at once (AI-20, latency): the descriptions need only the spec. The outcome is
+    # decided as one after the other: the references first, then the triggers.
+    files, descriptions = await asyncio.gather(
+        write_references(result.spec, result.passages, result.evidence),
+        describe(result.spec),
+        return_exceptions=True,
+    )
+    if isinstance(files, WriterRefused):
         return Written(refused="references")
-    try:
-        descriptions = await describe(result.spec)
-    except WriterRefused:
+    if isinstance(files, BaseException):
+        raise files
+    if isinstance(descriptions, WriterRefused):
         return Written(files, refused="triggers")
+    if isinstance(descriptions, BaseException):
+        raise descriptions
     return Written(files, descriptions)
 
 

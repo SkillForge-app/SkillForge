@@ -221,3 +221,43 @@ async def test_write_references_scores_every_kept_claim(designed: ArchitectResul
         designed.spec, designed.passages, designed.evidence, support=False
     )
     assert all(c.support is None and not c.weak for f in unscored for c in f.claims)
+
+
+async def test_files_are_written_concurrently_in_spec_order(
+    designed: ArchitectResult, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AI-20: the reference files are written at the same time, but come back in spec order,
+    and the error raised is the first in spec order, as when they were written one by one."""
+    import asyncio
+
+    from core.agents.writers import WriterRefused
+    from core.agents.writers import references as module
+
+    assert designed.spec is not None
+    refs = designed.spec.knowledge.references
+    assert len(refs) >= 2
+    in_flight = peak = 0
+    real = module.write_reference
+
+    async def slow_first(spec: Any, ref: Any, passages: Any) -> Any:
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.05 if ref.id == refs[0].id else 0)  # the first finishes last
+        in_flight -= 1
+        return await real(spec, ref, passages)
+
+    monkeypatch.setattr(module, "write_reference", slow_first)
+    files = await write_references(designed.spec, designed.passages, designed.evidence)
+    assert [f.reference_id for f in files] == [r.id for r in refs]
+    assert peak == len(refs)
+
+    async def failing(spec: Any, ref: Any, passages: Any) -> Any:
+        if ref.id == refs[0].id:
+            await asyncio.sleep(0.05)
+            raise WriterUnavailable("first")
+        raise WriterRefused("later")
+
+    monkeypatch.setattr(module, "write_reference", failing)
+    with pytest.raises(WriterUnavailable, match="first"):
+        await write_references(designed.spec, designed.passages, designed.evidence)

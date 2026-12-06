@@ -40,7 +40,7 @@ import yaml
 from core.agents import ArchitectResult, build_spec, required_guardrails
 from core.agents.architect import GENERATE, GENERATE_CITED, REPAIR, REPAIR_CITED
 from core.analysis import screen_and_analyze
-from core.llm import load_config, load_prompt, skill_run, track_usage
+from core.llm import load_config, load_prompt, skill_run
 from evaluation.architect import writers as writer_eval
 from evaluation.architect.data import GATE_SIZE, SEED_SET_SIZE, ArchitectItem, sources
 from evaluation.architect.runlog import RunLog, git_head
@@ -249,6 +249,9 @@ class ArchitectReport:
     # The AI Lead's review of spot_check, recorded with `review-spot-check`: {"reviewer", "date",
     # "supported": [bool per claim, in order], "notes": {claim number: text}}.
     human_review: dict[str, Any] | None = None
+    # AI-20: the writers' model, when they have their own role (absent from older reports, whose
+    # writers ran on the Architect's model; they render as before).
+    writer_model: str | None = None
 
     @property
     def passed(self) -> bool | None:
@@ -273,6 +276,7 @@ def manifest_for(
         "end_to_end": end_to_end,
         "model": role.model,
         "fallbacks": list(role.fallbacks),
+        **({"writer_model": _writer_model()} if writers else {}),
         "prompts": {
             p: {"version": load_prompt(p).version, "sha256": load_prompt(p).sha256} for p in prompts
         },
@@ -281,6 +285,11 @@ def manifest_for(
         "knowledge": knowledge_source(),
         "writers": writers,
     }
+
+
+def _writer_model() -> str:
+    """The model the writers' prompts ask for (both use the same role)."""
+    return load_config().role(load_prompt(WRITER_PROMPTS[0]).meta.model_role).model
 
 
 def row_extra(o: Result) -> dict[str, Any]:
@@ -410,11 +419,14 @@ async def _run_requests(
     async def tracked(item: ArchitectItem) -> ArchitectResult:
         if seg.paused:
             raise ProviderPaused
-        with track_usage() as totals:  # this request's calls only (one task each)
+        # One skill_run per request (AI-20): its calls only (one task each), each CallRecord
+        # carries the request id as `skill_run`, and the environment's per-skill budget applies
+        # inside the run's own budget, as it will for one skill in production (AI-21).
+        with skill_run(item.id) as run:
             try:
                 return await build(item)
             finally:
-                usage_of[item.id] = asdict(totals)
+                usage_of[item.id] = asdict(run.totals)
 
     def save(o: Result) -> None:
         if o.error == PAUSED:
@@ -464,6 +476,7 @@ def score(log: RunLog, sets: Mapping[str, Sequence[ArchitectItem]]) -> Architect
         knowledge=m.get("knowledge") or {},
         writers=bool(m.get("writers")),
         spot_check_rule=writer_eval.SPOT_CHECK_RULE if m.get("writers") else None,
+        writer_model=m.get("writer_model"),
     )
     outcomes = log.outcomes(sets)
     for name in sets:
@@ -595,6 +608,12 @@ def write_report(
     )
 
 
+def _writers_on(report: ArchitectReport) -> str:
+    if report.writer_model is None or report.writer_model == report.model:
+        return ""
+    return f", writers `{report.writer_model}`"
+
+
 def render_markdown(report: ArchitectReport) -> str:
     mode = "LIVE" if report.live else "fake (numbers are not meaningful)"
     if report.end_to_end:
@@ -605,7 +624,7 @@ def render_markdown(report: ArchitectReport) -> str:
     lines += [
         f"# Skill Architect evaluation, {report.created}",
         "",
-        f"Mode: {mode}. Prompts {report.prompts}, model `{report.model}`.",
+        f"Mode: {mode}. Prompts {report.prompts}, model `{report.model}`{_writers_on(report)}.",
         "",
     ]
     if report.knowledge:  # AI-12 and later runs
