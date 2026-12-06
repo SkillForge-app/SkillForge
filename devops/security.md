@@ -90,8 +90,10 @@ each branch's tree:
 
 - **Frontend, CRITICAL:** `cross-spawn` 7.0.6 in `frontend/package-lock.json`, CVE-2026-137199 (command
   injection on Windows when spawning batch files), and its HIGH sibling CVE-2026-137198 (argument injection on
-  Windows). Fixed in 7.1.0 (and 6.0.7), released 2026-11-28, so the two-week rule allows it from **12 Dec**. It
-  comes in through `shadcn` (a CLI, listed in `apps/web`'s `dependencies`) → `execa`, and through `eslint`. Only
+  Windows). 7.1.0 fixes these initial advisories, but 7.1.1 fixes an additional HIGH Windows command-injection
+  advisory (GHSA-w3gc-668g-rf8f), so do not stop at 7.1.0. Pin 7.1.1 when the two-week rule allows it (planned
+  12 Dec); 7.1.2 is a later batch-file PATH bug fix and becomes eligible after its own two-week window. It comes
+  in through `shadcn` (a CLI, listed in `apps/web`'s `dependencies`) → `execa`, and through `eslint`. Only
   Windows is affected (dev machines, not the Linux images). Until it is fixed, `trivy-critical` fails on PRs into
   `Frontend`, and it becomes a critical on `main` when `Frontend` merges. See the Frontend asks below.
 - **Backend, HIGH:** `backend/Dockerfile` has no `USER`. Compose and CI build the API from
@@ -284,9 +286,11 @@ browser ──https──> <codespace>-3000 (web, Next.js) ──rewrite /api/:p
 
    Every API call today is in a `"use client"` component, so a relative URL works. Code that calls the API from
    the server (none today) would use `API_INTERNAL_URL` instead.
-3. **`cross-spawn` (CRITICAL, above):** from 12 Dec, move to 7.1.0, for example with
-   `"overrides": { "cross-spawn": "^7.1.0" }` in `frontend/package.json` and a fresh `package-lock.json`. Also
-   consider moving `shadcn` (a CLI) to `devDependencies`.
+3. **`cross-spawn` (CRITICAL, above):** when the two-week rule allows it, pin at least 7.1.1 (not 7.1.0;
+   7.1.1 fixes the additional GHSA-w3gc-668g-rf8f). Use an exact override such as
+   `"overrides": { "cross-spawn": "7.1.1" }` in `frontend/package.json` and regenerate
+   `frontend/package-lock.json`. Recheck advisories and release age on the update date. Also consider moving
+   `shadcn` (a CLI) to `devDependencies`.
 4. **Test after the change:** log in, create a request, and watch the job progress page update. All of these go
    through the rewrite. Check the response headers in the browser's dev tools; the CSP must not block anything
    (the console says if it does).
@@ -294,8 +298,7 @@ browser ──https──> <codespace>-3000 (web, Next.js) ──rewrite /api/:p
 ### DevOps: lands together with the Frontend change
 
 - `web.Dockerfile` and `compose.yaml`: build arg `API_INTERNAL_URL=http://api:8000`, and
-  `NEXT_PUBLIC_API_BASE_URL` empty (same origin). Not before Frontend's `client.ts` change: today an empty value
-  throws.
+  `NEXT_PUBLIC_API_BASE_URL` empty (same origin). Frontend's client and `/api/*` rewrite now support this.
 - `compose.yaml` and `demo.sh`: set Backend's `PUBLIC_BASE_URL` once Backend reads it.
 - `docs/devops/demo-codespaces.md` and `demo.sh status`: the API docs link goes away outside dev.
 
