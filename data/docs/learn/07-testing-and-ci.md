@@ -70,5 +70,5 @@ markers = ["ai_real: contract tests against the real `skillforge` package ..."]
 ## اللي مش مغطّى (بصراحة)
 
 - مفيش اختبار على **MinIO/S3 حقيقي** (بنستخدم `MemoryStorage`)، ولا على Playwright (مش مكتوب)، ولا على شبكة حقيقية.
-- **مفيش اختبار لتغيير domain لنفس الصفحة** (`self-review.md`، النقطة 1)، ولا لـ robots wildcard (النقطة 2).
+- **اتغطّى بعد ما كان ناقص:** تغيير الـ domain لنفس الصفحة (`tests/test_pipeline.py`، `self-review.md` النقطة 1)، وrobots wildcard (`tests/test_robots_rfc9309.py`، النقطة 2).
 - الـ benchmark على vectors عشوائية (شوف `08-benchmark.md`).

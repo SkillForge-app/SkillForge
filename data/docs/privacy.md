@@ -1,6 +1,7 @@
 # Data map of Data Engineering (privacy)
 
 Status: **written on 2 December 2026 from the files of the branch `Data-Engineering` (commit `0c18b03`) and what the files say about other branches. Nothing was run to write it.**
+**Updated on 5 December 2026** for the command that runs the jobs (`python -m skillforge_data.daily`) and for `remove-url`; the rest was not checked again.
 Every claim names its file. Where I found nothing, it says **unknown**. This is a map, not a legal opinion: whether any number below is enough is not decided here.
 
 ## How to read the table: four different things
@@ -13,8 +14,8 @@ Every claim names its file. Where I found nothing, it says **unknown**. This is 
 | **Tried** | a test or a run showed it works | `tests/`, and the "Tested" sections of the documents |
 
 **The most important result: nothing schedules any Data Engineering job.** `run_daily_jobs()` (`storage/daily.py`) and `run_daily_storage_job()` (`storage/jobs.py`)
-are defined and tested, and **no file other than a test calls them**. Their own docstrings say "Scheduling it is DE-14" and `runbook.md` says "there is no scheduler in the code" (about the crawler).
-The only schedules in the repository are Dependabot, CodeQL and Trivy (`.github/`), and none of them runs our code. So **every "implemented" retention rule below is a function that waits for someone to call it.**
+are defined and tested, and the command `python -m skillforge_data.daily` (`skillforge_data/daily.py`; `runbook.md`, "Run the jobs") calls them and `run_checks()`, **but nothing starts that command**. Without `--apply` it deletes nothing. Scheduling it is DevOps's (DE-14).
+The only schedules in the repository are Dependabot, CodeQL and Trivy (`.github/`), and none of them runs our code. So **every "implemented" retention rule below waits for someone to run it.**
 
 ## The stores
 
@@ -24,7 +25,7 @@ How many such pages are in the data: **unknown** (not measured).
 
 | Store | What is kept | Personal data? | Retention that is written | Code that enforces it | Scheduled? | Tried? |
 |---|---|---|---|---|---|---|
-| `knowledge.sources` | page URL, host, type, licence, robots flags | public URLs; a URL can contain a name: **unknown** how often | "never fetched, or not fetched for 12 months": delete (`data-architecture.md`) | **none.** The only `DELETE FROM knowledge.sources` is the licence withdrawal of a `skill_md` file (`corpus/collector.py`) | no | no |
+| `knowledge.sources` | page URL, host, type, licence, robots flags | public URLs; a URL can contain a name: **unknown** how often | "never fetched, or not fetched for 12 months": delete (`data-architecture.md`) | **none for age.** `DELETE FROM knowledge.sources` is run only by the licence withdrawal of a `skill_md` file (`corpus/collector.py`) and, for one URL on request, by `remove-url` (`takedown.py`) | no | no |
 | `knowledge.source_domains` | pair (source, skill domain name) | no (domain names from a fixed list) | none of its own; goes with its source (`ON DELETE CASCADE`) | by the cascade only | no | cascade: not found tested here |
 | `knowledge.documents` | fetch time, HTTP status, hashes, licence, **page title (up to 200 characters)**, `screening` (AI's rule codes, positions, hashes: no text), object keys | the title comes from a public page and can name a person | current: while the source exists. **Superseded: 90 days** | `delete_superseded_documents` (`storage/retention.py`). **Age is counted from `fetched_at`**, not from the moment it was superseded (the schema has no such column; written in the file) | **no** | yes: `tests/test_retention.py`, in-memory storage, throwaway database |
 | `knowledge.chunks` | **the text of the page**, cut in passages, with sections and concepts | **yes, possible**: it is page text | an old version's chunks: deleted when the new version is stored. An inactive chunk config: **7 days** after the swap | the first: `pipeline/process.py` (same transaction as the new version), runs **when a page is processed**, so it depends on a re-crawl, which nothing schedules. The second: **"no job does this yet"** (`data-architecture.md`) | no | the first: pipeline tests (not re-run for this map) |
@@ -40,8 +41,8 @@ Not covered because they are not DE's tables: the user's request, accounts and d
 
 ## What a person can and cannot rely on today
 
-1. **Raw pages:** after 30 days they should be gone, but **only if someone runs `run_daily_jobs()`**. Where the SeaweedFS rule exists (the `DevOps` branch, local), 35 days is the backstop. Nowhere is there both a scheduler and a production store.
-2. **Superseded documents and old crawl runs:** the same: the function exists and is tested; nobody calls it.
+1. **Raw pages:** after 30 days they should be gone, but **only if someone runs the job** (`python -m skillforge_data.daily --retention --apply`). Where the SeaweedFS rule exists (the `DevOps` branch, local), 35 days is the backstop. Nowhere is there both a scheduler and a production store.
+2. **Superseded documents and old crawl runs:** the same: the function exists, is tested, and the command calls it; nothing runs the command.
 3. **Sources and logs:** the retention periods are written and **no code applies them**.
 4. **A restore resets the clock.** DevOps' restore cannot keep an object's `LastModified`, so after a restore a raw page counts its 30 and 35 days **from the restore** and can live longer than 30 days from its real first upload. The original time is in the backup's manifest and **no step uses it** (`object-storage.md` section 6; **open: DevOps, DE**).
 5. **Backups keep what was deleted** until the backups expire. No backup retention is written. Whether a deletion must also reach backups is question 8 of `proposals/de-13-user-data.md`: **open**.
@@ -50,12 +51,12 @@ Not covered because they are not DE's tables: the user's request, accounts and d
 
 - It sends `User-Agent: SkillForgeBot/0.1 (+https://github.com/SkillForge-app/SkillForge; knowledge collection for agent skills)` (`USER_AGENT` in `crawler/fetcher.py`; `data-architecture.md`, "Crawler identity").
 - It reads and obeys `robots.txt` for the product token `SkillForgeBot` (RFC 9309; `crawler/robots.py`). `tests/test_robots_rfc9309.py` exists. It waits `min_interval` = 1 second between two requests to one host (`FetchConfig`).
-- It has a **host** deny-list (`FetchConfig.denylist`, "terms of service review: manual decision"). Nothing in the repository fills it.
+- It has a **host** deny-list (`FetchConfig.denylist`, "terms of service review: manual decision"). Nothing in the repository fills it. A second list, of single removed URLs, is described below.
 - Public pages can name private persons. Whether a request to remove such a page is in scope is **open** (question 9 of `proposals/de-13-user-data.md`, owner and Backend).
 
 ## Removing one URL
 
-The command that would do it, `remove-url`, is on the branch **`fix/remove-url-command`** (commit `bb8ded5`). It is **not merged** into `Data-Engineering` or `main`, and **it is not connected to the crawler**: whoever builds the crawler and the fetcher has to hand them the URL deny-list file, and **nothing does that automatically**. It was tried only on throwaway databases, not on real data, a real store, or during a running crawl (`docs/remove-url.md` on that branch). **On this branch there is no way to remove one URL except by hand.**
+`python -m skillforge_data.takedown URL --deny-list FILE --audit FILE` (`takedown.py`; `docs/remove-url.md`) removes one URL: with `--apply` it deletes the `sources` row and adds the sha256 of the URL to a deny-list file; without it it is a dry run. The raw and clean objects go later, at the orphan sweep, **if the job runs**. **It is not connected to the crawler by itself**: whoever builds the crawler and the fetcher has to hand them the deny-list file, and **nothing does that automatically**. It was tried only on throwaway databases, not on real data, a real store, or during a running crawl. Whether a takedown request is in scope is still **open** (above).
 
 ## What I could not find (unknown)
 
@@ -64,6 +65,6 @@ The command that would do it, `remove-url`, is on the branch **`fix/remove-url-c
 - Where the logs are written, and who deletes them after 90 days.
 - Any retention period for backups, or a rule for deleting from backups.
 - Whether text can be recovered from an embedding.
-- Any schedule for `run_daily_jobs()` (DE-14 says it waits for DevOps).
-- How a deletion request would reach DE, and the agreed time to answer it: both **open** in `proposals/de-13-user-data.md`. Backend's answers of 2 December (request text does not reach DE; their own deletion is not complete) are recorded in the proposals on `Data-Engineering` (PR #52), not on `main` yet.
+- Any schedule for `python -m skillforge_data.daily` (DE-14 says it waits for DevOps).
+- How a deletion request would reach DE, and the agreed time to answer it: both **open** in `proposals/de-13-user-data.md`. Backend's answers of 2 December (request text does not reach DE; their own deletion is not complete) are recorded in `proposals/de-13-user-data.md`.
 - Whether a licence or legal review of storing page text was done: no file says so.

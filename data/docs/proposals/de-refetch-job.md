@@ -4,6 +4,18 @@ Status: **draft, version 2, 29 November 2026. A proposal only: no code was writt
 It includes AI's decisions on permanent and temporary failures (Zaid, relayed on 29 November). Where it says **DE's reading**, Zaid did not say it.
 Read from the code: `skillforge_data/crawler/` (`fetcher.py`, `run.py`, `robots.py`, `ratelimit.py`) and `pipeline/process.py`.
 
+## Rules recorded on 5 December 2026
+
+Where a row, a reading or a question further down says otherwise, these two rules count. The text below was not changed.
+
+1. **`robots.txt` answers (Zaid).** 401 or 403 is **permanent**. Not available for another reason (**429, over 512 KB, redirect problems**) is **temporary**, like a 5xx or a
+   timeout. This settles the `robots.txt` rows of "The fetcher's results" and the `robots.txt` part of questions 1 and 2. **Still open:** a deny-listed host; 401, 403 or 451
+   on the page itself; `too_large` pages.
+2. **"A whole site"** (agreed with Zaid, 30 Nov, his review of PR #52). The rule applies only to a host with **3 or more pages that needed a re-fetch**. A host with fewer follows the rules of a single page. This replaces
+   DE's reading that a host with one such page stops the switch by itself. **Still open (question 6):** whether permanent failures count towards a failed site.
+
+The crawler already keeps the two cases of rule 1 apart (`cause` is `robots_refused` or `robots_unreachable`, below). No code on this branch applies the stop rule.
+
 ## Why a job is needed
 
 For unchanged, already processed content the pipeline only refreshes the fetch time and returns **before** the raw upload (`process.py`). So a normal re-crawl does not bring an expired raw page back. AI decided that expired pages are fetched again before the rebuild.
@@ -77,26 +89,23 @@ A redirect to another page (for example the home page for a removed article) end
 
 ## Telling "robots forbids" from "robots cannot be reached"
 
-Today both are `outcome = "blocked"`. The difference is only in the **text** of `FetchResult.error`, which is `"<reason>: <url>"`. The reasons come from `robots.py` (`RobotsPolicy._entry` and `allowed`):
+**Changed on 30 November 2026** (`crawler/fetcher.py` and `robots.py`; option 2 of the earlier draft). Both are still `outcome = "blocked"`, and
+`FetchResult` now says why in fields. The job reads `cause`, never the text of `error`.
 
-| `robots.txt` answer | `error` starts with | Remembered for |
-|---|---|---|
-| 200, a rule forbids the URL | `disallowed by robots.txt: ` | 24 h |
-| 401 or 403 | `robots.txt refused (401)` or `(403)` | 24 h |
-| another status, for example 503 or 429 | `robots.txt unavailable (503)` | 10 min |
-| network error, timeout, redirect loop, more than 5 redirects, bad `Location`, redirect to a deny-listed host | `robots.txt unavailable (None)` | 10 min |
-| 200 but over 512 KB | `robots.txt unavailable (too large)` | 10 min |
+| `robots.txt` answer | `cause` | `cause_detail` | `robots_allowed` | Remembered for |
+|---|---|---|---|---|
+| 200, a rule forbids the URL | `robots_disallowed` | - | `False` | 24 h |
+| 401 or 403 | `robots_refused` | `401`, `403` | `False` | 24 h |
+| another status, for example 503 or 429 | `robots_unreachable` | the status | `None` | 10 min |
+| timeout, network error | `robots_unreachable` | `timeout`, `network error` | `None` | 10 min |
+| redirect problems | `robots_unreachable` | `redirect loop`, `too many redirects`, `bad redirect`, `redirect to a denied host` | `None` | 10 min |
+| 200 but over 512 KB | `robots_unreachable` | `too large` | `None` | 10 min |
 
-A `404` or `410` on `robots.txt` means "no rules": the page is fetched. A note ` (redirected to host X)` can follow the parenthesis.
+A `404` or `410` on `robots.txt` means "no rules": the page is fetched.
 
-Three traps for the job:
-- **`(None)` mixes a timeout with a redirect loop** and the other redirect problems. Only the log warnings of `fetcher.py` tell them apart.
-- **Do not use `FetchResult.robots_allowed`:** it is set for the first hop only. A URL that redirects to a forbidden page ends `blocked` with `robots_allowed = True`.
-- **`http_status` can be left over from an earlier hop** (for example 301 and then a timeout). A `failed` result with a 3xx status is not the status of the page.
-
-Two ways to do it, neither written:
-1. match the start of `error` (no change to the crawler; it breaks silently if a text changes, so a test must pin the texts);
-2. **DE proposes:** the policy returns a cause code (`rule`, `refused`, `unavailable`) and the robots status, and `FetchResult` carries them. A change in `skillforge_data/crawler/`, with tests.
+For the page itself `cause` is one of `timeout`, `network`, `http_status` (read `http_status`), `redirect_loop`, `too_many_redirects`,
+`bad_redirect`, `too_large`, `denylist`, `bad_url`. `robots_allowed` is about the last hop that was checked, and `http_status` is never left over
+from an earlier hop.
 
 ## Politeness: rate and robots
 

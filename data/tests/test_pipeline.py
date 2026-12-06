@@ -191,11 +191,66 @@ def test_a_new_domain_on_an_unchanged_page_does_not_touch_other_pages(env):
     assert [(r[0], r[1]) for r in rows] == [(CANONICAL, ["technology/ai", "technology/web"]), ("https://other.example.org/page", ["science/bio"])]
 
 
-def test_a_b_a_still_uses_the_domains_of_the_request_that_brought_it_back(env):
+def _chunk_domains(env):
+    """For every embedding row: its source's URL, its domains exactly as stored, and the domains of that same source."""
+    return env.db.execute(
+        "SELECT s.url, e.domains, ARRAY(SELECT sd.skill_domain FROM knowledge.source_domains sd WHERE sd.source_id = s.id) "
+        "FROM knowledge.embeddings e JOIN knowledge.chunks c ON c.id = e.chunk_id "
+        "JOIN knowledge.documents d ON d.id = c.document_id JOIN knowledge.sources s ON s.id = d.source_id").fetchall()
+
+
+def test_a_chunk_never_carries_the_same_domain_twice(env):
+    env.run(A, domains=("technology/ai",))
+    env.run(A, domains=(" technology/ai ", "technology/web"), at=T0 + timedelta(days=1))   # unchanged, the same one spelt with spaces
+    assert [sorted(domains) for _url, domains, _own in _chunk_domains(env)] == [["technology/ai", "technology/web"]] * 3
+    env.run(B, domains=("technology/web",), at=T0 + timedelta(days=2))                     # changed: the chunks are written again
+    assert [sorted(domains) for _url, domains, _own in _chunk_domains(env)] == [["technology/ai", "technology/web"]] * 2
+
+
+def test_every_domain_of_a_chunk_is_a_domain_of_its_own_source(env):
+    other = "https://other.example.org/page"
+    env.run(A, domains=("technology/ai",))
+    env.run(B, domains=("science/bio",), url=other)
+    env.run(B, domains=("technology/web",), at=T0 + timedelta(days=1))                     # the first page changed
+    env.run(A, domains=("science/chemistry",), at=T0 + timedelta(days=2), url=other)       # and the other one
+    rows = _chunk_domains(env)
+    assert {url for url, _domains_, _own in rows} == {CANONICAL, other}
+    for url, domains, own in rows:
+        assert sorted(domains) == sorted(own), url
+
+
+def test_a_page_that_comes_back_serves_every_domain_of_its_source(env):
     env.run(A, domains=("technology/ai",))
     env.run(B, domains=("technology/ai",), at=T0 + timedelta(days=1))
-    env.run(A, domains=("technology/web",), at=T0 + timedelta(days=2))
-    assert _domains(env) == [("technology/web",)], "case 3 re-processes the page and is unchanged by this fix"
+    env.run(A, domains=("technology/web",), at=T0 + timedelta(days=2))          # A -> B -> A
+    assert _domains(env) == [("technology/ai", "technology/web")]
+
+
+def test_a_changed_page_serves_every_domain_of_its_source_not_only_the_requests(env):
+    env.run(A, domains=("technology/ai",))
+    env.run(B, domains=("technology/web",), at=T0 + timedelta(days=1))
+    assert _domains(env) == [("technology/ai", "technology/web")], "the page still serves the domain that asked first"
+
+
+def test_a_domain_removed_from_the_source_leaves_the_embeddings_at_the_next_run(env):
+    env.run(A, domains=("technology/ai", "technology/web"))
+    env.db.execute("DELETE FROM knowledge.source_domains WHERE skill_domain = 'technology/web'")   # no code does this today
+
+    env.run(A, domains=("technology/ai",), at=T0 + timedelta(days=1))
+
+    assert _domains(env) == [("technology/ai",)]
+
+
+def test_a_domain_recorded_by_a_failed_run_reaches_the_embeddings_at_the_next_run(env):
+    env.run(A, domains=("technology/ai",))
+    working = env.embed
+    env.embed = BrokenEmbed()
+    assert env.run(B, domains=("technology/web",), at=T0 + timedelta(days=1)).status == "failed"
+    env.embed = working
+
+    env.run(A, domains=("technology/ai",), at=T0 + timedelta(days=2))          # the old content again, still current
+
+    assert _domains(env) == [("technology/ai", "technology/web")]
 
 
 def test_a_rejected_page_asked_for_by_a_new_domain_stays_without_embeddings(env):

@@ -58,7 +58,7 @@ class RawPage:
     url: str                              # the URL that was fetched (any spelling)
     content: bytes
     fetched_at: datetime                  # timezone-aware
-    domains: Sequence[str]                # skill domains the source serves; copied to embeddings.domains
+    domains: Sequence[str]                # skill domains of this request; added to source_domains
     http_status: int | None = 200
     content_type: str | None = None
     license: str = "unknown"
@@ -126,9 +126,9 @@ def _process(conn, page, config, extract, embed, normalise_url, storage, dedup=N
     if existing is not None and existing["is_current"] and existing["processed"]:
         with conn.transaction():
             _record_version(conn, source_id, content_hash, page, existing["title"], config, None)
-            # The page is the same, but it may be asked for by a new domain: add it to the embeddings of this document (no
+            # The page is the same, but it may be asked for by a new domain: bring the embeddings of this document up to date (no
             # new embedding is computed), in the same transaction as the fetch-time update.
-            _add_domains_to_embeddings(conn, existing["id"], domains)
+            _sync_embedding_domains(conn, existing["id"], _source_domains(conn, source_id))
         return ProcessResult(status="unchanged", source_id=source_id, document_id=existing["id"],
                              active=_is_active(conn, config))
 
@@ -170,7 +170,7 @@ def _process(conn, page, config, extract, embed, normalise_url, storage, dedup=N
         conn.execute("DELETE FROM knowledge.chunks WHERE document_id = %s AND chunk_config_hash = %s",
                      (document_id, chunk_config_hash))
         if extracted.quality_ok:
-            _insert_chunks(conn, document_id, chunks, vectors, domains, config, chunk_config_hash)
+            _insert_chunks(conn, document_id, chunks, vectors, _source_domains(conn, source_id), config, chunk_config_hash)
         superseded_deleted, stale_clean_keys, old_ids = _remove_superseded(conn, source_id, document_id)
         # DE-07, in the same transaction: first keep the content of the old versions visible (promote a current
         # duplicate if the old version was the canonical copy), then decide whether THIS page is a copy.
@@ -199,11 +199,22 @@ def _process(conn, page, config, extract, embed, normalise_url, storage, dedup=N
     return result
 
 
-def _add_domains_to_embeddings(conn, document_id, domains: Sequence[str]) -> None:
-    """Add `domains` to embeddings.domains of one document's chunks (a set union: no repeats, a domain already there is kept)."""
+def _source_domains(conn, source_id) -> list[str]:
+    """Every skill domain the source serves, sorted. This, and not the domains of one request, is what its chunks carry.
+
+    Read it inside the transaction that holds the source's lock (after `record_document_version`).
+    """
+    rows = conn.execute(
+        "SELECT skill_domain FROM knowledge.source_domains WHERE source_id = %s ORDER BY skill_domain", (source_id,)
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
+def _sync_embedding_domains(conn, document_id, domains: Sequence[str]) -> None:
+    """Make embeddings.domains of one document's chunks equal to `domains`; rows that already are equal are not written."""
     conn.execute(
-        "UPDATE knowledge.embeddings e SET domains = ARRAY(SELECT DISTINCT d FROM unnest(e.domains || %s::text[]) d ORDER BY d) "
-        "FROM knowledge.chunks c WHERE c.id = e.chunk_id AND c.document_id = %s AND NOT (e.domains @> %s::text[])",
+        "UPDATE knowledge.embeddings e SET domains = %s::text[] "
+        "FROM knowledge.chunks c WHERE c.id = e.chunk_id AND c.document_id = %s AND e.domains IS DISTINCT FROM %s::text[]",
         (list(domains), document_id, list(domains)),
     )
 

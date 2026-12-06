@@ -31,6 +31,14 @@ ROBOTS_MAX_REDIRECTS = 5                 # RFC 9309: follow at least five consec
 ROBOTS_MAX_BYTES = 512 * 1024            # a bigger robots.txt is "unavailable": the origin is not crawled (RFC 9309 asks for 500 KiB at least)
 
 Outcome = Literal["ok", "not_modified", "blocked", "too_large", "failed"]
+# Why a result is not "ok" or "not_modified", for code. The text in `error` is for people and may change.
+Cause = Literal[
+    "bad_url", "denylist",                                         # nothing was requested
+    "robots_disallowed", "robots_refused", "robots_unreachable",   # robots.txt: forbidden, 401/403, rules unknown
+    "timeout", "network", "http_status",                           # the page request (the status is in `http_status`)
+    "redirect_loop", "too_many_redirects", "bad_redirect",
+    "too_large",
+]
 
 
 @dataclass(frozen=True)
@@ -69,10 +77,12 @@ class FetchResult:
     content: bytes = b""
     content_type: str | None = None
     validators: Validators = field(default_factory=Validators)
-    robots_allowed: bool | None = None        # None: robots.txt was not consulted for this URL
+    robots_allowed: bool | None = None        # of the last hop checked; None: not consulted, or its rules are unknown
     robots_checked_at: datetime | None = None
     error: str | None = None
     redirects: list[str] = field(default_factory=list)
+    cause: Cause | None = None
+    cause_detail: str | None = None           # for example the robots.txt status, "timeout", or the exception's name
 
 
 class PageFetcher(Protocol):
@@ -88,6 +98,7 @@ class HttpFetcher:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] | None = None,
+        url_denied: Callable[[str], bool] | None = None,      # single URLs that were removed (takedown.UrlDenyList)
     ) -> None:
         config = config or FetchConfig()
         self.config = config
@@ -99,6 +110,7 @@ class HttpFetcher:
         self._limiter = HostRateLimiter(config.min_interval, clock=clock, sleep=sleep)
         self._robots = RobotsPolicy(self._fetch_robots, clock=clock)
         self._now = now or (lambda: datetime.now().astimezone())
+        self._url_denied = url_denied
 
     def close(self) -> None:
         self._client.close()
@@ -121,7 +133,7 @@ class HttpFetcher:
                 response = self._client.send(request, stream=True)
             except httpx.HTTPError as exc:
                 logger.warning("robots.txt of %s not reachable (%s): %s", origin, current, exc)
-                return RobotsResponse(None, redirects=tuple(followed))
+                return RobotsResponse(None, redirects=tuple(followed), note=_robots_note(exc))
             if response.status_code not in REDIRECT_STATUSES:
                 break
             location = response.headers.get("location")
@@ -134,14 +146,15 @@ class HttpFetcher:
                 parts = None
             if not parts or parts.scheme not in ("http", "https") or not parts.hostname:
                 logger.warning("robots.txt of %s: redirect without a usable Location from %s", origin, current)
-                return RobotsResponse(None, redirects=tuple(followed))
+                return RobotsResponse(None, redirects=tuple(followed), note="bad redirect")
             if parts.hostname.lower() in self.config.denylist:
                 logger.warning("robots.txt of %s: redirect to deny-listed host %s", origin, parts.hostname)
-                return RobotsResponse(None, redirects=tuple(followed))
+                return RobotsResponse(None, redirects=tuple(followed), note="redirect to a denied host")
             if len(followed) >= ROBOTS_MAX_REDIRECTS or target in seen:
                 why = "a redirect loop" if target in seen else f"more than {ROBOTS_MAX_REDIRECTS} redirects"
                 logger.warning("robots.txt of %s: %s, treated as unavailable", origin, why)
-                return RobotsResponse(None, redirects=tuple(followed))
+                note = "redirect loop" if target in seen else "too many redirects"
+                return RobotsResponse(None, redirects=tuple(followed), note=note)
             if host_key(target) != host_key(current):
                 logger.warning("robots.txt of %s redirects to another host: %s", origin, target)
             followed.append(target)
@@ -157,6 +170,9 @@ class HttpFetcher:
                                origin, ROBOTS_MAX_BYTES)
                 return RobotsResponse(None, redirects=tuple(followed), note="too large")
             return RobotsResponse(200, _decode(body, response.encoding), tuple(followed))
+        except httpx.HTTPError as exc:
+            logger.warning("robots.txt of %s could not be read (%s): %s", origin, current, exc)
+            return RobotsResponse(None, redirects=tuple(followed), note=_robots_note(exc))
         finally:
             response.close()
 
@@ -165,21 +181,33 @@ class HttpFetcher:
         result = FetchResult(url=url, outcome="failed")
         current = url
         for hop in range(self.config.max_redirects + 1):
+            result.http_status = None                 # a status belongs to the hop that gave it, never to a later one
             parts = urlsplit(current)
             try:
                 host_key(current)
             except ValueError:
                 result.error = f"not an http(s) URL: {current}"
+                result.cause = "bad_redirect" if hop else "bad_url"
                 return result
             if parts.hostname.lower() in self.config.denylist:
                 result.outcome, result.error = "blocked", f"host {parts.hostname} is on the deny-list"
-                result.robots_allowed = None
+                result.cause = "denylist"
+                result.robots_allowed = result.robots_checked_at = None
                 return result
-            allowed, reason = self._robots.allowed(current)
-            if hop == 0:
-                result.robots_allowed, result.robots_checked_at = allowed, self._now()
-            if not allowed:
-                result.outcome, result.error = "blocked", f"{reason}: {current}"
+            if self._url_denied is not None and self._url_denied(current):      # before robots.txt: no request at all
+                result.outcome, result.error = "blocked", "the URL is on the deny-list"      # never the URL itself
+                result.cause, result.cause_detail = "denylist", "url"
+                result.robots_allowed = result.robots_checked_at = None
+                return result
+            verdict = self._robots.check(current)
+            # About the URL we are at now. Unknown rules are not a "no": the source stays in the re-crawl schedule.
+            if verdict.cause == "robots_unreachable":
+                result.robots_allowed = result.robots_checked_at = None
+            else:
+                result.robots_allowed, result.robots_checked_at = verdict.allowed, self._now()
+            if not verdict.allowed:
+                result.outcome, result.error = "blocked", f"{verdict.reason}: {current}"
+                result.cause, result.cause_detail = verdict.cause, verdict.detail
                 return result      # the page itself is never requested
             response = self._get_with_retries(current, validators if hop == 0 else None, result)
             if response is None:
@@ -190,12 +218,16 @@ class HttpFetcher:
                 response.close()
                 if not location:
                     result.error = f"redirect without Location from {current}"
+                    result.cause = "bad_redirect"
                     return result
                 current = urljoin(current, location)
                 result.redirects.append(current)
                 continue
             return self._finish(response, current, result)
         result.error = f"more than {self.config.max_redirects} redirects from {url}"
+        # Told apart only here: one repeat can be a site that sets a cookie and then answers, so it is still followed.
+        visited = [url, *result.redirects]
+        result.cause = "redirect_loop" if len(set(visited)) < len(visited) else "too_many_redirects"
         return result
 
     def _get_with_retries(self, url: str, validators: Validators | None, result: FetchResult) -> httpx.Response | None:
@@ -212,11 +244,12 @@ class HttpFetcher:
                 request = self._client.build_request("GET", url, headers=headers)
                 response = self._client.send(request, stream=True)
             except httpx.HTTPError as exc:
-                result.error = f"{type(exc).__name__}: {exc}"
+                _request_failed(result, exc)
                 if attempt == self.config.retries:
                     return None
                 self._sleep(self._backoff(attempt, None))
                 continue
+            result.error = result.cause = result.cause_detail = None      # an answer arrived: forget the earlier attempt
             if response.status_code in RETRY_STATUSES and attempt < self.config.retries:
                 retry_after = _retry_after_seconds(response.headers.get("retry-after"), self._now())
                 response.close()
@@ -226,6 +259,7 @@ class HttpFetcher:
                     result.http_status = response.status_code
                     result.error = (f"HTTP {response.status_code} for {url}: the server asked to wait {retry_after:.0f}s "
                                     f"(more than max_wait {self.config.max_wait:.0f}s), not retried")
+                    result.cause, result.cause_detail = "http_status", str(response.status_code)
                     logger.warning("%s", result.error)
                     return None
                 self._sleep(self._backoff(attempt, retry_after))
@@ -247,25 +281,39 @@ class HttpFetcher:
                 return result
             if status != 200:
                 result.error = f"HTTP {status} for {url}"
+                result.cause, result.cause_detail = "http_status", str(status)
                 return result            # outcome stays 'failed'; 4xx are not retried
             declared = response.headers.get("content-length")
             if declared and declared.isdigit() and int(declared) > self.config.max_bytes:
                 result.outcome, result.error = "too_large", f"Content-Length {declared} is over {self.config.max_bytes}"
+                result.cause = "too_large"
                 return result
             body = bytearray()
             for chunk in response.iter_bytes():
                 body.extend(chunk)
                 if len(body) > self.config.max_bytes:
                     result.outcome, result.error = "too_large", f"body is over {self.config.max_bytes} bytes"
+                    result.cause = "too_large"
                     return result
             result.outcome, result.content = "ok", bytes(body)
             result.content_type = response.headers.get("content-type")
             return result
         except httpx.HTTPError as exc:
-            result.outcome, result.error = "failed", f"{type(exc).__name__}: {exc}"
+            result.outcome = "failed"
+            _request_failed(result, exc)
             return result
         finally:
             response.close()
+
+
+def _request_failed(result: FetchResult, exc: httpx.HTTPError) -> None:
+    result.error = f"{type(exc).__name__}: {exc}"
+    result.cause = "timeout" if isinstance(exc, httpx.TimeoutException) else "network"
+    result.cause_detail = type(exc).__name__
+
+
+def _robots_note(exc: httpx.HTTPError) -> str:
+    return "timeout" if isinstance(exc, httpx.TimeoutException) else "network error"
 
 
 def _read_limited(response: httpx.Response, limit: int) -> bytes | None:

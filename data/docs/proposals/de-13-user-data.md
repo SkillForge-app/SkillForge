@@ -10,7 +10,7 @@ Updated 2 December 2026 with Backend's answers (next section); the questions bel
 - **`request_text` does not reach Data Engineering.** What **should** reach DE is **domain names only**. Questions 1 and 2 are answered in that sense. Whether anything *checks* that only names from the fixed list arrive (the guarantee asked in question 2) is **not stated: open**.
 - **Full deletion is not complete at Backend** (their side, not ours): **`request_text` has no retention period**, and **deleting a project does not delete its design runs**. So a deletion request cannot yet be fully met on the product side, whatever DE does.
 - **The agreed time is still not written anywhere** (question 7). Without it "within the agreed time" cannot be checked.
-- For DE this means (as the file said it would if the answer to 1 was "nothing"): DE-13 is retention, a data map and the takedown of public pages. The data map is `docs/privacy.md` (a separate branch).
+- For DE this means (as the file said it would if the answer to 1 was "nothing"): DE-13 is retention, a data map and the takedown of public pages. The data map is `docs/privacy.md`.
 
 **Still open:** question 3 (analytics: the key is now an HMAC of the internal user id, see `de-12-analytics-events.md`; **who runs the delete in `analytics.events`**, Backend or DE, is not decided), 4 (labelers), 5 (logs), 6 (how a deletion reaches DE), 8 (backups), 9 (takedown in scope?), 10 (the contact). No answer to these is recorded in what I was given.
 
@@ -37,7 +37,7 @@ What is **not known** is what could reach us from Backend, so I wrote questions 
 7. **The agreed time:** the Done-when says "within the agreed time". **That time is written nowhere in the repo.** Which number is it (assumption for planning only: 30 days, the common
    legal maximum)? Who agreed it, and does it include backups (a backup older than the time still contains the user's data until it expires)?
 8. **Backups (DE-14):** if user data is ever in our database, deletion must also cover backups. Is "it expires with the backup retention" acceptable, or must backups be edited?
-9. **Pages that mention people:** crawled public pages can name private persons. Is a takedown request ("remove this URL") in scope? Proposed handling, no code yet: delete the
+9. **Pages that mention people:** crawled public pages can name private persons. Is a takedown request ("remove this URL") in scope? (5 December: built as `remove-url`, see [../remove-url.md](../remove-url.md); whether it is in scope is still open.) Proposed handling on 17 November: delete the
    `sources` row (documents, chunks and embeddings cascade; raw and clean objects go through the orphan sweep) and add the URL to the crawler's deny-list so it is not fetched again.
 10. **Who is the contact** for privacy requests on the product side (the owner), so the process has a name on it?
 

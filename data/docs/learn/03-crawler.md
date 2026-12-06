@@ -1,6 +1,6 @@
 # 03 - الـ Crawler: بيتصرف إزاي في كل حالة
 
-الكود: `data/skillforge_data/crawler/` (ملفات `fetcher.py` و`robots.py` و`ratelimit.py` و`license.py` و`run.py`). الاختبارات: `data/tests/test_crawler.py` (بتشتغل على سيرفر HTTP محلي صغير على 127.0.0.1، **مفيش شبكة حقيقية**).
+الكود: `data/skillforge_data/crawler/` (ملفات `fetcher.py` و`robots.py` و`robots_rules.py` و`ratelimit.py` و`license.py` و`run.py`). الاختبارات: `data/tests/test_crawler.py` (بتشتغل على سيرفر HTTP محلي صغير على 127.0.0.1، **مفيش شبكة حقيقية**).
 
 **الهدف المكتوب في `CLAUDE.md` للمهمة DE-04:** "disallowed URLs never fetched (tested)". يعني URL ممنوع في robots.txt **مابيتطلبش خالص**. الاختبار: `test_a_url_disallowed_by_robots_txt_is_never_requested`.
 
@@ -34,7 +34,7 @@ URL
  |      |-- أي status تاني (مثل 404) ← failed، من غير retry
 ```
 
-## robots.txt (`robots.py` + `_fetch_robots`)
+## robots.txt (`robots.py` + `robots_rules.py` + `_fetch_robots`)
 
 بيتجاب **مرة لكل origin** ويتخزّن 24 ساعة (`TTL_OK_SECONDS`). التفسير (اختبار `test_how_the_robots_txt_answer_is_read`):
 

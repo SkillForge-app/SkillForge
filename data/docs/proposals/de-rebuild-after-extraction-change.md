@@ -1,6 +1,6 @@
 # Design: rebuild stored pages after an extraction change
 
-Status: **draft, version 4, 29 November 2026. Design only: no code, nothing applied, none of it tried.** It includes AI's decisions (Zaid, relayed on 25, 26, 29 and 30 November). Where it says **DE's proposal**, nobody else has agreed. Points that still depend on someone are marked **open**.
+Status: **draft, version 4, 29 November 2026. Design only: no code, nothing applied, none of it tried.** It includes AI's decisions (Zaid, relayed on 25, 26, 29 and 30 November) and two rules recorded on 5 December (D9, D10). Where it says **DE's proposal**, nobody else has agreed. Points that still depend on someone are marked **open**.
 Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, **merged into `AI` on 29 November, not into `main`**), which changes `ExtractConfig.fingerprint()` and therefore `chunk_config_hash`. The same procedure serves any new `chunk_config` (a changed setting, a new `pipeline_version`) or `embedding_version`.
 
 ## Decisions (AI, Zaid)
@@ -15,6 +15,8 @@ Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, **merged into `AI` on 29 November,
 | D6 | **v1 is kept 7 days after the swap.** | "v1 after the swap" |
 | D7 | The rebuild job **screens every chunk with AI's `screen_block`** before the swap (30 November: sentence by sentence, not `screen_text` on the whole chunk); **any finding** sends the whole chunk to quarantine automatically. | step 6 |
 | D8 | A page that still fails **temporarily** (5% or less, no whole site) is **removed from the live index at the swap**: its v1 does not stay, because search must not return v1 and v2 together. Its URL stays on the re-fetch list and it comes back as v2 at the first re-crawl (DE-09 schedule). v1 (7 days) is **for rollback only**. The number of such pages goes into the rebuild report. | "Pages removed at the swap" |
+| D9 | `robots.txt` answered with **401 or 403 is permanent**. `robots.txt` not available for another reason (**429, over 512 KB, redirect problems**) is **temporary**, like a 5xx or a timeout (Zaid, recorded 5 December). | step 2, `de-refetch-job.md` |
+| D10 | The **"whole site" rule applies only to a host with 3 or more pages that needed a re-fetch**. A host with fewer follows the rules of a single page (agreed with Zaid, 30 Nov, his review of PR #52). | step 2, `de-refetch-job.md` |
 
 D1 agrees with `ai/docs/ai/extraction.md`, line 77 on `AI` (expired pages "are re-fetched first").
 
@@ -102,7 +104,7 @@ A reader sees the old set or the new set. Backend's tables are not touched (no r
 **What the code on this branch does today, so "comes back at the first re-crawl" is not automatic yet** (read, not tried):
 
 1. **Nothing runs the re-crawl schedule:** `due_for_recrawl()` exists and no job calls it.
-2. **A source whose `robots.txt` could not be reached is recorded `robots_allowed = false`**, and `due_for_recrawl()` never lists such a source again. A fix is written on a local branch (`fix/fetcher-robots-state`), not merged. Without it these pages do **not** come back.
+2. **A source whose `robots.txt` could not be reached keeps the `robots_allowed` it had** (the fetcher reports nothing for it), so `due_for_recrawl()` still lists it. **A source already recorded `false` before this change stays `false`** and is never listed again: there is no clean-up step. A 401 or 403 on `robots.txt`, and a rule that forbids the URL, are recorded `false`.
 3. A page is due only when its `fetched_at` is older than its window, so a page fetched shortly before the failure waits for the window.
 4. A 304 answer would store nothing. Validators live in memory only today, so this needs a crawler that already holds them.
 5. An accepted page with unchanged content is processed again under the new config (`_find_document` finds no chunks for it). A **rejected** one is not (case 4); it was not in search anyway.
@@ -120,7 +122,7 @@ A reader sees the old set or the new set. Backend's tables are not touched (no r
 
 - Step 2 gets the raw HTML of rejected documents too, and step 5 screens every rejected document again, whatever the reason. v1's rejections are not carried over.
 - A rejected document that cannot be fetched stays rejected. It is counted separately.
-- **The normal pipeline needs a fix** (`skillforge_data/pipeline/process.py`, `_find_document`, lines 227-242). A rejected page counts as done when `status = 'cleaned'` and `pipeline_version` matches; the chunk config is not looked at, and a rejected page has no chunk that would record it.
+- **The normal pipeline needs a fix** (`skillforge_data/pipeline/process.py`, `_find_document`, lines 238-253). A rejected page counts as done when `status = 'cleaned'` and `pipeline_version` matches; the chunk config is not looked at, and a rejected page has no chunk that would record it.
   - Shown by the second example in "Two known gaps, as example tests" below.
   - Workaround without a schema change, not tested: raise `pipeline_version` with the AI upgrade. `record_document_version()` does not update it for an unchanged document, so a page still rejected would be screened on every crawl.
   - A real fix records the config that gave the verdict: a column is **open (Backend)**.
