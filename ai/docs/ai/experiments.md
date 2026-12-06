@@ -1,6 +1,6 @@
 # Experiments: the log, and how each result is reproduced (AI-25)
 
-**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **31 final entries: 31 reproduce.** Every final entry on this branch reproduces (30 Nov 2026).
+**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **34 final entries: 34 reproduce.** Every final entry on this branch reproduces (30 Nov 2026).
 
 ```bash
 cd ai
@@ -192,6 +192,17 @@ cd ai
 - **Final:** `architect-seed-2026-11-29`, the 10 seed requests with `--writers`: **AI-12 PASSED** (10 of 10 valid, all with traced sources) and **AI-13 PASSED** (22 of 22 reference files, 0 uncited claims, spot-check 10 of 10 supported against a bar of 9). $0.7553.
 - **Re-scored** from the tracked id-only runs (`runs/20261129T230224Z`, `runs/20261129T230704Z`): every set metric, the knowledge metrics, the writer counts and both verdicts match. The spot-check is the AI Lead's recorded review (`human_review`), a judgement taken from the report, not a metric.
 - **Recorded at** ab90f19, the code both runs ran at.
+
+### E17, AI-20 cost and latency per skill (live)
+**Target, fixed by the AI Lead before any AI-20 run:** cost per skill median at most $0.08 and p95 at most $0.15; latency per skill p95 at most 75 s (request text to written skill, without the time a user takes to answer questions).
+**Run rule, decided before Run A and Run B** (an `md_addendum` in both reports): Run A runs end to end for the as-shipped baseline and each skill's analyze step; Run B runs in labels mode, exactly E15's setup, as the AI-12/AI-13 re-gate for the writers on Haiku. AI-20's cost per skill = Run B's design and writers + Run A's analyze step for the same skill; latency the same way.
+- **Final:** `architect-dev-e2e-2026-11-30`, the pilot (dev d-07, d-10, end to end, tuned config at 7044347): the writers on Haiku accept the reference schema; the Architect's prompt cache writes. $0.1253.
+- **Final:** `architect-seed-e2e-2026-11-30`, Run A (seed, end to end, as shipped at a499bab): per skill median $0.049, max $0.095 (the 3 skills with passages $0.085 to $0.095); the analyze step $0.013 per skill; latency median 22.3 s, max 51.2 s. Its AI-12/AI-13 verdicts do not count (7 of 10 skills found no passages end to end). $0.5901.
+- **Final:** `architect-seed-2026-11-30`, Run B (seed, labels mode, tuned at 7044347): **AI-12 PASSED** (10 of 10 with traced sources) and **AI-13 PASSED** (22 of 22 reference files, 0 uncited, 2 dropped of 175, spot-check 10 of 10 supported against a bar of 9); weakly supported 14% (bar: Run A's 11% + 5 points). $0.3973 (E15, the same setup on Sonnet writers: $0.7553).
+- **AI-20 verdict: MET.** Cost per skill (Run B + Run A's analyze step, n=10): median **$0.045**, p90 $0.085, max (p95 at n=10) **$0.094**. Latency: median 28.2 s, p90 34.9 s, max **36.9 s**.
+- **Re-scored** from the tracked id-only runs (`runs/20261130T085604Z`, `runs/20261130T091105Z`, `runs/20261130T105348Z`): every set metric, the writer counts and the verdicts match.
+- **Follow-ups (outside AI-20):** the writers are not wired into `RealPipeline.design` (the shipped pipeline writes no reference files or trigger descriptions); retrieval matches an equal domain or a path prefix only, so an analyzer subdomain that no passage is tagged with finds nothing (also on the real retriever); pinning OpenRouter's provider routing could raise the prompt-cache hit rate (5 of 10 in Run B).
+- **AI-20 spend:** $1.1127 of $2.00.
 
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun (`analyzer-gate-2026-11-28`).

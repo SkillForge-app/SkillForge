@@ -55,6 +55,11 @@ class ModelRole(BaseModel):
     dimensions: int | None = Field(default=None, gt=0)  # embedding roles only
     local: LocalModel | None = None  # required for a "local/..." model
     query_prefix: str = ""  # embedding roles: put before a search query (e.g. BGE's instruction)
+    # Provider prompt caching (AI-20): mark the system message as a cache breakpoint, so calls
+    # within the cache lifetime (5 minutes) read the static prefix at the model's cache-read
+    # price instead of paying for it again (priced per model in models.yaml's model_info, e.g.
+    # Sonnet 5.5 $0.10/M, 0.05x input). The prompt text is sent unchanged.
+    prompt_cache: bool = False
 
     @model_validator(mode="after")
     def _no_embedding_fallbacks(self) -> "ModelRole":
@@ -63,6 +68,8 @@ class ModelRole(BaseModel):
                 "embedding roles cannot have fallbacks: another model's vectors are not "
                 "comparable and would corrupt the index"
             )
+        if self.dimensions is not None and self.prompt_cache:
+            raise ValueError("embedding roles have no prompt to cache: drop `prompt_cache`")
         if self.model.startswith(LOCAL_PREFIX) != (self.local is not None):
             raise ValueError(f"a {LOCAL_PREFIX!r} model needs `local` pins, and only it")
         if self.local is not None and self.dimensions is None:

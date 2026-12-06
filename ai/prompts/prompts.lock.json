@@ -40,11 +40,11 @@
     "version": 1
   },
   "writers/references": {
-    "sha256": "690768da70df4f2347a4f046c2210c67651a534bdae7f81dab5c694af8a20a66",
-    "version": 1
+    "sha256": "48b21a8ba00db557809045c16ebede22f69d3c3dc4d414764703049ef11721fc",
+    "version": 2
   },
   "writers/triggers": {
-    "sha256": "063e4c41f41bfc6ff73e93b2784707ee31800eb999d373374c63e81f6c50acd9",
-    "version": 1
+    "sha256": "f808774e90913a610b428bd64be75ec84338b5dfa5f56aea3fa23e8c306fbc3b",
+    "version": 2
   }
 }

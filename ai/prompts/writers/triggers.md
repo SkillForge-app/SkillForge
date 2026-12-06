@@ -1,7 +1,7 @@
 ---
 id: writers/triggers
-version: 1
-model_role: architect
+version: 2
+model_role: writer
 description: Write a skill's trigger description, the text an agent reads to decide when to load it
 inputs: [skill_name, skill_title, summary, use_when, avoid_when, limit, previous, issues]
 ---

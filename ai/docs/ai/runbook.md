@@ -99,7 +99,7 @@ What each AI alert means and what to do. The rules are in `ai/ops/alerts.yaml` a
 - **Escalate:** it's a page: the AI lead at once. The key's credit and limits: DevOps (`devops/runbooks/llm-budget.md`). Abusive users: Backend. Spend nobody can explain: treat the key as leaked (`devops/runbooks/leaked-secret.md`).
 
 ### AISkillCostHigh
-- **Means:** p95 cost per skill is above $1.20 (80% of the $1.50 production budget). More skills will soon stop with `budget_exceeded`.
+- **Means:** p95 cost per skill is above $0.19, twice its measured p95 ($0.094, AI-20's E17 runs). Skills cost far more than measured; the $0.50 production budget is next, and skills over it stop with `budget_exceeded`.
 - **Check:** *SkillForge AI: models and cost* → "Cost per skill (whole skill, at its design step)". In the logs: the `skillforge.pipeline` records of the most expensive `skill_run`s.
 - **Do:**
   1. Look at the expensive runs' steps (`skillforge.pipeline` records by `skill_run`): many design attempts (repairs) or fallback models?

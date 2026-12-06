@@ -146,10 +146,11 @@ def spec_chars() -> float:
     return statistics.mean(len(json.dumps(s.model_dump(mode="json"), indent=1)) for s in specs)
 
 
-def _prices() -> tuple[dict[str, Any], dict[str, Any], int]:
-    """(primary model prices, the most expensive link's prices, the role's max_tokens)."""
+def _prices(prompt_id: str = GENERATE) -> tuple[dict[str, Any], dict[str, Any], int]:
+    """(primary model prices, the most expensive link's prices, the role's max_tokens) of the
+    model role that `prompt_id` asks for (AI-20: the writers have their own role)."""
     config = load_config()
-    role = config.role(load_prompt(GENERATE).meta.model_role)
+    role = config.role(load_prompt(prompt_id).meta.model_role)
     infos = [i for i in (config.info_for(m) for m in (role.model, *role.fallbacks)) if i]
     primary = config.info_for(role.model)
     if not primary or not infos:
@@ -265,9 +266,7 @@ def estimate(
     )
     writer_note = None
     if writers:
-        w_expected, w_high, w_worst, writer_note = _writers(
-            found_all, tokens_from, primary, attempt_worst
-        )
+        w_expected, w_high, w_worst, writer_note = _writers(found_all, tokens_from)
         expected, high, worst = expected + w_expected, high + w_high, worst + w_worst
     n = len(items)
     return Estimate(
@@ -285,14 +284,23 @@ def estimate(
     )
 
 
+def _attempt_worst(prompt_id: str, tokens_in: float) -> float:
+    """One attempt at its worst on the most expensive link of the prompt's role: a reply just
+    under max_tokens that fails the schema, then the gateway's repair call, which carries it."""
+    _, worst_info, max_tokens = _prices(prompt_id)
+    return _cost(worst_info, tokens_in, max_tokens) + _cost(
+        worst_info, tokens_in + max_tokens, max_tokens
+    )
+
+
 def _writers(
-    found_all: Sequence[Research],
-    tokens_from: Path | None,
-    primary: dict[str, Any],
-    attempt_worst: Any,
+    found_all: Sequence[Research], tokens_from: Path | None
 ) -> tuple[float, float, float, str]:
     """(expected, high, worst, a note) for the writers: on every request with passages (only a
-    valid spec gets them, so this counts as if every spec were valid)."""
+    valid spec gets them, so this counts as if every spec were valid). Each writer is priced by
+    its own prompt's model role (AI-20: `writer`, not the Architect's)."""
+    ref_price, _, _ = _prices(REFERENCES_PROMPT)
+    trig_price, _, _ = _prices(TRIGGERS_PROMPT)
     ref_out, ref_high = (float(x) for x in WRITER_OUTPUT_ASSUMPTION["references"])
     trig_out, trig_high = (float(x) for x in WRITER_OUTPUT_ASSUMPTION["triggers"])
     ref_calls = REFERENCES_ASSUMED * WRITER_CALLS_ASSUMED
@@ -314,12 +322,13 @@ def _writers(
         ref_in, trig_in = writer_input_tokens(found)
         ref_in = scale_ref if scale_ref is not None else ref_in
         trig_in = scale_trig if scale_trig is not None else trig_in
-        expected += ref_calls * _cost(primary, ref_in, ref_out)
-        expected += trig_calls * _cost(primary, trig_in, trig_out)
+        expected += ref_calls * _cost(ref_price, ref_in, ref_out)
+        expected += trig_calls * _cost(trig_price, trig_in, trig_out)
         # high: REFERENCES_HIGH references, each written and repaired; the triggers too
-        high += REFERENCES_HIGH * 2 * _cost(primary, ref_in + ref_high, ref_high)
-        high += 2 * _cost(primary, trig_in + trig_high, trig_high)
-        worst += REFERENCES_HIGH * 2 * attempt_worst(ref_in) + 2 * attempt_worst(trig_in)
+        high += REFERENCES_HIGH * 2 * _cost(ref_price, ref_in + ref_high, ref_high)
+        high += 2 * _cost(trig_price, trig_in + trig_high, trig_high)
+        worst += REFERENCES_HIGH * 2 * _attempt_worst(REFERENCES_PROMPT, ref_in)
+        worst += 2 * _attempt_worst(TRIGGERS_PROMPT, trig_in)
     note = (
         f"{len(cited)} specs x ({ref_calls:.1f} references calls, {ref_out:,.0f} output tokens "
         f"each, + {trig_calls:.1f} triggers calls, {trig_out:,.0f} each); {basis}"
