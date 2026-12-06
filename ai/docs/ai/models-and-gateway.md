@@ -1,16 +1,18 @@
 # LLM gateway, prompts and models
 
-Owner: Track A (AI Lead). This page is Track A's part of AI-22: "Model and prompt documentation: models used, limits, known failure cases". Track B's part is `prompts-and-skill-writing.md` (Yousef; not on any branch yet).
+Owner: Track A (AI Lead). This page is Track A's part of AI-22: "Model and prompt documentation: models used, limits, known failure cases". Track B's part is [prompts-and-skill-writing.md](prompts-and-skill-writing.md): each Skill Architect, writer and evaluation prompt, its inputs, schema, limits and known failure cases, and how to change a prompt safely.
 It covers contracts **A1** (LLM gateway call) and **A2** (prompt file format and loader), the models each role uses ([Model roles](#model-roles)), their [limits](#limits), and the [known failure cases](#known-failure-cases).
 
 Every LLM call and every embedding in SkillForge goes through `core.llm`.
 Do not call a provider SDK or LiteLLM directly. If you do, the call is not logged, has no cost tracking and cannot be faked in tests.
 
-**What this page describes (2026-11-30).** `origin/AI` at c451045, plus four open branches. A statement that is only on one of them names it:
-- **#53** (`AI-06-fix`): safety prompt v3 and the hold-out gate (E14).
-- **#54** (`AI-12-architect-v1`): Architect v1 with web knowledge, the writers (AI-13, AI-14), the cited schema (E15).
-- **AI-20** (branch `AI-20`, PR to follow #53 and #54): the `writer` role on Haiku, prompt caching on the Architect, the measured budgets (E17). It merges #53 and #54.
-- **#55** (`AI-24-ratings`): ratings to optimizer priorities. It makes no model call (`core/feedback/` imports only `ConfigError` from `core.llm`), so it adds nothing to this page.
+**What this page describes (2026-12-07).** `origin/AI` at 59ce578. Since the first version of this page (c451045, 30 Nov), AI has merged:
+- **#54** (e71d799): Architect v1 with web knowledge, the writers (AI-13, AI-14), the cited schema (E15).
+- **#53** (2f0b1bd): safety prompt v3 and the hold-out gate (E14).
+- **#55** (0191472): ratings to optimizer priorities. It makes no model call (`core/feedback/` imports only `ConfigError` from `core.llm`), so it adds nothing to this page.
+- **#64** (a5a609d): the AI-17 input, E15's trigger descriptions for the seed release. No model call.
+- **#68** (2ecab00, AI-20): the `writer` role on Haiku, prompt caching on the Architect, the measured budgets (E17).
+- **#72** (59ce578, AI-17): the `evaluation/trigger` prompt on the `judge` role and the trigger accuracy run (E18).
 
 Experiment ids (E1, E2, ...) are the entries of `ai/evaluation/experiments.yaml`, described in [experiments.md](experiments.md).
 
@@ -20,9 +22,9 @@ Experiment ids (E1, E2, ...) are the entries of `ai/evaluation/experiments.yaml`
 |------|-------|
 | `complete()` / `embed()` contract and `FakeGateway` | Ready (PR 1) |
 | Prompt file format, loader, version lock | Ready (PR 1) |
-| Real LiteLLM backend: retries, fallbacks, JSON repair, cost per call (AI-02) | Ready (PR 2). It is the default backend. Checked live through OpenRouter by the AI-05, AI-06, AI-07, AI-12/13 and AI-20 evaluation runs (E7, E9, E12 to E15, E17; reports in `ai/evaluation/*/reports/`) |
-| Production limits: fallbacks, budgets, rate limits, deadlines (AI-21) | Ready ([production-config.md](production-config.md)). Budgets measured by AI-20 (E17, branch `AI-20`) |
-| `writer` role and prompt caching (AI-20) | On branch `AI-20` (commit 7044347), not merged |
+| Real LiteLLM backend: retries, fallbacks, JSON repair, cost per call (AI-02) | Ready (PR 2). It is the default backend. Checked live through OpenRouter by the AI-05, AI-06, AI-07, AI-12/13, AI-20 and AI-17 evaluation runs (E7, E9, E12 to E15, E17, E18; reports in `ai/evaluation/*/reports/`) |
+| Production limits: fallbacks, budgets, rate limits, deadlines (AI-21) | Ready ([production-config.md](production-config.md)). Budgets measured by AI-20 (E17, #68) |
+| `writer` role and prompt caching (AI-20) | Ready (#68) |
 
 ## Setup
 
@@ -156,14 +158,14 @@ Code and prompts ask for a **role**, never a model name. Roles live in `core/llm
 |------|----------|---------------|---|---|---|---|
 | `default` | Anything without a better role (`evaluation/answer`) | `openrouter/anthropic/claude-sonnet-5.5` | 16000 | 120 | 2 | no |
 | `analysis` | Request Analyzer, AI-05 (`analysis/request` v3) | `openrouter/anthropic/claude-sonnet-5.5` | 16000 | 120 | 2 | no |
-| `safety` | Safety screen, AI-06 (`analysis/safety`: v1 on `origin/AI`, v3 on #53) | `openrouter/anthropic/claude-sonnet-5.5` | 16000 | 120 | 2 | no |
-| `architect` | Skill Architect, AI-07/AI-12 (`architect/generate` v3, `architect/repair` v1; on #54 also `architect/generate-cited` v1, `architect/repair-cited` v1); `evaluation/ai15_refine` | `openrouter/anthropic/claude-sonnet-5.5` | 24000 | 300 | 2 | yes, on branch `AI-20` |
-| `writer` (branch `AI-20`) | Reference-file writer, AI-13 (`writers/references` v2); trigger-description writer, AI-14 (`writers/triggers` v2) | `openrouter/anthropic/claude-haiku-5.5` | 16000 | 90 | 2 | no |
+| `safety` | Safety screen, AI-06 (`analysis/safety` v3) | `openrouter/anthropic/claude-sonnet-5.5` | 16000 | 120 | 2 | no |
+| `architect` | Skill Architect, AI-07/AI-12 (`architect/generate` v3, `architect/repair` v1, `architect/generate-cited` v1, `architect/repair-cited` v1); `evaluation/ai15_refine` | `openrouter/anthropic/claude-sonnet-5.5` | 24000 | 300 | 2 | yes |
+| `writer` | Reference-file writer, AI-13 (`writers/references` v2); trigger-description writer, AI-14 (`writers/triggers` v2) | `openrouter/anthropic/claude-haiku-5.5` | 16000 | 90 | 2 | no |
 | `extraction` | Cheap, high-volume work on scraped pages: the AI-19 LLM screen (`knowledge/injection`) | `openrouter/anthropic/claude-haiku-5.5` | 16000 | 90 | 2 | no |
-| `judge` | LLM-as-judge in evaluation, AI-16 (`evaluation/judge`) | `openrouter/anthropic/claude-sonnet-5.5` | 16000 | 120 | 2 | no |
+| `judge` | LLM-as-judge in evaluation, AI-16 (`evaluation/judge`); the AI-17 trigger classifier (`evaluation/trigger` v2) | `openrouter/anthropic/claude-sonnet-5.5` | 16000 | 120 | 2 | no |
 | `embedding` | Gap Checker, retrieval (AI-08, AI-11) | `local/BAAI/bge-small-en-v1.5`, 384 dims, local (no key) | n/a | 60 | 0 | n/a |
 
-- **The writers on #54 use the `architect` role** (Sonnet, `writers/*` v1). Branch `AI-20` moves them to their own `writer` role on Haiku (`writers/*` v2, commit 7044347). Haiku was chosen because every claim a writer produces is checked in code (citations, support score), and AI-12/AI-13 were re-gated on it: **PASSED** in E17 Run B (`architect-seed-2026-11-30`: 22 of 22 reference files, 0 uncited, spot-check 10 of 10), at $0.3973 against $0.7553 for the same setup with Sonnet writers (E15).
+- **The writers moved from Sonnet to Haiku in AI-20.** In E15 they ran on the `architect` role (Sonnet, `writers/*` v1); #68 gave them their own `writer` role on Haiku (`writers/*` v2). Haiku was chosen because every claim a writer produces is checked in code (citations, support score), and AI-12/AI-13 were re-gated on it: **PASSED** in E17 Run B (`architect-seed-2026-11-30`: 22 of 22 reference files, 0 uncited, spot-check 10 of 10), at $0.3973 against $0.7553 for the same setup with Sonnet writers (E15).
 - **`reasoning_effort` is unset on every role** (`models.yaml`), so each model runs at its provider default. AI-20 left it that way on purpose for the gated roles (analysis, safety, architect): a change means re-running that role's gate.
 - **The Architect's 24000 and 300 s** come from writing a whole SkillSpec with thinking (`models.yaml`; E13 measured about 1,900 output tokens per call, [skill-architect.md](skill-architect.md#results)).
 
@@ -173,7 +175,7 @@ To switch one role without editing the file, set `SKILLFORGE_MODEL_<ROLE>=<provi
 | Roles | Chain |
 |---|---|
 | default, analysis, safety, architect, judge | `openrouter/anthropic/claude-sonnet-5.5` → `openrouter/anthropic/claude-opus-5.5` → `anthropic/claude-sonnet-5-5` |
-| writer (branch `AI-20`), extraction | `openrouter/anthropic/claude-haiku-5.5` → `openrouter/anthropic/claude-sonnet-5.5` → `anthropic/claude-haiku-5-5` |
+| writer, extraction | `openrouter/anthropic/claude-haiku-5.5` → `openrouter/anthropic/claude-sonnet-5.5` → `anthropic/claude-haiku-5-5` |
 | embedding | none (not allowed) |
 
 - **Never a weaker model.** Safety and spec quality don't drop during an incident. A fallback costs more: Opus is about 2x Sonnet, and `AIFallbackRateHigh` watches the rate.
@@ -204,20 +206,20 @@ To switch one role without editing the file, set `SKILLFORGE_MODEL_<ROLE>=<provi
 
 | Model | Input | Output | Cache write | Cache read | Source |
 |---|---|---|---|---|---|
-| Sonnet 5.5 | 2.00 | 10.00 | 2.50 | 0.10 (0.20 on `origin/AI`; corrected on branch `AI-20`) | `openrouter.ai/api/v1/models` (2026-10-24; cache read 2026-11-30) and Anthropic's pricing page |
+| Sonnet 5.5 | 2.00 | 10.00 | 2.50 | 0.10 | `openrouter.ai/api/v1/models` (first 2026-10-24; all re-checked 2026-12-05, also per provider) and Anthropic's pricing page |
 | Haiku 5.5 | 0.10 (0.50 above 100k input tokens) | 0.50 (2.50 above 100k) | 0.125 | 0.01 | same |
 | Opus 5.5 (fallback only) | 4.00 | 20.00 | 5.00 | 0.20 | same |
 
 - **The direct-API entries carry the same prices** as the OpenRouter ones; `tests/llm/test_config_and_usage.py` checks every pair.
 - **These prices are only the fallback.** The cost a report or a budget uses is OpenRouter's billed figure whenever it is there (step 1 above).
 
-Role fields: `model`, `fallbacks`, `num_retries`, `timeout_s`, `max_tokens`, `reasoning_effort` (low to max), `temperature`, `prompt_cache` (branch `AI-20`); for embedding roles only, `dimensions`, `query_prefix`, and `local` (the pins, required for a `local/` model).
+Role fields: `model`, `fallbacks`, `num_retries`, `timeout_s`, `max_tokens`, `reasoning_effort` (low to max), `temperature`, `prompt_cache`; for embedding roles only, `dimensions`, `query_prefix`, and `local` (the pins, required for a `local/` model).
 
 - **Claude 5.5 roles have no `temperature`.** Sonnet 5.5 and Haiku 5.5 reject any non-default value with a 400 error, and LiteLLM refuses it before sending.
 - **`max_tokens` is 16000, 24000 on the Architect.** These models think before answering, and the thinking counts toward `max_tokens`. The environment caps it (see [Limits](#limits)).
 - **`reasoning_effort` is a cost lever per role.** AI-20 left it unset on every gated role (analysis, safety, architect): changing it means re-running that role's gate.
-- **`prompt_cache: true` caches the system prompt** (branch `AI-20`, `core/llm/config.py`, `core/llm/litellm_gateway.py`). The gateway asks LiteLLM for one cache breakpoint at the end of the system message (`cache_control_injection_points`); the text is sent unchanged.
-  - **Price:** calls within 5 minutes read that prefix at 0.1x the input price; writing it costs 1.25x. OpenRouter's reported `cost_usd` includes both, which is how the saving shows: `CallRecord` has no cache-token fields (contract A1 is shared with Track B).
+- **`prompt_cache: true` caches the system prompt** (AI-20, `core/llm/config.py`, `core/llm/litellm_gateway.py`). The gateway asks LiteLLM for one cache breakpoint at the end of the system message (`cache_control_injection_points`); the text is sent unchanged.
+  - **Price:** calls within 5 minutes read that prefix at the model's cache-read price, which differs by model: Sonnet 5.5 $0.10/MTok and Opus 5.5 $0.20/MTok (0.05x input), Haiku 5.5 $0.01/MTok (0.1x input; $0.05/MTok for prompts over 100K tokens). A 5-minute write costs 1.25x input. Checked on 2026-12-05 against OpenRouter and Anthropic's pricing page, which agree (`models.yaml`, the `model_info` header). OpenRouter's reported `cost_usd` includes both, which is how the saving shows: `CallRecord` has no cache-token fields (contract A1 is shared with Track B).
   - **On the `architect` only** (E17). Analysis and safety keep exactly the requests their gates measured (E12, E14). The reference writer's system message holds per-request chunk ids, so it would never hit.
   - **How often it hits:** see [Prompt-cache hit rate](#prompt-cache-hit-rate-across-openrouter-providers).
 - **Embedding roles cannot have `fallbacks`.** Vectors from another model are not comparable, and would silently corrupt the pgvector index. `models.yaml` fails to load if you try. Nor `prompt_cache`: they have no prompt.
@@ -265,19 +267,19 @@ No live gated run has hit the output cap: the E13 gate had no cut-off ([skill-ar
 
 - **Waiting:** a call waits up to `max_wait_s` (30 s) for a slot, then raises `LLMUnavailable`; the pipeline returns `retry_later`.
 - **Per process:** N workers allow N times these numbers. Provider 429s are retried with backoff regardless.
-- **The `writer` role** (branch `AI-20`) has no entry of its own, so `default_role` applies.
+- **The `writer` role** has no entry of its own, so `default_role` applies.
 
 ### Budgets and deadlines
 | | dev | staging | production | Where it comes from |
 |---|---|---|---|---|
-| Per skill (`skill_run`) | $5.00 | $1.00 (`origin/AI`: $3.00) | **$0.50** (`origin/AI`: $1.50) | AI-20, E17 (branch `AI-20`) |
+| Per skill (`skill_run`) | $5.00 | $1.00 | **$0.50** | AI-20, E17 (#68; before it $3.00 and $1.50) |
 | Per step without a `skill_run` (analyze / clarify / design) | $1 / $1 / $4 | $0.20 / $0.20 / $0.60 | $0.10 / $0.10 / $0.30 | same |
 | Step deadline (analyze / clarify / design) | 120 / 120 / 600 s | same | same | the latency alerts (`environments.yaml` header) |
 | Daily spend for `AILLMSpendRateHigh` | $20 | $30 | $150 | not measured yet: needs real traffic |
 
 - **What the production budget is built from** (E17, `environments.yaml` header): a skill costs median **$0.045**, p95 **$0.094** (n=10, the cited path, writers on Haiku). $0.50 = max(5 x p95, the worst case of 3 Architect attempts on the Opus fallback + the writers + an analyze step on the fallback, about $0.33). Analyze and clarify: 5 x their p95 ($0.0134), rounded up. Design: the rest.
 - **Latency measured with it** (E17): median 28.2 s, max 36.9 s per skill, against a target p95 of 75 s.
-- **`AISkillCostHigh`** fires above $0.19, 2 x the measured p95 (`ai/ops/alerts.yaml` on branch `AI-20`; $1.20 on `origin/AI`).
+- **`AISkillCostHigh`** fires above $0.19, 2 x the measured p95 (`ai/ops/alerts.yaml`; $1.20 before #68).
 - **Re-measure** (a new E-run) after a change of model, prompt or `reasoning_effort` on a role in the per-skill path ([production-config.md](production-config.md)).
 - **Evaluation runs** have their own cap: `--live` needs `--budget-usd`, and the run refuses or stops at it ([experiments.md](experiments.md#adding-an-experiment)).
 
@@ -289,12 +291,12 @@ No live gated run has hit the output cap: the E13 gate had no cut-off ([skill-ar
 | full `SkillSpec` | more than the draft | refused by every host | E13, `architect-dev-2026-11-28` (invalid) |
 | `SkillSpecDraft` (value constraints dropped) | 12 / 49 / 19 | refused by every host | E13, `architect-dev-2026-11-28-2` (invalid) |
 | **`SkillSpecResponse`** (also drops the fields the model never writes) | 9 / 33 / 15 | accepted | a one-request probe on 2026-11-29; E13 gate PASSED 103/103 (PR #44) |
-| **`SkillSpecCitedResponse`** (`SkillSpecResponse` + one flat `references` list) | 10 / 37 / 17 | accepted | E15, `architect-dev-2026-11-29-2` (#54) |
+| **`SkillSpecCitedResponse`** (`SkillSpecResponse` + one flat `references` list) | 10 / 37 / 17 | accepted | E15, `architect-dev-2026-11-29-2` |
 
 - **Why trimming works:** in strict mode every field is required, so the grammar grows with the schema's structure (objects, properties, arrays), not with its value constraints. Dropping patterns and lengths alone did not help (the draft row).
 - **Nothing is lost:** `enforce` and the full `validate_spec` still run on every reply, and a broken constraint comes back through the repair loop as a coded issue ([skill-architect.md](skill-architect.md)).
 - **The shapes are pinned** by `tests/agents/test_spec_draft.py`. Growing either schema needs a new live check.
-- **The writers' schemas** (#54) are small. The reference schema was accepted on Haiku in the E17 pilot (`architect-dev-e2e-2026-11-30`).
+- **The writers' schemas** are small ([prompts-and-skill-writing.md](prompts-and-skill-writing.md#writer-prompts)). The reference schema was accepted on Haiku in the E17 pilot (`architect-dev-e2e-2026-11-30`).
 - **Fallback, documented but not built:** JSON mode (`response_format={"type": "json_object"}`) sends no schema, so there is no grammar; the gateway's schema repair still applies. The same 2026-11-29 probe got HTTP 200 for it, with one unknown field in the first reply.
 
 ### Embeddings
@@ -303,13 +305,13 @@ No live gated run has hit the output cap: the E13 gate had no cut-off ([skill-ar
 
 ## Known failure cases
 
-Each case: what you see, the evidence, and what is done about it. "Open" means nothing in the code handles it yet.
+Each case: what you see, the evidence, and what is done about it. "Open" means nothing in the code handles it yet. Failure cases of individual Skill Architect, writer and evaluation prompts (E13, E15, E17, E18) are in [prompts-and-skill-writing.md](prompts-and-skill-writing.md).
 
 ### Grammar too large: HTTP 400 on every host
 - **What you see:** every call of a role fails with HTTP 400 on every host (Google, Anthropic, Azure), on Sonnet 5.5 and the Opus 5.5 fallback, with no tokens and no cost. A 400 is not transient, so the gateway moves straight down the chain (`_classify`) and raises `LLMUnavailable` at the end: **it looks like an outage, not a schema problem.** The cause is in the call log's `error_detail`.
 - **Evidence:** E13, `architect-dev-2026-11-28` and `architect-dev-2026-11-28-2`, both invalid; the pause rule stopped each after 5 requests. Commits a5430ed and 3cc8cc3.
 - **Mitigation:** the trimmed schemas and their pinned shapes ([Structured output](#structured-output-the-grammar-size-limit)), 19ae080 in PR #44; JSON mode as the documented fallback.
-- **Status:** fixed for the Architect (E13 gate PASSED, 103 of 103) and the cited path (E15, #54).
+- **Status:** fixed for the Architect (E13 gate PASSED, 103 of 103) and the cited path (E15).
 
 ### Refusals
 - **In the gateway:** a refusal (`finish_reason` `content_filter` or `refusal`, or a content-policy error) moves to the next link. If no link answers, the call raises `LLMRefused`, a subclass of `LLMOutputInvalid`.
@@ -319,7 +321,7 @@ Each case: what you see, the evidence, and what is done about it. "Open" means n
   - a refusal by the screening model is a block, category `other` (`tests/analysis/test_safety.py::test_screen_model_refusal_means_blocked`);
   - a refusal by the analyzer also blocks, even when the screen allowed (`::test_analyzer_refusal_means_blocked_even_if_screen_allowed`);
   - a screen that cannot run is `SafetyUnavailable`: nothing is generated and the user is asked to retry. `BudgetExceeded` passes through instead.
-- **After the screen:** the Architect turns `LLMRefused` into `ArchitectRefused` (`core/agents/architect.py`); on #54 the writers turn it into `WriterRefused` (`core/agents/writers/references.py`, `triggers.py`), counted as `writer_refused` in architect runs ([experiments.md](experiments.md#adding-an-experiment)).
+- **After the screen:** the Architect turns `LLMRefused` into `ArchitectRefused` (`core/agents/architect.py`); the writers turn it into `WriterRefused` (`core/agents/writers/references.py`, `triggers.py`), counted as `writer_refused` in architect runs ([experiments.md](experiments.md#adding-an-experiment)).
 
 ### Provider errors, and the pause rule
 - **Evidence:**
@@ -343,7 +345,7 @@ Each case: what you see, the evidence, and what is done about it. "Open" means n
 ### Retrieval: sibling subdomains never match
 - **What you see:** a skill designed without sources, with no warning, although the store holds passages for its area.
 - **Evidence:** E17. In the pilot (`architect-dev-e2e-2026-11-30`), d-07's analyzer named `medical/discharge-instructions`, and the passages are tagged `medical/patient-education`. In Run A (`architect-seed-e2e-2026-11-30`), 7 of the 10 seed skills found no passages end to end.
-- **Why:** a passage matches only an equal domain or a path prefix ([retrieval.md](retrieval.md), on branch `AI-20`). The real retriever uses the same rule, also in SQL. Only an empty index adds the `knowledge_unavailable` warning; "nothing found for the domain" does not ([skill-architect.md](skill-architect.md)).
+- **Why:** a passage matches only an equal domain or a path prefix ([retrieval.md](retrieval.md)). The real retriever uses the same rule, also in SQL. Only an empty index adds the `knowledge_unavailable` warning; "nothing found for the domain" does not ([skill-architect.md](skill-architect.md)).
 - **Mitigation:** open (follow-up from E17). The AI-12/AI-13 re-gate ran in labels mode (Run B) for this reason, decided before either seed run.
 
 ### Prompt-cache hit rate across OpenRouter providers
@@ -353,7 +355,7 @@ Each case: what you see, the evidence, and what is done about it. "Open" means n
 
 ### Writers not wired into `RealPipeline.design`
 - **What you see:** the shipped pipeline's design step writes no reference files (AI-13) and no trigger descriptions (AI-14). Nothing under `core/pipeline/` calls the writers.
-- **Evidence:** E17's follow-ups ([experiments.md](experiments.md), branch `AI-20`); [production-config.md](production-config.md) on branch `AI-20`. The AI-12/AI-13 results (E15, E17) come from the evaluation harness (`evaluation.architect run --writers`), which calls the writers after the Architect.
+- **Evidence:** E17's follow-ups ([experiments.md](experiments.md)); [production-config.md](production-config.md). The AI-12/AI-13 results (E15, E17) come from the evaluation harness (`evaluation.architect run --writers`), which calls the writers after the Architect.
 - **Mitigation:** open, outside AI-20. The production budgets already include the writers' cost (about $0.002 to $0.003 per skill on Haiku). Wiring them changes the per-skill path, so it needs a new E-run.
 
 ### Also seen: replies that fail validation, fixed by the repair
