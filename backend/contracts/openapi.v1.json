@@ -1,2298 +1,62 @@
 {
-  "openapi": "3.1.0",
-  "info": {
-    "title": "AgentForge Backend",
-    "version": "0.1.0"
-  },
-  "paths": {
-    "/": {
-      "get": {
-        "tags": [
-          "System"
-        ],
-        "summary": "API Welcome",
-        "operationId": "home__get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HomeResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/health": {
-      "get": {
-        "tags": [
-          "System"
-        ],
-        "summary": "Health Check",
-        "operationId": "health_check_health_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HealthResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects": {
-      "get": {
-        "tags": [
-          "Projects"
-        ],
-        "summary": "List Projects",
-        "operationId": "list_projects_api_v1_projects_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ProjectResponse"
-                  },
-                  "type": "array",
-                  "title": "Response List Projects Api V1 Projects Get"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "Projects"
-        ],
-        "summary": "Create Project",
-        "operationId": "create_project_api_v1_projects_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProjectCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects/{project_id}": {
-      "get": {
-        "tags": [
-          "Projects"
-        ],
-        "summary": "Get Project",
-        "operationId": "get_project_api_v1_projects__project_id__get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Project not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "Projects"
-        ],
-        "summary": "Update Project",
-        "operationId": "update_project_api_v1_projects__project_id__patch",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProjectUpdate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Project not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid project update",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Projects"
-        ],
-        "summary": "Delete Project",
-        "operationId": "delete_project_api_v1_projects__project_id__delete",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "404": {
-            "description": "Project not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Project has related records",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/specs/validate": {
-      "post": {
-        "tags": [
-          "SkillSpec Versions"
-        ],
-        "summary": "Validate Skillspec",
-        "operationId": "validate_skillspec_api_v1_specs_validate_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpecValidationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpecValidationResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects/{project_id}/versions": {
-      "post": {
-        "tags": [
-          "SkillSpec Versions"
-        ],
-        "summary": "Create Spec Version",
-        "operationId": "create_spec_version_api_v1_projects__project_id__versions_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpecVersionCreate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpecVersionResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Project not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Spec version conflict",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid SkillSpec or request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "SkillSpec Versions"
-        ],
-        "summary": "List Spec Versions",
-        "operationId": "list_spec_versions_api_v1_projects__project_id__versions_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SpecVersionResponse"
-                  },
-                  "title": "Response List Spec Versions Api V1 Projects  Project Id  Versions Get"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Project not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects/{project_id}/versions/diff": {
-      "get": {
-        "tags": [
-          "SkillSpec Versions"
-        ],
-        "summary": "Diff Spec Versions",
-        "operationId": "diff_spec_versions_api_v1_projects__project_id__versions_diff_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "from_version",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "title": "From Version"
-            }
-          },
-          {
-            "name": "to_version",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "title": "To Version"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpecVersionDiffResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Project or version not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid version comparison",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects/{project_id}/repositories": {
-      "post": {
-        "tags": [
-          "Repositories"
-        ],
-        "summary": "Create Repository",
-        "operationId": "create_repository_api_v1_projects__project_id__repositories_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RepositoryCreate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RepositoryResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Project not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "Repositories"
-        ],
-        "summary": "List Repositories",
-        "operationId": "list_repositories_api_v1_projects__project_id__repositories_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/RepositoryResponse"
-                  },
-                  "title": "Response List Repositories Api V1 Projects  Project Id  Repositories Get"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Project not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/repositories/{repository_id}": {
-      "get": {
-        "tags": [
-          "Repositories"
-        ],
-        "summary": "Get Repository",
-        "operationId": "get_repository_api_v1_repositories__repository_id__get",
-        "parameters": [
-          {
-            "name": "repository_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Repository Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RepositoryResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Repository not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "Repositories"
-        ],
-        "summary": "Update Repository",
-        "operationId": "update_repository_api_v1_repositories__repository_id__patch",
-        "parameters": [
-          {
-            "name": "repository_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Repository Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RepositoryUpdate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RepositoryResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Repository not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid repository update",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Repositories"
-        ],
-        "summary": "Delete Repository",
-        "operationId": "delete_repository_api_v1_repositories__repository_id__delete",
-        "parameters": [
-          {
-            "name": "repository_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Repository Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "404": {
-            "description": "Repository not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/runs": {
-      "post": {
-        "tags": [
-          "Runs"
-        ],
-        "summary": "Create Run",
-        "operationId": "create_run_api_v1_runs_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Project or spec version not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/runs/{run_id}": {
-      "get": {
-        "tags": [
-          "Runs"
-        ],
-        "summary": "Get Run",
-        "operationId": "get_run_api_v1_runs__run_id__get",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Run not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/runs/{run_id}/result": {
-      "post": {
-        "tags": [
-          "Runs"
-        ],
-        "summary": "Submit Run Result",
-        "operationId": "submit_run_result_api_v1_runs__run_id__result_post",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunResultCreate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Run not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Invalid run status transition",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/runs/{run_id}/download": {
-      "get": {
-        "tags": [
-          "Runs"
-        ],
-        "summary": "Download Run Files",
-        "description": "The compiled files of a completed run, as a zip.",
-        "operationId": "download_run_files_api_v1_runs__run_id__download_get",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Compiled skill ZIP archive",
-            "content": {
-              "application/zip": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            },
-            "headers": {
-              "Content-Disposition": {
-                "description": "Attachment filename",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Run or downloadable files not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Run not completed or artifact files unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/runs/{run_id}/download-link": {
-      "post": {
-        "tags": [
-          "Runs"
-        ],
-        "summary": "Create Package Download Link",
-        "operationId": "create_package_download_link_api_v1_runs__run_id__download_link_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PackageDownloadResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Admin access required"
-          },
-          "404": {
-            "description": "Run or package not found"
-          },
-          "409": {
-            "description": "Run is not completed"
-          },
-          "503": {
-            "description": "Package storage unavailable"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/design-runs": {
-      "post": {
-        "tags": [
-          "Design Runs"
-        ],
-        "summary": "Create Design Run",
-        "description": "Create a design run and enqueue its execution in RQ.",
-        "operationId": "create_design_run_api_v1_design_runs_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DesignRunCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DesignRunResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Project not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Design service unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/design-runs/{run_id}": {
-      "get": {
-        "tags": [
-          "Design Runs"
-        ],
-        "summary": "Get Design Run",
-        "operationId": "get_design_run_api_v1_design_runs__run_id__get",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DesignRunResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Design run not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects/{project_id}/design-runs": {
-      "get": {
-        "tags": [
-          "Design Runs"
-        ],
-        "summary": "List Design Runs",
-        "operationId": "list_design_runs_api_v1_projects__project_id__design_runs_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DesignRunResponse"
-                  },
-                  "title": "Response List Design Runs Api V1 Projects  Project Id  Design Runs Get"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Project not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/design-runs/{run_id}/answers": {
-      "post": {
-        "tags": [
-          "Design Runs"
-        ],
-        "summary": "Answer Design Run",
-        "description": "Submit answers and enqueue continuation of the design run in RQ.",
-        "operationId": "answer_design_run_api_v1_design_runs__run_id__answers_post",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DesignRunAnswers"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DesignRunResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Design run not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Run is not waiting for answers or already continuing",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Unknown question or invalid request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Design service unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/design-runs/{run_id}/events": {
-      "get": {
-        "tags": [
-          "Design Runs"
-        ],
-        "summary": "Design Run Events",
-        "description": "Stream persisted design run progress in chronological order.",
-        "operationId": "design_run_events_api_v1_design_runs__run_id__events_get",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          },
-          {
-            "name": "Last-Event-ID",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Last-Event-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Design run progress stream",
-            "content": {
-              "text/event-stream": {}
-            }
-          },
-          "404": {
-            "description": "Design run not found"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/benchmark/tasks": {
-      "get": {
-        "tags": [
-          "Benchmark"
-        ],
-        "summary": "List Benchmark Tasks",
-        "operationId": "list_benchmark_tasks_api_v1_benchmark_tasks_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/BenchmarkTaskResponse"
-                  },
-                  "type": "array",
-                  "title": "Response List Benchmark Tasks Api V1 Benchmark Tasks Get"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "Benchmark"
-        ],
-        "summary": "Create Benchmark Task",
-        "operationId": "create_benchmark_task_api_v1_benchmark_tasks_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BenchmarkTaskCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BenchmarkTaskResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Benchmark task already exists",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/benchmark/runs": {
-      "post": {
-        "tags": [
-          "Benchmark"
-        ],
-        "summary": "Create Benchmark Run",
-        "operationId": "create_benchmark_run_api_v1_benchmark_runs_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BenchmarkRunCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BenchmarkRunResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Referenced resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Repository project mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Worker queue unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/benchmark/runs/{run_id}": {
-      "get": {
-        "tags": [
-          "Benchmark"
-        ],
-        "summary": "Get Benchmark Run",
-        "operationId": "get_benchmark_run_api_v1_benchmark_runs__run_id__get",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BenchmarkRunResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Benchmark run not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/benchmark/runs/{run_id}/scorecard": {
-      "post": {
-        "tags": [
-          "Benchmark Scorecards"
-        ],
-        "summary": "Create Or Update Scorecard",
-        "operationId": "create_or_update_scorecard_api_v1_benchmark_runs__run_id__scorecard_post",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ScorecardCreate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScorecardResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Benchmark run not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "Benchmark Scorecards"
-        ],
-        "summary": "Get Scorecard",
-        "operationId": "get_scorecard_api_v1_benchmark_runs__run_id__scorecard_get",
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScorecardResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Benchmark run not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/benchmark/scorecards": {
-      "get": {
-        "tags": [
-          "Benchmark Scorecards"
-        ],
-        "summary": "List Scorecards",
-        "operationId": "list_scorecards_api_v1_benchmark_scorecards_get",
-        "parameters": [
-          {
-            "name": "spec_version_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Spec Version Id"
-            }
-          },
-          {
-            "name": "task_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Task Id"
-            }
-          },
-          {
-            "name": "repo_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Repo Id"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 100,
-              "minimum": 1,
-              "default": 20,
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Offset"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScorecardListResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/auth/{provider}/login": {
-      "get": {
-        "tags": [
-          "Authentication"
-        ],
-        "summary": "Oauth Login",
-        "operationId": "oauth_login_api_v1_auth__provider__login_get",
-        "parameters": [
-          {
-            "name": "provider",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "enum": [
-                "github",
-                "google"
-              ],
-              "type": "string",
-              "title": "Provider"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/auth/{provider}/callback": {
-      "get": {
-        "tags": [
-          "Authentication"
-        ],
-        "summary": "Oauth Callback",
-        "operationId": "oauth_callback_api_v1_auth__provider__callback_get",
-        "parameters": [
-          {
-            "name": "provider",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "enum": [
-                "github",
-                "google"
-              ],
-              "type": "string",
-              "title": "Provider"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/auth/register": {
-      "post": {
-        "tags": [
-          "Authentication"
-        ],
-        "summary": "Register",
-        "operationId": "register_api_v1_auth_register_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UserRegisterRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/auth/login": {
-      "post": {
-        "tags": [
-          "Authentication"
-        ],
-        "summary": "Login",
-        "operationId": "login_api_v1_auth_login_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UserLoginRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/auth/me": {
-      "get": {
-        "tags": [
-          "Authentication"
-        ],
-        "summary": "Me",
-        "operationId": "me_api_v1_auth_me_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/auth/admin/check": {
-      "get": {
-        "tags": [
-          "Authentication"
-        ],
-        "summary": "Admin Check",
-        "operationId": "admin_check_api_v1_auth_admin_check_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/skills/requests": {
-      "post": {
-        "tags": [
-          "Skill Requests"
-        ],
-        "summary": "Create Request",
-        "operationId": "create_request_api_v1_skills_requests_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SkillRequestCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SkillRequestResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/skills/requests/{request_id}": {
-      "get": {
-        "tags": [
-          "Skill Requests"
-        ],
-        "summary": "Read Request",
-        "operationId": "read_request_api_v1_skills_requests__request_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "request_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Request Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SkillRequestResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/skills/requests/{request_id}/answers": {
-      "post": {
-        "tags": [
-          "Skill Requests"
-        ],
-        "summary": "Answer Request",
-        "operationId": "answer_request_api_v1_skills_requests__request_id__answers_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "request_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Request Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SkillRequestAnswers"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SkillRequestResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  },
   "components": {
     "schemas": {
       "AnswerIn": {
         "properties": {
           "question_id": {
-            "type": "string",
             "pattern": "^q[1-5]$",
-            "title": "Question Id"
+            "title": "Question Id",
+            "type": "string"
           },
           "text": {
             "anyOf": [
               {
-                "type": "string",
                 "maxLength": 500,
-                "minLength": 1
+                "minLength": 1,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Text",
-            "description": "null skips the question."
+            "description": "null skips the question.",
+            "title": "Text"
           }
         },
-        "type": "object",
         "required": [
           "question_id"
         ],
-        "title": "AnswerIn"
+        "title": "AnswerIn",
+        "type": "object"
       },
       "AuthResponse": {
         "properties": {
-          "user": {
-            "$ref": "#/components/schemas/UserResponse"
-          },
           "token": {
             "$ref": "#/components/schemas/TokenResponse"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserResponse"
           }
         },
-        "type": "object",
         "required": [
           "user",
           "token"
         ],
-        "title": "AuthResponse"
+        "title": "AuthResponse",
+        "type": "object"
       },
       "BenchmarkRunCreate": {
         "properties": {
-          "task_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Task Id"
-          },
-          "spec_version_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Spec Version Id"
-          },
-          "repository_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Repository Id"
-          },
-          "platform": {
-            "type": "string",
-            "enum": [
-              "claude_code",
-              "codex"
-            ],
-            "title": "Platform"
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
           },
           "experiment_id": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "format": "uuid",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -2300,11 +64,41 @@
             ],
             "title": "Experiment Id"
           },
+          "live": {
+            "default": false,
+            "title": "Live",
+            "type": "boolean"
+          },
+          "platform": {
+            "enum": [
+              "claude_code",
+              "codex"
+            ],
+            "title": "Platform",
+            "type": "string"
+          },
+          "repository_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository Id"
+          },
+          "spec_version_id": {
+            "format": "uuid",
+            "title": "Spec Version Id",
+            "type": "string"
+          },
           "split": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 100
+                "maxLength": 100,
+                "type": "string"
               },
               {
                 "type": "null"
@@ -2312,74 +106,45 @@
             ],
             "title": "Split"
           },
-          "live": {
-            "type": "boolean",
-            "title": "Live",
-            "default": false
-          },
-          "config": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Config"
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "task_id",
           "spec_version_id",
           "platform"
         ],
-        "title": "BenchmarkRunCreate"
+        "title": "BenchmarkRunCreate",
+        "type": "object"
       },
       "BenchmarkRunResponse": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "task_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Task Id"
-          },
-          "experiment_id": {
+          "completed_at": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "format": "date-time",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Experiment Id"
+            "title": "Completed At"
           },
-          "spec_version_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spec Version Id"
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
           },
-          "repository_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Repository Id"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
-          "platform": {
+          "error_message": {
             "anyOf": [
               {
                 "type": "string"
@@ -2388,7 +153,29 @@
                 "type": "null"
               }
             ],
-            "title": "Platform"
+            "title": "Error Message"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Id"
+          },
+          "gates": {
+            "additionalProperties": true,
+            "title": "Gates",
+            "type": "object"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
           },
           "instructions_hash": {
             "anyOf": [
@@ -2401,11 +188,11 @@
             ],
             "title": "Instructions Hash"
           },
-          "status": {
-            "type": "string",
-            "title": "Status"
+          "live": {
+            "title": "Live",
+            "type": "boolean"
           },
-          "split": {
+          "platform": {
             "anyOf": [
               {
                 "type": "string"
@@ -2414,16 +201,7 @@
                 "type": "null"
               }
             ],
-            "title": "Split"
-          },
-          "live": {
-            "type": "boolean",
-            "title": "Live"
-          },
-          "config": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Config"
+            "title": "Platform"
           },
           "report_data": {
             "anyOf": [
@@ -2437,22 +215,31 @@
             ],
             "title": "Report Data"
           },
-          "summary": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Summary"
+          "repository_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository Id"
           },
-          "usage": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Usage"
+          "spec_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Version Id"
           },
-          "gates": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Gates"
-          },
-          "error_message": {
+          "split": {
             "anyOf": [
               {
                 "type": "string"
@@ -2461,13 +248,13 @@
                 "type": "null"
               }
             ],
-            "title": "Error Message"
+            "title": "Split"
           },
           "started_at": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "date-time"
+                "format": "date-time",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -2475,25 +262,26 @@
             ],
             "title": "Started At"
           },
-          "completed_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Completed At"
+          "status": {
+            "title": "Status",
+            "type": "string"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "usage": {
+            "additionalProperties": true,
+            "title": "Usage",
+            "type": "object"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "task_id",
@@ -2515,21 +303,27 @@
           "completed_at",
           "created_at"
         ],
-        "title": "BenchmarkRunResponse"
+        "title": "BenchmarkRunResponse",
+        "type": "object"
       },
       "BenchmarkTaskCreate": {
         "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Name"
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
           },
-          "task_type": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Task Type"
+          "dataset_version": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version"
           },
           "description": {
             "anyOf": [
@@ -2542,56 +336,37 @@
             ],
             "title": "Description"
           },
-          "dataset_version": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 255
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dataset Version"
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
           },
-          "config": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Config"
+          "task_type": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Task Type",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "name",
           "task_type"
         ],
-        "title": "BenchmarkTaskCreate"
+        "title": "BenchmarkTaskCreate",
+        "type": "object"
       },
       "BenchmarkTaskResponse": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
           },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "task_type": {
-            "type": "string",
-            "title": "Task Type"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
           "dataset_version": {
             "anyOf": [
@@ -2604,23 +379,36 @@
             ],
             "title": "Dataset Version"
           },
-          "config": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Config"
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "task_type": {
+            "title": "Task Type",
+            "type": "string"
           },
           "updated_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Updated At"
+            "title": "Updated At",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "name",
@@ -2631,21 +419,12 @@
           "created_at",
           "updated_at"
         ],
-        "title": "BenchmarkTaskResponse"
+        "title": "BenchmarkTaskResponse",
+        "type": "object"
       },
       "ClarifyingQuestion": {
         "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^q[1-5]$",
-            "title": "Id"
-          },
-          "text": {
-            "type": "string",
-            "title": "Text"
-          },
           "about": {
-            "type": "string",
             "enum": [
               "audience",
               "outputs",
@@ -2655,16 +434,26 @@
               "constraints",
               "domain"
             ],
-            "title": "About"
+            "title": "About",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^q[1-5]$",
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "text",
           "about"
         ],
-        "title": "ClarifyingQuestion"
+        "title": "ClarifyingQuestion",
+        "type": "object"
       },
       "DesignRunAnswers": {
         "properties": {
@@ -2672,114 +461,72 @@
             "items": {
               "$ref": "#/components/schemas/AnswerIn"
             },
-            "type": "array",
             "maxItems": 5,
-            "title": "Answers"
+            "title": "Answers",
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "answers"
         ],
-        "title": "DesignRunAnswers"
+        "title": "DesignRunAnswers",
+        "type": "object"
       },
       "DesignRunCreate": {
         "properties": {
           "project_id": {
-            "type": "string",
             "format": "uuid",
-            "title": "Project Id"
+            "title": "Project Id",
+            "type": "string"
           },
           "request": {
-            "type": "string",
             "maxLength": 4000,
             "minLength": 1,
-            "title": "Request"
+            "title": "Request",
+            "type": "string"
           },
           "targets": {
+            "description": "Platforms the skill is for.",
             "items": {
-              "type": "string",
               "enum": [
                 "claude",
                 "codex",
                 "chatgpt",
                 "generic"
-              ]
+              ],
+              "type": "string"
             },
-            "type": "array",
             "maxItems": 4,
             "minItems": 1,
             "title": "Targets",
-            "description": "Platforms the skill is for."
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "project_id",
           "request"
         ],
-        "title": "DesignRunCreate"
+        "title": "DesignRunCreate",
+        "type": "object"
       },
       "DesignRunResponse": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "queued",
-              "running",
-              "needs_input",
-              "completed",
-              "blocked",
-              "retry_later",
-              "failed"
-            ],
-            "title": "Status"
-          },
-          "step": {
+          "completed_at": {
             "anyOf": [
               {
+                "format": "date-time",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Step"
+            "title": "Completed At"
           },
-          "questions": {
-            "items": {
-              "$ref": "#/components/schemas/ClarifyingQuestion"
-            },
-            "type": "array",
-            "title": "Questions"
-          },
-          "progress": {
-            "items": {
-              "$ref": "#/components/schemas/ProgressEvent"
-            },
-            "type": "array",
-            "title": "Progress"
-          },
-          "user_message": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "User Message"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
           "error_code": {
             "anyOf": [
@@ -2792,29 +539,93 @@
             ],
             "title": "Error Code"
           },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
           "issues": {
             "items": {
               "$ref": "#/components/schemas/IssueRecord"
             },
-            "type": "array",
-            "title": "Issues"
+            "title": "Issues",
+            "type": "array"
           },
-          "usage": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Usage"
+          "progress": {
+            "items": {
+              "$ref": "#/components/schemas/ProgressEvent"
+            },
+            "title": "Progress",
+            "type": "array"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/ClarifyingQuestion"
+            },
+            "title": "Questions",
+            "type": "array"
           },
           "spec_version_id": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "format": "uuid",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Spec Version Id"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "needs_input",
+              "completed",
+              "blocked",
+              "retry_later",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "usage": {
+            "additionalProperties": true,
+            "title": "Usage",
+            "type": "object"
+          },
+          "user_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Message"
           },
           "version_number": {
             "anyOf": [
@@ -2826,31 +637,8 @@
               }
             ],
             "title": "Version Number"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Updated At"
-          },
-          "completed_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Completed At"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "project_id",
@@ -2868,20 +656,21 @@
           "updated_at",
           "completed_at"
         ],
-        "title": "DesignRunResponse"
+        "title": "DesignRunResponse",
+        "type": "object"
       },
       "ErrorResponse": {
         "properties": {
           "detail": {
-            "type": "string",
-            "title": "Detail"
+            "title": "Detail",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "detail"
         ],
-        "title": "ErrorResponse"
+        "title": "ErrorResponse",
+        "type": "object"
       },
       "HTTPValidationError": {
         "properties": {
@@ -2889,115 +678,114 @@
             "items": {
               "$ref": "#/components/schemas/ValidationError"
             },
-            "type": "array",
-            "title": "Detail"
+            "title": "Detail",
+            "type": "array"
           }
         },
-        "type": "object",
-        "title": "HTTPValidationError"
+        "title": "HTTPValidationError",
+        "type": "object"
       },
       "HealthResponse": {
         "properties": {
           "status": {
-            "type": "string",
-            "title": "Status"
+            "title": "Status",
+            "type": "string"
           },
           "version": {
-            "type": "string",
-            "title": "Version"
+            "title": "Version",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "status",
           "version"
         ],
-        "title": "HealthResponse"
+        "title": "HealthResponse",
+        "type": "object"
       },
       "HomeResponse": {
         "properties": {
           "message": {
-            "type": "string",
-            "title": "Message"
+            "title": "Message",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "message"
         ],
-        "title": "HomeResponse"
+        "title": "HomeResponse",
+        "type": "object"
       },
       "IssueRecord": {
         "properties": {
-          "path": {
-            "type": "string",
-            "title": "Path"
-          },
           "code": {
-            "type": "string",
-            "title": "Code"
+            "title": "Code",
+            "type": "string"
           },
           "message": {
-            "type": "string",
-            "title": "Message"
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
           },
           "severity": {
-            "type": "string",
+            "default": "error",
             "enum": [
               "error",
               "warning"
             ],
             "title": "Severity",
-            "default": "error"
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "path",
           "code",
           "message"
         ],
-        "title": "IssueRecord"
+        "title": "IssueRecord",
+        "type": "object"
       },
       "PackageDownloadResponse": {
         "properties": {
-          "package_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Package Id"
+          "checksum": {
+            "title": "Checksum",
+            "type": "string"
           },
           "compilation_id": {
-            "type": "string",
             "format": "uuid",
-            "title": "Compilation Id"
+            "title": "Compilation Id",
+            "type": "string"
           },
           "download_url": {
-            "type": "string",
-            "title": "Download Url"
-          },
-          "checksum": {
-            "type": "string",
-            "title": "Checksum"
-          },
-          "size_bytes": {
-            "type": "integer",
-            "title": "Size Bytes"
-          },
-          "file_count": {
-            "type": "integer",
-            "title": "File Count"
-          },
-          "expires_in": {
-            "type": "integer",
-            "title": "Expires In"
+            "title": "Download Url",
+            "type": "string"
           },
           "expires_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Expires At"
+            "title": "Expires At",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "package_id": {
+            "format": "uuid",
+            "title": "Package Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
           }
         },
-        "type": "object",
         "required": [
           "package_id",
           "compilation_id",
@@ -3008,30 +796,11 @@
           "expires_in",
           "expires_at"
         ],
-        "title": "PackageDownloadResponse"
+        "title": "PackageDownloadResponse",
+        "type": "object"
       },
       "ProgressEvent": {
         "properties": {
-          "step": {
-            "type": "string",
-            "enum": [
-              "analyze",
-              "clarify",
-              "design"
-            ],
-            "title": "Step"
-          },
-          "stage": {
-            "type": "string",
-            "enum": [
-              "started",
-              "attempt",
-              "repairing",
-              "done",
-              "failed"
-            ],
-            "title": "Stage"
-          },
           "attempt": {
             "anyOf": [
               {
@@ -3044,26 +813,40 @@
             "title": "Attempt"
           },
           "message": {
-            "type": "string",
-            "title": "Message"
+            "title": "Message",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "started",
+              "attempt",
+              "repairing",
+              "done",
+              "failed"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "step": {
+            "enum": [
+              "analyze",
+              "clarify",
+              "design"
+            ],
+            "title": "Step",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "step",
           "stage",
           "message"
         ],
-        "title": "ProgressEvent"
+        "title": "ProgressEvent",
+        "type": "object"
       },
       "ProjectCreate": {
         "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Name"
-          },
           "description": {
             "anyOf": [
               {
@@ -3074,24 +857,26 @@
               }
             ],
             "title": "Description"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "name"
         ],
-        "title": "ProjectCreate"
+        "title": "ProjectCreate",
+        "type": "object"
       },
       "ProjectResponse": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
           "description": {
             "anyOf": [
@@ -3104,18 +889,21 @@
             ],
             "title": "Description"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
           },
           "updated_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Updated At"
+            "title": "Updated At",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "name",
@@ -3123,16 +911,11 @@
           "created_at",
           "updated_at"
         ],
-        "title": "ProjectResponse"
+        "title": "ProjectResponse",
+        "type": "object"
       },
       "ProjectUpdate": {
         "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Name"
-          },
           "description": {
             "anyOf": [
               {
@@ -3143,60 +926,53 @@
               }
             ],
             "title": "Description"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
           }
         },
-        "type": "object",
-        "title": "ProjectUpdate"
+        "title": "ProjectUpdate",
+        "type": "object"
       },
       "RepositoryCreate": {
         "properties": {
-          "provider": {
-            "type": "string",
-            "maxLength": 50,
-            "minLength": 1,
-            "title": "Provider"
-          },
-          "repository_url": {
-            "type": "string",
-            "maxLength": 2083,
-            "minLength": 1,
-            "format": "uri",
-            "title": "Repository Url"
-          },
           "default_branch": {
-            "type": "string",
+            "default": "main",
             "maxLength": 255,
             "minLength": 1,
             "title": "Default Branch",
-            "default": "main"
+            "type": "string"
+          },
+          "provider": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "repository_url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Repository Url",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "provider",
           "repository_url"
         ],
-        "title": "RepositoryCreate"
+        "title": "RepositoryCreate",
+        "type": "object"
       },
       "RepositoryResponse": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "provider": {
-            "type": "string",
-            "title": "Provider"
-          },
-          "repository_url": {
-            "type": "string",
-            "title": "Repository Url"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
           "default_branch": {
             "anyOf": [
@@ -3209,13 +985,25 @@
             ],
             "title": "Default Branch"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "repository_url": {
+            "title": "Repository Url",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "project_id",
@@ -3224,103 +1012,103 @@
           "default_branch",
           "created_at"
         ],
-        "title": "RepositoryResponse"
+        "title": "RepositoryResponse",
+        "type": "object"
       },
       "RepositoryUpdate": {
         "properties": {
-          "provider": {
-            "type": "string",
-            "maxLength": 50,
-            "minLength": 1,
-            "title": "Provider"
-          },
-          "repository_url": {
-            "type": "string",
-            "maxLength": 2083,
-            "minLength": 1,
-            "format": "uri",
-            "title": "Repository Url"
-          },
           "default_branch": {
             "anyOf": [
               {
-                "type": "string",
                 "maxLength": 255,
-                "minLength": 1
+                "minLength": 1,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Default Branch"
+          },
+          "provider": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "repository_url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Repository Url",
+            "type": "string"
           }
         },
-        "type": "object",
-        "title": "RepositoryUpdate"
+        "title": "RepositoryUpdate",
+        "type": "object"
       },
       "RunCreate": {
+        "additionalProperties": false,
         "properties": {
           "project_id": {
-            "type": "string",
             "format": "uuid",
-            "title": "Project Id"
+            "title": "Project Id",
+            "type": "string"
           },
           "spec_version_id": {
-            "type": "string",
             "format": "uuid",
-            "title": "Spec Version Id"
+            "title": "Spec Version Id",
+            "type": "string"
           },
           "target_platform": {
-            "type": "string",
             "enum": [
               "claude_code",
               "codex"
             ],
-            "title": "Target Platform"
+            "title": "Target Platform",
+            "type": "string"
           }
         },
-        "additionalProperties": false,
-        "type": "object",
         "required": [
           "project_id",
           "spec_version_id",
           "target_platform"
         ],
-        "title": "RunCreate"
+        "title": "RunCreate",
+        "type": "object"
       },
       "RunResponse": {
         "properties": {
           "id": {
-            "type": "string",
             "format": "uuid",
-            "title": "Id"
+            "title": "Id",
+            "type": "string"
           },
           "project_id": {
-            "type": "string",
             "format": "uuid",
-            "title": "Project Id"
+            "title": "Project Id",
+            "type": "string"
           },
           "spec_version_id": {
-            "type": "string",
             "format": "uuid",
-            "title": "Spec Version Id"
-          },
-          "target_platform": {
-            "type": "string",
-            "title": "Target Platform"
+            "title": "Spec Version Id",
+            "type": "string"
           },
           "status": {
-            "type": "string",
             "enum": [
               "pending",
               "running",
               "completed",
               "failed"
             ],
-            "title": "Status"
+            "title": "Status",
+            "type": "string"
+          },
+          "target_platform": {
+            "title": "Target Platform",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "project_id",
@@ -3328,25 +1116,19 @@
           "target_platform",
           "status"
         ],
-        "title": "RunResponse"
+        "title": "RunResponse",
+        "type": "object"
       },
       "RunResultCreate": {
+        "additionalProperties": false,
         "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "completed",
-              "failed"
-            ],
-            "title": "Status"
-          },
           "artifacts": {
             "additionalProperties": {
               "type": "string"
             },
-            "type": "object",
+            "default": {},
             "title": "Artifacts",
-            "default": {}
+            "type": "object"
           },
           "error": {
             "anyOf": [
@@ -3358,14 +1140,21 @@
               }
             ],
             "title": "Error"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
           }
         },
-        "additionalProperties": false,
-        "type": "object",
         "required": [
           "status"
         ],
-        "title": "RunResultCreate"
+        "title": "RunResultCreate",
+        "type": "object"
       },
       "ScorecardCreate": {
         "properties": {
@@ -3373,16 +1162,16 @@
             "items": {
               "$ref": "#/components/schemas/ScorecardMetricCreate"
             },
-            "type": "array",
             "minItems": 1,
-            "title": "Metrics"
+            "title": "Metrics",
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "metrics"
         ],
-        "title": "ScorecardCreate"
+        "title": "ScorecardCreate",
+        "type": "object"
       },
       "ScorecardListResponse": {
         "properties": {
@@ -3390,83 +1179,82 @@
             "items": {
               "$ref": "#/components/schemas/ScorecardResponse"
             },
-            "type": "array",
-            "title": "Items"
-          },
-          "total": {
-            "type": "integer",
-            "title": "Total"
+            "title": "Items",
+            "type": "array"
           },
           "limit": {
-            "type": "integer",
-            "title": "Limit"
+            "title": "Limit",
+            "type": "integer"
           },
           "offset": {
-            "type": "integer",
-            "title": "Offset"
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
           }
         },
-        "type": "object",
         "required": [
           "items",
           "total",
           "limit",
           "offset"
         ],
-        "title": "ScorecardListResponse"
+        "title": "ScorecardListResponse",
+        "type": "object"
       },
       "ScorecardMetricCreate": {
         "properties": {
-          "metric_name": {
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Metric Name"
-          },
-          "metric_value": {
-            "type": "number",
-            "title": "Metric Value"
-          },
           "details": {
             "additionalProperties": true,
-            "type": "object",
-            "title": "Details"
+            "title": "Details",
+            "type": "object"
+          },
+          "metric_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Metric Name",
+            "type": "string"
+          },
+          "metric_value": {
+            "title": "Metric Value",
+            "type": "number"
           }
         },
-        "type": "object",
         "required": [
           "metric_name",
           "metric_value"
         ],
-        "title": "ScorecardMetricCreate"
+        "title": "ScorecardMetricCreate",
+        "type": "object"
       },
       "ScorecardMetricResponse": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "metric_name": {
-            "type": "string",
-            "title": "Metric Name"
-          },
-          "metric_value": {
-            "type": "number",
-            "title": "Metric Value"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
           "details": {
             "additionalProperties": true,
-            "type": "object",
-            "title": "Details"
+            "title": "Details",
+            "type": "object"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "metric_name": {
+            "title": "Metric Name",
+            "type": "string"
+          },
+          "metric_value": {
+            "title": "Metric Value",
+            "type": "number"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "metric_name",
@@ -3474,43 +1262,22 @@
           "details",
           "created_at"
         ],
-        "title": "ScorecardMetricResponse"
+        "title": "ScorecardMetricResponse",
+        "type": "object"
       },
       "ScorecardResponse": {
         "properties": {
-          "run_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Run Id"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
-          "task_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Task Id"
-          },
-          "spec_version_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spec Version Id"
-          },
-          "repository_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Repository Id"
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardMetricResponse"
+            },
+            "title": "Metrics",
+            "type": "array"
           },
           "platform": {
             "anyOf": [
@@ -3523,24 +1290,45 @@
             ],
             "title": "Platform"
           },
+          "repository_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository Id"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "spec_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Version Id"
+          },
           "status": {
-            "type": "string",
-            "title": "Status"
+            "title": "Status",
+            "type": "string"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "metrics": {
-            "items": {
-              "$ref": "#/components/schemas/ScorecardMetricResponse"
-            },
-            "type": "array",
-            "title": "Metrics"
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "run_id",
           "task_id",
@@ -3551,111 +1339,111 @@
           "created_at",
           "metrics"
         ],
-        "title": "ScorecardResponse"
+        "title": "ScorecardResponse",
+        "type": "object"
       },
       "SkillRequestAnswers": {
+        "additionalProperties": false,
         "properties": {
           "answers": {
             "items": {
               "$ref": "#/components/schemas/AnswerIn"
             },
-            "type": "array",
             "maxItems": 5,
-            "title": "Answers"
+            "title": "Answers",
+            "type": "array"
           }
         },
-        "additionalProperties": false,
-        "type": "object",
         "required": [
           "answers"
         ],
-        "title": "SkillRequestAnswers"
+        "title": "SkillRequestAnswers",
+        "type": "object"
       },
       "SkillRequestCreate": {
+        "additionalProperties": false,
         "properties": {
           "request": {
-            "type": "string",
             "maxLength": 4000,
             "minLength": 1,
-            "title": "Request"
+            "title": "Request",
+            "type": "string"
           },
           "targets": {
             "items": {
-              "type": "string",
               "enum": [
                 "claude",
                 "codex",
                 "chatgpt",
                 "generic"
-              ]
+              ],
+              "type": "string"
             },
-            "type": "array",
             "maxItems": 4,
             "minItems": 1,
-            "title": "Targets"
+            "title": "Targets",
+            "type": "array"
           }
         },
-        "additionalProperties": false,
-        "type": "object",
         "required": [
           "request"
         ],
-        "title": "SkillRequestCreate"
+        "title": "SkillRequestCreate",
+        "type": "object"
       },
       "SkillRequestResponse": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "User Id"
-          },
-          "request_text": {
-            "type": "string",
-            "title": "Request Text"
-          },
-          "selected_targets": {
+          "answers": {
             "items": {
-              "type": "string",
-              "enum": [
-                "claude",
-                "codex",
-                "chatgpt",
-                "generic"
-              ]
+              "$ref": "#/components/schemas/AnswerIn"
             },
-            "type": "array",
-            "title": "Selected Targets"
+            "title": "Answers",
+            "type": "array"
           },
-          "status": {
-            "type": "string",
-            "title": "Status"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
           },
           "questions": {
             "items": {
               "$ref": "#/components/schemas/ClarifyingQuestion"
             },
-            "type": "array",
-            "title": "Questions"
+            "title": "Questions",
+            "type": "array"
           },
-          "answers": {
+          "request_text": {
+            "title": "Request Text",
+            "type": "string"
+          },
+          "selected_targets": {
             "items": {
-              "$ref": "#/components/schemas/AnswerIn"
+              "enum": [
+                "claude",
+                "codex",
+                "chatgpt",
+                "generic"
+              ],
+              "type": "string"
             },
-            "type": "array",
-            "title": "Answers"
+            "title": "Selected Targets",
+            "type": "array"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "user_id",
@@ -3666,106 +1454,106 @@
           "answers",
           "created_at"
         ],
-        "title": "SkillRequestResponse"
+        "title": "SkillRequestResponse",
+        "type": "object"
       },
       "SpecValidationRequest": {
         "properties": {
           "spec": {
             "additionalProperties": true,
-            "type": "object",
-            "title": "Spec"
+            "title": "Spec",
+            "type": "object"
           }
         },
-        "type": "object",
         "required": [
           "spec"
         ],
-        "title": "SpecValidationRequest"
+        "title": "SpecValidationRequest",
+        "type": "object"
       },
       "SpecValidationResponse": {
         "properties": {
-          "valid": {
-            "type": "boolean",
-            "title": "Valid"
-          },
           "errors": {
             "items": {
               "$ref": "#/components/schemas/ValidationIssueResponse"
             },
-            "type": "array",
-            "title": "Errors"
+            "title": "Errors",
+            "type": "array"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
           },
           "warnings": {
             "items": {
               "$ref": "#/components/schemas/ValidationIssueResponse"
             },
-            "type": "array",
-            "title": "Warnings"
+            "title": "Warnings",
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "valid",
           "errors",
           "warnings"
         ],
-        "title": "SpecValidationResponse"
+        "title": "SpecValidationResponse",
+        "type": "object"
       },
       "SpecVersionCreate": {
         "properties": {
           "spec": {
             "additionalProperties": true,
-            "type": "object",
-            "title": "Spec"
+            "title": "Spec",
+            "type": "object"
           }
         },
-        "type": "object",
         "required": [
           "spec"
         ],
-        "title": "SpecVersionCreate"
+        "title": "SpecVersionCreate",
+        "type": "object"
       },
       "SpecVersionDiffResponse": {
         "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "from_version": {
-            "type": "integer",
-            "title": "From Version"
-          },
-          "to_version": {
-            "type": "integer",
-            "title": "To Version"
-          },
           "added": {
             "items": {
               "additionalProperties": true,
               "type": "object"
             },
-            "type": "array",
-            "title": "Added"
-          },
-          "removed": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Removed"
+            "title": "Added",
+            "type": "array"
           },
           "changed": {
             "items": {
               "additionalProperties": true,
               "type": "object"
             },
-            "type": "array",
-            "title": "Changed"
+            "title": "Changed",
+            "type": "array"
+          },
+          "from_version": {
+            "title": "From Version",
+            "type": "integer"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "removed": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "to_version": {
+            "title": "To Version",
+            "type": "integer"
           }
         },
-        "type": "object",
         "required": [
           "project_id",
           "from_version",
@@ -3774,36 +1562,36 @@
           "removed",
           "changed"
         ],
-        "title": "SpecVersionDiffResponse"
+        "title": "SpecVersionDiffResponse",
+        "type": "object"
       },
       "SpecVersionResponse": {
         "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
           "id": {
-            "type": "string",
             "format": "uuid",
-            "title": "Id"
+            "title": "Id",
+            "type": "string"
           },
           "project_id": {
-            "type": "string",
             "format": "uuid",
-            "title": "Project Id"
-          },
-          "version_number": {
-            "type": "integer",
-            "title": "Version Number"
+            "title": "Project Id",
+            "type": "string"
           },
           "spec_data": {
             "additionalProperties": true,
-            "type": "object",
-            "title": "Spec Data"
+            "title": "Spec Data",
+            "type": "object"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "project_id",
@@ -3811,119 +1599,119 @@
           "spec_data",
           "created_at"
         ],
-        "title": "SpecVersionResponse"
+        "title": "SpecVersionResponse",
+        "type": "object"
       },
       "TokenResponse": {
         "properties": {
           "access_token": {
-            "type": "string",
-            "title": "Access Token"
-          },
-          "token_type": {
-            "type": "string",
-            "const": "bearer",
-            "title": "Token Type",
-            "default": "bearer"
+            "title": "Access Token",
+            "type": "string"
           },
           "expires_in": {
-            "type": "integer",
             "exclusiveMinimum": 0.0,
-            "title": "Expires In"
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "token_type": {
+            "const": "bearer",
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "access_token",
           "expires_in"
         ],
-        "title": "TokenResponse"
+        "title": "TokenResponse",
+        "type": "object"
       },
       "UserLoginRequest": {
+        "additionalProperties": false,
         "properties": {
           "email": {
-            "type": "string",
             "format": "email",
-            "title": "Email"
+            "title": "Email",
+            "type": "string"
           },
           "password": {
-            "type": "string",
             "maxLength": 128,
             "minLength": 1,
-            "title": "Password"
+            "title": "Password",
+            "type": "string"
           }
         },
-        "additionalProperties": false,
-        "type": "object",
         "required": [
           "email",
           "password"
         ],
-        "title": "UserLoginRequest"
+        "title": "UserLoginRequest",
+        "type": "object"
       },
       "UserRegisterRequest": {
+        "additionalProperties": false,
         "properties": {
           "email": {
-            "type": "string",
             "format": "email",
-            "title": "Email"
-          },
-          "password": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 12,
-            "title": "Password"
+            "title": "Email",
+            "type": "string"
           },
           "full_name": {
-            "type": "string",
             "maxLength": 100,
             "minLength": 2,
-            "title": "Full Name"
+            "title": "Full Name",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 12,
+            "title": "Password",
+            "type": "string"
           }
         },
-        "additionalProperties": false,
-        "type": "object",
         "required": [
           "email",
           "password",
           "full_name"
         ],
-        "title": "UserRegisterRequest"
+        "title": "UserRegisterRequest",
+        "type": "object"
       },
       "UserResponse": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
           "email": {
-            "type": "string",
             "format": "email",
-            "title": "Email"
+            "title": "Email",
+            "type": "string"
           },
           "full_name": {
-            "type": "string",
-            "title": "Full Name"
+            "title": "Full Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
           },
           "role": {
-            "type": "string",
             "enum": [
               "user",
               "admin"
             ],
-            "title": "Role"
-          },
-          "is_active": {
-            "type": "boolean",
-            "title": "Is Active"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+            "title": "Role",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "email",
@@ -3932,10 +1720,18 @@
           "is_active",
           "created_at"
         ],
-        "title": "UserResponse"
+        "title": "UserResponse",
+        "type": "object"
       },
       "ValidationError": {
         "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
           "loc": {
             "items": {
               "anyOf": [
@@ -3947,32 +1743,25 @@
                 }
               ]
             },
-            "type": "array",
-            "title": "Location"
+            "title": "Location",
+            "type": "array"
           },
           "msg": {
-            "type": "string",
-            "title": "Message"
+            "title": "Message",
+            "type": "string"
           },
           "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
+            "title": "Error Type",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "loc",
           "msg",
           "type"
         ],
-        "title": "ValidationError"
+        "title": "ValidationError",
+        "type": "object"
       },
       "ValidationErrorResponse": {
         "properties": {
@@ -3992,45 +1781,2274 @@
             "title": "Detail"
           }
         },
-        "type": "object",
         "required": [
           "detail"
         ],
-        "title": "ValidationErrorResponse"
+        "title": "ValidationErrorResponse",
+        "type": "object"
       },
       "ValidationIssueResponse": {
         "properties": {
-          "path": {
-            "type": "string",
-            "title": "Path"
-          },
           "code": {
-            "type": "string",
-            "title": "Code"
+            "title": "Code",
+            "type": "string"
           },
           "message": {
-            "type": "string",
-            "title": "Message"
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
           },
           "severity": {
-            "type": "string",
-            "title": "Severity"
+            "title": "Severity",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "path",
           "code",
           "message",
           "severity"
         ],
-        "title": "ValidationIssueResponse"
+        "title": "ValidationIssueResponse",
+        "type": "object"
       }
     },
     "securitySchemes": {
       "HTTPBearer": {
-        "type": "http",
-        "scheme": "bearer"
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "AgentForge Backend",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/": {
+      "get": {
+        "operationId": "home__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "API Welcome",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/api/v1/auth/admin/check": {
+      "get": {
+        "operationId": "admin_check_api_v1_auth_admin_check_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Check",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "me_api_v1_auth_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Me",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "operationId": "register_api_v1_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserRegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/{provider}/callback": {
+      "get": {
+        "operationId": "oauth_callback_api_v1_auth__provider__callback_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "github",
+                "google"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Oauth Callback",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/{provider}/login": {
+      "get": {
+        "operationId": "oauth_login_api_v1_auth__provider__login_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "github",
+                "google"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Oauth Login",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/benchmark/runs": {
+      "post": {
+        "operationId": "create_benchmark_run_api_v1_benchmark_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BenchmarkRunCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Referenced resource not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "Repository project mismatch"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Worker queue unavailable"
+          }
+        },
+        "summary": "Create Benchmark Run",
+        "tags": [
+          "Benchmark"
+        ]
+      }
+    },
+    "/api/v1/benchmark/runs/{run_id}": {
+      "get": {
+        "operationId": "get_benchmark_run_api_v1_benchmark_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Benchmark run not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Benchmark Run",
+        "tags": [
+          "Benchmark"
+        ]
+      }
+    },
+    "/api/v1/benchmark/runs/{run_id}/scorecard": {
+      "get": {
+        "operationId": "get_scorecard_api_v1_benchmark_runs__run_id__scorecard_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Benchmark run not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Scorecard",
+        "tags": [
+          "Benchmark Scorecards"
+        ]
+      },
+      "post": {
+        "operationId": "create_or_update_scorecard_api_v1_benchmark_runs__run_id__scorecard_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScorecardCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Benchmark run not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Or Update Scorecard",
+        "tags": [
+          "Benchmark Scorecards"
+        ]
+      }
+    },
+    "/api/v1/benchmark/scorecards": {
+      "get": {
+        "operationId": "list_scorecards_api_v1_benchmark_scorecards_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "spec_version_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spec Version Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repo_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repo Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Scorecards",
+        "tags": [
+          "Benchmark Scorecards"
+        ]
+      }
+    },
+    "/api/v1/benchmark/tasks": {
+      "get": {
+        "operationId": "list_benchmark_tasks_api_v1_benchmark_tasks_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BenchmarkTaskResponse"
+                  },
+                  "title": "Response List Benchmark Tasks Api V1 Benchmark Tasks Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Benchmark Tasks",
+        "tags": [
+          "Benchmark"
+        ]
+      },
+      "post": {
+        "operationId": "create_benchmark_task_api_v1_benchmark_tasks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BenchmarkTaskCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkTaskResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Benchmark task already exists"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Benchmark Task",
+        "tags": [
+          "Benchmark"
+        ]
+      }
+    },
+    "/api/v1/design-runs": {
+      "post": {
+        "description": "Create a design run and enqueue its execution in RQ.",
+        "operationId": "create_design_run_api_v1_design_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignRunCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Design service unavailable"
+          }
+        },
+        "summary": "Create Design Run",
+        "tags": [
+          "Design Runs"
+        ]
+      }
+    },
+    "/api/v1/design-runs/{run_id}": {
+      "get": {
+        "operationId": "get_design_run_api_v1_design_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Design run not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Run",
+        "tags": [
+          "Design Runs"
+        ]
+      }
+    },
+    "/api/v1/design-runs/{run_id}/answers": {
+      "post": {
+        "description": "Submit answers and enqueue continuation of the design run in RQ.",
+        "operationId": "answer_design_run_api_v1_design_runs__run_id__answers_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignRunAnswers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Design run not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Run is not waiting for answers or already continuing"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown question or invalid request"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Design service unavailable"
+          }
+        },
+        "summary": "Answer Design Run",
+        "tags": [
+          "Design Runs"
+        ]
+      }
+    },
+    "/api/v1/design-runs/{run_id}/events": {
+      "get": {
+        "description": "Stream persisted design run progress in chronological order.",
+        "operationId": "design_run_events_api_v1_design_runs__run_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "Design run progress stream"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid Last-Event-ID"
+          },
+          "404": {
+            "description": "Design run not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Design Run Events",
+        "tags": [
+          "Design Runs"
+        ]
+      }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "operationId": "list_projects_api_v1_projects_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectResponse"
+                  },
+                  "title": "Response List Projects Api V1 Projects Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Projects",
+        "tags": [
+          "Projects"
+        ]
+      },
+      "post": {
+        "operationId": "create_project_api_v1_projects_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Project",
+        "tags": [
+          "Projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}": {
+      "delete": {
+        "operationId": "delete_project_api_v1_projects__project_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project has related records"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Project",
+        "tags": [
+          "Projects"
+        ]
+      },
+      "get": {
+        "operationId": "get_project_api_v1_projects__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project",
+        "tags": [
+          "Projects"
+        ]
+      },
+      "patch": {
+        "operationId": "update_project_api_v1_projects__project_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid project update"
+          }
+        },
+        "summary": "Update Project",
+        "tags": [
+          "Projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design-runs": {
+      "get": {
+        "operationId": "list_design_runs_api_v1_projects__project_id__design_runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DesignRunResponse"
+                  },
+                  "title": "Response List Design Runs Api V1 Projects  Project Id  Design Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Design Runs",
+        "tags": [
+          "Design Runs"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/repositories": {
+      "get": {
+        "operationId": "list_repositories_api_v1_projects__project_id__repositories_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RepositoryResponse"
+                  },
+                  "title": "Response List Repositories Api V1 Projects  Project Id  Repositories Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Repositories",
+        "tags": [
+          "Repositories"
+        ]
+      },
+      "post": {
+        "operationId": "create_repository_api_v1_projects__project_id__repositories_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Repository",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/versions": {
+      "get": {
+        "operationId": "list_spec_versions_api_v1_projects__project_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SpecVersionResponse"
+                  },
+                  "title": "Response List Spec Versions Api V1 Projects  Project Id  Versions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Spec Versions",
+        "tags": [
+          "SkillSpec Versions"
+        ]
+      },
+      "post": {
+        "operationId": "create_spec_version_api_v1_projects__project_id__versions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpecVersionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Spec version conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid SkillSpec or request"
+          }
+        },
+        "summary": "Create Spec Version",
+        "tags": [
+          "SkillSpec Versions"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/versions/diff": {
+      "get": {
+        "operationId": "diff_spec_versions_api_v1_projects__project_id__versions_diff_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "From Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "To Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecVersionDiffResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or version not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid version comparison"
+          }
+        },
+        "summary": "Diff Spec Versions",
+        "tags": [
+          "SkillSpec Versions"
+        ]
+      }
+    },
+    "/api/v1/repositories/{repository_id}": {
+      "delete": {
+        "operationId": "delete_repository_api_v1_repositories__repository_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Repository Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Repository not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Repository",
+        "tags": [
+          "Repositories"
+        ]
+      },
+      "get": {
+        "operationId": "get_repository_api_v1_repositories__repository_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Repository Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Repository not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Repository",
+        "tags": [
+          "Repositories"
+        ]
+      },
+      "patch": {
+        "operationId": "update_repository_api_v1_repositories__repository_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Repository Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Repository not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid repository update"
+          }
+        },
+        "summary": "Update Repository",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/v1/runs": {
+      "post": {
+        "operationId": "create_run_api_v1_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or spec version not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Run",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}": {
+      "get": {
+        "operationId": "get_run_api_v1_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Run not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/download": {
+      "get": {
+        "description": "The compiled files of a completed run, as a zip.",
+        "operationId": "download_run_files_api_v1_runs__run_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Compiled skill ZIP archive",
+            "headers": {
+              "Content-Disposition": {
+                "description": "Attachment filename",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Run or downloadable files not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Run not completed or artifact files unavailable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Run Files",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/download-link": {
+      "post": {
+        "operationId": "create_package_download_link_api_v1_runs__run_id__download_link_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageDownloadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin access required"
+          },
+          "404": {
+            "description": "Run or package not found"
+          },
+          "409": {
+            "description": "Run is not completed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Package storage unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Package Download Link",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/result": {
+      "post": {
+        "operationId": "submit_run_result_api_v1_runs__run_id__result_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunResultCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Run not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid run status transition"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Run Result",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/v1/skills/requests": {
+      "post": {
+        "operationId": "create_request_api_v1_skills_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillRequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillRequestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Request",
+        "tags": [
+          "Skill Requests"
+        ]
+      }
+    },
+    "/api/v1/skills/requests/{request_id}": {
+      "get": {
+        "operationId": "read_request_api_v1_skills_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillRequestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Request",
+        "tags": [
+          "Skill Requests"
+        ]
+      }
+    },
+    "/api/v1/skills/requests/{request_id}/answers": {
+      "post": {
+        "operationId": "answer_request_api_v1_skills_requests__request_id__answers_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillRequestAnswers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillRequestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Answer Request",
+        "tags": [
+          "Skill Requests"
+        ]
+      }
+    },
+    "/api/v1/specs/validate": {
+      "post": {
+        "operationId": "validate_skillspec_api_v1_specs_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpecValidationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecValidationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Validate Skillspec",
+        "tags": [
+          "SkillSpec Versions"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Check",
+        "tags": [
+          "System"
+        ]
       }
     }
   }
