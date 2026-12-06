@@ -10,8 +10,13 @@ from backend.app.compiler.claude_artifacts import (
     CAPABILITY_TO_CLAUDE,
     render_claude_artifacts,
 )
+from backend.app.compiler.native_skill import render_native_skill
+from backend.app.compiler.package_validator import validate_package
 from backend.app.compiler.platform_schema import CLAUDE_CODE_SCHEMA
-from backend.app.compiler.spec_adapter import get_validated_spec, render_skill
+from backend.app.compiler.spec_adapter import (
+    get_validated_spec,
+    render_skill,
+)
 
 
 class ClaudeCompiler(BaseCompiler):
@@ -44,7 +49,9 @@ class ClaudeCompiler(BaseCompiler):
                 allow.extend(mapped)
 
         for capability in tools.get("optional", []):
-            ask.extend(CAPABILITY_TO_CLAUDE.get(capability, []))
+            ask.extend(
+                CAPABILITY_TO_CLAUDE.get(capability, [])
+            )
 
         permissions = {
             "permissions": {
@@ -57,10 +64,17 @@ class ClaudeCompiler(BaseCompiler):
         files = {
             CLAUDE_CODE_SCHEMA.instruction_file: content,
             CLAUDE_CODE_SCHEMA.config_file: json.dumps(
-                permissions, indent=2
+                permissions,
+                indent=2,
             ) + "\n",
         }
 
         files.update(render_claude_artifacts(spec))
+
+        files.update(
+            render_native_skill(spec, "claude_code")
+        )
+
+        validate_package(files, "claude_code")
 
         return files

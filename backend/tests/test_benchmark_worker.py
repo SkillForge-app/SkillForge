@@ -264,3 +264,111 @@ def test_worker_marks_run_failed_when_platform_is_unsupported(worker_setup):
     assert db.rollbacks == 1
     assert gateway_resets == []
     assert db.closed
+
+
+def test_worker_propagates_timeout(worker_setup, monkeypatch):
+    from rq.timeouts import JobTimeoutException
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    monkeypatch.setenv(worker.BACKEND_ENV, "previous")
+
+    async def timed_out_benchmark(*args, **kwargs):
+        raise JobTimeoutException("Benchmark timed out")
+
+    monkeypatch.setattr(
+        worker,
+        "run_benchmark",
+        timed_out_benchmark,
+    )
+
+    with pytest.raises(JobTimeoutException):
+        worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "running"
+    assert db.rollbacks == 1
+    assert db.closed
+    assert os.environ[worker.BACKEND_ENV] == "previous"
+    assert gateway_resets == [None, None]
+
+
+def test_benchmark_retries_transient_preparation_failure(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+    from backend.app.services import initialization_retry
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    monkeypatch.setattr(worker.settings, "JOB_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(worker.settings, "JOB_RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr(worker.settings, "JOB_RETRY_MAX_DELAY_SECONDS", 0)
+
+    loader = Mock(
+        side_effect=[
+            ConnectionError("Temporary connection failure"),
+            object(),
+        ]
+    )
+
+    monkeypatch.setattr(worker, "load_skill", loader)
+    monkeypatch.setattr(initialization_retry.time, "sleep", Mock())
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert loader.call_count == 2
+    assert run.status == "completed"
+    assert gateway_resets == [None, None]
+    assert db.closed
+
+
+def test_benchmark_fails_after_exhausting_retries(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+    from backend.app.services import initialization_retry
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    monkeypatch.setattr(worker.settings, "JOB_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(worker.settings, "JOB_RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr(worker.settings, "JOB_RETRY_MAX_DELAY_SECONDS", 0)
+
+    loader = Mock(
+        side_effect=ConnectionError("Dataset unavailable")
+    )
+
+    monkeypatch.setattr(worker, "load_skill", loader)
+    monkeypatch.setattr(initialization_retry.time, "sleep", Mock())
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert loader.call_count == 3
+    assert run.status == "failed"
+    assert "Dataset unavailable" in run.error_message
+    assert run.completed_at is not None
+    assert db.rollbacks == 1
+    assert gateway_resets == []
+    assert db.closed
+
+
+def test_benchmark_does_not_repeat_ai_execution(
+    worker_setup, monkeypatch
+):
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    calls = []
+
+    async def failing_benchmark(*args, **kwargs):
+        calls.append(1)
+        raise ConnectionError("AI execution failed")
+
+    monkeypatch.setattr(worker, "run_benchmark", failing_benchmark)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert len(calls) == 1
+    assert run.status == "failed"
+    assert run.completed_at is not None
+    assert gateway_resets == [None, None]
+    assert db.closed

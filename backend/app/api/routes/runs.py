@@ -8,6 +8,17 @@ from sqlalchemy.orm import Session
 
 from backend.app.schemas.common import ErrorResponse
 from backend.app.core.config import settings
+from backend.app.core.auth_dependencies import require_admin
+
+from datetime import timedelta
+
+from backend.app.schemas.packages import PackageDownloadResponse
+from backend.app.services.package_service import get_package
+from backend.app.services.package_storage import (
+    DOWNLOAD_TTL_SECONDS,
+    PackageStorage,
+)
+
 from backend.app.db.session import get_db
 from backend.app.db.models import Project, SpecVersion, Compilation, Job, Artifact
 from backend.app.schemas.runs import RunCreate, RunResponse, RunResultCreate
@@ -136,29 +147,49 @@ def submit_run_result(
     payload: RunResultCreate,
     db: Session = Depends(get_db),
 ) -> RunResponse:
-    compilation = db.query(Compilation).filter(
-        Compilation.id == run_id
-    ).first()
-
-    if compilation is None:
-        raise HTTPException(status_code=404, detail="Run not found")
-
-    if compilation.status not in ("pending", "running"):
-        raise HTTPException(
-            status_code=409,
-            detail="Invalid run status transition",
+    try:
+        # Lock jobs before the compilation, matching worker lock order.
+        jobs = (
+            db.query(Job)
+            .filter(Job.compilation_id == run_id)
+            .order_by(Job.id)
+            .with_for_update()
+            .all()
         )
 
-    now = datetime.now(timezone.utc)
+        compilation = (
+            db.query(Compilation)
+            .filter(Compilation.id == run_id)
+            .with_for_update()
+            .first()
+        )
 
-    try:
+        if compilation is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Run not found",
+            )
+
+        if compilation.status not in ("pending", "running"):
+            raise HTTPException(
+                status_code=409,
+                detail="Invalid run status transition",
+            )
+
+        if compilation.status == "running" or any(
+            job.status == "running" or job.attempts > 0
+            for job in jobs
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Run is managed by the background worker",
+            )
+
+        now = datetime.now(timezone.utc)
+
         compilation.status = payload.status
         compilation.error_message = payload.error
         compilation.completed_at = now
-
-        jobs = db.query(Job).filter(
-            Job.compilation_id == compilation.id
-        ).all()
 
         for job in jobs:
             job.status = payload.status
@@ -168,6 +199,7 @@ def submit_run_result(
 
             job.completed_at = now
             job.error_message = payload.error
+            job.next_attempt_at = None
 
         for name, value in payload.artifacts.items():
             artifact = Artifact(
@@ -283,4 +315,70 @@ def download_run_files(
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
         },
+    )
+
+
+
+@router.post(
+    "/{run_id}/download-link",
+    response_model=PackageDownloadResponse,
+    dependencies=[Depends(require_admin)],
+    responses={
+        401: {"description": "Authentication required"},
+        403: {"description": "Admin access required"},
+        404: {"description": "Run or package not found"},
+        409: {"description": "Run is not completed"},
+        503: {"description": "Package storage unavailable"},
+    },
+)
+def create_package_download_link(
+    run_id: UUID,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> PackageDownloadResponse:
+    compilation = db.get(Compilation, run_id)
+
+    if compilation is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Run not found",
+        )
+
+    if compilation.status != "completed":
+        raise HTTPException(
+            status_code=409,
+            detail="Run is not completed",
+        )
+
+    package = get_package(db, run_id)
+
+    if package is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Package not available in object storage",
+        )
+
+    try:
+        storage = PackageStorage.from_env()
+        issued_at = datetime.now(timezone.utc)
+        url = storage.download_url(package.object_key)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Package storage unavailable",
+        ) from exc
+
+    response.headers["Cache-Control"] = "no-store"
+
+    return PackageDownloadResponse(
+        package_id=package.id,
+        compilation_id=run_id,
+        download_url=url,
+        checksum=package.checksum,
+        size_bytes=package.size_bytes,
+        file_count=package.file_count,
+        expires_in=DOWNLOAD_TTL_SECONDS,
+        expires_at=issued_at + timedelta(
+            seconds=DOWNLOAD_TTL_SECONDS
+        ),
     )
