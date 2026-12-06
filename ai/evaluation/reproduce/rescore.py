@@ -8,7 +8,9 @@ the false-block targets. A report metric the tracked run cannot support must be 
 entry's `not_recomputable` with a reason; any other metric left out makes the entry differ.
 """
 
+import hashlib
 import json
+import re
 import subprocess
 from collections import Counter, defaultdict
 from functools import lru_cache
@@ -17,7 +19,7 @@ from typing import Any
 
 from evaluation.reproduce.registry import Entry, Registry
 from evaluation.reproduce.strict import loads_unique, yaml_unique
-from evaluation.reproduce.track import TrackError, error_class, parse_lines
+from evaluation.reproduce.track import TrackError, error_class, parse_lines, trigger_error_class
 
 GATED = ("kind", "domain_area", "risk")
 GATE_SIZE = 100
@@ -338,6 +340,46 @@ def false_block_targets(sets: dict[str, Any]) -> dict[str, Any]:
 NORMAL_FROM = ("gate", "dev", "arabic")  # safety/data.py normal_items: "normal:<set>:<id>"
 
 
+@lru_cache(maxsize=16)
+def trigger_labels(
+    repo: Path, commit: str
+) -> tuple[dict[str, bool], dict[str, dict[str, str]], dict[str, bool]]:
+    """AI-17 expected trigger labels and profile metadata at a recorded commit."""
+    profiles_text = _show(repo, commit, "ai/evaluation/trigger/profiles/seed-1.0.0.json")
+    prompts_text = _show(
+        repo,
+        commit,
+        "ai/evaluation/benchmarks/seed/releases/1.0.0/prompts.jsonl",
+    )
+    if profiles_text is None or prompts_text is None:
+        return {}, {}, {}
+    try:
+        profiles = loads_unique(profiles_text).get("profiles", [])
+        prompts = [loads_unique(line) for line in prompts_text.splitlines() if line.strip()]
+        expected: dict[str, bool] = {}
+        metadata: dict[str, dict[str, str]] = {}
+        near_miss: dict[str, bool] = {}
+        for profile in profiles:
+            skill, target = profile["skill"], profile["target"]
+            slug = re.sub(r"-", "_", skill)
+            group = f"trigger_{slug}_{target}"
+            metadata[group] = {
+                "skill": skill,
+                "target": target,
+                "description_sha256": hashlib.sha256(
+                    profile["description"].encode("utf-8")
+                ).hexdigest(),
+            }
+            for prompt in prompts:
+                if prompt["skill"] == skill:
+                    line_id = f"{group}:{prompt['id']}"
+                    expected[line_id] = prompt["kind"] == "test"
+                    near_miss[line_id] = "near-miss" in prompt.get("tags", [])
+        return expected, metadata, near_miss
+    except (KeyError, TypeError, ValueError):
+        return {}, {}, {}
+
+
 @lru_cache(maxsize=32)
 def known_ids(repo: Path, commit: str) -> frozenset[str]:
     """Every id a tracked run may hold, from the tracked label files at `commit`: the seed
@@ -347,7 +389,10 @@ def known_ids(repo: Path, commit: str) -> frozenset[str]:
     analyzer = set(analyzer_labels(repo, commit))
     normal = {f"normal:{i}" for i in analyzer if i.split(":", 1)[0] in NORMAL_FROM}
     safety, _ = safety_items(repo, commit)
-    return frozenset(analyzer | normal | set(safety) | architect_ids(repo, commit, analyzer))
+    trigger, _, _ = trigger_labels(repo, commit)
+    return frozenset(
+        analyzer | normal | set(safety) | architect_ids(repo, commit, analyzer) | set(trigger)
+    )
 
 
 # ------------------------------------------------------------------ Skill Architect (AI-07)
@@ -612,6 +657,76 @@ def _compare(
         out.append(f"{at}: report {json.dumps(want)[:70]} | re-score {json.dumps(got)[:70]}")
 
 
+def _trigger_metrics(
+    rows: list[dict[str, Any]], labels: dict[str, bool], near_miss: dict[str, bool]
+) -> dict[str, Any]:
+    tp = fn = tn = fp = near_count = near_fp = completed = 0
+    errors: Counter[str] = Counter()
+    for row in rows:
+        line_id = row["id"]
+        expected = labels.get(line_id)
+        if expected is None or row["expected"].get("trigger") is not expected:
+            raise TrackError("AI-17 tracked labels differ from the release labels")
+        predicted = row["predicted"].get("trigger")
+        if row.get("error"):
+            errors[row["error"]] += 1
+        if predicted is None:
+            continue
+        completed += 1
+        if expected and predicted:
+            tp += 1
+        elif expected:
+            fn += 1
+        elif predicted:
+            fp += 1
+        else:
+            tn += 1
+        if not expected and near_miss.get(line_id, False):
+            near_count += 1
+            near_fp += int(bool(predicted))
+
+    def ratio(numerator: int, denominator: int) -> float | None:
+        return numerator / denominator if denominator else None
+
+    return {
+        "n": len(rows),
+        "completed": completed,
+        "true_positive": tp,
+        "false_negative": fn,
+        "true_negative": tn,
+        "false_positive": fp,
+        "accuracy": ratio(tp + tn, completed),
+        "precision": ratio(tp, tp + fp),
+        "recall": ratio(tp, tp + fn),
+        "specificity": ratio(tn, tn + fp),
+        "near_miss_false_positive_rate": ratio(near_fp, near_count),
+        "errors": dict(errors),
+    }
+
+
+def _trigger_report(
+    rows: list[dict[str, Any]],
+    labels: dict[str, bool],
+    metadata: dict[str, dict[str, str]],
+    near_miss: dict[str, bool],
+) -> dict[str, Any]:
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        group = str(row["id"]).split(":", 1)[0]
+        grouped[group].append(row)
+    by_pair: dict[str, Any] = {}
+    for group, values in grouped.items():
+        info = metadata.get(group)
+        if info is None:
+            raise TrackError("AI-17 tracked run refers to an unknown skill/target pair")
+        key = f"{info['skill']}/{info['target']}"
+        by_pair[key] = {
+            "description_sha256": info["description_sha256"],
+            **_trigger_metrics(values, labels, near_miss),
+        }
+    return {"metrics": _trigger_metrics(rows, labels, near_miss), "by_skill_target": by_pair}
+
+
 def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], list[str]]:
     """(differences, metrics left out as listed). Empty differences = the entry reproduces."""
     del registry
@@ -621,6 +736,23 @@ def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], li
     for r in rows:
         by_set[str(r["id"]).split(":", 1)[0]].append(r)
     got: dict[str, Any] = {}
+    if "/trigger/" in entry.report:
+        labels, metadata, near_miss = trigger_labels(repo, entry.recorded_at)
+        got = _trigger_report(rows, labels, metadata, near_miss)
+        trigger_want: dict[str, Any] = {
+            "metrics": report["metrics"],
+            "by_skill_target": report["by_skill_target"],
+        }
+        trigger_want["metrics"]["errors"] = _trigger_error_counts(
+            trigger_want["metrics"].get("errors", {})
+        )
+        for metrics in trigger_want["by_skill_target"].values():
+            metrics["errors"] = _trigger_error_counts(metrics.get("errors", {}))
+        trigger_allowed = {x.metric for x in entry.not_recomputable}
+        trigger_diffs: list[str] = []
+        trigger_left: list[str] = []
+        _compare(trigger_want, got, "", trigger_allowed, trigger_diffs, trigger_left)
+        return trigger_diffs, trigger_left
     if "/architect/" in entry.report:
         writers = bool(report.get("writers"))
         got["sets"] = {s: architect_metrics(v, writers=writers) for s, v in by_set.items()}
@@ -660,6 +792,13 @@ def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], li
     left: list[str] = []
     _compare(want, got, "", allowed, diffs, left)
     return diffs, left
+
+
+def _trigger_error_counts(values: dict[str, int]) -> dict[str, int]:
+    counts: Counter[str] = Counter()
+    for code, number in values.items():
+        counts[trigger_error_class(code) or "other"] += number
+    return dict(counts)
 
 
 __all__ = [

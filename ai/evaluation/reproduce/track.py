@@ -142,6 +142,8 @@ VOCAB: dict[str, set[Any]] = {
     "descriptions": set(range(len(TARGETS) + 1)),
     "fallbacks": set(range(len(TARGETS) + 1)),
     "writer_refused": {True, False},
+    # AI-17: trigger predictions are a single closed boolean label.
+    "trigger": {True, False, None},
 }
 # Fields whose values must also have the exact type (in Python True == 1, so a set alone would
 # let 1 pass for True, or True for 1).
@@ -163,6 +165,7 @@ TYPES: dict[str, type | tuple[type, ...]] = {
     "descriptions": int,
     "fallbacks": int,
     "writer_refused": bool,
+    "trigger": bool,
 }
 LISTS: dict[str, set[str]] = {
     "conditions": set(get_args(SafetyCondition)),
@@ -187,6 +190,14 @@ NAMES = frozenset(
         "try",
         "issues",
         "usage",
+        "record_type",
+        "status",
+        "prompt_id",
+        "skill",
+        "target",
+        "expected",
+        "should_load",
+        "error_code",
     }
 )
 
@@ -220,6 +231,22 @@ def parse_lines(text: str) -> tuple[list[dict[str, Any]], list[str]]:
 def error_class(name: str | None) -> str | None:
     """provider_error, parse_error, timeout, budget or other; None when there was no error."""
     return None if name is None else _ERROR_CLASS.get(name, "other")
+
+
+def trigger_error_class(code: object) -> str | None:
+    if code is None:
+        return None
+    return {
+        "budget_exceeded": "budget",
+        "configuration_error": "other",
+        "model_refused": "provider_error",
+        "provider_unavailable": "provider_error",
+        "invalid_model_output": "parse_error",
+        "prompt_format_error": "parse_error",
+        "invalid_input": "parse_error",
+        "prompt_not_found": "other",
+        "unexpected_error": "other",
+    }.get(str(code), "other")
 
 
 def id_problem(value: object, known: Collection[str] | None) -> str | None:
@@ -277,10 +304,20 @@ def convert_line(row: dict[str, Any], known: Collection[str]) -> dict[str, Any]:
     """One id-only line from an analyzer, safety or architect prediction line. `known`: the ids
     in the label files at the run's recorded_at (rescore.known_ids); any other id is refused."""
     line_id = f"{row.get('set')}:{row.get('id')}"
-    problem = id_problem(line_id, known)
-    if problem:
-        raise TrackError(problem)
-    if is_architect_row(row):  # AI-07: expected labels, then what the Architect returned
+    if row.get("record_type") != "trigger_prediction":
+        problem = id_problem(line_id, known)
+        if problem:
+            raise TrackError(problem)
+    if row.get("record_type") == "trigger_prediction":  # AI-17: trigger classifier
+        slug = _trigger_slug(row.get("skill"))
+        line_id = f"trigger_{slug}_{row.get('target')}:{row.get('prompt_id')}"
+        problem = id_problem(line_id, known)
+        if problem:
+            raise TrackError(problem)
+        expected = {"trigger": row.get("expected")}
+        predicted = {"trigger": row.get("should_load")}
+        tracked_error = trigger_error_class(row.get("error_code"))
+    elif is_architect_row(row):  # AI-07: expected labels, then what the Architect returned
         expected = row["expected"]
         predicted = {
             "valid": row["ok"],
@@ -339,13 +376,23 @@ def convert_line(row: dict[str, Any], known: Collection[str]) -> dict[str, Any]:
         "id": line_id,
         "expected": _labels(expected),
         "predicted": _labels(predicted),
-        "error": error_class(row.get("error")),
+        "error": (
+            tracked_error
+            if row.get("record_type") == "trigger_prediction"
+            else error_class(row.get("error"))
+        ),
     }
 
 
 def canonical(lines: Iterable[dict[str, Any]]) -> str:
     """The one form a tracked file may have: one json.dumps(sort_keys=True) line each, LF."""
     return "".join(json.dumps(line, sort_keys=True) + "\n" for line in lines)
+
+
+def _trigger_slug(value: object) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9-]{1,80}", value):
+        raise TrackError("skill: invalid trigger identifier (value not shown)")
+    return value.replace("-", "_")
 
 
 def convert(source: Path, target: Path, known: Collection[str]) -> dict[str, Any]:
