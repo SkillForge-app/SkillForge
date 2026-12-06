@@ -198,7 +198,7 @@ def skill_run(
     Runs can be nested; every active budget is checked.
 
     Without `budget_usd` the environment's budget per skill applies (`skill_budget_usd` of the
-    profile set by core.ops; $1.50 in production). With no profile installed there is none.
+    profile set by core.ops; $0.50 in production). With no profile installed there is none.
     """
     if budget_usd is None:
         budget_usd = get_limits().skill_budget_usd

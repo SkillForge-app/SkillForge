@@ -110,7 +110,7 @@ def test_apply_sets_defaults_but_explicit_variables_win(monkeypatch: pytest.Monk
     assert os.environ["SKILLFORGE_VECTOR_STORE"] == "pgvector"  # a default from the profile
     assert os.environ["SKILLFORGE_SEARCH"] == "fake"  # set explicitly, so it stays
     limits = get_limits()
-    assert limits.skill_budget_usd == profile.limits.skill_budget_usd == 1.50
+    assert limits.skill_budget_usd == profile.limits.skill_budget_usd == 0.50
     assert limits.for_role("architect").max_concurrency == 4
     assert sample_rate() == 0.05
 
@@ -144,7 +144,7 @@ def test_production_needs_the_openrouter_key_and_warns_about_the_direct_one(
 def test_production_starts_when_everything_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
     production_ready(monkeypatch)
     monkeypatch.setenv(ENV_VAR, "production")
-    assert startup().limits.skill_budget_usd == 1.50
+    assert startup().limits.skill_budget_usd == 0.50
     assert check_environment() == []
 
 
@@ -223,17 +223,17 @@ async def test_a_used_up_budget_fails_cleanly_in_every_step(fake: FakeGateway) -
 
 async def test_the_documented_skill_run_gets_the_environment_budget(fake: FakeGateway) -> None:
     """production-config.md: `with skill_run(job.id, spent_usd=job.cost_so_far):`, with no
-    budget_usd. The profile's budget per skill ($1.50 in production) must then apply."""
+    budget_usd. The profile's budget per skill ($0.50 in production, AI-20) must then apply."""
     apply_environment("production")
     fake.cost_usd = 0.40
-    with skill_run("job-1", spent_usd=1.50) as run:
+    with skill_run("job-1", spent_usd=0.50) as run:
         stopped = await RealPipeline().design(screened())
-    assert run.budget_usd == 1.50
+    assert run.budget_usd == 0.50
     assert (stopped.status, stopped.error_code) == ("failed", "budget_exceeded")
     assert stopped.usage.calls == 0
-    with skill_run("job-2", spent_usd=1.10) as run:
+    with skill_run("job-2", spent_usd=0.10) as run:
         allowed = await RealPipeline().design(screened())
-    assert allowed.status == "ok" and run.total_usd == pytest.approx(1.50)
+    assert allowed.status == "ok" and run.total_usd == pytest.approx(0.50)
 
 
 class SlowGateway(FakeGateway):
@@ -414,7 +414,10 @@ def test_cost_thresholds_follow_the_production_profile() -> None:
     spend = float(by_name["AILLMSpendRateHigh"]["annotations"]["threshold"])
     assert spend == pytest.approx(prod.daily_spend_usd / 24 * 3)
     skill = float(by_name["AISkillCostHigh"]["annotations"]["threshold"])
-    assert skill == pytest.approx(0.8 * prod.limits.skill_budget_usd)
+    # AI-20: 2x the measured p95 per skill (E17: $0.094), below the budget, so a cost
+    # regression is seen before skills stop with budget_exceeded.
+    assert skill == pytest.approx(0.19)
+    assert skill < prod.limits.skill_budget_usd
 
 
 # ---------------------------------------------------------------- simulated incidents

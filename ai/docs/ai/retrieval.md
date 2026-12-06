@@ -35,6 +35,7 @@ The model is strict and frozen, and unknown fields are rejected. The list order 
 ## Rules (every backend behaves the same)
 - **`domain`:** a SkillSpec domain (`technology/ai`) or just its area (`technology`).
   - A passage matches when the domains are equal, or one is a path prefix of the other. So `marketing/strategy` gets `marketing` passages, and `technology` gets the passages of every `technology/...` domain.
+  - **Known gap (follow-up, found by AI-20's E17 runs):** two sibling subdomains never match. End to end, the Request Analyzer can name a subdomain that no passage is tagged with (E17: `medical/discharge-instructions` against passages tagged `medical/patient-education`), and that skill is then designed without sources: 7 of the 10 seed skills in E17's end-to-end run. This holds for the real retriever too, which uses the same rule. Not fixed in AI-20.
   - In the real index a chunk can serve several domains; it matches when any of them does. It is still returned once.
   - No matching passage returns `[]`. That is not an error, so the Architect can carry on without sources.
   - **The real backend only:** an *empty* index raises `ConfigError` ("the knowledge index is empty; …": in production DE's pipeline fills it; locally, run ingest), and so does an index built with a different embedding model. Neither is a "no match": both are a setup problem, so they fail loudly.
