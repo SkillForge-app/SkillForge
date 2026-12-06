@@ -65,6 +65,8 @@ R = TypeVar("R")
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 REFUSAL_FINISH_REASONS = frozenset({"content_filter", "refusal"})
 LITELLM_LOGGERS = ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy")
+# Roles with `prompt_cache` (AI-20): one cache breakpoint, at the end of the system message.
+CACHE_INJECTION_POINTS: tuple[dict[str, str], ...] = ({"location": "message", "role": "system"},)
 
 _E = litellm.exceptions
 RETRYABLE_ERRORS: tuple[type[Exception], ...] = (
@@ -456,6 +458,11 @@ def _completion_args(
     }
     if output_model is not None:  # None: a plain-text reply (complete_text)
         args["response_format"] = output_model
+    if role.prompt_cache:
+        # LiteLLM turns the system message into a text block with cache_control (ephemeral),
+        # the form OpenRouter and Anthropic read; the text itself is unchanged. The cost
+        # OpenRouter reports for the call then includes the cache read/write prices.
+        args["cache_control_injection_points"] = [dict(p) for p in CACHE_INJECTION_POINTS]
     optional = {
         "max_tokens": capped_max_tokens(role.max_tokens),
         "temperature": role.temperature,

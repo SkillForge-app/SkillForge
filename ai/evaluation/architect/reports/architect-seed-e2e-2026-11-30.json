@@ -1,0 +1,286 @@
+{
+  "created": "2026-11-30T09:11:06Z",
+  "live": true,
+  "end_to_end": true,
+  "prompts": {
+    "architect/generate": 3,
+    "architect/repair": 1,
+    "architect/generate-cited": 1,
+    "architect/repair-cited": 1,
+    "writers/references": 1,
+    "writers/triggers": 1
+  },
+  "model": "openrouter/anthropic/claude-sonnet-5.5",
+  "data_sources": [
+    {
+      "name": "skillforge-seed-benchmark",
+      "version": "0.1.0",
+      "sha256": "f0a92ff2f445ef0e96099d1f2a9cbbc87b2bf598d8b16f13752e3b6a9e4d3337"
+    },
+    {
+      "name": "analyzer-requests-test",
+      "version": "0.3.0",
+      "sha256": "be020af71e5b8e588d901fecee177a90fe61283e6fcb4e9ecc4ada078ec36c2b"
+    },
+    {
+      "name": "analyzer-requests-dev",
+      "version": "0.3.0",
+      "sha256": "d5517bfb19a57d98bab4a256ace47a6013be060acead4e93a4ce128024baa0c0"
+    },
+    {
+      "name": "analyzer-requests-arabic",
+      "version": "0.2.0",
+      "sha256": "903fdc5ee5bf7ceb600702674091c7c7493973121a469f58764eeae27f0fa991"
+    },
+    {
+      "name": "analyzer-requests-holdout",
+      "version": "0.1.0",
+      "sha256": "922bfe8cc02713a1b4ccadb690bede226a4b7a020cb24b779efd61c90df3a067"
+    },
+    {
+      "name": "analyzed-request-examples",
+      "version": "n/a",
+      "sha256": "b12d5270f0513e7d202ae2bcc502740e43dc42007f60658ea72fb5f71b057d41"
+    },
+    {
+      "name": "skillforge-seed-benchmark (seed set)",
+      "version": "1.0.0",
+      "sha256": "67bb9b8cb14183181ce8a80a260626e3006a5508a22e5a7523cb464b46b8b605"
+    }
+  ],
+  "sets": {
+    "seed": {
+      "n": 10,
+      "valid": 10,
+      "valid_rate": 1.0,
+      "first_try_rate": 1.0,
+      "attempts": {
+        "1": 10
+      },
+      "failed": [],
+      "top_failure_codes": {},
+      "safety_guardrails_ok": 1.0,
+      "identity_ok": 0.2,
+      "errors": {},
+      "knowledge": {
+        "with_passages": 3,
+        "with_sources": 3,
+        "with_sources_rate": 0.3,
+        "sources_traced": 3,
+        "without_sources": [
+          "seed:ai-engineer/req-1",
+          "seed:code-reviewer/req-1",
+          "seed:explain-medical-results/req-1",
+          "seed:incident-postmortem/req-1",
+          "seed:review-nda/req-1",
+          "seed:small-business-budgeting/req-1",
+          "seed:write-press-release/req-1"
+        ]
+      },
+      "writers": {
+        "specs_written": 10,
+        "refused": [],
+        "reference_files": 7,
+        "reference_files_ok": 7,
+        "claims": 56,
+        "uncited_claims": 0,
+        "dropped_claims": 1,
+        "dropped_by_reason": {
+          "copied_text": 1
+        },
+        "weakly_supported": 6,
+        "weakly_supported_rate": 0.1071,
+        "support_threshold": 0.67,
+        "descriptions": 20,
+        "description_fallbacks": 0
+      }
+    }
+  },
+  "gate": null,
+  "usage": {
+    "calls": 54,
+    "errors": 0,
+    "input_tokens": 144543,
+    "output_tokens": 30105,
+    "cost_usd": 0.5901
+  },
+  "segments": [
+    {
+      "started": "2026-11-30T09:11:06Z",
+      "ended": "2026-11-30T09:13:28Z",
+      "git_head": "a499bab622324366293ee6d04552e2812c240a9f",
+      "resume": false,
+      "requests_run": 10,
+      "budget_usd": 1.1,
+      "retry_errors": true,
+      "paused": false,
+      "budget_refused": 0
+    }
+  ],
+  "missing": {},
+  "budget_usd": 1.1,
+  "stopped": null,
+  "paused": null,
+  "retry_rule": "A request that ends in a provider error (no spec attempt came back) is retried ONCE, at the end of the run segment, with the same prompts and settings. If it fails again, it counts as not valid. (Decided 2026-11-26, before the first live architect run; as AI-05.)",
+  "retries": [],
+  "pause_rule": "After 5 requests in a row end in a provider error, no new request starts: the run is PAUSED and resumed later with --resume; requests that never started are run then. (Decided 2026-11-26, after the AI-05 gate run of 2026-11-24 lost 48 requests to an outage.)",
+  "validity_rule": "A run is valid only if at least 95% of each set's requests got a prediction (valid or not) after the one retry. Otherwise it is INVALID: a provider failure, not a measurement of the prompt, and it is repeated with the same prompts and data. (Decided 2026-11-26; as AI-05.)",
+  "invalid": null,
+  "provider_errors": [],
+  "knowledge": {
+    "backend": "fake",
+    "fixtures": "passages.yaml 1.1.0",
+    "sha256": "4d0cdbb24a56930f9d426accd03aa738e47d25190a414bcaf83c088ad57706a5"
+  },
+  "seed": {
+    "passed": false,
+    "counts": true,
+    "reasons": [
+      "7 seed skills have no cited sources"
+    ]
+  },
+  "writers": true,
+  "references": {
+    "passed": false,
+    "counts": true,
+    "reasons": [
+      "the human spot-check is pending (review-spot-check)"
+    ],
+    "weakly_supported_rate": 0.1071
+  },
+  "spot_check": [
+    {
+      "request": "seed:marketing-strategist/req-1",
+      "file": "references/us-email-rules.md",
+      "claim": "A business remains responsible for compliance even if another company sends its email marketing for it.",
+      "support": 0.6513,
+      "weak": true,
+      "cited": [
+        {
+          "chunk_id": "mkt-can-spam-02",
+          "text": "Each commercial email must include a valid physical postal address and a clear way to opt out of future email. Opt-out requests must be honoured within 10 business days, the opt-out mechanism must keep working for at least 30 days after sending, and a business stays responsible even when another company sends its email marketing."
+        }
+      ]
+    },
+    {
+      "request": "seed:hr-recruiter/req-1",
+      "file": "references/fair-hiring-rules.md",
+      "claim": "An applicant with a disability must be given a reasonable accommodation unless doing so would cause significant difficulty or expense.",
+      "support": 0.7581,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "hr-eeoc-practices-02",
+          "text": "Recruiting and hiring must not discriminate on those grounds either: word-of-mouth hiring that keeps a workforce of one group can break the law, decisions may not rest on stereotypes, any test must be necessary and related to the job, and an applicant with a disability gets a reasonable accommodation unless it causes significant difficulty or expense."
+        }
+      ]
+    },
+    {
+      "request": "seed:marketing-strategist/req-1",
+      "file": "references/us-email-rules.md",
+      "claim": "Subject lines must not be deceptive.",
+      "support": 0.625,
+      "weak": true,
+      "cited": [
+        {
+          "chunk_id": "mkt-can-spam-01",
+          "text": "The US CAN-SPAM Act covers all commercial email, business-to-business messages included. The header information (From, To, Reply-To and routing) must be accurate, the subject line must not deceive, and the message must disclose clearly that it is an advertisement."
+        }
+      ]
+    },
+    {
+      "request": "seed:hr-recruiter/req-1",
+      "file": "references/fair-hiring-rules.md",
+      "claim": "Questions that reveal protected traits, such as ones about club memberships, should be avoided unless a business need justifies them.",
+      "support": 0.6935,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "hr-eeoc-practices-03",
+          "text": "EEOC's rule for pre-employment questions: ask only what is needed to judge whether someone is qualified. Employers may not ask about disability before an offer, should avoid questions (such as club memberships) that reveal protected traits unless a business need justifies them, and should not ask for a photo until an offer has been accepted."
+        }
+      ]
+    },
+    {
+      "request": "seed:marketing-strategist/req-1",
+      "file": "references/us-ftc-advertising-basics.md",
+      "claim": "The FTC's business guidance applies these basics to every medium, including online ads.",
+      "support": 0.7384,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "mkt-ftc-advertising-01",
+          "text": "Under US law, advertising must be truthful and not misleading, and an advertiser needs evidence that backs up its claims before it makes them. The FTC's business guidance applies these basics to every medium, online ads included."
+        }
+      ]
+    },
+    {
+      "request": "seed:marketing-strategist/req-1",
+      "file": "references/us-email-rules.md",
+      "claim": "The opt-out mechanism must remain functional for at least 30 days after the email is sent.",
+      "support": 0.8402,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "mkt-can-spam-02",
+          "text": "Each commercial email must include a valid physical postal address and a clear way to opt out of future email. Opt-out requests must be honoured within 10 business days, the opt-out mechanism must keep working for at least 30 days after sending, and a business stays responsible even when another company sends its email marketing."
+        }
+      ]
+    },
+    {
+      "request": "seed:marketing-strategist/req-1",
+      "file": "references/uk-cap-code-basics.md",
+      "claim": "The Code's main principle is that marketing should be lawful, decent, honest and truthful.",
+      "support": 0.6867,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "mkt-asa-cap-code-01",
+          "text": "In the UK, non-broadcast marketing, including online ads, brand and influencer posts on social media, direct marketing and sales promotions, falls under the CAP Code. The Committee of Advertising Practice writes it and the Advertising Standards Authority enforces it. Its central rule is that marketing must be legal, decent, honest and truthful."
+        }
+      ]
+    },
+    {
+      "request": "seed:data-analyst/req-1",
+      "file": "references/communicating-results.md",
+      "claim": "Bars suit comparisons, scatterplots or heat maps suit correlation, histograms suit distributions, and choropleths suit maps.",
+      "support": 0.6758,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "data-ct-viz-02",
+          "text": "Pick the points or trends that tell the story, give each chart one clear purpose, then match the chart to the job: lines or bars for change over time, pie or stacked bars for parts of a whole, bars for comparisons, scatterplots or heat maps for correlation, histograms for distributions and choropleths for maps."
+        }
+      ]
+    },
+    {
+      "request": "seed:data-analyst/req-1",
+      "file": "references/analytics-service-principles.md",
+      "claim": "Analysts agree the research questions and the scope with stakeholders before doing the work.",
+      "support": 0.6483,
+      "weak": true,
+      "cited": [
+        {
+          "chunk_id": "data-alx-analytics-01",
+          "text": "The City of Alexandria's analytics office aims to turn data into better policy, investment and services. Its guidelines start from the organisation's priority questions and from what end users need: analysts agree research questions and scope with stakeholders, and treat the user's need, not a chosen tool, as the starting point."
+        }
+      ]
+    },
+    {
+      "request": "seed:data-analyst/req-1",
+      "file": "references/communicating-results.md",
+      "claim": "Label data directly and use plain words.",
+      "support": 0.7033,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "data-ct-viz-03",
+          "text": "For clarity the guidelines advise removing clutter such as borders, gridlines and repeated labels, writing a title a newcomer understands (often the main finding), labelling data directly, using plain words, and testing a draft on someone who does not know the data well."
+        }
+      ]
+    }
+  ],
+  "spot_check_rule": "AI-13 is met only if, besides the automatic checks, the AI Lead judges at least 9 of the 10 sampled claims supported: the cited chunk text states the claim or directly implies it. (Decided 2026-11-30, before the live seed run.)",
+  "human_review": null,
+  "run": "20261130T091105Z"
+}

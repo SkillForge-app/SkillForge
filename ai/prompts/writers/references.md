@@ -1,7 +1,7 @@
 ---
 id: writers/references
-version: 1
-model_role: architect
+version: 2
+model_role: writer
 description: Write one reference file of a skill as cited claims, from the passages behind it
 inputs: [skill_title, skill_summary, reference_title, knowledge, knowledge_rule, chunk_ids, previous, issues]
 ---

@@ -112,7 +112,7 @@ def design_job(skill_id: str, attempt: int = 0) -> None:
 
     async def run() -> StepResult[SkillSpec]:
         # The budget covers the whole skill: pass what earlier steps cost. Since review fix F1
-        # the profile's budget per skill ($1.50 in production) applies without `budget_usd`.
+        # the profile's budget per skill ($0.50 in production) applies without `budget_usd`.
         with skill_run(skill_id, spent_usd=skill.cost_usd):
             return await RealPipeline().design(
                 AnalyzedRequest.model_validate_json(skill.analyzed_json),

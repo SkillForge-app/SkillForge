@@ -888,6 +888,85 @@ experiments:
       - "Fixture passages, not the real retriever: run with SKILLFORGE_RETRIEVER=fake, so the passages are tests/fixtures/knowledge/passages.yaml 1.1.0 (the FakeRetriever; the report names it and its sha256). DE's knowledge store does not hold the seed domains yet; a real-retriever seed run follows once it does."
       - "Spot-check: the AI Lead judged all 10 sampled claims (seed 20261119) supported, recorded with review-spot-check on 2026-11-30 (human_review). The bar, 9 of 10, was fixed before the run."
       - "Weakly supported (support below 0.67): 25 of 195 claims (13%), reported, not gated."
+  - id: E17:architect-dev-pilot-2026-11-30
+    experiment: E17
+    task: AI-20
+    question: "AI-20 pilot before the seed runs (dev d-07 and d-10, end to end, --writers, tuned config): do the writers on Haiku accept the reference schema, does the Architect's prompt cache write, does the end-to-end path run with the writers"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/architect/reports/architect-dev-e2e-2026-11-30.json
+    recorded_at: 7044347b3ad4686843d266959236b0d148b98724
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run: the dev set metrics, the knowledge metrics and the writer counts match (2 of 2 valid, 2 of 2 reference files, 0 uncited)."
+    md_addendum: "A pilot, not a gate (added 2026-11-30, by hand): why its spot-check was not done and why d-07 found no passages."
+    tracked_run:
+      path: ai/evaluation/architect/reports/runs/20261130T085604Z/predictions.jsonl
+      source_sha256: 4f9a3bfd4dd260c3206d5228b687292224f4886b8489695ea0b7df25aefcf5a5
+      sha256: e20d8ef0586a245c27dc712a4d5d421f714889b82178bca5b1db1640c3e70934
+      lines: 2
+    model: "openrouter/anthropic/claude-sonnet-5.5; writers openrouter/anthropic/claude-haiku-5.5"
+    prompt: analysis/request v3, analysis/safety v3, architect/generate v3, architect/generate-cited v1, architect/repair-cited v1, writers/references v2, writers/triggers v2
+    cost_usd: 0.1253
+    command: ["python", "-m", "evaluation.architect", "run", "--set", "dev", "--ids", "d-07,d-10", "--end-to-end", "--writers", "--live", "--budget-usd", "0.15", "--retry-errors", "--concurrency", "2", "--tokens-from", "evaluation/architect/runs/20261129T230704Z"]
+    limitations:
+      - "A pilot, not a gate: its spot-check was not done (the AI Lead's decision, 2026-11-30), so its AI-13 line stays pending. Fixture passages (SKILLFORGE_RETRIEVER=fake), as E15."
+      - "d-07 found no passages end to end: the analyzer named the subdomain medical/discharge-instructions, which matches no fixture passage tag (medical/patient-education); retrieval matches an equal domain or a path prefix only. A follow-up outside AI-20; it affects the real retriever too."
+      - "The 62 s embedding call of d-10 was the local model downloading into the new worktree (first use), not a per-skill cost."
+      - "The writers are not wired into RealPipeline.design yet: the shipped pipeline writes no reference files or trigger descriptions. AI-20 measures them through the evaluation harness; wiring them is a follow-up outside AI-20."
+  - id: E17:architect-seed-e2e-2026-11-30
+    experiment: E17
+    task: AI-20
+    question: "AI-20 Run A: the as-shipped baseline end to end (seed set, --writers; all roles on Sonnet, writers one by one, no prompt cache), and the analyze step (safety + analysis) of each skill"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/architect/reports/architect-seed-e2e-2026-11-30.json
+    recorded_at: a499bab622324366293ee6d04552e2812c240a9f
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run: every set metric, the knowledge metrics, the writer counts and both verdicts match (AI-12 FAILED and AI-13 pending, neither counting under the run rule)."
+    md_addendum: "Run rule (decided 2026-11-30 by the AI Lead, before Run A and Run B; added by hand): what Run A and Run B each measure, and how AI-20's cost per skill combines them; why this run's AI-12/AI-13 verdicts do not count."
+    tracked_run:
+      path: ai/evaluation/architect/reports/runs/20261130T091105Z/predictions.jsonl
+      source_sha256: 53573948fc5f1ded2cc737b86d561245ce7bf53ac87834af2f92fb51efd2ff79
+      sha256: 5e32d343924033041827352e8e1987124c5f1b82bee7661cbc7ef5b2282c23e6
+      lines: 10
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: analysis/request v3, analysis/safety v3, architect/generate v3, architect/generate-cited v1, architect/repair-cited v1, writers/references v1, writers/triggers v1
+    cost_usd: 0.5901
+    command: ["python", "-m", "evaluation.architect", "run", "--set", "seed", "--end-to-end", "--writers", "--live", "--budget-usd", "1.10", "--retry-errors", "--concurrency", "2", "--tokens-from", "evaluation/architect/runs/20261129T230704Z"]
+    limitations:
+      - "Not a gate (run rule decided before the run): its AI-12 (FAILED, 7 of 10 skills without sources) and AI-13 (spot-check not done) verdicts do not count. It gives the as-shipped baseline and each skill's analyze step."
+      - "7 of 10 skills found no passages end to end: the analyzer names subdomains that match no fixture passage tag (retrieval matches an equal domain or a path prefix only), so they skipped the cited prompts and the reference writer. A follow-up outside AI-20; it affects the real retriever too."
+      - "Run in a detached worktree at a499bab (code as shipped plus the per-request skill_run); fixture passages (SKILLFORGE_RETRIEVER=fake), as E15."
+      - "The writers are not wired into RealPipeline.design yet: the shipped pipeline writes no reference files or trigger descriptions. AI-20 measures them through the evaluation harness; wiring them is a follow-up outside AI-20."
+  - id: E17:architect-seed-2026-11-30
+    experiment: E17
+    task: AI-20
+    question: "AI-20 Run B, the tuned config (writers on Haiku, the Architect's prompt cache, writers in parallel) in labels mode, exactly E15's setup: AI-12 and AI-13 (with the human spot-check at 9 of 10) re-gated for the writers on Haiku, and the design + writers cost and latency of each skill"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/architect/reports/architect-seed-2026-11-30.json
+    recorded_at: 7044347b3ad4686843d266959236b0d148b98724
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run: every set metric, the writer counts and the AI-12 and AI-13 verdicts match (AI-12 PASSED, AI-13 PASSED). The spot-check verdict uses the AI Lead's recorded review (human_review)."
+    md_addendum: "Run rule (decided 2026-11-30 by the AI Lead, before Run A and Run B; added by hand): what Run A and Run B each measure, and how AI-20's cost per skill combines them."
+    tracked_run:
+      path: ai/evaluation/architect/reports/runs/20261130T105348Z/predictions.jsonl
+      source_sha256: 6f2b7fc5a0e8d8e70bd992481e43094e4c32d176786fff2510fc90077c346375
+      sha256: 81d35ba17d9ecf08d0876ccde1ff2cc31b39c3e441db851a377e1e219ded5215
+      lines: 10
+    model: "openrouter/anthropic/claude-sonnet-5.5; writers openrouter/anthropic/claude-haiku-5.5"
+    prompt: architect/generate-cited v1, architect/repair-cited v1, writers/references v2, writers/triggers v2
+    cost_usd: 0.3973
+    command: ["python", "-m", "evaluation.architect", "run", "--set", "seed", "--writers", "--live", "--budget-usd", "0.75", "--retry-errors", "--concurrency", "2", "--tokens-from", "evaluation/architect/runs/20261129T230704Z"]
+    limitations:
+      - "Fixture passages, not the real retriever (SKILLFORGE_RETRIEVER=fake), as E15."
+      - "Spot-check: the AI Lead judged all 10 sampled claims (seed 20261119) supported, recorded with review-spot-check on 2026-11-30 (human_review). The bar, 9 of 10, was fixed before the run (E15's rule)."
+      - "Weakly supported (support below 0.67): 24 of 173 claims (14%; E15 13%, Run A 11%); the non-regression bar fixed before the run was at most Run A + 5 points. Dropped: 2 (copied_text)."
+      - "Prompt cache: 5 of the 10 first Architect calls read the cache (about 30% under list price), 5 paid the write premium (about 8% over): OpenRouter spreads calls over hosting providers, each with its own cache. Net saving about $0.004 per skill. Pinning OpenRouter's provider routing is a follow-up."
+      - "The writers are not wired into RealPipeline.design yet: the shipped pipeline writes no reference files or trigger descriptions. AI-20 measures them through the evaluation harness; wiring them is a follow-up outside AI-20."
   - id: E18:trigger-accuracy-2026-12-05
     experiment: E18
     task: AI-17
