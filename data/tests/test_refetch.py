@@ -112,8 +112,9 @@ def urls(items):
         (failed("http_status", 500), "temporary"),
         (failed("http_status", 503), "temporary"),
         (failed("robots_unreachable", outcome="blocked"), "temporary"),
+        (failed("robots_refused", 401, outcome="blocked"), "permanent"),     # robots.txt 401/403 (AI, 5 December)
+        (failed("robots_refused", 403, outcome="blocked"), "permanent"),
         # not decided by AI (questions 1 to 3 of the proposal): neither removed nor retried
-        (failed("robots_refused", outcome="blocked"), "undecided"),
         (failed("denylist", outcome="blocked"), "undecided"),
         (failed("http_status", 401), "undecided"),
         (failed("http_status", 403), "undecided"),

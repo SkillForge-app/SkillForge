@@ -10,7 +10,8 @@ no schema change is needed. The base of the percentage is the list of pages take
 `dry_run=True` (the default) writes nothing to the database or to storage. **It does request the pages**, through the fetcher it is given.
 
 By AI's decisions (29 November): permanent = 404, 410, robots.txt forbids the page; temporary = timeout, 5xx, 429, robots.txt unreachable
-(a network error counts with the timeout, as in the proposal). Everything else is **undecided** (open questions of the proposal): it is listed,
+(a network error counts with the timeout, as in the proposal). 5 December: robots.txt answered 401 or 403 is permanent too, and every other
+way of not getting robots.txt is temporary. Everything else is **undecided** (open questions of the proposal): it is listed,
 neither removed nor retried.
 
 The rate limit lives inside one fetcher, so do not run this job beside the crawler on the same hosts.
@@ -47,7 +48,7 @@ Kind = Literal["ok", "permanent", "temporary", "undecided"]
 def classify(result: FetchResult) -> Kind:
     if result.outcome == "ok":
         return "ok"
-    if result.cause == "robots_disallowed":
+    if result.cause in ("robots_disallowed", "robots_refused"):
         return "permanent"
     if result.cause in ("robots_unreachable", "timeout", "network"):
         return "temporary"
