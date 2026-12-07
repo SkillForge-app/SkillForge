@@ -16,6 +16,7 @@ evaluation/safety/runs/
 evaluation/architect/runs/
 evaluation/harness/runs/
 evaluation/trigger/runs/
+evaluation/ai15/runs/
 
 # Tracked runs (AI-25): only the id-only reports/runs/<run>/predictions.jsonl may be committed.
 # Anything else there stays local; `reproduce check` also fails on any file no entry lists.

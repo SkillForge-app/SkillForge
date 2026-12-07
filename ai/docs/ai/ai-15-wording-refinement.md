@@ -31,7 +31,8 @@ Code, Markdown autolinks, and generic type notation are excluded from the visibl
 
 Compile the pre-refinement and refined SkillSpecs with the Backend compiler pinned to commit
 `af265589004bc070fbe0e3e9dfba9114ad32d211` (`abdo/skillspec-compiler`). That pinned compiler
-commit is not reproducible from the current `main` branch until BE-09 lands. Place each compiled
+commit is not reproducible from the current `main` branch until BE-09 lands. (BE-09 has since
+landed on origin/Backend, at `6401120`: E19 below uses that commit.) Place each compiled
 skill package under its own directory, then run the refiner separately for Claude and Codex:
 
 ```powershell
@@ -65,5 +66,58 @@ source files.
   Backend compiler tests; those results predate the integrated AI refiner.
 
 This is the AI-owned interim package check, not a replacement for the Backend's future official
-post-compilation package validator. Follow up by integrating that validator here when it is
-available, while retaining the wording-only regression checks.
+post-compilation package validator. Backend's validator is now available (BE-09):
+E19 below runs it on refined packages, and keeps the wording-only checks.
+
+## E19: checked against BE-09's package validator
+
+BE-09's compiler and package validator are on origin/Backend at `6401120` (#73,
+`backend/app/compiler/package_validator.py`, `validate_package`). E19 runs the refiner on real
+compiled packages and then runs that validator on them. The code is `evaluation/ai15/`.
+
+**What it runs.** Three seed skills from E15 (`E15:architect-seed-2026-11-29`, the same run as
+the book's `nda-review` package): `review-nda`, plus `ai-engineer` and `marketing-strategist`, the
+two other skills this doc already scopes. Claude Code only. For each one:
+
+1. Compile E15's spec with Backend's `ClaudeCompiler` at `6401120`. It runs offline, from a
+   `git archive` of `backend/` in a temp folder, in the sandbox environment (no key, no HTTP).
+   Then run `validate_package(files, "claude_code")` on the compiled package. This is the
+   baseline: if it fails, the run stops before any model call.
+2. Run the refiner on the whole compiled package (`CLAUDE.md`, the agent, the commands and
+   `SKILL.md`; `.claude/settings.json` is copied byte for byte).
+3. Run Backend's validator on the refined package. Then run two structure checks:
+   - `compare_packages`, the check the refiner gates itself on;
+   - an independent skeleton check, `evaluation/ai15/structure.py`. It compares the file list,
+     the non-Markdown bytes, the frontmatter keys and their values except `description`, every
+     heading and list marker, labelled fields, code blocks, bare URLs and `$ARGUMENTS`-style
+     placeholders. Without it, the result would rest on the refiner's own check.
+
+**The rule, fixed before the run** (`evaluation/ai15/__init__.py`, `RULE`):
+
+> AI-15 PASSES if all 3 refined packages (review-nda, ai-engineer, marketing-strategist; Claude
+> Code) pass BE-09's package validator (validate_package, platform claude_code, at the Backend
+> commit named in the report) and have no structural diff: the AI-15 package check
+> (compare_packages) and the independent skeleton check both report nothing. It FAILS if any
+> package fails the validator or either structure check, or the refiner gives no refined package
+> for any reason other than a provider error, a timeout or the budget (a rejected package, an
+> invalid or empty model reply). A package left without a refined output by a provider error, a
+> timeout or the budget, with no measured failure elsewhere, leaves the verdict NOT DECIDED (a
+> new run is needed). Reported, not gated: how many Markdown files were refined or fell back to
+> the original, how many changed, and the cost.
+
+**A known limit of the rule.** A file that falls back is the compiled original, so it passes
+every check. A package whose files all fell back would pass without being refined. The report
+counts refined, fallen-back and changed files for each package, so such a result is visible.
+
+```powershell
+cd ai
+# Plan only: compiles, runs the baseline validator, prints the call count and cost. No model call.
+python -m evaluation.ai15 run --source-run <E15 run folder> --backend-ref 6401120
+# The paid run (after cost approval), capped by --budget-usd:
+python -m evaluation.ai15 run --source-run <E15 run folder> --backend-ref 6401120 --live --budget-usd <cap>
+```
+
+The E15 run folder is not in Git: it holds request text. The command checks it against E15's
+registered `source_sha256`. The report goes to `evaluation/ai15/reports/`, and the id-only
+tracked run goes to `evaluation/ai15/reports/runs/<run>/predictions.jsonl`. `reproduce check`
+re-scores that file with the same `score()`.
