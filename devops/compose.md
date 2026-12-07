@@ -559,6 +559,7 @@ base="$(git merge-base HEAD origin/main)"
 # 1. The Node ignores Frontend needs, in Frontend's own folder (paths relative to frontend/):
 printf '%s\n' 'node_modules/' '.next/' 'out/' 'build/' 'coverage/' '.vercel/' '*.tsbuildinfo' \
   'npm-debug.log*' 'yarn-debug.log*' 'pnpm-debug.log*' >> frontend/.gitignore
+git add frontend/.gitignore
 # 2. The DevOps-owned files back to the merge base, so Frontend's side of the merge doesn't touch them:
 git checkout "${base}" -- compose.yaml devops/compose.md devops/docker/web.Dockerfile .env.example .gitignore
 # 3. The two files that don't belong at the root:
