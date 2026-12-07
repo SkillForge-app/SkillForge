@@ -1,6 +1,7 @@
 """The re-fetch job before a rebuild (docs/proposals/de-refetch-job.md, without the swap). A fake fetcher: no site is contacted."""
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from fakes import (
     T0,
@@ -11,9 +12,11 @@ from fakes import (
     page_bytes,
 )
 
-from skillforge_data.crawler import FetchConfig, FetchResult
+from skillforge_data.crawler import FetchConfig, FetchResult, HttpFetcher
 from skillforge_data.pipeline.process import process_document
 from skillforge_data.refetch import (
+    Page,
+    PageState,
     RefetchState,
     classify,
     pages_needing_refetch,
@@ -336,3 +339,61 @@ def test_nothing_to_do_is_complete_and_starts_no_crawl_run(world):
     _, report = world.run(FakeFetcher(), apply=True)
     assert (report.needed, report.temporary_percent, report.complete, report.stop_rule) == (0, 0, True, False)
     assert world.one("SELECT count(*) FROM knowledge.crawl_runs") == 0
+
+
+# --------------------------------------------------------------------------------- a URL that was removed
+REMOVED = "https://a.example/staff/someone"
+
+
+def _denying_fetcher(*denied):
+    """The real fetcher with a deny-list of removed URLs. Nothing may be requested."""
+    def handler(request):
+        raise AssertionError("a request was sent")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
+    return HttpFetcher(FetchConfig(min_interval=0.0, retries=0), client=client, url_denied=set(denied).__contains__)
+
+
+def _old_state(dry_run):
+    """A state written before the URL was removed: it still holds it."""
+    page = Page(REMOVED, "a.example", "0" * 64, "unknown", "unknown", "visible", "document-1", "source-1", ("technology/ai",))
+    return RefetchState(dry_run, [PageState(page)])
+
+
+def test_a_removed_url_is_not_in_the_report_or_the_state(world_free_run):
+    state, report = world_free_run(_old_state(True), original_urls={REMOVED: REMOVED + "/"}, denied=REMOVED + "/")
+    assert [(p.result, p.reason) for p in report.undecided] == [("undecided", "the URL is on the deny-list")]
+    assert "someone" not in repr(report)
+    assert "someone" not in state.to_json()
+    assert RefetchState.from_json(state.to_json()).pages[0].result == "undecided", "it is settled: never asked again"
+
+
+def test_a_removed_url_is_not_sent_to_the_crawl_run_error(world_free_run, monkeypatch):
+    errors = []
+    monkeypatch.setattr("skillforge_data.refetch.start_crawl_run", lambda *a, **kw: "run-1")
+    monkeypatch.setattr("skillforge_data.refetch.bump_crawl_run", lambda conn, run, counter, error=None: errors.append((counter, error)))
+    monkeypatch.setattr("skillforge_data.refetch.finish_crawl_run", lambda *a, **kw: None)
+
+    world_free_run(_old_state(False), denied=REMOVED, apply=True)
+
+    assert [counter for counter, _ in errors] == ["pages_blocked"]
+    assert "deny-list" in errors[0][1] and "someone" not in errors[0][1]
+
+
+@pytest.fixture
+def world_free_run():
+    """One round from a given state, without a database: the pages come from the state."""
+    def run(state, *, denied, apply=False, **kw):
+        return run_refetch(None, MemoryStorage() if apply else None, _denying_fetcher(denied), now=NOW, state=state,
+                           dry_run=not apply, config=FetchConfig(), pipeline_version="p1",
+                           on_changed=(lambda page: None) if apply else None, **kw)
+
+    return run
+
+
+def test_a_removed_url_is_not_stored_in_crawl_runs(world):
+    world.add(REMOVED)
+    _, report = world.run(_denying_fetcher(REMOVED), apply=True)
+    assert len(report.undecided) == 1 and "someone" not in repr(report)
+    assert world.db.execute("SELECT pages_blocked, error FROM knowledge.crawl_runs").fetchall() == [
+        (1, "(removed URL): the URL is on the deny-list")]

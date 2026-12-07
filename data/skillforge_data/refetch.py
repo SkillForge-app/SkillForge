@@ -22,7 +22,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Literal
 from urllib.parse import urlsplit
@@ -41,6 +41,7 @@ MAX_ATTEMPTS = 3
 ATTEMPT_WINDOW = timedelta(hours=24)
 MIN_GAP = timedelta(minutes=10)          # an unreachable robots.txt is remembered for 10 minutes
 STOP_PERCENT = 5                         # "more than 5%" of the pages that needed a re-fetch
+REMOVED_URL = "(removed URL)"            # what the state, the report and crawl_runs keep instead of a URL that was removed
 
 Kind = Literal["ok", "permanent", "temporary", "undecided"]
 
@@ -218,6 +219,9 @@ def _attempt(conn, storage, fetcher, item, now, originals, pipeline_version, run
     item.reason = "" if kind == "ok" else fetched.error or f"outcome {fetched.outcome}"
     item.http_status = fetched.http_status
     item.final_url = fetched.final_url
+    if fetched.cause_detail == "url":                               # on the deny-list of removed URLs: keep nothing that names it
+        item.page = replace(item.page, url=REMOVED_URL)
+        item.asked_url = item.final_url = None
     counter = "pages_blocked" if fetched.outcome == "blocked" else "pages_failed"
     if kind in ("permanent", "undecided"):
         item.result = kind
