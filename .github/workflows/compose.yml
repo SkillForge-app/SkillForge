@@ -1,12 +1,19 @@
-# Local stack check (OPS-03): compose.yaml is valid, every image is pinned by digest, and
-# postgres + redis become healthy with the first-start init applied. Not a required check.
-# The `web` job builds the web image from frontend/ and checks the app answers; the `api` job builds
-# the API image from backend/, runs the migration and checks the API answers (each skipped without
-# its folder). The `worker` job builds the worker image from ai/, fills the model cache with
-# model-init (twice: the second run offline must download nothing) and checks the placeholder
-# worker loads the model with no network, and fails clearly on an empty cache. Run it by hand with
-# `data-ref`, `frontend-ref` or `backend-ref` to test another branch's data/db/ SQL, frontend/ or
-# backend/, e.g. Data-Engineering, Frontend or Backend.
+# Local stack check (OPS-03): compose.yaml is valid, every image is pinned by digest, and the stack
+# works end to end. Not a required check.
+# - stack:  postgres + redis healthy, with the first-start init (pgvector, DE's data/db/) applied.
+# - web:    the web image builds, answers as non-root, and forwards /api/* to the api service (the
+#           same-origin rewrite), with no API origin in the browser code.
+# - api:    the API image builds, migrates, answers, trusts proxy headers only from compose.
+# - worker: the whole stack the way integration day runs it (devops/compose/integration-day.sh):
+#           object store on, PACKAGE_STORAGE_ENABLED=true, fake LLM mode (no model is ever called
+#           here: no key exists in CI). One design run through RQ, one compile run through the
+#           compile worker, the package uploaded and downloaded by a signed link, web -> /api -> api,
+#           then each worker killed mid-job (devops/compose/integration-check.sh --kill). Then
+#           Backend's 8 AI integration tests inside the image (and its benchmark worker tests once
+#           ai/evaluation/harness/ exists), and the model cache's offline / empty-cache behaviour.
+# backend/ and frontend/ come from this checkout when it has them, else from the commits releases pin
+# (devops/release/sources.env); devops/compose/ci-sources.sh. Run it by hand with `backend-ref`,
+# `frontend-ref`, `ai-ref` or `data-ref` to test another branch's folder instead.
 name: compose
 
 on:
@@ -16,22 +23,30 @@ on:
       - compose.yaml
       - .env.example
       - devops/compose/**
+      - devops/demo/**
+      - devops/release/sources.env
+      - devops/release/sources.sh
       - data/db/**
       - frontend/**
       - backend/**
       - devops/docker/**
       - .github/workflows/compose.yml
-      # The worker image: AI's locked dependencies, the model pin and the code that fetches it
+      # The Python images: AI's locked dependencies and the code the workers and the API import
       - ai/pyproject.toml
       - ai/uv.lock
-      - ai/core/llm/models.yaml
-      - ai/core/llm/local_embed.py
+      - ai/core/**
+      - ai/evaluation/**
+      - ai/examples/**
+      - ai/prompts/**
   push:
     branches: [main]
     paths:
       - compose.yaml
       - .env.example
       - devops/compose/**
+      - devops/demo/**
+      - devops/release/sources.env
+      - devops/release/sources.sh
       - data/db/**
       - frontend/**
       - backend/**
@@ -39,8 +54,10 @@ on:
       - .github/workflows/compose.yml
       - ai/pyproject.toml
       - ai/uv.lock
-      - ai/core/llm/models.yaml
-      - ai/core/llm/local_embed.py
+      - ai/core/**
+      - ai/evaluation/**
+      - ai/examples/**
+      - ai/prompts/**
   workflow_dispatch:
     inputs:
       data-ref:
@@ -48,11 +65,15 @@ on:
         required: false
         default: ""
       frontend-ref:
-        description: "Branch whose frontend/ to use (empty: the checked-out one)"
+        description: "Branch whose frontend/ to use (empty: this checkout's, else the pinned commit)"
         required: false
         default: ""
       backend-ref:
-        description: "Branch whose backend/ to use (empty: the checked-out one)"
+        description: "Branch whose backend/ to use (empty: this checkout's, else the pinned commit)"
+        required: false
+        default: ""
+      ai-ref:
+        description: "Branch whose ai/ to use (empty: the checked-out one), e.g. AI"
         required: false
         default: ""
 
@@ -61,7 +82,7 @@ permissions:
 
 concurrency:
   # Per event and inputs, so a manual run doesn't cancel the push run on the same branch.
-  group: compose-${{ github.ref }}-${{ github.event_name }}-${{ inputs.data-ref }}-${{ inputs.frontend-ref }}-${{ inputs.backend-ref }}
+  group: compose-${{ github.ref }}-${{ github.event_name }}-${{ inputs.data-ref }}-${{ inputs.frontend-ref }}-${{ inputs.backend-ref }}-${{ inputs.ai-ref }}
   cancel-in-progress: true
 
 jobs:
@@ -119,28 +140,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      # An unusual value, so the check below proves the build arg reaches the browser code.
-      NEXT_PUBLIC_API_BASE_URL: http://localhost:18000
+      # The demo overlay: it builds frontend/ from DEMO_FRONTEND_CONTEXT (ci-sources.sh sets it).
+      DC: docker compose -f compose.yaml -f devops/demo/compose.demo.yaml --profile web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Use frontend/ from another branch
-        if: inputs.frontend-ref != ''
+      - name: frontend/ (this checkout, the input branch, or the pinned commit)
         env:
           FRONTEND_REF: ${{ inputs.frontend-ref }}
-        run: |
-          git fetch --depth=1 origin "refs/heads/${FRONTEND_REF}"
-          git checkout FETCH_HEAD -- frontend
-      - name: Is there a frontend?
-        id: project
-        run: |
-          if [ -f frontend/package.json ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::no frontend/package.json here; the web image is not built"
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash devops/compose/ci-sources.sh
       - name: The base image is pinned by digest
         run: |
           grep -nE '^(ARG NODE_IMAGE=|FROM )' devops/docker/web.Dockerfile
@@ -153,16 +162,12 @@ jobs:
             exit 1
           fi
       - name: Use the example settings
-        if: steps.project.outputs.present == 'true'
         run: cp .env.example .env
       - name: Build the web image
-        if: steps.project.outputs.present == 'true'
-        run: docker compose --profile web build web
+        run: ${DC} build web
       - name: Start web
-        if: steps.project.outputs.present == 'true'
-        run: docker compose --profile web up --detach --wait --wait-timeout 180 web
+        run: ${DC} up --detach --wait --wait-timeout 180 web
       - name: The app answers, with its static assets, as a non-root user
-        if: steps.project.outputs.present == 'true'
         run: |
           curl -fsS -o /tmp/index.html -w 'HTTP %{http_code}\n' http://127.0.0.1:3000/
           grep -qi '<html' /tmp/index.html
@@ -173,26 +178,19 @@ jobs:
             exit 1
           fi
           curl -fsS -o /dev/null -w "HTTP %{http_code} ${asset}\n" "http://127.0.0.1:3000${asset}"
-          uid="$(docker compose --profile web exec -T web id -u)"
+          uid="$(${DC} exec -T web id -u)"
           echo "uid ${uid}"
           [ "${uid}" != 0 ]
-      - name: The API URL is baked into the browser code
-        if: steps.project.outputs.present == 'true'
-        run: |
-          if docker compose --profile web exec -T web grep -rqF "${NEXT_PUBLIC_API_BASE_URL}" apps/web/.next/static; then
-            echo "${NEXT_PUBLIC_API_BASE_URL} is in the browser code"
-          elif grep -rqE 'lib/api/client|createApiClient\(' frontend/apps/web/app frontend/apps/web/components 2>/dev/null; then
-            echo "::error::the app uses the API client, but ${NEXT_PUBLIC_API_BASE_URL} is not in the browser code"
-            exit 1
-          else
-            echo "::notice::no page uses the API client yet, so the URL is not in the bundle; check skipped"
-          fi
+      - name: /api/* goes to the api service; the browser code names no API origin
+        # Frontend calls the API same-origin (its next.config.ts rewrite); API_INTERNAL_URL is fixed
+        # at build time, so a missing build arg would send /api to Frontend's localhost default.
+        run: ${DC} exec -T web node - < devops/compose/web-rewrite-check.js
       - name: Logs
-        if: failure() && steps.project.outputs.present == 'true'
-        run: docker compose --profile web logs --no-color web
+        if: failure()
+        run: ${DC} logs --no-color web
       - name: Clean up
-        if: always() && steps.project.outputs.present == 'true'
-        run: docker compose --profile web down --volumes
+        if: always()
+        run: ${DC} down --volumes
 
   api:
     name: api
@@ -202,54 +200,56 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Use backend/ from another branch
-        if: inputs.backend-ref != ''
+      - name: backend/ and ai/ (this checkout, the input branches, or the pinned commit)
         env:
           BACKEND_REF: ${{ inputs.backend-ref }}
+          AI_REF: ${{ inputs.ai-ref }}
+        run: bash devops/compose/ci-sources.sh
+      - name: backend/ has what the image needs
         run: |
-          git fetch --depth=1 origin "refs/heads/${BACKEND_REF}"
-          git checkout FETCH_HEAD -- backend
-      - name: Is there a backend, with what the image needs?
-        id: project
-        run: |
-          if [ ! -f backend/app/main.py ]; then
-            echo "::notice::no backend/app/main.py here; the API image is not built"
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           missing=""
-          for f in pyproject.toml uv.lock alembic.ini; do
-            [ -f "backend/$f" ] || missing="${missing} backend/$f"
+          for f in app/main.py pyproject.toml uv.lock alembic.ini; do
+            [ -f "${SKILLFORGE_BACKEND_SRC}/$f" ] || missing="${missing} backend/$f"
           done
           if [ -n "${missing}" ]; then
-            echo "::error::the API image needs${missing} (devops/compose.md, API)"
+            echo "::error::the Python images need${missing} (devops/compose.md, \"The Python images\")"
             exit 1
           fi
-          echo "present=true" >> "$GITHUB_OUTPUT"
-      - name: The base image and uv are pinned
+      - name: The base image, uv and the build tools are pinned
         run: |
-          f=devops/docker/api.Dockerfile
+          f=devops/docker/python.Dockerfile
           grep -nE '^(ARG (PYTHON_IMAGE|UV_VERSION|UV_SHA256_[A-Z0-9_]+)=|FROM )' "$f"
           if ! grep -E '^ARG PYTHON_IMAGE=' "$f" | grep -q '@sha256:'; then
             echo "::error::PYTHON_IMAGE is not pinned by digest"
             exit 1
           fi
-          if grep -E '^FROM ' "$f" | grep -vE 'FROM \$\{PYTHON_IMAGE\} '; then
-            echo "::error::every FROM must use PYTHON_IMAGE"
-            exit 1
-          fi
+          # Every FROM is the pinned base or a stage defined above it.
+          stages=""
+          while read -r _ from _ name; do
+            if [ "${from}" != "\${PYTHON_IMAGE}" ] && [[ " ${stages} " != *" ${from} "* ]]; then
+              echo "::error::FROM ${from} is neither PYTHON_IMAGE nor an earlier stage"
+              exit 1
+            fi
+            stages="${stages} ${name}"
+          done < <(grep -E '^FROM ' "$f")
           if [ "$(grep -cE '^ARG UV_SHA256_[A-Z0-9_]+=[0-9a-f]{64}$' "$f")" != 2 ]; then
             echo "::error::uv needs a sha256 for x86_64 and aarch64"
             exit 1
           fi
+          # The default target (the last stage) is what model-init and the workers run.
+          last="$(grep -E '^FROM ' "$f" | tail -n 1 | awk '{print $4}')"
+          [ "${last}" = worker ] || { echo "::error::the last stage is ${last}, not worker"; exit 1; }
+          # The editable-install build tools: every requirement hash-pinned.
+          r=devops/docker/ai-build-requirements.txt
+          reqs="$(grep -cE '^[a-z0-9-]+==' "$r")"
+          hashed="$(awk '/^[a-z0-9-]+==/{name=$1} /--hash=sha256:[0-9a-f]{64}/{h[name]=1} END{print length(h)}' "$r")"
+          echo "${r}: ${reqs} requirements, ${hashed} with hashes"
+          [ "${reqs}" -gt 0 ] && [ "${reqs}" = "${hashed}" ]
       - name: Use the example settings
-        if: steps.project.outputs.present == 'true'
         run: cp .env.example .env
       - name: Build the API image
-        if: steps.project.outputs.present == 'true'
         run: docker compose --profile api build migrate
       - name: Migrate, then start the API
-        if: steps.project.outputs.present == 'true'
         run: |
           docker compose --profile api up --detach api
           for _ in $(seq 1 60); do
@@ -269,7 +269,6 @@ jobs:
           echo "::error::api did not become healthy within 180 s"
           exit 1
       - name: Migrated, answering, not root, next to DE's schema
-        if: steps.project.outputs.present == 'true'
         run: |
           sql() { docker compose exec -T postgres psql -U skillforge -d skillforge -Atc "$1"; }
           version="$(sql 'SELECT version_num FROM alembic_version')"
@@ -299,94 +298,116 @@ jobs:
             echo "DE's knowledge schema is intact"
           fi
       - name: Logs
-        if: failure() && steps.project.outputs.present == 'true'
+        if: failure()
         run: docker compose --profile api logs --no-color migrate api
       - name: Clean up
-        if: always() && steps.project.outputs.present == 'true'
+        if: always()
         run: docker compose --profile api down --volumes
 
   worker:
     name: worker
     runs-on: ubuntu-24.04
-    # About 3-6 minutes: the locked AI dependencies and one 66 MB model download.
-    timeout-minutes: 15
+    # Measured locally: about 5 minutes to build and start, 1 for the check, 8 for the crash tests
+    # (the compile worker's stuck-job recovery waits 330 s by design), 1 for the tests.
+    timeout-minutes: 40
     env:
       IMAGE: skillforge-worker:local
       VOLUME: skillforge_models
+      # Fake LLM mode, always: CI has no key, and integration-check.sh refuses any other mode.
+      DEMO_LLM_MODE: fake
+      # Set and empty: the worker's compose secret needs the variable to exist (no key in CI).
+      OPENROUTER_API_KEY: ""
+      DC: >-
+        docker compose -f compose.yaml -f devops/demo/compose.demo.yaml
+        -f devops/monitoring/compose.monitoring.yaml
+        --profile api --profile worker --profile web --profile objectstore
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Is there an ai/ with its lock?
-        id: project
-        run: |
-          if [ -f ai/pyproject.toml ] && [ -f ai/uv.lock ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::no ai/pyproject.toml + ai/uv.lock here; the worker image is not built"
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: The base image is pinned by digest, and the same as the API image's
-        run: |
-          worker="$(grep -E '^ARG PYTHON_IMAGE=' devops/docker/worker.Dockerfile)"
-          api="$(grep -E '^ARG PYTHON_IMAGE=' devops/docker/api.Dockerfile)"
-          echo "worker: ${worker}"
-          echo "api:    ${api}"
-          if ! printf '%s\n' "${worker}" | grep -q '@sha256:'; then
-            echo "::error::PYTHON_IMAGE in worker.Dockerfile is not pinned by digest"
-            exit 1
-          fi
-          if [ "${worker}" != "${api}" ]; then
-            echo "::error::worker.Dockerfile and api.Dockerfile must use the same PYTHON_IMAGE"
-            exit 1
-          fi
-          if grep -E '^FROM ' devops/docker/worker.Dockerfile | grep -vE 'FROM \$\{PYTHON_IMAGE\} AS '; then
-            echo "::error::every FROM must use PYTHON_IMAGE"
-            exit 1
-          fi
+      - name: backend/, frontend/ and ai/ (this checkout, the input branches, or the pinned commits)
+        env:
+          BACKEND_REF: ${{ inputs.backend-ref }}
+          FRONTEND_REF: ${{ inputs.frontend-ref }}
+          AI_REF: ${{ inputs.ai-ref }}
+        run: bash devops/compose/ci-sources.sh
       - name: Use the example settings
-        if: steps.project.outputs.present == 'true'
         run: cp .env.example .env
-      - name: Build the worker image (locked install, pip check)
-        if: steps.project.outputs.present == 'true'
-        run: docker compose --profile worker build model-init
-      - name: It runs as a non-root user and holds no .env
-        if: steps.project.outputs.present == 'true'
+      - name: Integration day's one command, the end-to-end check included
+        # demo.sh up (object store on, PACKAGE_STORAGE_ENABLED=true), then integration-check.sh:
+        # web -> /api -> api, a design run through RQ, a compile run through the compile worker, the
+        # package in SeaweedFS and downloaded by its signed S3_PUBLIC_ENDPOINT link.
+        run: bash devops/compose/integration-day.sh up
+      - name: The images run as non-root, hold no .env, and have ai/ installed (not on a path)
         run: |
-          uid="$(docker run --rm --network none "${IMAGE}" id -u)"
-          echo "uid ${uid}"
-          [ "${uid}" != 0 ]
-          found="$(docker run --rm --network none "${IMAGE}" sh -c 'find /app -name ".env*" -not -path "/app/.venv/*" | wc -l')"
-          echo ".env files under /app: ${found}"
-          [ "${found}" = 0 ]
-      - name: model-init fills the cache, and a second run offline downloads nothing
-        if: steps.project.outputs.present == 'true'
+          for image in "${IMAGE}" skillforge-api:local; do
+            # -I: no PYTHONPATH, no current or script directory. core and evaluation must come from
+            # the installed `skillforge` distribution (its editable .pth points at /app/ai).
+            docker run --rm --network none --entrypoint python "${image}" -I -c '
+          import importlib.metadata as m, os, core, evaluation
+          assert os.getuid() != 0, "root"
+          print(os.getuid(), "skillforge", m.version("skillforge"), core.__file__, evaluation.__file__)'
+            found="$(docker run --rm --network none --entrypoint sh "${image}" -c 'find /app -name ".env*" -not -path "/app/.venv/*" | wc -l')"
+            echo "${image}: .env files under /app: ${found}"
+            [ "${found}" = 0 ]
+          done
+      - name: The app services rotate their logs (json-file, 3 x 10 MB)
         run: |
-          docker compose --profile worker run --rm model-init
+          for service in web api worker compile-worker; do
+            config="$(docker inspect --format '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}' "$(${DC} ps -q "${service}")")"
+            echo "${service}: ${config}"
+            [ "${config}" = "json-file 10m 3" ]
+          done
+      - name: Kill each worker mid-job (the design run fails cleanly; the compile job is retried)
+        run: bash devops/compose/integration-day.sh check --kill
+      - name: Backend's AI integration tests, inside the worker's environment
+        # Backend ran these only locally (#73). They call pytest.importorskip("core.pipeline"), so a
+        # broken ai/ install would SKIP them: the step needs "8 passed" and no skip.
+        run: |
+          set -o pipefail
+          docker buildx build --load -f devops/docker/python.Dockerfile --target backend-tests \
+            --build-context "backend=${SKILLFORGE_BACKEND_SRC}" -t skillforge-backend-tests:local .
+          testdb="postgresql+psycopg://skillforge:skillforge_dev@postgres:5432/skillforge_test"
+          ${DC} exec -T postgres psql -v ON_ERROR_STOP=1 -U skillforge -d skillforge -c "CREATE DATABASE skillforge_test"
+          ${DC} run --rm --no-deps -e DATABASE_URL="${testdb}" migrate
+          tests() {
+            docker run --rm --network skillforge_default --read-only --tmpfs /tmp \
+              -e DATABASE_URL="${testdb}" -e REDIS_URL=redis://redis:6379/1 \
+              -e SKILLFORGE_PIPELINE=fake -e SKILLFORGE_LLM_BACKEND=fake -e ARTIFACTS_DIR=/tmp/artifacts \
+              -v "$(realpath "${SKILLFORGE_BACKEND_SRC}")/tests:/app/backend/tests:ro" -w /app \
+              skillforge-backend-tests:local python -m pytest -p no:cacheprovider -rs "$@"
+          }
+          tests backend/tests/test_ai_pipeline_integration.py backend/tests/test_pipeline_budget.py \
+            backend/tests/test_real_pipeline_integration.py | tee /tmp/ai-tests.log
+          tail -n 1 /tmp/ai-tests.log | grep -qE '^=+ 8 passed in ' \
+            || { echo "::error::expected exactly 8 passed, nothing skipped"; exit 1; }
+          if [ -d ai/evaluation/harness ]; then
+            tests backend/tests/test_benchmark_worker.py
+          else
+            echo "::notice::no ai/evaluation/harness/ in this ai/ (AI-16 is on the AI branch): benchmark worker tests skipped; run with ai-ref: AI"
+          fi
+      - name: A key reaches the worker as a compose secret only (a dummy, still fake mode)
+        # Fake mode never sends it anywhere. Compose refuses an environment secret in a read-only
+        # container; this step catches that before live mode would.
+        env:
+          OPENROUTER_API_KEY: ci-dummy-not-a-key
+        run: |
+          ${DC} up --detach --force-recreate --no-deps --wait --wait-timeout 120 worker
+          bytes="$(${DC} exec -T worker sh -c 'wc -c < /run/secrets/openrouter_api_key')"
+          [ "${bytes}" = "${#OPENROUTER_API_KEY}" ] || { echo "::error::the secret file has ${bytes} bytes"; exit 1; }
+          if docker inspect "$(${DC} ps -q worker)" | grep -qF "${OPENROUTER_API_KEY}"; then
+            echo "::error::the key is visible in docker inspect"
+            exit 1
+          fi
+          ${DC} logs --no-log-prefix worker | grep -q 'worker: LLM mode FAKE'
+          echo "worker: secret file present, not in docker inspect, LLM mode still FAKE"
+      - name: The model cache is filled once, and an empty one fails clearly without downloading
+        run: |
           # Without a network, this succeeds only when the pinned file is there with its sha256.
           docker run --rm --network none -v "${VOLUME}:/models" "${IMAGE}" \
             python -m core.llm.local_embed download
-      - name: The worker loads the model with no network and a read-only cache
-        if: steps.project.outputs.present == 'true'
-        run: |
           docker run --rm --network none -e HF_HUB_OFFLINE=1 -v "${VOLUME}:/models:ro" "${IMAGE}" \
             python /app/devops/worker_check.py --once
-      - name: The compose worker starts after model-init and reports the model
-        if: steps.project.outputs.present == 'true'
-        run: |
-          docker compose --profile worker up --detach worker
-          for _ in $(seq 1 40); do
-            if docker compose --profile worker logs worker | grep -q 'worker placeholder: model ok'; then
-              docker compose --profile worker logs --no-log-prefix worker
-              exit 0
-            fi
-            sleep 3
-          done
-          echo "::error::the worker did not report the model within 120 s"
-          exit 1
-      - name: An empty cache fails clearly, without downloading
-        if: steps.project.outputs.present == 'true'
-        run: |
           docker volume create skillforge_models_empty > /dev/null
           set +e
           docker run --rm --network none -e HF_HUB_OFFLINE=1 -v skillforge_models_empty:/models:ro \
@@ -398,8 +419,8 @@ jobs:
           [ "${code}" = 1 ]
           grep -q 'model-init service downloads it' /tmp/empty.log
       - name: Logs
-        if: failure() && steps.project.outputs.present == 'true'
-        run: docker compose --profile worker logs --no-color model-init worker
+        if: failure()
+        run: ${DC} logs --no-color --tail 300
       - name: Clean up
-        if: always() && steps.project.outputs.present == 'true'
-        run: docker compose --profile worker down --volumes
+        if: always()
+        run: ${DC} down --volumes

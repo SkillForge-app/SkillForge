@@ -110,7 +110,7 @@ jobs:
       - name: Use the pinned backend/ and frontend/ commits
         run: bash devops/release/sources.sh | tee -a "$GITHUB_ENV"
       - name: Start the whole stack with the version's images
-        # demo.sh: postgres, redis, migrate, api, model-init, worker, web, the seed, then the health table.
+        # demo.sh: postgres, redis, migrate, api, model-init, worker, compile-worker, web, the seed, then the health table.
         # It fails unless every row is up.
         run: bash devops/demo/demo.sh up
       - name: Smoke test

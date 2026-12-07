@@ -2,9 +2,10 @@
 # The SkillForge demo in one command (OPS): the root compose.yaml plus devops/demo/compose.demo.yaml,
 # in a codespace or on a laptop (Docker + Git Bash). Guide: docs/devops/demo-codespaces.md.
 #
-#   bash devops/demo/demo.sh [up]       # DB, migrations, seed, api, worker, web, then the health table
+#   bash devops/demo/demo.sh [up]       # DB, migrations, seed, api, workers, web, then the health table
 #   bash devops/demo/demo.sh status     # the health table only
 #   bash devops/demo/demo.sh logs [svc] # recent logs (TAIL=200)
+#   bash devops/demo/demo.sh verify [--kill]  # the end-to-end check (devops/compose/integration-check.sh)
 #   bash devops/demo/demo.sh stop       # stop the containers (monitoring too), keep the data
 #   bash devops/demo/demo.sh reset      # delete the containers AND the volumes, monitoring's too (asks first)
 #   bash devops/demo/demo.sh prepare    # sources, images, model cache, no start (post-create)
@@ -14,13 +15,16 @@
 #   OPENROUTER_API_KEY  the Codespaces secret. Set: live LLM mode. Not set: fake mode.
 #   DEMO_LLM_MODE       auto (default), fake (even with a key), live (fail without a key)
 #   DEMO_BACKEND_REF, DEMO_FRONTEND_REF   branch or full commit SHA (devops/demo/fetch-sources.sh)
+#   DEMO_STORAGE=1      also the object store (profile objectstore), with PACKAGE_STORAGE_ENABLED=true:
+#                       compiled packages are uploaded and downloadable. devops/compose/integration-day.sh
+#                       sets it.
 #   DEMO_MONITORING=1   `up` also starts monitoring (devops/monitoring/monitor.sh up: Prometheus,
 #                       AI-21's alerts, Grafana). With the ONCALL_TELEGRAM_BOT_TOKEN and
 #                       ONCALL_TELEGRAM_CHAT_ID Codespaces secrets, alerts go to Telegram; without,
 #                       it runs with no on-call channel. devops/monitoring.md.
 #
 # The key is never printed, never written to a host file and never read from one: it reaches only
-# the worker, as a compose secret (compose.demo.yaml), so it is not in `docker inspect`. This
+# the worker, as a compose secret (compose.yaml), so it is not in `docker inspect`. This
 # script never runs `set -x` or `docker compose config` without --quiet.
 set -euo pipefail
 
@@ -36,6 +40,14 @@ if [ "${CODESPACES:-}" = true ]; then
   FILES+=(-f devops/monitoring/compose.monitoring.https.yaml)
 fi
 PROFILES=(--profile api --profile worker --profile web)
+case "${DEMO_STORAGE:-0}" in
+  1)
+    PROFILES+=(--profile objectstore)
+    export PACKAGE_STORAGE_ENABLED=true
+    ;;
+  0 | "") export PACKAGE_STORAGE_ENABLED=false ;;
+  *) printf 'demo: ERROR: DEMO_STORAGE must be 1 or 0 (got %s)\n' "${DEMO_STORAGE}" >&2; exit 1 ;;
+esac
 SEED_PROJECT="SkillForge demo"
 
 # Monitoring's compose secrets need their variables to EXIST (empty is fine: no file, no channel).
@@ -85,6 +97,11 @@ ensure_env() {
   if grep -qE '^[[:space:]]*(export[[:space:]]+)?OPENROUTER_API_KEY[[:space:]]*=' .env; then
     die ".env contains OPENROUTER_API_KEY: remove that line. The key comes only from the Codespaces secret (or your shell)."
   fi
+  # An .env made before OPS-03 has no JWT_SECRET_KEY: the API then can't sign logins (register and
+  # login answer 500). Named only; the value is never read.
+  if ! grep -qE '^[[:space:]]*JWT_SECRET_KEY[[:space:]]*=[[:space:]]*[^[:space:]]' .env; then
+    say "WARNING: .env has no JWT_SECRET_KEY, so logins fail: copy that line from .env.example"
+  fi
 }
 
 # Where compose builds backend/ and frontend/ from: this checkout once they are on the branch,
@@ -100,7 +117,9 @@ contexts() {
   else
     DEMO_FRONTEND_CONTEXT=./.demo/src/frontend
   fi
-  export DEMO_BACKEND_CONTEXT DEMO_FRONTEND_CONTEXT
+  # compose.yaml builds the Python images with backend/ from SKILLFORGE_BACKEND_SRC.
+  SKILLFORGE_BACKEND_SRC="${DEMO_BACKEND_CONTEXT}"
+  export DEMO_BACKEND_CONTEXT DEMO_FRONTEND_CONTEXT SKILLFORGE_BACKEND_SRC
 }
 
 need_sources() {
@@ -170,7 +189,9 @@ wait_until() {
 }
 
 healthy() { [ "$(dc ps "$1" --format '{{.Health}}' 2> /dev/null)" = healthy ]; }
-worker_ready() { dc logs --no-log-prefix worker 2> /dev/null | grep -q 'worker placeholder: model ok'; }
+# Both workers report healthy: the RQ worker is registered in Redis, the compile worker reaches PostgreSQL
+# (devops/docker/worker_health.py).
+worker_ready() { healthy worker && healthy compile-worker; }
 
 # host:port that a service publishes (127.0.0.1 only, from compose.yaml), or empty.
 published() { dc port "$1" "$2" 2> /dev/null | head -n 1 | tr -d '\r' || true; }
@@ -188,7 +209,7 @@ cmd_prepare() {
   bash devops/demo/fetch-sources.sh
   contexts
   need_sources
-  say "building the api, worker and web images (cached after the first time)"
+  say "building the api, worker and web images (cached after the first time; the Python ones hold ai/ and backend/)"
   dc build
   say "model cache: downloads the pinned model once, checked against models.yaml's sha256"
   dc run --rm model-init
@@ -206,14 +227,14 @@ cmd_up() {
   bash devops/demo/fetch-sources.sh
   contexts
   need_sources
-  say "starting: postgres + redis, migrate, api, model-init + worker, web"
+  say "starting: postgres + redis, migrate, api, model-init + worker + compile-worker, web${DEMO_STORAGE:+ (+ objectstore)}"
   if ! dc up --detach --build --remove-orphans; then
     dc ps --all
     die "compose could not start the stack. Read: bash devops/demo/demo.sh logs migrate model-init"
   fi
   local ok=1
   wait_until 240 api healthy api || ok=0
-  wait_until 120 worker worker_ready || ok=0
+  wait_until 240 workers worker_ready || ok=0
   wait_until 240 web healthy web || ok=0
   if [ "${ok}" = 1 ]; then
     dc exec -T api python - < devops/demo/seed.py
@@ -274,15 +295,28 @@ cmd_status() {
   fi
 
   out="$(dc logs --no-log-prefix worker 2> /dev/null | tr -d '\r' || true)"
-  if [ "$(dc ps worker --format '{{.State}}' 2> /dev/null)" = running ] \
-    && printf '%s\n' "${out}" | grep -q 'worker placeholder: model ok'; then
-    row worker up "placeholder: model ok, offline (the real RQ worker comes after Backend PR #14)"
+  if healthy worker; then
+    row worker up "RQ worker on queue skills, healthy; model ok, offline"
   else
-    row worker DOWN "no model check yet: demo.sh logs model-init worker"
+    row worker DOWN "not healthy: demo.sh logs model-init worker"
+    bad=1
+  fi
+  if healthy compile-worker; then
+    row compile up "compile worker, healthy (takes its jobs from PostgreSQL)"
+  else
+    row compile DOWN "not healthy: demo.sh logs compile-worker"
     bad=1
   fi
   out="$(printf '%s\n' "${out}" | grep 'worker: LLM mode' | tail -n 1 || true)"
   row llm "" "${out#worker: }"
+  if [ "${PACKAGE_STORAGE_ENABLED}" = true ]; then
+    if healthy objectstore; then
+      row storage up "SeaweedFS on $(published objectstore 8333); compiled packages are uploaded"
+    else
+      row storage DOWN "objectstore not healthy: demo.sh logs objectstore objectstore-init"
+      bad=1
+    fi
+  fi
 
   addr="$(published web 3000)"
   if [ -n "${addr}" ] && curl -fsS --max-time 10 -o /dev/null "http://${addr}/" 2> /dev/null; then
@@ -374,6 +408,16 @@ cmd_check() {
   say "the compose files are valid, monitoring's too (api from ${DEMO_BACKEND_CONTEXT}, web from ${DEMO_FRONTEND_CONTEXT})"
 }
 
+# The end-to-end check against this demo's stack (same files and profiles). It needs DEMO_STORAGE=1
+# (the package download) and refuses anything but fake LLM mode.
+cmd_verify() {
+  need_docker
+  contexts
+  [ "${PACKAGE_STORAGE_ENABLED}" = true ] \
+    || die "verify needs the object store: run it as DEMO_STORAGE=1 bash devops/demo/demo.sh verify (or use devops/compose/integration-day.sh)"
+  DC="docker compose ${FILES[*]} ${PROFILES[*]}" bash devops/compose/integration-check.sh "$@"
+}
+
 case "${1:-up}" in
   up) cmd_up ;;
   status) cmd_status ;;
@@ -382,6 +426,7 @@ case "${1:-up}" in
   reset) cmd_reset ;;
   prepare) cmd_prepare ;;
   check) cmd_check ;;
-  -h | --help | help) sed -n '2,21p' "$0" ;;
-  *) die "unknown command '$1' (up, status, logs, stop, reset, prepare, check)" ;;
+  verify) shift; cmd_verify "$@" ;;
+  -h | --help | help) sed -n '2,25p' "$0" ;;
+  *) die "unknown command '$1' (up, status, logs, verify, stop, reset, prepare, check)" ;;
 esac

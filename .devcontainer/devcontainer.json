@@ -7,7 +7,7 @@
 //   docker-in-docker 4.1.3             (2026-10-07)
 //   node 2.1.1                         (2026-10-07), installing Node 24.21.0 = frontend/.nvmrc
 // uv is not a feature: post-create.sh installs the same version and sha256 as
-// devops/docker/api.Dockerfile.
+// devops/docker/python.Dockerfile.
 {
   "name": "SkillForge demo",
   // Digest only (like the features): the dev container CLI's own registry lookup can't read a
@@ -46,6 +46,8 @@
     "8000": { "label": "api (keep Private)", "onAutoForward": "silent" },
     "5433": { "label": "postgres (never forward)", "onAutoForward": "ignore" },
     "6379": { "label": "redis (never forward)", "onAutoForward": "ignore" },
+    // Integration day's object store (devops/compose.md): package download links point here.
+    "9000": { "label": "object store S3 (keep Private)", "onAutoForward": "silent" },
     // Monitoring (DEMO_MONITORING=1; devops/monitoring.md): for you only, never Public.
     "3001": { "label": "grafana (keep Private)", "onAutoForward": "silent" },
     "9090": { "label": "prometheus (keep Private)", "onAutoForward": "silent" },
