@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import os
 from uuid import uuid4
 
@@ -12,7 +14,7 @@ from backend.app.main import app
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not is_safe_test_database(DATABASE_URL):
     pytest.skip(
         "Tests require DATABASE_URL pointing to skillforge_test",
         allow_module_level=True,
