@@ -59,6 +59,7 @@ cd ai
   - **No duplicate keys, at any depth.** A plain JSON or YAML parser keeps the last of two equal keys, so text could hide under a first `id`. Every file `reproduce` reads (tracked runs, source runs, reports, the registry, label files) is parsed by `evaluation/reproduce/strict.py`, which refuses duplicates.
   - The SimpleSafetyTests items (`r-31`…`r-36`, used by reference) are id and labels only.
   - **From 25 Nov on,** analyzer lines also keep the predicted and expected `mentioned_targets` (platform labels) and `question_rule_kept` (a boolean computed at run time, never question text).
+  - **AI-15 (E19)** lines are one compiled package each, id `seed:seed:<skill>/req-1` (E15's seed ids). `expected` is empty; `predicted` holds counts (`md_files`, `refined_files`, `fallback_files`, `changed_files`, at most 64) and booleans (`refined`, `baseline_valid`, `package_valid`, `structure_ok`, `skeleton_ok`). Never file text or a check's message: those are in the report's `details`. `check` re-scores them with `evaluation/ai15/evaluate.py`'s `score()`, the function the run used.
 - **Two hashes per tracked run:**
   - `source_sha256`: the original local file. For E8 it equals the report's `predictions_sha256`.
   - `sha256`: the tracked file, LF-normalised.
@@ -203,6 +204,11 @@ cd ai
 - **Re-scored** from the tracked id-only runs (`runs/20261130T085604Z`, `runs/20261130T091105Z`, `runs/20261130T105348Z`): every set metric, the writer counts and the verdicts match.
 - **Follow-ups (outside AI-20):** the writers are not wired into `RealPipeline.design` (the shipped pipeline writes no reference files or trigger descriptions); retrieval matches an equal domain or a path prefix only, so an analyzer subdomain that no passage is tagged with finds nothing (also on the real retriever); pinning OpenRouter's provider routing could raise the prompt-cache hit rate (5 of 10 in Run B).
 - **AI-20 spend:** $1.1127 of $2.00.
+
+### E18, AI-17 trigger accuracy (live, Yousef)
+- **Final:** `ai-17-e18-20261205` (#72, merged 7 Dec 2026): the trigger classifier (`evaluation/trigger` v2, Sonnet 5.5) on the 19 seed 1.0.0 skill/target pairs, with E15's AI-14 descriptions (`profiles/seed-1.0.0.json`, `writers/triggers` v1). 266 of 266 decisions: precision 100%, recall 71.7% (43 of 152 should-trigger prompts missed), specificity 100%, near-miss false positives 0%. No pass/fail threshold is defined. $0.4257.
+- **Re-scored** from the tracked id-only run (`runs/e18-20261205`) against the seed 1.0.0 prompt labels: every aggregate and per-pair metric matches.
+- **Limits:** Claude and Codex get the same description text; the shipped `writers/triggers` v2 (Haiku) is not measured.
 
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun (`analyzer-gate-2026-11-28`).
