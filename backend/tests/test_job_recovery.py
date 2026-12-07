@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import os
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -11,7 +13,7 @@ from sqlalchemy.orm import Session
 def recovery_db(monkeypatch):
     database_url = os.environ.get("DATABASE_URL", "")
 
-    if not database_url.endswith("/skillforge_test"):
+    if not is_safe_test_database(database_url):
         pytest.skip("Recovery tests require skillforge_test database")
 
     from backend.app import worker

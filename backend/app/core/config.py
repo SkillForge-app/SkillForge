@@ -1,6 +1,14 @@
 import os
 from pathlib import Path
 
+from backend.app.core.production_config import (
+    validate_production_configuration,
+)
+
+
+validate_production_configuration()
+
+
 
 class Settings:
     APP_NAME = os.getenv("APP_NAME", "AgentForge Backend")

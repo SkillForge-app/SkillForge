@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import asyncio
 import os
 from contextlib import nullcontext
@@ -11,21 +13,21 @@ from sqlalchemy.orm import Session
 # Only allow this test module to run against the dedicated test DB.
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not is_safe_test_database(DATABASE_URL):
     pytest.skip(
         "Tests require DATABASE_URL pointing to skillforge_test",
         allow_module_level=True,
     )
 
-from backend.app.api.routes import design_runs as design_runs_route
-from backend.app.api.routes.design_runs import pipeline_dependency
-from backend.app.db.models import DesignRun
-from backend.app.db.session import get_db
-from backend.app.main import app
-from backend.app.pipeline.outcome import StepOutcome
-from backend.app.services import design_runs as design_runs_service
-from backend.app.services.design_runs import get_session_factory
-from backend.tests.pipeline_stubs import ScriptedPipeline, analyzed, ok, valid_spec
+from backend.app.api.routes import design_runs as design_runs_route  # noqa: E402 - Import after database safety guard
+from backend.app.api.routes.design_runs import pipeline_dependency  # noqa: E402 - Import after database safety guard
+from backend.app.db.models import DesignRun  # noqa: E402 - Import after database safety guard
+from backend.app.db.session import get_db  # noqa: E402 - Import after database safety guard
+from backend.app.main import app  # noqa: E402 - Import after database safety guard
+from backend.app.pipeline.outcome import StepOutcome  # noqa: E402 - Import after database safety guard
+from backend.app.services import design_runs as design_runs_service  # noqa: E402 - Import after database safety guard
+from backend.app.services.design_runs import get_session_factory  # noqa: E402 - Import after database safety guard
+from backend.tests.pipeline_stubs import ScriptedPipeline, analyzed, ok, valid_spec  # noqa: E402 - Import after database safety guard
 
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
@@ -53,7 +55,8 @@ def make_client(session, monkeypatch, auth_headers_factory):
             yield session
 
         def execute_queued_job(func, *args, **kwargs):
-            session_factory = lambda: nullcontext(session)
+            def session_factory():
+                return nullcontext(session)
 
             if func == "backend.app.services.design_runs.execute_start_job":
                 asyncio.run(
@@ -444,73 +447,6 @@ def test_a_completed_run_can_be_queued_for_compilation(make_client):
 
     assert response.status_code == 201, response.text
     assert response.json()["status"] == "pending"
-
-def test_design_run_cross_user_authorization(
-    make_client,
-    session,
-    auth_headers_factory,
-):
-    pipeline = questions_pipeline()
-    client = make_client(pipeline)
-
-    project_id = create_project(client)
-
-    response = start_run(client, project_id)
-    assert response.status_code == 202, response.text
-
-    run_id = response.json()["id"]
-
-    other_headers = auth_headers_factory(
-        session,
-        role="user",
-    )
-
-    response = client.get(
-        f"/api/v1/design-runs/{run_id}",
-        headers=other_headers,
-    )
-
-    assert response.status_code == 404
-
-    response = client.post(
-        f"/api/v1/design-runs/{run_id}/answers",
-        headers=other_headers,
-        json={
-            "answers": [
-                {"question_id": "q1", "text": "Unauthorized"}
-            ]
-        },
-    )
-
-    assert response.status_code == 404
-
-    response = client.post(
-        "/api/v1/design-runs",
-        headers=other_headers,
-        json={
-            "project_id": project_id,
-            "request": "Unauthorized request",
-        },
-    )
-
-    assert response.status_code == 404
-
-    response = client.get(
-        f"/api/v1/design-runs/{run_id}/events",
-        headers=other_headers,
-    )
-
-    assert response.status_code == 404
-
-    response = client.get(
-        f"/api/v1/design-runs/{run_id}"
-    )
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "needs_input"
-
-    assert pipeline.steps == ["analyze"]
-
 
 def test_design_run_cross_user_authorization(
     make_client,

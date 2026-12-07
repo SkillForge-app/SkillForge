@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import os
 from uuid import uuid4
 
@@ -8,15 +10,15 @@ from sqlalchemy.orm import Session
 
 # Only allow this test module to run against the dedicated test DB.
 database_url = os.environ.get("DATABASE_URL", "")
-if not database_url.endswith("/skillforge_test"):
+if not is_safe_test_database(database_url):
     pytest.skip(
         "Task 12 tests require DATABASE_URL pointing to skillforge_test",
         allow_module_level=True,
     )
 
-from backend.app.core.config import settings
-from backend.app.main import app
-from backend.app.db.session import get_db
+from backend.app.core.config import settings  # noqa: E402 - Import after database safety guard
+from backend.app.main import app  # noqa: E402 - Import after database safety guard
+from backend.app.db.session import get_db  # noqa: E402 - Import after database safety guard
 
 engine = create_engine(database_url, pool_pre_ping=True)
 
