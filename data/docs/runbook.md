@@ -218,3 +218,33 @@ AI's alerts link their runbook as a repository path with the alert name in lower
 3. How should DE's checks reach Alertmanager (metrics, a webhook, a scheduled job), and where do the rules live?
    `check_runbooks.py` reads only `ai/ops/alerts.yaml` and `devops/monitoring/rules/`, so it would not check this file
    until DE has rules there.
+
+## Demo data for knowledge_chunks (integration only, **not for production**)
+
+Twenty short chunks about non-disclosure agreements, domain `legal/contracts`, on the made-up host `demo.skillforge.invalid`. The text was
+written for this demo; it is not legal advice. Licence recorded: `CC0-1.0`.
+
+From `data/` (`pip install -e .` once), with `DATABASE_URL` set to the database to fill:
+
+```
+python -m skillforge_data.seed_demo                     # dry run: writes nothing
+python -m skillforge_data.seed_demo --apply             # load; running it again changes nothing
+python -m skillforge_data.seed_demo --remove            # dry run of the removal
+python -m skillforge_data.seed_demo --remove --apply    # remove the demo rows, and only them
+```
+
+Exit code: 0 done, 1 no connection or no `DATABASE_URL`, 2 refused (nothing written).
+
+- **No model and no internet are needed to load it:** the chunks and vectors are in `seed/legal_contracts_demo.json`. Searching with a new
+  question still needs AI's embedding model, to embed the question.
+- **An old Postgres volume must be recreated first.** The schema, the views and the role `skillforge_ai_reader` are installed only on an empty
+  volume. From the repository root: `docker compose down -v`, then `docker compose up -d`. **This wipes all local data**, not only Data Engineering's.
+- **The fixture belongs to one embedding version** (and one chunk config). The loader refuses when the pinned version is another, or when the
+  database's `active_config` shows another version or config: those rows would be stored and never seen. After AI changes the model or the
+  extraction, build it again: `python seed/build_fixture.py` (needs AI's package and the model, `ai-install.md`).
+- **Do not mix it with crawled pages.** On an empty database the demo's config becomes the active one, so pages crawled afterwards are stored but
+  **not shown**. A re-crawl or the re-fetch job would also try to fetch the demo URLs, which do not exist. Remove the demo first.
+- **How AI's retriever reads it** (tried locally once, as `skillforge_ai_reader`): `SKILLFORGE_VECTOR_STORE=pgvector`,
+  `SKILLFORGE_PGVECTOR_DSN=<the reader's connection string>`, `SKILLFORGE_PGVECTOR_TABLE=knowledge.knowledge_chunks`.
+- **Not tried:** a Codespace, and a database that other services are using at the same time.
+
