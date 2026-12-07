@@ -171,3 +171,4 @@ def design_job(skill_id: str, attempt: int = 0) -> None:
   - **Storing it:** `result.value.model_dump_json()`; read it back with `SkillSpec.model_validate_json(...)`.
 - **The compilers (BE-09) turn it into packages,** one per platform in `spec.targets`.
   - For Claude, that's `.claude/skills/<spec.skill.name>/`: `SKILL.md`, plus `references/` (from `spec.knowledge.references`) and `templates/` (from each `spec.outputs[].template`).
+- **Running a compiled package headless** (the runner adapters for Claude Code and Codex): the commands, isolation, timeout and usage record are in [execution-recipes.md](execution-recipes.md).
