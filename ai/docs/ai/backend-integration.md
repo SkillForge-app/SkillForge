@@ -112,7 +112,7 @@ def design_job(skill_id: str, attempt: int = 0) -> None:
 
     async def run() -> StepResult[SkillSpec]:
         # The budget covers the whole skill: pass what earlier steps cost. Since review fix F1
-        # the profile's budget per skill ($1.50 in production) applies without `budget_usd`.
+        # the profile's budget per skill ($0.50 in production) applies without `budget_usd`.
         with skill_run(skill_id, spent_usd=skill.cost_usd):
             return await RealPipeline().design(
                 AnalyzedRequest.model_validate_json(skill.analyzed_json),
@@ -171,3 +171,4 @@ def design_job(skill_id: str, attempt: int = 0) -> None:
   - **Storing it:** `result.value.model_dump_json()`; read it back with `SkillSpec.model_validate_json(...)`.
 - **The compilers (BE-09) turn it into packages,** one per platform in `spec.targets`.
   - For Claude, that's `.claude/skills/<spec.skill.name>/`: `SKILL.md`, plus `references/` (from `spec.knowledge.references`) and `templates/` (from each `spec.outputs[].template`).
+- **Running a compiled package headless** (the runner adapters for Claude Code and Codex): the commands, isolation, timeout and usage record are in [execution-recipes.md](execution-recipes.md).

@@ -103,6 +103,44 @@ async def test_env_override_and_optional_role_params(
     assert (llm.calls[1]["reasoning_effort"], llm.calls[1]["temperature"]) == ("low", 1.0)
 
 
+async def test_prompt_cache_marks_the_system_message_only_for_roles_that_ask(
+    llm: FakeLiteLLM,
+) -> None:
+    """AI-20: a `prompt_cache` role asks LiteLLM to put one cache breakpoint at the end of the
+    system message; the messages themselves go out unchanged. Other roles send nothing."""
+    llm.completions = [chat(), chat()]
+    await make_gateway().complete("demo/greet", INPUTS, Greeting)  # analysis: no prompt_cache
+    assert "cache_control_injection_points" not in llm.calls[0]
+
+    config = config_with(analysis={"prompt_cache": True})
+    await make_gateway(config).complete("demo/greet", INPUTS, Greeting)
+    assert llm.calls[1]["cache_control_injection_points"] == [
+        {"location": "message", "role": "system"}
+    ]
+    assert llm.calls[1]["messages"] == llm.calls[0]["messages"]
+
+
+def test_prompt_cache_is_on_the_architect_only_and_never_on_embeddings() -> None:
+    """AI-20 (E17): the Architect caches its system prompt; analysis and safety keep exactly the
+    requests their gates measured (E12, E14). An embedding role has no prompt to cache."""
+    from core.llm.config import ModelRole
+
+    roles = load_config().roles
+    assert {name for name, role in roles.items() if role.prompt_cache} == {"architect"}
+    with pytest.raises(ValueError, match="no prompt to cache"):
+        ModelRole(model=EMBEDDING, dimensions=384, prompt_cache=True)
+
+
+def test_the_writers_have_their_own_haiku_role() -> None:
+    """AI-20: the writers run on `writer` (Haiku, falling back to Sonnet, never weaker)."""
+    from core.llm import load_prompt
+
+    writer = load_config().role("writer")
+    assert writer.model == HAIKU and writer.fallbacks[0] == SONNET
+    for prompt_id in ("writers/references", "writers/triggers"):
+        assert load_prompt(prompt_id).meta.model_role == "writer"
+
+
 async def test_code_fenced_json_is_accepted(llm: FakeLiteLLM) -> None:
     llm.completions = [chat(f"```json\n{VALID}\n```")]
     assert (await make_gateway().complete("demo/greet", INPUTS, Greeting)).tone == "warm"

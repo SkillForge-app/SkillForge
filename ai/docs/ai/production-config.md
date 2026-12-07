@@ -13,15 +13,15 @@ This covers how the AI services run in dev, staging and production: environments
 | Retriever | real | real | real |
 | Vector store | local file index | pgvector | pgvector |
 | Search | fake (recorded results) | brave | brave |
-| Budget per skill | $5.00 | $3.00 | $1.50 |
-| Budget per step without a `skill_run` (analyze / clarify / design) | $1 / $1 / $4 | $0.50 / $0.50 / $2 | $0.25 / $0.25 / $1 |
+| Budget per skill | $5.00 | $1.00 | $0.50 |
+| Budget per step without a `skill_run` (analyze / clarify / design) | $1 / $1 / $4 | $0.20 / $0.20 / $0.60 | $0.10 / $0.10 / $0.30 |
 | Step deadline (analyze / clarify / design) | 120 s / 120 s / 600 s | 120 s / 120 s / 600 s | 120 s / 120 s / 600 s |
 | `max_output_tokens` cap / `max_input_chars` | 32,000 / 400,000 | 32,000 / 200,000 | 32,000 / 200,000 |
 | Concurrency / requests per minute, per role and process | 4 / 30 | 8 / 60 (architect 4 / 30) | 8 / 60 (architect 4 / 60) |
 | Quality sample rate | 0 | 1.0 | 0.05 |
 | Daily spend for the alert | $20 | $30 | $150 |
 
-The budgets and limits are **provisional** until AI-20 measures the real cost per skill and the traffic. Change them in `environments.yaml` by PR, with the reason.
+The budgets per skill and per step were **measured by AI-20 (E17, 2026-11-30)**: see the E17 entries in `ai/evaluation/experiments.yaml` (`E17:architect-seed-2026-11-30`, `E17:architect-seed-e2e-2026-11-30`, `E17:architect-dev-pilot-2026-11-30`), `docs/ai/experiments.md` (E17) and "Where the budgets come from" below. The daily spend for the alert is still provisional: it needs real traffic. Change any of them in `environments.yaml` by PR, with the reason.
 
 **Step deadlines (`step_timeout_s`).**
 - **Where the values come from:** the latency alerts. Analyze and clarify get 4 × `AILatencyHigh`'s 30 s (one call and its repair, each with one fallback hop). Design gets 3 Architect attempts × `AIArchitectLatencyHigh`'s 180 s, plus 60 s.
@@ -77,6 +77,12 @@ job.cost_so_far += result.usage.cost_usd
 - **Overrun:** a call already running finishes, so at most one call overruns.
 - **Retrying won't help.** It is not `retry_later`, and the safety screen passes it through instead of reporting "safety unavailable".
 
+**Where the budgets come from (AI-20, E17, 2026-11-30).** Measured on the 10 seed skills, the cited path, writers on Haiku: median $0.045, p95 $0.094 per skill (the design step and the writers from the tuned seed run, the analyze step from the end-to-end run; `docs/ai/experiments.md`, E17).
+- Production: $0.50 per skill = max(5 x p95, the worst case of 3 Architect attempts on the Opus fallback + the writers + an analyze step on the fallback, about $0.33). Analyze and clarify: 5 x their p95 ($0.0134), rounded up, $0.10 each. Design: the rest, $0.30 (its worst case is about $0.28).
+- Staging is 2 x production. Dev stays high for experiments. The daily spend for the alert is not measured yet: it needs real traffic.
+- **These budgets include the writers' cost** (reference files, AI-13; trigger descriptions, AI-14: about $0.002 to $0.003 per skill on Haiku). The writers are not wired into `RealPipeline.design` yet, so the shipped design step does not spend it; wiring them is a follow-up outside AI-20.
+- Re-measure (a new E-run) after a model, prompt or `reasoning_effort` change of a role in the per-skill path.
+
 **Rate limits** apply per role, per process: `max_concurrency` at once and `requests_per_minute` in a rolling minute.
 - **Waiting:** a call waits for a slot up to `max_wait_s` (30 s). After that it raises `LLMUnavailable`, which the pipeline turns into `retry_later`.
 - **Workers multiply them:** N workers allow N times the limit, so size the numbers to the deployment.
@@ -119,7 +125,7 @@ install_json_logs(sys.stdout)
 | AILatencyHigh / AIArchitectLatencyHigh | ticket | p95 latency is above 30 s / above 180 s |
 | AIUnpricedModel | ticket | a call has an unknown cost |
 | AILLMSpendRateHigh | page | spend in 1 h is more than $18.75 (3 × $150 / 24) |
-| AISkillCostHigh | ticket | p95 cost per skill is above $1.20 (80% of the budget) |
+| AISkillCostHigh | ticket | p95 cost per skill is above $0.19 (2x its measured p95, AI-20) |
 | AIBudgetExceeded | ticket | any `budget_exceeded` in 1 h |
 | AISkillCostDrift | ticket | the median cost per skill is 1.5x its 7-day level |
 | AISafetyUnavailable | page | the safety role's error rate is above 25% |
