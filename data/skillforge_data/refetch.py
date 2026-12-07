@@ -11,8 +11,13 @@ no schema change is needed. The base of the percentage is the list of pages take
 
 By AI's decisions (29 November): permanent = 404, 410, robots.txt forbids the page; temporary = timeout, 5xx, 429, robots.txt unreachable
 (a network error counts with the timeout, as in the proposal). 5 December: robots.txt answered 401 or 403 is permanent too, and every other
-way of not getting robots.txt is temporary. Everything else is **undecided** (open questions of the proposal): it is listed,
-neither removed nor retried.
+way of not getting robots.txt is temporary. 7 December: 401 or 403 on the page itself is permanent for that page. Everything else is
+**undecided** (open questions of the proposal): it is listed, neither removed nor retried.
+
+**The switch stops** (`report.stop_rule`) in four cases only (Zaid, review of PR #82, 7 December). For a host with 3 or more pages that needed
+a re-fetch, when all of them (1) failed temporarily, (2) answered 404 or 410, or (3) answered 401 or 403; in (2) and (3) its pages are in
+`report.held`, not in `report.permanent`. And (4) when more than 5% fail temporarily. Pages that robots.txt removes are decided first and are
+not part of these counts. What the rules do not cover is in `report.open_cases`.
 
 The rate limit lives inside one fetcher, so do not run this job beside the crawler on the same hosts.
 """
@@ -41,6 +46,13 @@ MAX_ATTEMPTS = 3
 ATTEMPT_WINDOW = timedelta(hours=24)
 MIN_GAP = timedelta(minutes=10)          # an unreachable robots.txt is remembered for 10 minutes
 STOP_PERCENT = 5                         # "more than 5%" of the pages that needed a re-fetch
+SITE_MIN_PAGES = 3                       # fewer pages than this on a host: only the rules of a single page
+ROBOTS_CAUSES = ("robots_disallowed", "robots_refused")      # robots.txt removes the page: decided before the site rules
+SITE_STOPS = {
+    "temporary": "every page fails temporarily",
+    "gone": "every page answers 404/410 (the site may have moved): nothing is removed",
+    "refused": "every page answers 401/403 (the crawler may be blocked): nothing is removed",
+}
 REMOVED_URL = "(removed URL)"            # what the state, the report and crawl_runs keep instead of a URL that was removed
 
 Kind = Literal["ok", "permanent", "temporary", "undecided"]
@@ -49,12 +61,12 @@ Kind = Literal["ok", "permanent", "temporary", "undecided"]
 def classify(result: FetchResult) -> Kind:
     if result.outcome == "ok":
         return "ok"
-    if result.cause in ("robots_disallowed", "robots_refused"):
+    if result.cause in ROBOTS_CAUSES:
         return "permanent"
     if result.cause in ("robots_unreachable", "timeout", "network"):
         return "temporary"
     if result.cause == "http_status" and result.http_status is not None:
-        if result.http_status in (404, 410):
+        if result.http_status in (401, 403, 404, 410):
             return "permanent"
         if result.http_status == 429 or 500 <= result.http_status < 600:
             return "temporary"
@@ -88,6 +100,9 @@ class PageState:
     asked_original: bool = False
     final_url: str | None = None
     late: bool = False                    # the attempts were spread over more than ATTEMPT_WINDOW
+    cause: str | None = None              # FetchResult.cause and cause_detail of the last attempt
+    cause_detail: str | None = None
+    refused_by: str | None = None         # the host whose robots.txt refused (401/403), also after a redirect
 
     @property
     def url(self) -> str:
@@ -125,10 +140,13 @@ class RefetchReport:
     not_stored: list[PageState]           # fetched, but storing or processing failed
     redirected: list[PageState]
     temporary_percent: float
-    failed_sites: list[str]
-    stop_rule: bool                       # more than 5% failing temporarily, or a whole site failed: ask AI before any switch
+    failed_sites: dict[str, str]          # host -> why it stops the switch
+    stop_rule: bool                       # more than 5% failing temporarily, or a site in failed_sites: ask AI before any switch
     complete: bool                        # no page is waiting for another attempt
     warnings: list[str]
+    held: list[PageState]                 # answered as gone or refused, but their whole site did: not to be removed
+    removed_sites: dict[str, str]         # host -> why robots.txt removes it
+    open_cases: list[str]                 # what the rules do not cover: for a person to decide
 
 
 def pages_needing_refetch(conn: psycopg.Connection, storage: ObjectStorage | None) -> list[Page]:
@@ -219,6 +237,9 @@ def _attempt(conn, storage, fetcher, item, now, originals, pipeline_version, run
     item.reason = "" if kind == "ok" else fetched.error or f"outcome {fetched.outcome}"
     item.http_status = fetched.http_status
     item.final_url = fetched.final_url
+    item.cause, item.cause_detail = fetched.cause, fetched.cause_detail
+    if fetched.cause == "robots_refused":
+        item.refused_by = urlsplit(fetched.redirects[-1] if fetched.redirects else item.asked_url).hostname
     if fetched.cause_detail == "url":                               # on the deny-list of removed URLs: keep nothing that names it
         item.page = replace(item.page, url=REMOVED_URL)
         item.asked_url = item.final_url = None
@@ -276,30 +297,59 @@ def _report(state: RefetchState) -> RefetchReport:
         by_result.get(name, []) for name in ("same", "changed", "permanent", "temporary", "undecided", "not_stored"))
     pending = by_result.get(None, [])
     needed = len(state.pages)
-    percent = 100 * len(temporary) / needed if needed else 0
-    over = 100 * len(temporary) > STOP_PERCENT * needed             # whole numbers: exactly 5% is not "more than"
-
-    # A site failed when every page of it that needed a re-fetch ended permanent or temporary. NOT YET the rules of 5 and 7 December
-    # (rules 2 and 4 of the proposal: only hosts with 3 or more such pages, and the cases are told apart).
     hosts: dict[str, list[PageState]] = {}
     for item in state.pages:
         hosts.setdefault(item.page.host or urlsplit(item.url).hostname or "", []).append(item)
-    failed_sites = sorted(host for host, items in hosts.items() if all(i.result in ("permanent", "temporary") for i in items))
+
+    # robots.txt first: what it removes is not counted again by the site rules or by the percentage.
+    removed_sites: dict[str, str] = {}
+    open_cases: list[str] = []
+    robots_removed = [i for i in permanent if i.cause in ROBOTS_CAUSES]
+    for item in robots_removed:
+        if item.cause == "robots_refused":
+            removed_sites[item.refused_by or item.page.host] = f"robots.txt refused with {item.cause_detail}"
+
+    failed_sites: dict[str, str] = {}
+    held: list[PageState] = []
+    for host, items in sorted(hosts.items()):
+        if removed_sites.get(host) and any(i.result in ("same", "changed") for i in items):
+            open_cases.append(f"{host}: robots.txt refuses the site although other pages of it worked: what happens to those is not said")
+        if len(items) >= SITE_MIN_PAGES and all(i.cause == "robots_disallowed" for i in items):
+            removed_sites.setdefault(host, "robots.txt rules forbid every page")
+        rest = [i for i in items if i.cause not in ROBOTS_CAUSES]
+        if len(rest) < SITE_MIN_PAGES or any(i.result is None for i in rest):
+            continue
+        kinds = {_failure(i) for i in rest}
+        if len(kinds) == 1 and None not in kinds:
+            kind = kinds.pop()
+            failed_sites[host] = SITE_STOPS[kind]
+            if kind != "temporary":
+                held.extend(rest)
+        elif all(i.result == "undecided" for i in rest):
+            open_cases.append(f"{host}: every page failed in a way the rules do not cover: the switch is not stopped for it")
+    kept = {id(i) for i in held}
+    permanent = [i for i in permanent if id(i) not in kept]
+
+    base = needed - len(robots_removed)
+    percent = 100 * len(temporary) / base if base else 0
+    over = 100 * len(temporary) > STOP_PERCENT * base               # whole numbers: exactly 5% is not "more than"
+    if over and not 100 * len(temporary) > STOP_PERCENT * needed:
+        open_cases.append(f"the 5%: pages removed for robots.txt are left out of the base; with them in the base it is "
+                          f"{100 * len(temporary) / needed:.1f}%, which would not stop")
 
     warnings = []
     if over:
-        warnings.append(f"{len(temporary)} of {needed} pages ({percent:.1f}%) still fail temporarily: more than {STOP_PERCENT}%")
-    for host in failed_sites:
-        items = hosts[host]
-        gone = sum(i.result == "permanent" for i in items)
-        warnings.append(f"every page of {host} failed ({gone} permanent, {len(items) - gone} temporary)")
+        warnings.append(f"{len(temporary)} of {base} pages ({percent:.1f}%) still fail temporarily: more than {STOP_PERCENT}%")
+    warnings.extend(f"{host}: {why}" for host, why in failed_sites.items())
+    warnings.extend(f"{host}: {why}; its pages are listed for removal" for host, why in sorted(removed_sites.items()))
+    warnings.extend(f"open: {case}" for case in open_cases)
     if pending:
         warnings.append(f"{len(pending)} page(s) wait for another attempt: the result is not final")
     if undecided:
         warnings.append(f"{len(undecided)} page(s) failed in a way nobody has decided about: listed, not removed, not retried")
     if not_stored:
         warnings.append(f"{len(not_stored)} page(s) were fetched but not stored or processed")
-    canonical_404 = sum(i.http_status in (404, 410) and not i.asked_original for i in permanent)
+    canonical_404 = sum(i.http_status in (404, 410) and not i.asked_original for i in [*permanent, *held])
     if canonical_404:
         warnings.append(f"{canonical_404} page(s) answered 404/410 on the canonical URL only (no original URL known): do not trust it")
     late = sum(i.late for i in state.pages)
@@ -309,4 +359,14 @@ def _report(state: RefetchState) -> RefetchReport:
     return RefetchReport(
         state.dry_run, needed, same, changed, permanent, temporary, pending, undecided, not_stored, redirected,
         percent, failed_sites, stop_rule=over or bool(failed_sites), complete=not pending, warnings=warnings,
+        held=held, removed_sites=removed_sites, open_cases=open_cases,
     )
+
+
+def _failure(item: PageState) -> str | None:
+    """Which kind of failed site a settled page speaks for (a key of SITE_STOPS), or None."""
+    if item.result == "temporary":
+        return "temporary"
+    if item.result == "permanent" and item.cause == "http_status":
+        return "gone" if item.http_status in (404, 410) else "refused"
+    return None
