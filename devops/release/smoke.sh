@@ -17,7 +17,7 @@ API="http://127.0.0.1:${API_PORT:-8000}"
 WEB="http://127.0.0.1:${WEB_PORT:-3000}"
 # The services built from this repository, and must all run the tag. migrate and model-init have exited
 # by now; they count too.
-EXPECTED=(api migrate model-init web worker)
+EXPECTED=(api compile-worker migrate model-init web worker)
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'smoke: FAIL: %s\n' "$*" >&2; exit 1; }

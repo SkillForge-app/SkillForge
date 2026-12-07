@@ -1,20 +1,18 @@
-"""The worker's model check, and the placeholder worker until Backend's worker exists (OPS).
+"""The worker's startup check (OPS-03): the model, the LLM mode and AI's environment advice.
 
-    python /app/devops/worker_check.py          # check, then wait (the compose `worker` service)
-    python /app/devops/worker_check.py --once   # check and exit 0, or exit 1 (CI, smoke tests)
+    python /app/devops/worker_check.py --once   # check and exit 0, or exit 1 (the `worker` service's
+                                                # first step, before `rq worker`; CI; smoke tests)
+    python /app/devops/worker_check.py          # check, then wait (kept for manual debugging)
 
 1. The pinned embedding model must already be in SKILLFORGE_MODEL_CACHE (the `models` volume,
    written only by the model-init service). Nothing is ever downloaded here: a missing or
-   corrupt model exits 1 with a message that says how to fix it.
+   corrupt model exits 1 with a message that says how to fix it, and the worker does not start.
 2. The model is loaded and embeds one sentence, through the same gateway call the pipeline
    uses (core.llm.embed_sync), with HF_HUB_OFFLINE=1 and no network needed.
 
 3. It logs the LLM mode (fake or live, from SKILLFORGE_PIPELINE / SKILLFORGE_LLM_BACKEND and
    whether OPENROUTER_API_KEY is set) and the warnings of AI's own startup check
    (core.ops.settings.check_environment). Both name variables, never their values.
-
-When Backend's worker lands, the service runs `rq worker ... skills` instead; this check can stay
-as a startup step before it.
 """
 
 import argparse
@@ -49,7 +47,7 @@ def check() -> str:
         raise SystemExit(f"worker: the model gave a bad vector ({len(vector)} values)")
     offline = os.environ.get("HF_HUB_OFFLINE") == "1"
     return (
-        f"worker placeholder: model ok ({role.model}, {len(vector)} dims, "
+        f"worker: model ok ({role.model}, {len(vector)} dims, "
         f"{'offline' if offline else 'HF_HUB_OFFLINE not set'}) from {folder}"
     )
 
@@ -81,7 +79,7 @@ def environment_problems() -> list[str]:
         from core.ops.settings import check_environment
 
         return [str(problem) for problem in check_environment()]
-    except Exception as exc:  # never let the advice stop the worker
+    except Exception as exc:  # noqa: BLE001 -- never let the advice stop the worker
         return [f"warning environment check could not run ({type(exc).__name__})"]
 
 
@@ -95,10 +93,7 @@ def main() -> int:
         print(f"worker: environment {problem}", flush=True)
     if args.once:
         return 0
-    print(
-        "worker placeholder: waiting; Backend's worker (rq worker ... skills) replaces this",
-        flush=True,
-    )
+    print("worker: checked; waiting (stop with Ctrl-C or SIGTERM)", flush=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     while True:
         signal.pause()

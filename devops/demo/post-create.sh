@@ -21,13 +21,13 @@ fi
 log() { printf 'post-create: %s\n' "$*"; }
 
 # ---------------------------------------------------------------- uv
-# The same version and sha256s as the images, read from devops/docker/api.Dockerfile, so there is
+# The same version and sha256s as the images, read from devops/docker/python.Dockerfile, so there is
 # one place to update them.
-# arg <NAME>: the value of `ARG NAME=` in api.Dockerfile (without a CR: a Windows checkout has CRLF).
-arg() { sed -n "s/^ARG $1=//p" devops/docker/api.Dockerfile | tr -d '\r'; }
+# arg <NAME>: the value of `ARG NAME=` in python.Dockerfile (without a CR: a Windows checkout has CRLF).
+arg() { sed -n "s/^ARG $1=//p" devops/docker/python.Dockerfile | tr -d '\r'; }
 
 install_uv() {
-  local dockerfile=devops/docker/api.Dockerfile version arch sha name tmp
+  local dockerfile=devops/docker/python.Dockerfile version arch sha name tmp
   version="$(arg UV_VERSION)"
   arch="$(uname -m)"
   case "${arch}" in

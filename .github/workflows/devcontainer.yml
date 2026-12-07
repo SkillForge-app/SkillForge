@@ -18,7 +18,7 @@ on:
       - compose.yaml
       - .env.example
       # post-create.sh reads uv's version and sha256s from here
-      - devops/docker/api.Dockerfile
+      - devops/docker/python.Dockerfile
       - .github/workflows/devcontainer.yml
   push:
     branches: [main]
@@ -27,7 +27,7 @@ on:
       - devops/demo/**
       - compose.yaml
       - .env.example
-      - devops/docker/api.Dockerfile
+      - devops/docker/python.Dockerfile
       - .github/workflows/devcontainer.yml
   workflow_dispatch:
 
@@ -72,7 +72,7 @@ jobs:
         run: |
           dc() { npx --yes "${DEVCONTAINER_CLI}" exec --workspace-folder . "$@"; }
           dc bash devops/demo/post-create.sh --tools-only
-          uv="$(sed -n 's/^ARG UV_VERSION=//p' devops/docker/api.Dockerfile)"
+          uv="$(sed -n 's/^ARG UV_VERSION=//p' devops/docker/python.Dockerfile)"
           # The same Node as the web image (devops/docker/web.Dockerfile, = frontend/.nvmrc).
           node="v$(sed -n 's/^ARG NODE_IMAGE=node:\([0-9.]*\)-.*/\1/p' devops/docker/web.Dockerfile)"
           echo "expected: uv ${uv}, node ${node}"

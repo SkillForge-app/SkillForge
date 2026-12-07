@@ -1,7 +1,8 @@
 #!/bin/sh
 # The worker image's entrypoint (DevOps): reads the OpenRouter key from a compose secret, then runs
-# the command. Used by worker.Dockerfile's ENTRYPOINT, so every command in the image (the worker,
-# model-init, CI's checks, Backend's future `rq worker ...`) goes through it.
+# the command. The ENTRYPOINT of python.Dockerfile's `worker` and `ai` targets, so every command in
+# those images (the RQ worker, the compile worker, model-init, CI's checks) goes through it. Only the
+# `worker` service is given the secret; the others find no file and export nothing.
 #
 # Why a secret file and not `environment:`: an environment variable is part of the container's
 # configuration, which `docker inspect` (and anything allowed GET /containers/{id}/json, like the

@@ -97,7 +97,7 @@ each branch's tree:
   Windows is affected (dev machines, not the Linux images). Until it is fixed, `trivy-critical` fails on PRs into
   `Frontend`, and it becomes a critical on `main` when `Frontend` merges. See the Frontend asks below.
 - **Backend, HIGH:** `backend/Dockerfile` has no `USER`. Compose and CI build the API from
-  `devops/docker/api.Dockerfile` instead (uid 10001), so this is only a problem if someone runs Backend's own
+  `devops/docker/python.Dockerfile` instead (uid 10001), so this is only a problem if someone runs Backend's own
   Dockerfile. Backend can add a non-root user or remove the file.
 
 ## HTTPS
@@ -116,7 +116,7 @@ demo day. Production TLS is OPS-16.
 | objectstore (S3) | 9000 | not forwarded | not reachable from a browser; presigned downloads need it later (OPS-16) |
 | postgres, redis | 5433, 6379 | never forwarded | not HTTP |
 
-**api (`devops/docker/api.Dockerfile`).** uvicorn runs with:
+**api (`devops/docker/python.Dockerfile`, target `api`).** uvicorn runs with:
 
 - `--proxy-headers --forwarded-allow-ips <subnets>`: the scheme and client address come from
   `X-Forwarded-Proto`/`-For`, but only from the subnets the container is directly attached to, which is its
@@ -217,7 +217,7 @@ browser ──https──> <codespace>-3000 (web, Next.js) ──rewrite /api/:p
 
    DevOps sets it: `http://localhost:3000` locally, `https://<codespace>-3000.<domain>` in a codespace. That is
    also the callback URL to register with GitHub and Google.
-5. (HIGH, above) `backend/Dockerfile`: add a non-root `USER`, or remove the file if `api.Dockerfile` is the one
+5. (HIGH, above) `backend/Dockerfile`: add a non-root `USER`, or remove the file if `python.Dockerfile` is the one
    in use.
 
 ### Frontend (Omar)

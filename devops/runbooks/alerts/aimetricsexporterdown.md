@@ -15,8 +15,9 @@ broken for users yet, but nothing would warn you if it were.
 
 ## How to fix
 1. `bash devops/monitoring/monitor.sh up` recreates what is missing.
-2. The worker image changed (`ai-metrics` runs on `skillforge-worker:local`): rebuild it, with
-   `docker compose --profile worker build model-init`, then `monitor.sh up` again.
+2. Its image changed (`ai-metrics` runs on `skillforge-ai:local`, `devops/docker/python.Dockerfile`'s `ai`
+   target): `monitor.sh up` rebuilds it; by hand, `docker compose -f compose.yaml -f
+   devops/monitoring/compose.monitoring.yaml --profile monitoring build ai-metrics`.
 3. A restart does not count the events logged while it was down. Spend in that window is missing from the cost
    panels and from `OpsDemoKeySpendHigh`; OpenRouter's usage page is the truth.
 

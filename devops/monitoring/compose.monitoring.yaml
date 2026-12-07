@@ -85,14 +85,16 @@ services:
       retries: 12
 
   # AI-21's metrics, from the AI services' JSON-line logs (devops/monitoring/exporter/). Runs in
-  # the worker image: AI's code and dependencies are already there.
+  # the `ai` image (python.Dockerfile's `ai` target): AI's code and dependencies, without backend/,
+  # so monitoring builds on any branch. Its own image name: the worker image also holds backend/.
   ai-metrics:
     <<: *hardening
     profiles: [monitoring]
     build:
       context: .
-      dockerfile: devops/docker/worker.Dockerfile
-    image: skillforge-worker:${SKILLFORGE_IMAGE_TAG:-local}
+      dockerfile: devops/docker/python.Dockerfile
+      target: ai
+    image: skillforge-ai:${SKILLFORGE_IMAGE_TAG:-local}
     # Not the image's entrypoint (it only reads the worker's key, which this service never gets).
     entrypoint:
       - python
@@ -130,7 +132,7 @@ services:
   # The Docker API for ai-metrics only: GET on containers (list, logs), nothing else (POST=0). On
   # an internal network with no port, so only ai-metrics reaches it. The proxy still allows
   # GET /containers/{id}/json (a container's configured env); ai-metrics never calls it, and no
-  # secret is in any container's env (the worker's key is a compose secret: compose.demo.yaml).
+  # secret is in any container's env (the worker's key is a compose secret: compose.yaml).
   docker-socket-proxy:
     profiles: [monitoring]
     image: tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
@@ -175,12 +177,13 @@ services:
   # ---------------------------------------------------------------- monitor.sh test-cost (OPS-17)
   # Logs synthetic AI events (4 calls x $5, one budget stop) through AI's own code; ai-metrics
   # reads them like any AI log. No network at all; never started by `up`, only by
-  # `monitor.sh test-cost` (profile monitoring-test).
+  # `monitor.sh test-cost` (profile monitoring-test). AI's code only: the `ai` image ai-metrics
+  # builds (test-cost needs monitoring running, so it exists).
   ai-test-events:
     <<: *hardening
     restart: "no"
     profiles: [monitoring-test]
-    image: skillforge-worker:${SKILLFORGE_IMAGE_TAG:-local}
+    image: skillforge-ai:${SKILLFORGE_IMAGE_TAG:-local}
     pull_policy: never
     entrypoint: ["python", "/ops/synthetic_ai_events.py"]
     command: []

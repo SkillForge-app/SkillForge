@@ -99,7 +99,8 @@ live mode with a dummy key: 0 matches in the worker's `docker inspect`, also thr
   prometheus-fastapi-instrumentator). The scrape job and the rules are ready, commented, in `prometheus.yml` and
   `rules/ops.yaml`.
 - **Real AI events** flow once Backend's worker calls `install_json_logs(sys.stdout)` (AI's
-  backend-integration guide). Today's compose worker is a placeholder, so only `test-cost`'s events appear.
+  backend-integration guide). Since OPS-03 the compose `worker` is Backend's real RQ worker, but Backend
+  6401120 does not call it yet, so only `test-cost`'s events appear (devops/compose.md, "For Backend").
 - **Logs:** no log store. AI's logs are metadata and already become metrics; `docker compose logs` /
   `demo.sh logs` is enough at this scale. Loki + Alloy can be added later (about +0.2 GB of RAM).
 - **Traces:** nothing emits OpenTelemetry yet. Add a collector when Backend does.
