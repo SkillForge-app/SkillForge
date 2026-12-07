@@ -61,7 +61,7 @@ source files.
 
 - Unit tests exercise the prompt, fixture validation, the live-call guard, package output staging,
   invariant rejection, and the CLI/checker paths. No live model calls are made by the tests.
-- No paid refiner execution was run as part of this change.
+- No paid refiner execution was run as part of that change (#30). E19 below is the first.
 - Earlier compiler verification passed for 23 compiled Claude and Codex files and 35 pinned
   Backend compiler tests; those results predate the integrated AI refiner.
 
@@ -123,3 +123,29 @@ The E15 run folder is not in Git: it holds request text. The command checks it a
 registered `source_sha256`. The report goes to `evaluation/ai15/reports/`, and the id-only
 tracked run goes to `evaluation/ai15/reports/runs/<run>/predictions.jsonl`. `reproduce check`
 re-scores that file with the same `score()`.
+
+### Result: AI-15 PASSED (E19, run 7 Dec 2026 23:40 UTC)
+
+Report: [`ai15-verify-2026-12-07`](../../evaluation/ai15/reports/ai15-verify-2026-12-07.md),
+registered as `E19:ai15-verify-2026-12-07`. Run at 46bb7fa, after the amended rule.
+
+| Skill | Markdown files | Refined | Fell back | Changed | Validator before / after | Structure checks |
+|---|---|---|---|---|---|---|
+| review-nda | 5 | 5 | 0 | 4 | pass / pass | no diff |
+| ai-engineer | 6 | 6 | 0 | 5 | pass / pass | no diff |
+| marketing-strategist | 5 | 5 | 0 | 3 | pass / pass | no diff |
+
+- **Cost:** $0.2362 in 16 calls, no repair call and no provider error. The estimate before the run
+  was $0.4066 expected (budget $0.50).
+- **What changed:** commas, articles, "Acts as" to "You act as", and lower-case after a colon in
+  command descriptions. The three `SKILL.md` files and marketing-strategist's `CLAUDE.md` came
+  back unchanged.
+- **More than wording, in two descriptions** (measured, not gated: description text is free under
+  both checks). The compiler had cut review-nda's `review-nda` command description off at
+  "…share or rec…"; the refiner completed it ("…share or receive.") and dropped the skill title.
+  `prepare-negotiation-points` gained ", then draft neutral questions or revisions for them",
+  taken from its own step 2. Both are faithful to the package, but they add meaning, which the
+  prompt's "wording only" does not intend. A follow-up could hold descriptions to the original
+  facts, or have the compiler stop truncating them.
+- **Not covered:** Codex packages, the other 7 seed skills, and reference files (the compiler
+  emits none).
