@@ -279,7 +279,8 @@ def _report(state: RefetchState) -> RefetchReport:
     percent = 100 * len(temporary) / needed if needed else 0
     over = 100 * len(temporary) > STOP_PERCENT * needed             # whole numbers: exactly 5% is not "more than"
 
-    # A site failed when every page of it that needed a re-fetch ended permanent or temporary (DE's reading, open: question 6).
+    # A site failed when every page of it that needed a re-fetch ended permanent or temporary. NOT YET the rules of 5 and 7 December
+    # (rules 2 and 4 of the proposal: only hosts with 3 or more such pages, and the cases are told apart).
     hosts: dict[str, list[PageState]] = {}
     for item in state.pages:
         hosts.setdefault(item.page.host or urlsplit(item.url).hostname or "", []).append(item)
