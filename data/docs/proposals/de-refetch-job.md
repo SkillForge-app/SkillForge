@@ -4,7 +4,7 @@ Status: **draft, version 2, 29 November 2026; the job was written on 30 November
 It includes AI's decisions on permanent and temporary failures (Zaid, relayed on 29 November). Where it says **DE's reading**, Zaid did not say it.
 Read from the code: `skillforge_data/crawler/` (`fetcher.py`, `run.py`, `robots.py`, `ratelimit.py`) and `pipeline/process.py`.
 
-## Rules recorded on 5 and 7 December 2026
+## Rules recorded on 5 December 2026
 
 Where a row, a reading or a question further down says otherwise, these rules count. "The fetcher's results" and the older readings were not rewritten.
 
@@ -14,8 +14,8 @@ Where a row, a reading or a question further down says otherwise, these rules co
 2. **"A whole site"** (agreed with Zaid, 30 Nov, his review of PR #52). The rule applies only to a host with **3 or more pages that needed a re-fetch**. A host with fewer follows the rules of a single page. This replaces
    DE's reading that a host with one such page stops the switch by itself. **Still open (question 6):** whether permanent failures count towards a failed site.
 
-3. **The 5% (7 December).** Of the pages that needed a re-fetch in this rebuild. Numerator: **only temporary failures after the 3 attempts**; permanent ones are not counted.
-4. **A host with 3 or more such pages (7 December).** Failing **temporarily**, or **all 404 or 410**: stop, report, delete nothing. **`robots.txt` forbids the
+3. **The 5% (Zaid, 5 December, his answer on the decisions).** Of the pages that needed a re-fetch in this rebuild. Numerator: **only temporary failures after the 3 attempts**; permanent ones are not counted.
+4. **A host with 3 or more such pages (Zaid, 5 December, his answer on the decisions; the 3-page limit was already in his review of PR #52, 30 November).** Failing **temporarily**, or **all 404 or 410**: stop, report, delete nothing. **`robots.txt` forbids the
    whole site:** remove, and write it in the report. **Still open:** a mix of the three, and whether 401 or 403 on `robots.txt` counts as forbidding the site.
 
 `skillforge_data/refetch.py` applies rules 1 and 3. **It does not apply rules 2 and 4:** its stop rule still takes every host, also one with a single page, and

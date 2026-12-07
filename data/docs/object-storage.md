@@ -31,9 +31,9 @@ AI never reads object storage. It reads `knowledge_chunks` only.
 | `skillforge-clean` | `<document_id>/<extract_fingerprint>.txt` | `3b9f2c1e-.../f33bf1b5...5483.txt` |
 | `skillforge-packages` | `<skill_id>/<version>/package.zip` | `pandas-groupby/1.2.0/package.zip` |
 
-- **The packages key in the table is the final key** of a published skill. Choosing it is **BE-11's and DevOps' decision**. Until then Backend's code writes
-  a **provisional key per compilation**: `<project_id>/<compilation_id>/<checksum>/package.zip` (Backend, PR #73, commit `40e89f3`; read, not run by DE;
-  not on `main`). Backend's own note says the final key also needs DE-03's agreement.
+- **The packages key in the table is the final key** of a published skill, and **DE-03 agrees to it**: `<skill_id>/<version>/package.zip`. **BE-11 defines the
+  form of `skill_id` and `version`; DevOps defines the retention.** Until BE-11 uses it, Backend's code writes a **provisional key per compilation**: `<project_id>/<compilation_id>/<checksum>/package.zip` (Backend, PR #73, commit `40e89f3`; read, not run by DE;
+  not on `main`).
 - The 2-character prefix of raw keys spreads objects across prefixes.
 - **Why the clean key has the document id.** Two documents can have the same `content_hash` (the same page text on two
   sources). With a hash-only key they would share one clean object, and deleting the old version of one document
@@ -150,9 +150,12 @@ Read from `backend/app/services/package_storage.py` at commit `40e89f3` (not on 
 | `S3_ACCESS_KEY` | yes | |
 | `S3_SECRET_KEY` | yes | |
 | `S3_REGION` | no | default `us-east-1` |
-| `S3_PUBLIC_ENDPOINT` | no | used to sign download URLs that work from outside the Docker network. **DE does not read it.** **In production it must be `https`**; the code does not check this |
+| `S3_PUBLIC_ENDPOINT` | no | used to sign download URLs that work from outside the Docker network. **DE does not read it.** **In production it must be `https`** (see below) |
 
 Backend's note also has `PACKAGE_STORAGE_ENABLED=false` (`backend/docs/package-builder.md`).
+
+**`https` in production:** Backend's **PR #77 (still open; not in #73)** refuses to start when `APP_ENV == "production"` and the download endpoint
+(`S3_PUBLIC_ENDPOINT`, or `S3_ENDPOINT` when there is none) is not `https` (read at commit `1ba243e`, `backend/app/core/config.py`; not run by DE).
 
 ### Test plan for `s3.py` on SeaweedFS (**not run: nothing in this section was tried by DE**)
 
@@ -192,6 +195,6 @@ first upload. The original time is in the backup's manifest. No step uses it tod
   (it needs to know which version is in use, which is Backend's data).
 - ~~DevOps: approve MinIO in `compose.yaml`~~ **Answered:** SeaweedFS (OPS-12, section 6). Open: which provider is used for staging (OPS-06)?
 - DevOps: the 20 MB size limit and the 15-minute presigned URL time are proposals. Backend's 20 MiB package limit is not confirmed either.
-- Backend and DevOps: retention and clean-up of the compilation packages (section 4). BE-11 and DevOps: the final package key (section 2).
+- Backend and DevOps: retention and clean-up of the compilation packages (section 4). BE-11: the form of `skill_id` and `version` in the final package key; DevOps: its retention (section 2).
 - ~~DevOps: the 35-day safety-net rule on the raw bucket~~ **Set on the `DevOps` branch.** That `LastModified` is kept when the upload is skipped: step 3 of the test plan, not run.
 - DevOps and DE: the restore resets `LastModified` (section 6).
