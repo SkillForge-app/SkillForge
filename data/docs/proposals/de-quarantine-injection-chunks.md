@@ -2,6 +2,17 @@
 
 Status: **draft, version 5, 2 December 2026** (version 4: 29 November; AI's screening decision of 30 November is below). **Nothing is applied, and the SQL below does not yet hold the screening decision.** Version 5 changes only `release_quarantined` and the review log, with Zaid's three conditions (see "Tested"). It adds three tables in `knowledge`: **Backend and AI (Zaid) must approve**. See "Tested" for what was tried and its limits.
 
+## AI's answers (recorded 7 December 2026)
+
+- **AI approves version 5 on three conditions, to be met before it is applied.** None is met yet:
+  1. the 60 checks of version 4 are run again on version 5;
+  2. the `quarantine_findings` table is in the SQL;
+  3. a test of two reviewers releasing the same text at the same time.
+- **Roles:** `confirm_quarantined` and `release_quarantined` for the AI reviewer's role only; `purge_quarantine` for the job's role only. No role is created yet.
+- **The tables and the migration are Backend's decision.**
+- **New:** when `rules_fingerprint()` changes without a rebuild, a job screens **every live chunk** again. It **only adds** to the quarantine and puts nothing
+  back: a release is a person's decision. **The job is not written.**
+
 ## Who decides what (AI's decision)
 
 **DE builds the mechanism; it does not decide what is an injection.** The reviewer is the role **AI reviewer**: Zaid first, Youssef as the backup.
@@ -77,7 +88,7 @@ Both views stop showing the page at once and its chunks stay in the table. But i
 - **Move, not flag.** The chunk rows and their embeddings are copied into `knowledge.chunk_quarantine` and deleted from `chunks`, in one transaction. Matching is by `content_hash`: every page, version and config with that text. No change to `knowledge_views.sql` or the `chunk_config` CHECK.
 - **Block, evidence and decisions are separate.** `quarantine_blocks` holds the hash, the rule and the state, never text. `chunk_quarantine` holds the text and is deleted later. `quarantine_reviews` is the log of decisions and is never changed. Deleting the evidence does not let the text back in.
 - **A trigger** refuses to insert a blocked chunk. It is a safety net: the whole page then fails to process and keeps its older content, if any (it shows in `crawl_runs.pages_failed`). The pipeline should **skip** such a chunk (DE code, not written).
-- **Automatic removal:** a DE job (not written) runs AI's screen over stored chunks as described above and calls `quarantine_content()` for **every chunk with a finding**. In the rebuild it runs before the swap; between rebuilds: **open (AI)**.
+- **Automatic removal:** a DE job (not written) runs AI's screen over stored chunks as described above and calls `quarantine_content()` for **every chunk with a finding**. In the rebuild it runs before the swap; between rebuilds, when `rules_fingerprint()` changes (above).
 
 ## Review, deletion and the way back
 
@@ -321,7 +332,7 @@ REVOKE EXECUTE ON FUNCTION knowledge.quarantine_content(text, text), knowledge.c
 
 | Job | When | What it runs |
 |---|---|---|
-| screen stored chunks | in the rebuild job, before the swap (AI's decision); also after a new AI rule set without a rebuild (**open: AI**) | `screen_block` per chunk; for a chunk with any finding, `quarantine_content` once, with its findings and `rules_fingerprint()` (signature to change, see above) |
+| screen stored chunks | in the rebuild job, before the swap (AI's decision); also when `rules_fingerprint()` changes without a rebuild: every live chunk, adding only | `screen_block` per chunk; for a chunk with any finding, `quarantine_content` once, with its findings and `rules_fingerprint()` (signature to change, see above) |
 | tell the reviewer | at once, and daily | new rows, and `SELECT content_hash, rule, quarantined_at FROM knowledge.quarantine_overdue();` (channel: **open, DevOps**) |
 | purge | daily, with the other retention jobs | `SELECT knowledge.purge_quarantine();` |
 
@@ -383,7 +394,7 @@ deleted the evidence between the two reads. That test was named `test_DEFECT_...
 
 **What the fix costs.** A release that starts after a purge of an old attack restores nothing (row 10), where version 4 restored the chunks; this is the documented behaviour when the text was purged, but it is a visible change for a reviewer who releases at that moment. The caller must now pass two more values.
 
-**Limits:** two sessions only. **Two reviewers releasing the same text at once was not tried.** No crawl or pipeline running beside them; no database roles; no large table; no stress run with random timing, so other overlaps may exist; a caller that changed `chunks` earlier in the same transaction was not tried; the quarantine of version 4 without the `quarantine_findings` changes (the table is still not in the SQL); `confirm_quarantined` still does not record a fingerprint. **The wrong-size vector in the atomic test is a way to make the insert fail; it is not a model of a real loss.** The whole proposal is **not applied** and **not approved** by Backend and AI.
+**Limits:** two sessions only. **Two reviewers releasing the same text at once was not tried.** No crawl or pipeline running beside them; no database roles; no large table; no stress run with random timing, so other overlaps may exist; a caller that changed `chunks` earlier in the same transaction was not tried; the quarantine of version 4 without the `quarantine_findings` changes (the table is still not in the SQL); `confirm_quarantined` still does not record a fingerprint. **The wrong-size vector in the atomic test is a way to make the insert fail; it is not a model of a real loss.** The whole proposal is **not applied**; Backend has not approved it, and AI's approval has conditions (above).
 
 Version 3 ran on 27 November on a throwaway database loaded with the real `db/schema-draft.sql` and `db/knowledge_views.sql`, inside one transaction that was rolled back; the database was dropped and the project database was not touched.
 Checked (47 checks): the emergency step; automatic removal of both pages' rows, out of both views; a blocked insert refused; **no state change without a recorded decision**, no deleting a block, no new block already released, no release without a reviewer or a reason; release puts chunks and vectors back identical and records who, when and why; the log cannot be edited or deleted; release only into a current page; attack recorded, its text kept at 29 days and deleted at 30, the block still refusing it; a mistaken attack released with both decisions kept; unreviewed text deleted at 30 days; overdue from the third business day over a Friday and Saturday; `PUBLIC` cannot execute the four functions.
@@ -393,6 +404,6 @@ Checked (47 checks): the emergency step; automatic removal of both pages' rows, 
 
 Answered on 29 November: the reviewer is Zaid, backup Youssef; unreviewed text is deleted at 30 days and is not put back; the rebuild job runs the screen; two business days are Cairo days with Friday and Saturday off. Answered on 30 November: `screen_block` per sentence, any finding takes the whole chunk, and what is recorded.
 
-**AI reviewer:** may a block that expired without a decision ever be lifted (here: no); whether an attack's 30 days count from the removal (here) or from the decision; when the backup takes over; screening between two rebuilds; whether the whole page should leave too; `whole=False` for table rows; a text flagged on one page and not on another; when the newer `injection_guard.py` reaches `main`.
-**Backend:** the tables and their migration, now with `quarantine_findings`; a database role for the AI reviewer, the only one that may call `confirm_quarantined` and `release_quarantined` (the functions may then need `SECURITY DEFINER`).
+**AI reviewer:** may a block that expired without a decision ever be lifted (here: no); whether an attack's 30 days count from the removal (here) or from the decision; when the backup takes over; whether the whole page should leave too; `whole=False` for table rows; a text flagged on one page and not on another; when the newer `injection_guard.py` reaches `main`.
+**Backend:** the tables and their migration, now with `quarantine_findings`; a database role for the AI reviewer, the only one that may call `confirm_quarantined` and `release_quarantined` (the functions may then need `SECURITY DEFINER`); a role for the purge job, the only one that may call `purge_quarantine`.
 **DevOps:** how the reviewer is told; scheduling the purge.
