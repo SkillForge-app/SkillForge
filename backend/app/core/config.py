@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from backend.app.core.production_config import (
     validate_production_configuration,
@@ -14,6 +15,7 @@ class Settings:
     APP_NAME = os.getenv("APP_NAME", "AgentForge Backend")
     APP_VERSION = os.getenv("APP_VERSION", "0.1.0")
     DEBUG = os.getenv("DEBUG", "false").lower() == "true"
+    APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
     REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
     ARTIFACTS_DIR = Path(
@@ -47,6 +49,74 @@ class Settings:
         "PUBLIC_BASE_URL",
         "http://localhost:3000" if DEBUG else "",
     )
+    # Object storage configuration
+    PACKAGE_STORAGE_ENABLED = os.getenv(
+        "PACKAGE_STORAGE_ENABLED", "false"
+    ).strip().lower() == "true"
+
+    S3_ENDPOINT = os.getenv("S3_ENDPOINT", "")
+    S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "")
+    S3_SECRET_KEY = os.getenv("S3_SECRET_KEY", "")
+    S3_REGION = os.getenv("S3_REGION", "us-east-1")
+    S3_PUBLIC_ENDPOINT = os.getenv("S3_PUBLIC_ENDPOINT", "")
+
+    def validate_storage_settings(
+        self, *, required: bool = False
+    ) -> None:
+        if not self.PACKAGE_STORAGE_ENABLED and not required:
+            return
+
+        missing = [
+            name
+            for name in (
+                "S3_ENDPOINT",
+                "S3_ACCESS_KEY",
+                "S3_SECRET_KEY",
+                "S3_REGION",
+            )
+            if not getattr(self, name).strip()
+        ]
+
+        if missing:
+            raise ValueError(
+                "Missing storage configuration: "
+                + ", ".join(missing)
+            )
+
+        for name in ("S3_ENDPOINT", "S3_PUBLIC_ENDPOINT"):
+            value = getattr(self, name)
+
+            if not value and name == "S3_PUBLIC_ENDPOINT":
+                continue
+
+            try:
+                parsed = urlsplit(value)
+                valid = (
+                    parsed.scheme in {"http", "https"}
+                    and bool(parsed.hostname)
+                    and parsed.username is None
+                    and parsed.password is None
+                    and not parsed.query
+                    and not parsed.fragment
+                    and parsed.path in {"", "/"}
+                )
+                _ = parsed.port
+            except ValueError:
+                valid = False
+
+            if not valid:
+                raise ValueError(f"Invalid {name}")
+
+        if self.APP_ENV == "production":
+            public_endpoint = (
+                self.S3_PUBLIC_ENDPOINT or self.S3_ENDPOINT
+            )
+
+            if urlsplit(public_endpoint).scheme != "https":
+                raise ValueError(
+                    "Production storage download endpoint requires HTTPS."
+                )
+
 
     # Background job configuration
     JOB_MAX_ATTEMPTS = int(
@@ -60,6 +130,15 @@ class Settings:
     DESIGN_JOB_TIMEOUT_SECONDS = int(
         os.getenv("DESIGN_JOB_TIMEOUT_SECONDS", "900")
     )
+
+    BENCHMARK_JOB_TIMEOUT_SECONDS = int(
+        os.getenv("BENCHMARK_JOB_TIMEOUT_SECONDS", "1800")
+    )
+
+    if BENCHMARK_JOB_TIMEOUT_SECONDS <= 0:
+        raise ValueError(
+            "BENCHMARK_JOB_TIMEOUT_SECONDS must be positive."
+        )
 
     JOB_RETRY_DELAY_SECONDS = int(
         os.getenv("JOB_RETRY_DELAY_SECONDS", "10")
@@ -75,3 +154,4 @@ class Settings:
 
 
 settings = Settings()
+settings.validate_storage_settings()

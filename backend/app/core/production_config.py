@@ -168,6 +168,7 @@ def validate_production_configuration(
         "JOB_MAX_ATTEMPTS": 3,
         "JOB_TIMEOUT_SECONDS": 300,
         "DESIGN_JOB_TIMEOUT_SECONDS": 900,
+        "BENCHMARK_JOB_TIMEOUT_SECONDS": 1800,
         "JOB_RETRY_DELAY_SECONDS": 10,
         "JOB_RETRY_MAX_DELAY_SECONDS": 30,
     }

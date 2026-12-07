@@ -317,6 +317,20 @@ def answer_design_run(
             "description": "Design run progress stream",
             "content": {"text/event-stream": {}},
         },
+        400: {
+            "description": "Invalid Last-Event-ID",
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "detail": {"type": "string"}
+                        },
+                        "required": ["detail"],
+                    }
+                }
+            },
+        },
         404: {"description": "Design run not found"},
     },
 )

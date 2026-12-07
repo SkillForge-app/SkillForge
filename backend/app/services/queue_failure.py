@@ -116,9 +116,9 @@ def handle_queue_failure(
             benchmark_run.status = "failed"
 
             benchmark_run.error_message = (
-                "Benchmark execution exceeded its time limit."
+                "job_timeout: Benchmark execution exceeded its time limit."
                 if is_timeout
-                else "Benchmark execution failed unexpectedly."
+                else "worker_failure: Benchmark execution failed unexpectedly."
             )
 
             benchmark_run.completed_at = now

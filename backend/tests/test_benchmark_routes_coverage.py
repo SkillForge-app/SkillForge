@@ -150,8 +150,9 @@ def test_benchmark_queue_failure(
     assert isinstance(run, EvaluationRun)
     assert run.status == "failed"
     assert run.error_message == (
-        "Benchmark worker queue is unavailable."
+        "queue_unavailable: Benchmark worker queue is unavailable."
     )
+    assert run.completed_at is not None
     assert "internal-host" not in run.error_message
     assert "sensitive-test-marker" not in run.error_message
     assert "sensitive-test-marker" not in error.value.detail

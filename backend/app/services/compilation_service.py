@@ -1,6 +1,5 @@
 import hashlib
 import mimetypes
-import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
@@ -222,7 +221,7 @@ def compile_job(db: Session, job_id: UUID) -> None:
         now = datetime.now(timezone.utc)
 
 
-        if os.getenv("PACKAGE_STORAGE_ENABLED", "false").lower() == "true":
+        if settings.PACKAGE_STORAGE_ENABLED:
             try:
                 persist_package(
                     db=db,

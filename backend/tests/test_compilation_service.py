@@ -449,7 +449,7 @@ def test_compile_job_persists_package(
     from backend.app.core.config import settings
 
     monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
-    monkeypatch.setenv("PACKAGE_STORAGE_ENABLED", "true")
+    monkeypatch.setattr(settings, "PACKAGE_STORAGE_ENABLED", True)
 
     storage = Mock()
 
@@ -525,7 +525,7 @@ def test_package_storage_failure_retry(
     monkeypatch.setattr(settings, "JOB_MAX_ATTEMPTS", 3)
     monkeypatch.setattr(settings, "JOB_RETRY_DELAY_SECONDS", 10)
     monkeypatch.setattr(settings, "JOB_RETRY_MAX_DELAY_SECONDS", 30)
-    monkeypatch.setenv("PACKAGE_STORAGE_ENABLED", "true")
+    monkeypatch.setattr(settings, "PACKAGE_STORAGE_ENABLED", True)
 
     endpoint = "http://storage.invalid"
 

@@ -71,9 +71,12 @@ jobs:
         run: |
           python -m mypy --config-file backend/pyproject.toml backend/app
 
-      - name: Apply database migrations
+      - name: Validate database migration round-trip
         working-directory: backend
-        run: python -m alembic upgrade head
+        run: |
+          python -m alembic upgrade head
+          python -m alembic downgrade base
+          python -m alembic upgrade head
 
       - name: Run health endpoint test
         run: python -m pytest backend/tests/test_health.py -v

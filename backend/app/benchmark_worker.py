@@ -2,25 +2,24 @@ import asyncio
 import hashlib
 import logging
 import os
-import sys
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 from rq.timeouts import JobTimeoutException
-ROOT = Path(__file__).resolve().parents[2]
-AI_ROOT = ROOT / "ai"
-if str(AI_ROOT) not in sys.path:
-    sys.path.insert(0, str(AI_ROOT))
-# Import core first to initialize the local LiteLLM cost map.
-import core  # noqa: E402, F401
-from core.llm.gateway import BACKEND_ENV, set_gateway  # noqa: E402
-from core.llm.usage import skill_run  # noqa: E402
-from evaluation.harness.data import load_skill  # noqa: E402
-from evaluation.harness.evaluate import run_benchmark, write_report  # noqa: E402
-from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler  # noqa: E402
-from backend.app.compiler.compilers.codex_compiler import CodexCompiler  # noqa: E402
-from backend.app.compiler.platform_schema import (  # noqa: E402
+from backend.app.pipeline.evaluation_adapter import (
+    backend_env_name,
+    load_skill,
+    resolve_release_dir,
+    run_benchmark,
+    set_gateway,
+    skill_run,
+    write_report,
+)
+
+from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
+from backend.app.compiler.compilers.codex_compiler import CodexCompiler
+from backend.app.compiler.platform_schema import (
     CLAUDE_CODE_SCHEMA,
     CODEX_SCHEMA,
 )
@@ -36,8 +35,8 @@ from backend.app.db.models import (  # noqa: E402
     EvaluationTask,
     SpecVersion,
 )
-from backend.app.db.session import SessionLocal  # noqa: E402
-from backend.app.services.initialization_retry import (  # noqa: E402
+from backend.app.db.session import SessionLocal
+from backend.app.services.initialization_retry import (
     retry_initialization,
 )
 from backend.app.core.job_cost import read_usage_cost  # noqa: E402
@@ -115,21 +114,10 @@ def _execute_benchmark_job(
             or config.get("dataset_version")
             or "1.0.0"
         )
-
-        releases_root = (
-            AI_ROOT / "evaluation" / "benchmarks"
-            / "seed" / "releases"
-        ).resolve()
-
-        expected_release = releases_root / dataset_version
-        release_dir = expected_release.resolve()
-
-        if release_dir != expected_release:
-            raise ValueError("Invalid benchmark release directory.")
-
-        if not release_dir.is_relative_to(releases_root):
-            raise ValueError("Invalid benchmark release directory.")
-
+        release_dir = resolve_release_dir(
+            dataset_version,
+            config.get("release_dir"),
+        )
         benchmark = retry_initialization(
             lambda: load_skill(release_dir, skill_name)
         )
@@ -141,8 +129,9 @@ def _execute_benchmark_job(
         output_dir.mkdir(parents=True, exist_ok=False)
         budget_usd = config.get("budget_usd", 1.0)
         concurrency = int(config.get("concurrency", 2))
-        previous_backend = os.environ.get(BACKEND_ENV)
-        os.environ[BACKEND_ENV] = "litellm" if run.live else "fake"
+        backend_env = backend_env_name()
+        previous_backend = os.environ.get(backend_env)
+        os.environ[backend_env] = "litellm" if run.live else "fake"
         set_gateway(None)
         try:
             with skill_run(
@@ -165,9 +154,9 @@ def _execute_benchmark_job(
         finally:
             set_gateway(None)
             if previous_backend is None:
-                os.environ.pop(BACKEND_ENV, None)
+                os.environ.pop(backend_env, None)
             else:
-                os.environ[BACKEND_ENV] = previous_backend
+                os.environ[backend_env] = previous_backend
         write_report(report, results, output_dir, reserved=True)
         report_path = output_dir / "report.json"
         if not report_path.is_file():
@@ -263,14 +252,10 @@ def _execute_benchmark_job(
         run = db.get(EvaluationRun, UUID(run_id))
         if run is not None:
             run.status = "failed"
-            run.error_message = "Benchmark execution failed unexpectedly."
+            run.error_message = "worker_failure: Benchmark execution failed unexpectedly."
             run.completed_at = datetime.now(timezone.utc)
             db.commit()
-        logger.error(
-            "Benchmark run %s failed: %s",
-            run_id,
-            type(exc).__name__,
-        )
+        logger.error("Benchmark run %s failed: %s", run_id, type(exc).__name__)
     finally:
         db.close()
 if __name__ == "__main__":
