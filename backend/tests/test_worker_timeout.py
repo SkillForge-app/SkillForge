@@ -159,7 +159,8 @@ def test_worker_timeout_retry_lifecycle(
 
     real_subprocess_run = subprocess.run
 
-    def slow_executor(command, *, timeout, check):
+    def slow_executor(command, *, timeout, check, env):
+        assert "SKILLFORGE_JOB_TRACE_CONTEXT" in env
         assert command[1:3] == [
             "-m",
             "backend.app.compilation_executor",

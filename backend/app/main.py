@@ -15,7 +15,9 @@ from backend.app.api.routes.scorecards import router as scorecards_router
 from backend.app.api.routes.auth import router as auth_router
 
 from backend.app.api.routes.skill_requests import router as skill_requests_router
+from backend.app.core.api_metrics import metrics_response
 from backend.app.core.config import settings
+from backend.app.core.observability_middleware import observe_request
 from backend.app.core.logging_config import setup_logging
 
 
@@ -138,3 +140,11 @@ app.include_router(benchmark_router)
 app.include_router(scorecards_router)
 app.include_router(auth_router)
 app.include_router(skill_requests_router)
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics() -> Response:
+    return metrics_response()
+
+
+app.middleware("http")(observe_request)

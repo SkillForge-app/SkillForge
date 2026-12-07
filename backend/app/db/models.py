@@ -176,6 +176,11 @@ class Job(Base):
         nullable=True,
     )
 
+    trace_context: Mapped[dict[str, str] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+    )
+
     __table_args__ = (
         CheckConstraint(
             "status IN ('queued', 'running', 'completed', 'failed', 'cancelled')",

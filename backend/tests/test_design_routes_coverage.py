@@ -41,6 +41,17 @@ def test_pipeline_dependency_unavailable(monkeypatch):
 
 
 def test_create_design_run_queue_failure(monkeypatch):
+    monkeypatch.setattr(
+        design_runs,
+        "capture_trace_context",
+        lambda: {
+            "traceparent": (
+                "00-0123456789abcdef0123456789abcdef"
+                "-0123456789abcdef-01"
+            )
+        },
+    )
+
     database = Mock()
     database.get.return_value = Mock()
 
@@ -105,6 +116,14 @@ def test_create_design_run_queue_failure(monkeypatch):
         job_id=run.queue_job_id,
         job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
         on_failure=design_runs.handle_queue_failure,
+        meta={
+            "trace_context": {
+                "traceparent": (
+                    "00-0123456789abcdef0123456789abcdef"
+                    "-0123456789abcdef-01"
+                )
+            }
+        },
     )
 
 
@@ -152,6 +171,17 @@ def test_answers_claim_conflict(monkeypatch):
 
 
 def test_answers_queue_failure(monkeypatch):
+    monkeypatch.setattr(
+        design_runs,
+        "capture_trace_context",
+        lambda: {
+            "traceparent": (
+                "00-0123456789abcdef0123456789abcdef"
+                "-0123456789abcdef-01"
+            )
+        },
+    )
+
     run_id = uuid4()
 
     database = Mock()
@@ -222,6 +252,14 @@ def test_answers_queue_failure(monkeypatch):
         job_id=queue_job_id,
         job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
         on_failure=design_runs.handle_queue_failure,
+        meta={
+            "trace_context": {
+                "traceparent": (
+                    "00-0123456789abcdef0123456789abcdef"
+                    "-0123456789abcdef-01"
+                )
+            }
+        },
     )
 
 

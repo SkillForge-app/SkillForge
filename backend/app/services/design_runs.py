@@ -22,6 +22,8 @@ from rq.timeouts import JobTimeoutException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from backend.app.core.job_cost import calculate_job_cost, read_usage_cost
+from backend.app.core.job_observability import JobObservation, observe_queue_job
 from backend.app.db.models import DesignRun, Project, SpecVersion
 from backend.app.services.job_lock import acquire_job_lock
 from backend.app.pipeline import runner
@@ -267,31 +269,94 @@ def _is_current_queue_execution(
         return True
 
 
-def _execute_start_job_locked(run_id: str) -> None:
-    parsed_run_id = UUID(run_id)
-
-    if not _is_current_queue_execution(parsed_run_id, "queued"):
-        return
-
+def _read_design_observation(
+    run_id: UUID,
+    observation: JobObservation,
+    before: float | None,
+) -> None:
     try:
-        pipeline = retry_initialization(get_pipeline)
+        with session_scope() as db:
+            run = db.get(DesignRun, run_id)
+
+            if run is None:
+                return
+
+            if run.status in {
+                "completed",
+                "failed",
+                "needs_input",
+                "blocked",
+                "retry_later",
+            }:
+                observation.status = run.status
+
+            observation.cost_usd = calculate_job_cost(
+                before,
+                read_usage_cost(run.usage),
+            )
     except JobTimeoutException:
         raise
     except Exception:
-        logger.error(
-            "Failed to initialize pipeline for design run %s",
-            parsed_run_id,
-        )
-        _mark_pipeline_initialization_failed(parsed_run_id)
-        return
+        logger.warning("Design observation unavailable")
 
-    asyncio.run(
-        execute_start(
-            session_scope,
-            pipeline,
-            parsed_run_id,
-        )
-    )
+
+def _read_design_cost(run_id: UUID) -> float | None:
+    try:
+        with session_scope() as db:
+            run = db.get(DesignRun, run_id)
+
+            if run is None:
+                return None
+
+            if run.usage == {}:
+                return 0.0
+
+            return read_usage_cost(run.usage)
+    except JobTimeoutException:
+        raise
+    except Exception:
+        logger.warning("Design cost observation unavailable")
+        return None
+
+
+def _execute_start_job_locked(run_id: str) -> None:
+    parsed_run_id = UUID(run_id)
+
+    with observe_queue_job("design", run_id) as observation:
+        if not _is_current_queue_execution(parsed_run_id, "queued"):
+            return
+
+        before = _read_design_cost(parsed_run_id)
+
+        try:
+            try:
+                pipeline = retry_initialization(get_pipeline)
+            except JobTimeoutException:
+                raise
+            except Exception:
+                logger.error(
+                    "Failed to initialize pipeline for design run %s",
+                    parsed_run_id,
+                )
+                _mark_pipeline_initialization_failed(parsed_run_id)
+                observation.status = "failed"
+                return
+
+            asyncio.run(
+                execute_start(
+                    session_scope,
+                    pipeline,
+                    parsed_run_id,
+                )
+            )
+        except Exception:
+            raise
+        else:
+            _read_design_observation(
+                parsed_run_id,
+                observation,
+                before,
+            )
 
 
 def _execute_answers_job_locked(
@@ -300,33 +365,47 @@ def _execute_answers_job_locked(
 ) -> None:
     parsed_run_id = UUID(run_id)
 
-    if not _is_current_queue_execution(
-        parsed_run_id,
-        "running",
-        expected_step="analyze",
-    ):
-        return
-
-    try:
-        pipeline = retry_initialization(get_pipeline)
-    except JobTimeoutException:
-        raise
-    except Exception:
-        logger.error(
-            "Failed to initialize pipeline for design run %s",
+    with observe_queue_job("design", run_id) as observation:
+        if not _is_current_queue_execution(
             parsed_run_id,
-        )
-        _mark_pipeline_initialization_failed(parsed_run_id)
-        return
+            "running",
+            expected_step="analyze",
+        ):
+            return
 
-    asyncio.run(
-        execute_answers(
-            session_scope,
-            pipeline,
-            parsed_run_id,
-            answers,
-        )
-    )
+        before = _read_design_cost(parsed_run_id)
+
+        try:
+            try:
+                pipeline = retry_initialization(get_pipeline)
+            except JobTimeoutException:
+                raise
+            except Exception:
+                logger.error(
+                    "Failed to initialize pipeline for design run %s",
+                    parsed_run_id,
+                )
+                _mark_pipeline_initialization_failed(parsed_run_id)
+                observation.status = "failed"
+                return
+
+            asyncio.run(
+                execute_answers(
+                    session_scope,
+                    pipeline,
+                    parsed_run_id,
+                    answers,
+                )
+            )
+        except Exception:
+            raise
+        else:
+            _read_design_observation(
+                parsed_run_id,
+                observation,
+                before,
+            )
+
 
 def execute_start_job(run_id: str) -> None:
     from backend.app.db.session import engine

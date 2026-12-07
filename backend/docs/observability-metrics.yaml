@@ -1,0 +1,71 @@
+version: 1
+metrics:
+- name: skillforge_backend_jobs_total
+  type: counter
+  help: Backend job executions by type and outcome.
+  logger: skillforge.backend
+  record: BackendJobExecution
+  labels:
+    job_type: job_type
+    status: status
+  where:
+    event: job_execution
+- name: skillforge_backend_job_duration_seconds
+  type: histogram
+  help: Backend job execution duration in seconds.
+  logger: skillforge.backend
+  record: BackendJobExecution
+  value: duration_seconds
+  labels:
+    job_type: job_type
+    status: status
+  buckets:
+  - 0.1
+  - 0.5
+  - 1
+  - 2.5
+  - 5
+  - 10
+  - 30
+  - 60
+  - 120
+  - 300
+  - 600
+  - 900
+  - 1800
+  where:
+    event: job_execution
+- name: skillforge_backend_job_cost_usd
+  type: histogram
+  help: Known model cost per backend job execution.
+  logger: skillforge.backend
+  record: BackendJobExecution
+  value: cost_usd
+  labels:
+    job_type: job_type
+    status: status
+  buckets:
+  - 0
+  - 0.001
+  - 0.01
+  - 0.05
+  - 0.1
+  - 0.25
+  - 0.5
+  - 1
+  - 2
+  - 5
+  - 10
+  where:
+    event: job_execution
+- name: skillforge_backend_job_unknown_cost_total
+  type: counter
+  help: Backend job executions without known model cost.
+  logger: skillforge.backend
+  record: BackendJobExecution
+  where:
+    cost_usd: null
+    event: job_execution
+  labels:
+    job_type: job_type
+    status: status

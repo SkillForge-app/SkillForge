@@ -40,6 +40,13 @@ from backend.app.db.session import SessionLocal  # noqa: E402
 from backend.app.services.initialization_retry import (  # noqa: E402
     retry_initialization,
 )
+from backend.app.core.job_cost import read_usage_cost  # noqa: E402
+from backend.app.core.job_observability import (  # noqa: E402
+    JobObservation,
+    observe_queue_job,
+)
+
+
 logger = logging.getLogger("skillforge.benchmark_worker")
 COMPILERS = {
     "claude_code": (ClaudeCompiler, CLAUDE_CODE_SCHEMA),
@@ -55,6 +62,14 @@ def _flatten_metrics(value, prefix=""):
         flattened[prefix] = float(value)
     return flattened
 def run_benchmark_job(run_id: str) -> None:
+    with observe_queue_job("benchmark", run_id) as observation:
+        _execute_benchmark_job(run_id, observation)
+
+
+def _execute_benchmark_job(
+    run_id: str,
+    observation: JobObservation,
+) -> None:
     db = SessionLocal()
     try:
         run = db.get(EvaluationRun, UUID(run_id))
@@ -134,14 +149,19 @@ def run_benchmark_job(run_id: str) -> None:
                 str(run.id),
                 budget_usd=budget_usd,
             ) as usage_context:
-                report, results = asyncio.run(
-                    run_benchmark(
-                        benchmark,
-                        instructions,
-                        live=run.live,
-                        concurrency=concurrency,
+                try:
+                    report, results = asyncio.run(
+                        run_benchmark(
+                            benchmark,
+                            instructions,
+                            live=run.live,
+                            concurrency=concurrency,
+                        )
                     )
-                )
+                finally:
+                    observation.cost_usd = read_usage_cost(
+                        asdict(usage_context.totals)
+                    )
         finally:
             set_gateway(None)
             if previous_backend is None:
@@ -160,6 +180,7 @@ def run_benchmark_job(run_id: str) -> None:
         report_data["instructions_hash"] = instructions_hash
         report_data["platform"] = run.platform
         usage_data = asdict(usage_context.totals)
+        observation.cost_usd = read_usage_cost(usage_data)
         calibration = report_data.get("calibration") or {}
         calibration_passed = (
             calibration.get("passed") is True
@@ -226,6 +247,7 @@ def run_benchmark_job(run_id: str) -> None:
         )
         run.completed_at = datetime.now(timezone.utc)
         db.commit()
+        observation.status = run.status
         logger.info(
             "Benchmark run %s finished: harness=%s report_sha256=%s",
             run_id,
@@ -236,6 +258,7 @@ def run_benchmark_job(run_id: str) -> None:
         db.rollback()
         raise
     except Exception as exc:
+        observation.status = "failed"
         db.rollback()
         run = db.get(EvaluationRun, UUID(run_id))
         if run is not None:
