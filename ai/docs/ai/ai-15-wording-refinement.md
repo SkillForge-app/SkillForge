@@ -92,22 +92,24 @@ two other skills this doc already scopes. Claude Code only. For each one:
      heading and list marker, labelled fields, code blocks, bare URLs and `$ARGUMENTS`-style
      placeholders. Without it, the result would rest on the refiner's own check.
 
-**The rule, fixed before the run** (`evaluation/ai15/__init__.py`, `RULE`):
+**The rule, fixed before the run** (`evaluation/ai15/__init__.py`, `RULE`; first written in
+f298b5d, amended on 2026-12-08 by the AI Lead, before any live call, to add (c)):
 
 > AI-15 PASSES if all 3 refined packages (review-nda, ai-engineer, marketing-strategist; Claude
-> Code) pass BE-09's package validator (validate_package, platform claude_code, at the Backend
-> commit named in the report) and have no structural diff: the AI-15 package check
-> (compare_packages) and the independent skeleton check both report nothing. It FAILS if any
-> package fails the validator or either structure check, or the refiner gives no refined package
-> for any reason other than a provider error, a timeout or the budget (a rejected package, an
-> invalid or empty model reply). A package left without a refined output by a provider error, a
-> timeout or the budget, with no measured failure elsewhere, leaves the verdict NOT DECIDED (a
-> new run is needed). Reported, not gated: how many Markdown files were refined or fell back to
-> the original, how many changed, and the cost.
+> Code) pass: a package passes only if (a) BE-09's package validator passes on it
+> (validate_package, platform claude_code, at the Backend commit named in the report), (b) it
+> has no structural diff (the AI-15 package check, compare_packages, and the independent
+> skeleton check both report nothing), and (c) at least one of its files was actually changed
+> by the refiner (a file that fell back to the original does not count). It FAILS if any
+> package fails (a), (b) or (c), or the refiner gives no refined package for any reason other
+> than a provider error, a timeout or the budget (a rejected package, an invalid or empty model
+> reply). A package left without a refined output by a provider error, a timeout or the budget,
+> with no measured failure elsewhere, leaves the verdict NOT DECIDED (a new run is needed).
+> Reported, not gated: how many Markdown files were refined or fell back to the original, and
+> the cost.
 
-**A known limit of the rule.** A file that falls back is the compiled original, so it passes
-every check. A package whose files all fell back would pass without being refined. The report
-counts refined, fallen-back and changed files for each package, so such a result is visible.
+**Why (c).** A file that falls back is the compiled original, so it passes (a) and (b). Without
+(c), a package whose files all fell back would pass without being refined.
 
 ```powershell
 cd ai

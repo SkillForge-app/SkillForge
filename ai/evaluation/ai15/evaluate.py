@@ -78,9 +78,21 @@ def score(lines: list[dict[str, Any]]) -> dict[str, Any]:
         p, error = line["predicted"], line["error"]
         skill = str(line["id"]).rsplit(":", 1)[-1].split("/", 1)[0]
         checks = [p.get(k) for k in ("package_valid", "structure_ok", "skeleton_ok")]
-        ok = error is None and p.get("refined") is True and all(c is True for c in checks)
+        # RULE (c), amended 2026-12-08: at least one file changed (a fallback never changes one)
+        changed = int(p.get("changed_files") or 0) >= 1
+        ok = (
+            error is None
+            and p.get("refined") is True
+            and all(c is True for c in checks)
+            and changed
+        )
         bad = (error is not None and error not in NOT_DECIDING) or (
-            error is None and (p.get("refined") is False or any(c is False for c in checks))
+            error is None
+            and (
+                p.get("refined") is False
+                or any(c is False for c in checks)
+                or (p.get("refined") is True and not changed)
+            )
         )
         passed += ok
         failed += bad

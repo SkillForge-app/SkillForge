@@ -27,17 +27,20 @@ PLATFORM = "claude"  # the refiner's name for it
 BACKEND_PLATFORM = "claude_code"  # Backend's
 SOURCE_ENTRY = "E15:architect-seed-2026-11-29"
 
+# Amended on 2026-12-08 by the AI Lead, before any live call: (c), at least one file changed.
 RULE = (
     "AI-15 PASSES if all 3 refined packages (review-nda, ai-engineer, marketing-strategist; "
-    "Claude Code) pass BE-09's package validator (validate_package, platform claude_code, at the "
-    "Backend commit named in the report) and have no structural diff: the AI-15 package check "
-    "(compare_packages) and the independent skeleton check both report nothing. It FAILS if any "
-    "package fails the validator or either structure check, or the refiner gives no refined "
+    "Claude Code) pass: a package passes only if (a) BE-09's package validator passes on it "
+    "(validate_package, platform claude_code, at the Backend commit named in the report), (b) it "
+    "has no structural diff (the AI-15 package check, compare_packages, and the independent "
+    "skeleton check both report nothing), and (c) at least one of its files was actually changed "
+    "by the refiner (a file that fell back to the original does not count). It FAILS if any "
+    "package fails (a), (b) or (c), or the refiner gives no refined "
     "package for any reason other than a provider error, a timeout or the budget (a rejected "
     "package, an invalid or empty model reply). A package left without a refined output by a "
     "provider error, a timeout or the budget, with no measured failure elsewhere, leaves the "
     "verdict NOT DECIDED (a new run is needed). Reported, not gated: how many Markdown files "
-    "were refined or fell back to the original, how many changed, and the cost."
+    "were refined or fell back to the original, and the cost."
 )
 
 __all__ = ["BACKEND_PLATFORM", "PLATFORM", "RULE", "SKILLS", "SOURCE_ENTRY"]

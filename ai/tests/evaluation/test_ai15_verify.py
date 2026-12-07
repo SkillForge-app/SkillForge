@@ -136,11 +136,21 @@ def test_a_missing_package_is_not_a_pass() -> None:
     assert ev.score([_line(s) for s in SKILLS[:2]])["verdict"] == "NOT DECIDED"
 
 
-def test_fallbacks_are_reported_not_gated() -> None:
-    lines = [_line(s, fallback_files=5, refined_files=0, changed_files=0) for s in SKILLS]
+def test_a_package_with_no_changed_file_fails() -> None:
+    """RULE (c), amended 2026-12-08: a package whose files all fell back (or came back
+    identical) fails, even though it passes the validator and both structure checks."""
+    lines = [_line(s) for s in SKILLS]
+    lines[0]["predicted"].update(fallback_files=5, refined_files=0, changed_files=0)
+    result = ev.score(lines)
+    assert result["verdict"] == "FAILED"
+    assert result["packages"][SKILLS[0]]["result"] == "failed"
+
+
+def test_some_fallbacks_are_reported_not_gated() -> None:
+    lines = [_line(s, fallback_files=4, refined_files=1, changed_files=1) for s in SKILLS]
     result = ev.score(lines)
     assert result["verdict"] == "PASSED"
-    assert result["metrics"]["fallback_files"] == 15
+    assert result["metrics"]["fallback_files"] == 12
 
 
 # ------------------------------------------------------------------ tracked lines
