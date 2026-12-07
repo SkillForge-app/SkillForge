@@ -1,3 +1,6 @@
+from datetime import datetime, timezone
+
+from backend.app.core.config import settings
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -137,17 +140,19 @@ def create_benchmark_run(
         skills_queue.enqueue(
             "backend.app.benchmark_worker.run_benchmark_job",
             str(run.id),
+            job_timeout=settings.BENCHMARK_JOB_TIMEOUT_SECONDS,
             on_failure=handle_queue_failure,
         )
-    except Exception as exc:
+    except Exception:
         run.status = "failed"
-        run.error_message = f"Could not enqueue benchmark run: {exc}"
+        run.error_message = "queue_unavailable: Benchmark worker queue is unavailable."
+        run.completed_at = datetime.now(timezone.utc)
         db.commit()
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Benchmark worker queue is unavailable.",
-        ) from exc
+        ) from None
 
     return run
 

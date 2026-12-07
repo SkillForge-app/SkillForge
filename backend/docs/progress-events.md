@@ -44,3 +44,19 @@ Use event IDs to avoid duplicate progress updates.
 - HTTP endpoint tests use mocked database snapshots.
 - Browser and staging integration remain pending.
 - Access control must follow the final authentication contract.
+
+## Job retry policy
+
+- Design and benchmark RQ jobs do not automatically retry
+  after AI execution starts.
+- This prevents duplicate paid LLM requests and duplicate costs.
+- Transient initialization failures may be retried before
+  AI execution begins.
+- Compilation jobs retain their configurable retry policy
+  and capped backoff.
+- SSE reconnection resumes event delivery; it does not
+  restart the AI execution.
+- Design jobs have a configurable timeout of 900 seconds
+  by default.
+- Benchmark jobs have a configurable timeout of 1800 seconds
+  by default, pending DevOps performance validation.
