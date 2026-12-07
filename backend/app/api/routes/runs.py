@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.schemas.common import ErrorResponse
 from backend.app.core.config import settings
+from backend.app.core.trace_context import capture_trace_context
 from backend.app.core.auth_dependencies import (
     get_current_user,
     require_admin,
@@ -103,6 +104,7 @@ def create_run(
             job_type="compiler_run",
             status="queued",
             attempts=0,
+            trace_context=capture_trace_context(),
         )
 
         db.add(job)

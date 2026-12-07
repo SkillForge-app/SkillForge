@@ -6,6 +6,9 @@ import hashlib
 from pathlib import Path
 from uuid import uuid4
 
+from backend.app.core.trace_context import capture_trace_context
+from backend.app.core.tracing import get_tracer
+
 import pytest
 import yaml
 from sqlalchemy import delete, select
@@ -101,6 +104,19 @@ def test_real_compilation_executor(tmp_path):
         env = os.environ.copy()
         env["ARTIFACTS_DIR"] = str(tmp_path)
 
+        with get_tracer().start_as_current_span(
+            "test.compilation.parent"
+        ) as parent:
+            carrier = capture_trace_context()
+
+            expected_trace_id = format(
+                parent.get_span_context().trace_id,
+                "032x",
+            )
+
+        env["SKILLFORGE_JOB_TRACE_CONTEXT"] = json.dumps(carrier)
+        env.pop("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", None)
+
         result = subprocess.run(
             [
                 sys.executable,
@@ -118,6 +134,9 @@ def test_real_compilation_executor(tmp_path):
         assert result.returncode == 0, (
             result.stdout + result.stderr
         )
+
+        # Export a structured event from inside the executor span.
+        assert expected_trace_id in result.stdout
 
         db.expire_all()
 

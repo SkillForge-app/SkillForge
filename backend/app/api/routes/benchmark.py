@@ -13,6 +13,7 @@ from backend.app.db.models import (
     SpecVersion,
 )
 from backend.app.core.auth_dependencies import require_admin
+from backend.app.core.trace_context import capture_trace_context
 from backend.app.core.benchmark_security import (
     validate_benchmark_config,
     validate_dataset_version,
@@ -174,6 +175,7 @@ def create_benchmark_run(
             "backend.app.benchmark_worker.run_benchmark_job",
             str(run.id),
             on_failure=handle_queue_failure,
+            meta={"trace_context": capture_trace_context()},
         )
     except Exception:
         run.status = "failed"

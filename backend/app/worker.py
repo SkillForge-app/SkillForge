@@ -1,5 +1,7 @@
 import argparse
 import logging
+import os
+import json
 import subprocess
 import sys
 import time
@@ -10,6 +12,12 @@ from sqlalchemy import select
 
 from backend.app.compilation_executor import LOCK_BUSY_EXIT_CODE
 from backend.app.core.config import settings
+from backend.app.core.job_observability import (
+    JobObservation,
+    observe_job,
+    sanitize_trace_carrier,
+)
+from backend.app.core.trace_context import capture_trace_context
 from backend.app.db.models import Compilation, Job
 from backend.app.db.session import SessionLocal, engine
 from backend.app.services.job_lock import acquire_job_lock
@@ -161,6 +169,7 @@ def process_one_job() -> bool:
 
         job_id = job.id
         attempt = job.attempts
+        carrier = sanitize_trace_carrier(job.trace_context)
 
     except Exception:
         logger.error("Could not claim a job")
@@ -169,6 +178,23 @@ def process_one_job() -> bool:
     finally:
         db.close()
 
+    with observe_job(
+        "compilation",
+        str(job_id),
+        carrier,
+    ) as observation:
+        return _execute_claimed_job(
+            job_id,
+            attempt,
+            observation,
+        )
+
+
+def _execute_claimed_job(
+    job_id: UUID,
+    attempt: int,
+    observation: JobObservation,
+) -> bool:
     logger.info(
         "Processing job %s, attempt %s",
         job_id,
@@ -183,11 +209,17 @@ def process_one_job() -> bool:
         str(attempt),
     ]
 
+    env = os.environ.copy()
+    env["SKILLFORGE_JOB_TRACE_CONTEXT"] = json.dumps(
+        capture_trace_context()
+    )
+
     try:
         subprocess.run(
             command,
             timeout=settings.JOB_TIMEOUT_SECONDS,
             check=True,
+            env=env,
         )
 
         handle_execution_failure(
@@ -197,12 +229,34 @@ def process_one_job() -> bool:
             retryable=False,
         )
 
+        try:
+            db = SessionLocal()
+            try:
+                current_job = db.get(Job, job_id)
+
+                if (
+                    current_job is not None
+                    and current_job.attempts == attempt
+                ):
+                    if current_job.status in {"completed", "failed"}:
+                        observation.status = current_job.status
+
+                        if current_job.status == "completed":
+                            observation.cost_usd = 0.0
+                    elif current_job.status == "queued":
+                        observation.status = "retry_later"
+            finally:
+                db.close()
+        except Exception:
+            logger.warning("Compilation observation unavailable")
+
         logger.info(
             "Executor finished for job %s",
             job_id,
         )
 
     except subprocess.TimeoutExpired:
+        observation.status = "timeout"
         reason = (
             f"Job exceeded timeout of "
             f"{settings.JOB_TIMEOUT_SECONDS} seconds."
@@ -220,7 +274,9 @@ def process_one_job() -> bool:
         )
 
     except subprocess.CalledProcessError as exc:
+        observation.status = "failed"
         if exc.returncode == LOCK_BUSY_EXIT_CODE:
+            observation.status = "skipped"
             logger.warning(
                 "Job %s is locked by another executor",
                 job_id,
@@ -234,6 +290,7 @@ def process_one_job() -> bool:
         )
 
     except OSError:
+        observation.status = "failed"
         logger.error(
             "Could not start executor for job %s",
             job_id,

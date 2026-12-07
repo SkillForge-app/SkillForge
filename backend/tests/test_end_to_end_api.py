@@ -160,7 +160,9 @@ def test_design_spec_compile_end_to_end(
         *,
         timeout,
         check,
+        env,
     ):
+        assert "SKILLFORGE_JOB_TRACE_CONTEXT" in env
         assert command[1:3] == [
             "-m",
             "backend.app.compilation_executor",

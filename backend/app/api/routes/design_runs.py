@@ -26,6 +26,7 @@ from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
 from backend.app.queues import skills_queue
 from backend.app.core.config import settings
+from backend.app.core.trace_context import capture_trace_context
 from backend.app.services.queue_failure import handle_queue_failure
 from backend.app.schemas.design_runs import (
     DesignRunAnswers,
@@ -153,6 +154,7 @@ def create_design_run(
             str(run.id),
             job_id=run.queue_job_id,
             job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
+            meta={"trace_context": capture_trace_context()},
             on_failure=handle_queue_failure,
         )
     except Exception:
@@ -281,6 +283,7 @@ def answer_design_run(
             answers,
             job_id=queue_job_id,
             job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
+            meta={"trace_context": capture_trace_context()},
             on_failure=handle_queue_failure,
         )
     except Exception:
