@@ -62,7 +62,7 @@ CREATE TABLE knowledge.sources (
     license          text        NOT NULL DEFAULT 'unknown',  -- latest known SPDX id, or 'unknown'
     license_source   text        NOT NULL DEFAULT 'unknown'
                      CHECK (license_source IN ('page', 'repo', 'manual', 'unknown')),
-    robots_allowed   boolean,                        -- NULL = not checked yet (DE-04)
+    robots_allowed   boolean,                        -- NULL = not checked yet, or the rules are unknown (DE-04)
     robots_checked_at timestamptz,
     created_at       timestamptz NOT NULL DEFAULT now(),
     UNIQUE (url),

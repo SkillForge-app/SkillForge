@@ -1,13 +1,13 @@
 # Design: rebuild stored pages after an extraction change
 
-Status: **draft, version 4, 29 November 2026. Design only: no code, nothing applied, none of it tried.** It includes AI's decisions (Zaid, relayed on 25, 26, 29 and 30 November) and two rules recorded on 5 December (D9, D10). Where it says **DE's proposal**, nobody else has agreed. Points that still depend on someone are marked **open**.
+Status: **draft, version 4, 29 November 2026. Design only: no code, nothing applied, none of it tried.** It includes AI's decisions (Zaid, relayed on 25, 26, 29 and 30 November) and rules recorded on 5 December (D9 to D12). Where it says **DE's proposal**, nobody else has agreed. Points that still depend on someone are marked **open**.
 Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, **merged into `AI` on 29 November, not into `main`**), which changes `ExtractConfig.fingerprint()` and therefore `chunk_config_hash`. The same procedure serves any new `chunk_config` (a changed setting, a new `pipeline_version`) or `embedding_version`.
 
 ## Decisions (AI, Zaid)
 
 | # | Decision | Where |
 |---|---|---|
-| D1 | Pages whose raw HTML has expired (30 days) are **fetched again before the rebuild**. **Permanent** failure (404, 410, `robots.txt` forbids): the page is removed. **Temporary** (timeout, 5xx, 429, `robots.txt` unreachable): 3 attempts within 24 hours; then, above 5% of the pages that needed a re-fetch or with a whole site failed, the switch stops and goes to Zaid. | step 2, `de-refetch-job.md` |
+| D1 | Pages whose raw HTML has expired (30 days) are **fetched again before the rebuild**. **Permanent** failure (404, 410, `robots.txt` forbids): the page is removed (exception: D12). **Temporary** (timeout, 5xx, 429, `robots.txt` unreachable): 3 attempts within 24 hours; then, above 5% of the pages that needed a re-fetch or with a whole site failed, the switch stops and goes to Zaid. | step 2, `de-refetch-job.md` |
 | D2 | The **two versions are in the rebuild database only**. The live database stays on **v1 until the swap**. | steps 5 and 7 |
 | D3 | Pages **rejected under v1 are screened again** with the v2 rules. | "Rejected pages" |
 | D4 | The rebuild runs on a **Codespace with 8 cores and 32 GB**, or on one machine with a **different `COMPOSE_PROJECT_NAME`**, and needs a **tested backup and restore** (OPS-12). | "Where it runs" |
@@ -17,6 +17,11 @@ Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, **merged into `AI` on 29 November,
 | D8 | A page that still fails **temporarily** (5% or less, no whole site) is **removed from the live index at the swap**: its v1 does not stay, because search must not return v1 and v2 together. Its URL stays on the re-fetch list and it comes back as v2 at the first re-crawl (DE-09 schedule). v1 (7 days) is **for rollback only**. The number of such pages goes into the rebuild report. | "Pages removed at the swap" |
 | D9 | `robots.txt` answered with **401 or 403 is permanent**. `robots.txt` not available for another reason (**429, over 512 KB, redirect problems**) is **temporary**, like a 5xx or a timeout (Zaid, recorded 5 December). | step 2, `de-refetch-job.md` |
 | D10 | The **"whole site" rule applies only to a host with 3 or more pages that needed a re-fetch**. A host with fewer follows the rules of a single page (agreed with Zaid, 30 Nov, his review of PR #52). | step 2, `de-refetch-job.md` |
+| D11 | The **5%** is of the pages that needed a re-fetch **in this rebuild**. The numerator is **only the temporary failures left after the 3 attempts**: permanent failures are not counted (Zaid, 5 December, his answer on the decisions). | step 2, `de-refetch-job.md` |
+| D12 | A **host with 3 or more pages that needed a re-fetch**: when the site fails **temporarily**, or **all of those pages answer 404 or 410**, **stop, report, and delete nothing** (an exception to "404 and 410 mean the page is removed"). When **`robots.txt` forbids the whole site**: remove, and write it in the report. A host with fewer than 3 follows the rules of a single page (Zaid, 5 December, his answer on the decisions; the 3-page limit was already in his review of PR #52, 30 November). | step 2, `de-refetch-job.md` |
+
+**Not said by D12 (open):** a site whose pages failed in a mix (some temporary, some 404 or 410, some forbidden), and whether a `robots.txt` refused with
+401 or 403 counts as "forbids the whole site". **The re-fetch job (`skillforge_data/refetch.py`) does not apply D12 yet.**
 
 D1 agrees with `ai/docs/ai/extraction.md`, line 77 on `AI` (expired pages "are re-fetched first").
 
@@ -48,8 +53,8 @@ Capacity was not measured. **Needed first:** a backup and a restore really tried
 
 **2. Get the raw HTML (old code).** Details and open points: `de-refetch-job.md`.
 - A raw object that **still exists** but would expire before the copy is **copied** to the rebuild's own storage. Fetching it again would not help.
-- A raw object that is **gone** is re-fetched, without ETag or Last-Modified. Same hash: store the raw page and record it (a small DE job, not written). Other content: the normal old pipeline.
-- Permanent and temporary failures and the stop rule: D1. Temporary failures under the stop rule: D8.
+- A raw object that is **gone** is re-fetched, without ETag or Last-Modified. Same hash: store the raw page and record it (`skillforge_data/refetch.py`: written, never run against a site). Other content: the normal old pipeline.
+- Permanent and temporary failures and the stop rule: D1 and D9 to D12. Temporary failures under the stop rule: D8.
 - The request asks for the original URL where one is known: the database keeps only the canonical one (**open: Zaid**).
 - The rate limit lives in one process: the job runs **inside the crawler process, or not at the same time on the same hosts**.
 
@@ -65,7 +70,7 @@ Capacity was not measured. **Needed first:** a backup and a restore really tried
 
 **6. Screen every v2 chunk (D7).** The job **imports** the function from the installed AI package (`from core.knowledge.injection_guard import screen_block, rules_fingerprint`). DE does not copy or rewrite the rules.
 - Call it as `screen_block(chunk_text, source_hosts=[page_url])`: it splits into sentences and screens each. Without `source_hosts` every destination counts as another site.
-- **Any finding** quarantines the **whole** chunk (`knowledge.quarantine_content`, from `de-quarantine-injection-chunks.md`: a proposal, **not approved**). No sentence is removed, so `chunk_id` and the embedding do not change.
+- **Any finding** quarantines the **whole** chunk (`knowledge.quarantine_content`, from `de-quarantine-injection-chunks.md`: a proposal, **not applied**; AI's approval has conditions and Backend has not approved). No sentence is removed, so `chunk_id` and the embedding do not change.
 - **Record** for every finding its `rule`, `sentence` and `sha256`, and with them `rules_fingerprint()` (16 hex digits) and the commit of the AI package: the fingerprint covers the patterns, not the code around them. Table changes: the quarantine proposal.
 - **Needed first:** `screen_block` in `main` has **no `source_hosts` parameter** today (it does on `origin/AI`), so this call fails until AI's newer code is merged.
 - Expect few findings: the same package already removed or rejected flagged text during the extraction.
@@ -139,8 +144,8 @@ In the rebuild database. One row per `(document_id, target chunk_config_hash)`: 
 |---|---|
 | target | current documents |
 | needed re-fetch; fetched same, fetched changed; raw copied | step 2 |
-| **permanent failures** | **removed: count and URLs** (D1), by reason |
-| temporary failures after 3 attempts | count, **percentage of "needed re-fetch"**, whole sites; above 5% or with a whole site, the switch stops |
+| **permanent failures** | **removed: count and URLs** (D1), by reason; a site stopped by D12 is reported and not removed |
+| temporary failures after 3 attempts | count, **percentage of "needed re-fetch"**, whole sites; above 5% (D11) or with a failed site (D12), the switch stops |
 | **removed at the swap for a temporary failure** (D8) | **count**, and the URLs (they stay on the re-fetch list) |
 | processing done, pending, failed | failed must be **0** before the switch |
 | accepted to rejected | leave search at the switch, by URL and reason: a real verdict of the new code |
@@ -171,7 +176,7 @@ In the rebuild database. One row per `(document_id, target chunk_config_hash)`: 
 
 ## Before this can be built
 
-The merge of the new AI code, OPS-12 on the real data, the approval of D5 and of the quarantine tables, the re-fetch job, the guard, the fix of `_find_document`, the rebuild and screening job with its report, the load and the way back. Cases 3 and 4 need their tests written with it (below).
+The merge of the new AI code, OPS-12 on the real data, the approval of D5 and of the quarantine tables, what the re-fetch job still lacks (D12, the original URLs, the raw copy, a first real run), the guard, the fix of `_find_document`, the rebuild and screening job with its report, the load and the way back. Cases 3 and 4 need their tests written with it (below).
 
 ## Two known gaps, as example tests
 

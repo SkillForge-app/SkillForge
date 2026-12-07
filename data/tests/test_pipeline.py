@@ -308,6 +308,18 @@ def test_a_page_needs_at_least_one_skill_domain(env):
     assert env.one("SELECT count(*) FROM knowledge.documents") == 0
 
 
+@pytest.mark.parametrize("domains", [(), ("",), ("technology/ai", "  ")], ids=["none", "empty", "one blank"])
+def test_a_page_without_a_skill_domain_is_refused_before_the_database_and_the_reason_is_logged(domains, caplog):
+    page = RawPage(url=URL, content=A, fetched_at=T0, domains=domains, content_type="text/html")
+    storage = MemoryStorage()
+    # No connection at all: anything that touched the database would give another error than the one about the domain.
+    result = process_document(None, page, config=CONFIG, extract=FakeExtract(), embed=FakeEmbed(),
+                              normalise_url=fake_normalise_url, storage=storage)
+    assert result.status == "failed" and "at least one non-blank skill domain" in result.error
+    assert "at least one non-blank skill domain" in caplog.text and URL in caplog.text
+    assert storage.put_calls == 0
+
+
 def test_a_new_extraction_fingerprint_is_a_new_chunk_set_beside_the_old_one(env):
     env.run(A)
     newer = fake_config(version="2")                      # AI changed an extraction setting or bumped EXTRACTION_VERSION

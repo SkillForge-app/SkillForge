@@ -139,6 +139,16 @@ def test_a_redirect_to_a_denied_host_records_nothing():
     assert (result.cause, result.robots_allowed, result.robots_checked_at) == ("denylist", None, None)
 
 
+@pytest.mark.parametrize("entry", ["no.example", "NO.EXAMPLE", "No.Example"], ids=["lower", "upper", "mixed"])
+@pytest.mark.parametrize("url", ["https://no.example/p", "https://No.EXAMPLE/p"], ids=["lower url", "mixed url"])
+def test_a_denied_host_is_denied_however_it_is_written(entry, url):
+    denied = frozenset({entry})
+    result = _fetcher({}, denylist=denied).fetch(url)
+    assert (result.outcome, result.cause) == ("blocked", "denylist")
+    redirected_robots = _fetcher({"a.example/robots.txt": _to("https://no.example/robots.txt")}, denylist=denied).fetch(URL)
+    assert redirected_robots.cause_detail == "redirect to a denied host"
+
+
 # ------------------------------------------------------------------ (d) nothing is inherited from an old step
 @pytest.mark.parametrize(
     "second_hop",
