@@ -1,6 +1,6 @@
 # Proposal: a re-fetch job before a rebuild
 
-Status: **draft, version 2, 29 November 2026. A proposal only: no code was written.** It fills step 2 of `de-rebuild-after-extraction-change.md`.
+Status: **draft, version 2, 29 November 2026; the job was written on 30 November (see the last section but one). Never run against a site.** It fills step 2 of `de-rebuild-after-extraction-change.md`.
 It includes AI's decisions on permanent and temporary failures (Zaid, relayed on 29 November). Where it says **DE's reading**, Zaid did not say it.
 Read from the code: `skillforge_data/crawler/` (`fetcher.py`, `run.py`, `robots.py`, `ratelimit.py`) and `pipeline/process.py`.
 
@@ -127,9 +127,23 @@ from an earlier hop.
 
 Per URL: group (visible, rejected, duplicate), outcome, HTTP status, reason text, permanent or temporary, final URL, same or changed content, attempts with their times. Per host: pages that needed a re-fetch and pages that failed. In total: the number that needed a re-fetch, the permanent removals with their URLs, the temporary failures as a count and as a percentage of that number, and whether the stop rule fired.
 
-## Not built, and needed first
+## What is built (30 November 2026, `skillforge_data/refetch.py`)
 
-The job, the choice of URL, storage in production, and a test of each row of the table above with a fake transport (no network in tests).
+`run_refetch()` does one round; the caller keeps the returned state (JSON) and calls it again. **No swap, no schema change, no removal:** permanent
+failures are only listed. There is no command line and no scheduler.
+
+- `dry_run=True` is the default: nothing is written to the database or to storage. **The pages are still requested.**
+- Same content: the raw page is stored and recorded. Other content: handed to the pipeline the caller gives (it must be the old AI code).
+- Permanent, temporary (3 attempts, at least 10 minutes apart), and **undecided** for every case of the open questions 1 to 3 (listed, not
+  removed, not retried).
+- The report: counts and URLs per result, the temporary percentage, failed sites, `stop_rule`, redirected pages, and warnings (for example a 404
+  on a canonical URL with no original, or attempts spread over more than 24 hours).
+- **DE's readings, still to confirm:** the percentage is of all pages that needed a re-fetch; a site failed when all of its pages failed, permanent
+  ones included.
+- Only `web_page` sources are taken, not SKILL.md or repository files. A raw object that still exists is not copied by this job.
+
+**Not built, and needed first:** the original URLs (a map the caller must give), copying the raw pages that still exist, storage in production,
+where the job runs so that it shares the rate limit with the crawler, and a first run on real data.
 
 ## Questions to decide
 
