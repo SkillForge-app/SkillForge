@@ -77,8 +77,16 @@ jobs:
       - name: Run health endpoint test
         run: python -m pytest backend/tests/test_health.py -v
 
-      - name: Run backend tests
-        run: python -m pytest backend/tests -q
+      - name: Run backend tests with coverage
+        run: |
+          python -m pytest backend/tests -q -rs \
+            --cov=backend.app.api \
+            --cov=backend.app.compiler \
+            --cov-report=term-missing \
+            --cov-report=json:coverage-be16.json
+
+      - name: Enforce API and compiler coverage
+        run: python backend/scripts/check_coverage.py coverage-be16.json
 
       - name: Build backend Docker image
         run: |
