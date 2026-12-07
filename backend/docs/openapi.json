@@ -1409,6 +1409,24 @@
               "text/event-stream": {}
             }
           },
+          "400": {
+            "description": "Invalid Last-Event-ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ]
+                }
+              }
+            }
+          },
           "404": {
             "description": "Design run not found"
           },
@@ -2208,6 +2226,607 @@
           }
         }
       }
+    },
+    "/api/v1/registry/skills": {
+      "post": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "Create",
+        "operationId": "create_api_v1_registry_skills_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "List Public Skills",
+        "operationId": "list_public_skills_api_v1_registry_skills_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillResponse"
+                  },
+                  "title": "Response List Public Skills Api V1 Registry Skills Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/registry/skills/mine": {
+      "get": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "List My Skills",
+        "operationId": "list_my_skills_api_v1_registry_skills_mine_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillResponse"
+                  },
+                  "title": "Response List My Skills Api V1 Registry Skills Mine Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/registry/skills/search": {
+      "get": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "Search Skills",
+        "operationId": "search_skills_api_v1_registry_skills_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "title": "Q"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillResponse"
+                  },
+                  "title": "Response Search Skills Api V1 Registry Skills Search Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/registry/skills/semantic-search": {
+      "get": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "Semantic Search Skills",
+        "operationId": "semantic_search_skills_api_v1_registry_skills_semantic_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "title": "Q"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillResponse"
+                  },
+                  "title": "Response Semantic Search Skills Api V1 Registry Skills Semantic Search Get"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Embedding service unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/registry/skills/{skill_id}": {
+      "get": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "Read Skill",
+        "operationId": "read_skill_api_v1_registry_skills__skill_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "skill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Skill Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/registry/skills/{skill_id}/versions": {
+      "post": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "Add Version",
+        "operationId": "add_version_api_v1_registry_skills__skill_id__versions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "skill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Skill Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillVersionCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillVersionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "List Skill Versions",
+        "operationId": "list_skill_versions_api_v1_registry_skills__skill_id__versions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "skill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Skill Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillVersionResponse"
+                  },
+                  "title": "Response List Skill Versions Api V1 Registry Skills  Skill Id  Versions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/registry/skills/{skill_id}/publish": {
+      "post": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "Publish",
+        "operationId": "publish_api_v1_registry_skills__skill_id__publish_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "skill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Skill Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Skill not found"
+          },
+          "409": {
+            "description": "Publication conflict"
+          },
+          "422": {
+            "description": "Invalid SkillSpec"
+          }
+        }
+      }
+    },
+    "/api/v1/registry/skills/{skill_id}/versions/{version_id}": {
+      "get": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "Read Skill Version",
+        "operationId": "read_skill_version_api_v1_registry_skills__skill_id__versions__version_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "skill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Skill Id"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillVersionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2883,6 +3502,124 @@
         ],
         "title": "ErrorResponse"
       },
+      "Evaluation": {
+        "properties": {
+          "test_prompts": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Test Prompts",
+            "description": "Requests the skill should handle well."
+          },
+          "rubric": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Rubric",
+            "description": "What a good answer does; used by the judge."
+          },
+          "should_not_trigger": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Should Not Trigger",
+            "description": "Requests that must NOT load the skill (trigger-accuracy tests)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "test_prompts",
+          "rubric"
+        ],
+        "title": "Evaluation"
+      },
+      "Expertise": {
+        "properties": {
+          "principles": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Principles",
+            "description": "Rules of thumb an expert in this role follows."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "principles"
+        ],
+        "title": "Expertise"
+      },
+      "Guardrail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "title": "Id",
+            "description": "Stable kebab-case id."
+          },
+          "rule": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Rule",
+            "description": "What the agent must or should (not) do."
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "must",
+              "should"
+            ],
+            "title": "Severity",
+            "description": "must: never break it; should: strong default."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "general",
+              "accuracy",
+              "safety",
+              "privacy",
+              "scope",
+              "disclaimer",
+              "human_review"
+            ],
+            "title": "Category",
+            "description": "High-risk domains need a 'must' disclaimer and a 'must' human_review rule.",
+            "default": "general"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "rule",
+          "severity"
+        ],
+        "title": "Guardrail"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2959,6 +3696,69 @@
         ],
         "title": "IssueRecord"
       },
+      "Knowledge": {
+        "properties": {
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/Reference"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "References"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Knowledge"
+      },
+      "Output": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "title": "Id",
+            "description": "Stable kebab-case id."
+          },
+          "template": {
+            "type": "string",
+            "pattern": "^templates/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$",
+            "title": "Template",
+            "description": "Template file in the package: templates/<name>.md."
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "sections": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Sections",
+            "description": "Headings of the template, in order."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "template"
+        ],
+        "title": "Output"
+      },
       "PackageDownloadResponse": {
         "properties": {
           "package_id": {
@@ -3009,6 +3809,65 @@
           "expires_at"
         ],
         "title": "PackageDownloadResponse"
+      },
+      "Procedure": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "title": "Id",
+            "description": "Stable kebab-case id."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "steps": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Steps",
+            "description": "Ordered steps."
+          },
+          "produces": {
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Produces",
+            "description": "Ids of the outputs this procedure produces."
+          },
+          "uses": {
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Uses",
+            "description": "Ids of the knowledge references this procedure relies on."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "steps"
+        ],
+        "title": "Procedure"
       },
       "ProgressEvent": {
         "properties": {
@@ -3147,6 +4006,56 @@
         },
         "type": "object",
         "title": "ProjectUpdate"
+      },
+      "Reference": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "title": "Id",
+            "description": "Stable kebab-case id."
+          },
+          "file": {
+            "type": "string",
+            "pattern": "^references/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$",
+            "title": "File",
+            "description": "Reference file in the package: references/<name>.md."
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "sources": {
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "title": "Sources",
+            "description": "Ids of the sources (see /sources) this reference is built from."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "file",
+          "sources"
+        ],
+        "title": "Reference"
       },
       "RepositoryCreate": {
         "properties": {
@@ -3553,6 +4462,79 @@
         ],
         "title": "ScorecardResponse"
       },
+      "SkillCreate": {
+        "properties": {
+          "spec": {
+            "$ref": "#/components/schemas/SkillSpec"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "spec"
+        ],
+        "title": "SkillCreate"
+      },
+      "SkillMeta": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "title": "Name",
+            "description": "Kebab-case skill name; becomes the folder name. Unique in the registry."
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d+(?:\\.\\d+)?$",
+            "title": "Version",
+            "description": "Version of this skill, e.g. \"1.0\". Quote it in YAML."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title",
+            "description": "Human-readable name, e.g. AI Engineer."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "role",
+              "task",
+              "workflow"
+            ],
+            "title": "Kind",
+            "description": "role: acts as a professional; task: one repeatable job; workflow: a multi-step process."
+          },
+          "domain": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^(?:technology|data|design|product|marketing|sales|customer-support|operations|hr|education|writing|research|finance|legal|medical|general)(?:/[a-z0-9]+(?:-[a-z0-9]+)*)+$",
+            "title": "Domain",
+            "description": "<area>/<sub-area>, e.g. technology/ai. The area comes from a closed list; legal, medical and finance are high-risk."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Summary",
+            "description": "One or two sentences: what the skill makes the agent do."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "title",
+          "kind",
+          "domain",
+          "summary"
+        ],
+        "title": "SkillMeta"
+      },
       "SkillRequestAnswers": {
         "properties": {
           "answers": {
@@ -3667,6 +4649,254 @@
           "created_at"
         ],
         "title": "SkillRequestResponse"
+      },
+      "SkillResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "is_public": {
+            "type": "boolean",
+            "title": "Is Public"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "name",
+          "description",
+          "is_public",
+          "created_at"
+        ],
+        "title": "SkillResponse"
+      },
+      "SkillSpec": {
+        "properties": {
+          "spec_version": {
+            "type": "string",
+            "const": "0.2",
+            "title": "Spec Version",
+            "description": "Always \"0.2\" for this schema. Quote it."
+          },
+          "skill": {
+            "$ref": "#/components/schemas/SkillMeta"
+          },
+          "triggers": {
+            "$ref": "#/components/schemas/Triggers"
+          },
+          "expertise": {
+            "$ref": "#/components/schemas/Expertise"
+          },
+          "procedures": {
+            "items": {
+              "$ref": "#/components/schemas/Procedure"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Procedures"
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/Output"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Outputs"
+          },
+          "guardrails": {
+            "items": {
+              "$ref": "#/components/schemas/Guardrail"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Guardrails"
+          },
+          "tools": {
+            "$ref": "#/components/schemas/Tools"
+          },
+          "knowledge": {
+            "$ref": "#/components/schemas/Knowledge"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Sources"
+          },
+          "evaluation": {
+            "$ref": "#/components/schemas/Evaluation"
+          },
+          "targets": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "chatgpt",
+                "generic"
+              ]
+            },
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "title": "Targets",
+            "description": "Platforms to compile for."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "spec_version",
+          "skill",
+          "triggers",
+          "expertise",
+          "procedures",
+          "evaluation",
+          "targets"
+        ],
+        "title": "SkillSpec",
+        "description": "A platform-neutral skill, compiled into Claude, Codex, ChatGPT or generic packages."
+      },
+      "SkillVersionCreate": {
+        "properties": {
+          "spec": {
+            "$ref": "#/components/schemas/SkillSpec"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "spec"
+        ],
+        "title": "SkillVersionCreate"
+      },
+      "SkillVersionResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "skill_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Skill Id"
+          },
+          "version_number": {
+            "type": "integer",
+            "title": "Version Number"
+          },
+          "spec_data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Spec Data"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "skill_id",
+          "version_number",
+          "spec_data",
+          "created_at"
+        ],
+        "title": "SkillVersionResponse"
+      },
+      "Source": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "title": "Id",
+            "description": "Stable kebab-case id, e.g. src-1."
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2083,
+            "minLength": 1,
+            "format": "uri",
+            "title": "Url"
+          },
+          "retrieved": {
+            "type": "string",
+            "format": "date",
+            "title": "Retrieved",
+            "description": "Date the page was retrieved (YYYY-MM-DD)."
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "The page's own title."
+          },
+          "licence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence",
+            "description": "The source licence, when known; free text, an SPDX id preferred, e.g. CC-BY-4.0. Omit it if unknown."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "retrieved"
+        ],
+        "title": "Source"
       },
       "SpecValidationRequest": {
         "properties": {
@@ -3837,6 +5067,83 @@
           "expires_in"
         ],
         "title": "TokenResponse"
+      },
+      "Tools": {
+        "properties": {
+          "required": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "filesystem_read",
+                "filesystem_write",
+                "terminal",
+                "code_execution",
+                "web_search",
+                "web_fetch",
+                "browser"
+              ]
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Required",
+            "description": "Capabilities the skill cannot work without."
+          },
+          "optional": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "filesystem_read",
+                "filesystem_write",
+                "terminal",
+                "code_execution",
+                "web_search",
+                "web_fetch",
+                "browser"
+              ]
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Optional",
+            "description": "Capabilities the skill uses when available."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Tools",
+        "description": "Abstract capabilities only, never platform or vendor tool names."
+      },
+      "Triggers": {
+        "properties": {
+          "use_when": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Use When",
+            "description": "Situations in which the agent should load it."
+          },
+          "avoid_when": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Avoid When",
+            "description": "Situations that look similar but are not."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "use_when"
+        ],
+        "title": "Triggers"
       },
       "UserLoginRequest": {
         "properties": {

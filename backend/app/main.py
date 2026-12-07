@@ -1,3 +1,4 @@
+from backend.app.api.routes.registry import router as registry_router
 from fastapi import FastAPI
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
@@ -87,3 +88,5 @@ app.include_router(benchmark_router)
 app.include_router(scorecards_router)
 app.include_router(auth_router)
 app.include_router(skill_requests_router)
+
+app.include_router(registry_router)
