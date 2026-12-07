@@ -53,6 +53,10 @@ class FetchConfig:
     min_interval: float = 1.0             # seconds between two requests to one host
     denylist: frozenset[str] = frozenset()   # hosts we must not fetch (terms of service review: manual decision)
 
+    def __post_init__(self) -> None:
+        # Host names do not depend on case, and the requested host is compared in lower case.
+        object.__setattr__(self, "denylist", frozenset(host.lower() for host in self.denylist))
+
     def as_dict(self) -> dict[str, object]:
         """What goes into crawl_runs.config."""
         return {
