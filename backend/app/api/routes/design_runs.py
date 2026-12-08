@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session
 from pydantic import TypeAdapter
 
 from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
-from backend.app.db.models import DesignRun, Project, SpecVersion
+from backend.app.db.models import DesignRun, Project, SpecVersion, User
+from backend.app.core.auth_dependencies import get_current_user
+from backend.app.services.usage_limits import enforce_user_quota
 from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
@@ -101,12 +103,21 @@ def _get_run(db: Session, run_id: UUID) -> DesignRun:
     status_code=status.HTTP_202_ACCEPTED,
     responses={
         404: {"model": ErrorResponse, "description": 'Project not found'},
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        429: {
+            "model": ErrorResponse,
+            "description": "User usage quota exceeded",
+            "headers": {
+                "Retry-After": {"schema": {"type": "integer"}}
+            },
+        },
         503: {"model": ErrorResponse, "description": 'Design service unavailable'},
     },
 )
 def create_design_run(
     payload: DesignRunCreate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
     pipeline: DesignPipeline = Depends(pipeline_dependency),
 ):
     """Create a design run and enqueue its execution in RQ."""
@@ -115,6 +126,8 @@ def create_design_run(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Project not found",
         )
+
+    enforce_user_quota(user.id)
 
     run = create_run(
         db,
@@ -208,6 +221,14 @@ def list_design_runs(
         404: {"model": ErrorResponse, "description": 'Design run not found'},
         409: {"model": ErrorResponse, "description": 'Run is not waiting for answers or already continuing'},
         422: {"model": ValidationErrorResponse, "description": 'Unknown question or invalid request'},
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        429: {
+            "model": ErrorResponse,
+            "description": "User usage quota exceeded",
+            "headers": {
+                "Retry-After": {"schema": {"type": "integer"}}
+            },
+        },
         503: {"model": ErrorResponse, "description": 'Design service unavailable'},
     },
 )
@@ -215,6 +236,7 @@ def answer_design_run(
     run_id: UUID,
     payload: DesignRunAnswers,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
     pipeline: DesignPipeline = Depends(pipeline_dependency),
 ):
     """Submit answers and enqueue continuation of the design run in RQ."""
@@ -240,6 +262,8 @@ def answer_design_run(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Answers to questions that were not asked: {', '.join(unknown)}",
         )
+
+    enforce_user_quota(user.id)
 
     queue_job_id = str(uuid4())
 

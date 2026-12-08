@@ -35,6 +35,19 @@ class Settings:
     # OAuth Session Configuration
     SESSION_SECRET_KEY = os.getenv("SESSION_SECRET_KEY", "")
 
+    # BE-13: Usage limits
+    USER_REQUESTS_PER_MINUTE = int(
+        os.getenv("USER_REQUESTS_PER_MINUTE", "5")
+    )
+
+    USER_REQUESTS_PER_DAY = int(
+        os.getenv("USER_REQUESTS_PER_DAY", "30")
+    )
+
+    USER_SKILL_BUDGET_USD = float(
+        os.getenv("USER_SKILL_BUDGET_USD", "0.50")
+    )
+
     # Background job configuration
     JOB_MAX_ATTEMPTS = int(
         os.getenv("JOB_MAX_ATTEMPTS", "3")

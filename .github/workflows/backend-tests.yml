@@ -42,6 +42,7 @@ jobs:
     env:
       REDIS_URL: redis://127.0.0.1:6379/0
       BE06_REDIS_INTEGRATION: "1"
+      BE13_REDIS_INTEGRATION: "1"
       DATABASE_URL: postgresql+psycopg://postgres:test_password@127.0.0.1:5432/skillforge_test
 
     steps:

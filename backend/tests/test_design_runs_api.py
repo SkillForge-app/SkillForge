@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 # Only allow this test module to run against the dedicated test DB.
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not DATABASE_URL.endswith(("/skillforge_test", "/skillforge_be13_test")):
     pytest.skip(
         "Tests require DATABASE_URL pointing to skillforge_test",
         allow_module_level=True,
@@ -19,7 +19,10 @@ if not DATABASE_URL.endswith("/skillforge_test"):
 
 from backend.app.api.routes import design_runs as design_runs_route
 from backend.app.api.routes.design_runs import pipeline_dependency
-from backend.app.db.models import DesignRun
+from backend.app.db.models import DesignRun, User
+from backend.app.core.auth_dependencies import get_current_user
+from backend.app.core.config import settings
+from backend.app.services.usage_limits import quota_keys, redis_connection
 from backend.app.db.session import get_db
 from backend.app.main import app
 from backend.app.pipeline.outcome import StepOutcome
@@ -47,6 +50,22 @@ def session():
 @pytest.fixture
 def make_client(session, monkeypatch):
     """Build a test client and execute queued jobs synchronously."""
+
+    user = User(
+        email=f"{uuid4()}@example.com",
+        full_name="BE13 Design Test",
+        role="user",
+    )
+
+    session.add(user)
+    session.commit()
+
+    user_id = user.id
+
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    monkeypatch.setattr(settings, "USER_REQUESTS_PER_MINUTE", 20)
+    monkeypatch.setattr(settings, "USER_REQUESTS_PER_DAY", 100)
 
     def build(pipeline):
         def override_get_db():
@@ -95,7 +114,14 @@ def make_client(session, monkeypatch):
     try:
         yield build
     finally:
-        for key in (get_db, pipeline_dependency, get_session_factory):
+        redis_connection.delete(*quota_keys(user_id))
+
+        for key in (
+            get_db,
+            pipeline_dependency,
+            get_session_factory,
+            get_current_user,
+        ):
             app.dependency_overrides.pop(key, None)
 
 
@@ -440,3 +466,42 @@ def test_a_completed_run_can_be_queued_for_compilation(make_client):
 
     assert response.status_code == 201, response.text
     assert response.json()["status"] == "pending"
+
+
+def test_design_run_rate_limit(make_client, monkeypatch):
+    pipeline = happy_pipeline()
+    client = make_client(pipeline)
+
+    monkeypatch.setattr(settings, "USER_REQUESTS_PER_MINUTE", 1)
+
+    project_id = create_project(client)
+
+    assert start_run(client, project_id).status_code == 202
+
+    response = start_run(client, project_id)
+
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    assert pipeline.steps == ["analyze", "design"]
+
+
+def test_design_answers_rate_limit(make_client, monkeypatch):
+    pipeline = questions_pipeline()
+    client = make_client(pipeline)
+
+    monkeypatch.setattr(settings, "USER_REQUESTS_PER_MINUTE", 1)
+
+    project_id = create_project(client)
+    run_id = start_run(client, project_id).json()["id"]
+
+    response = client.post(
+        f"/api/v1/design-runs/{run_id}/answers",
+        json={"answers": []},
+    )
+
+    assert response.status_code == 429
+    assert pipeline.steps == ["analyze"]
+
+    stored = client.get(f"/api/v1/design-runs/{run_id}")
+
+    assert stored.json()["status"] == "needs_input"

@@ -1,4 +1,4 @@
-﻿import json
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not DATABASE_URL.endswith(("/skillforge_test", "/skillforge_be13_test")):
     pytest.skip(
         "End-to-end tests require DATABASE_URL pointing to skillforge_test",
         allow_module_level=True,

@@ -131,5 +131,11 @@ def test_core_adapter_preserves_step_budget(monkeypatch):
 
     pipeline = CorePipeline(fake=True)
 
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(
+        settings, "USER_SKILL_BUDGET_USD", 0.25
+    )
+
     with pipeline.budget_context("budget-test", 0.0):
-        assert llm.current_skill_run() is None
+        assert llm.current_skill_run().budget_usd == 0.25

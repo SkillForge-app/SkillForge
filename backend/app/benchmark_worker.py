@@ -111,7 +111,13 @@ def run_benchmark_job(run_id: str) -> None:
             / str(run.id)
         )
         output_dir.mkdir(parents=True, exist_ok=False)
-        budget_usd = config.get("budget_usd")
+        from core.llm import get_limits
+        from backend.app.services.usage_limits import resolve_skill_budget
+
+        budget_usd = resolve_skill_budget(
+            config.get("budget_usd"),
+            get_limits().skill_budget_usd,
+        )
         concurrency = int(config.get("concurrency", 2))
         previous_backend = os.environ.get(BACKEND_ENV)
         os.environ[BACKEND_ENV] = "litellm" if run.live else "fake"

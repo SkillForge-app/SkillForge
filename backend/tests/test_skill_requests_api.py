@@ -24,7 +24,7 @@ BASE = "/api/v1/skills/requests"
 
 pytestmark = pytest.mark.skipif(
     not URL.endswith(
-        ("/skillforge_test", "/skillforge_be05_test")
+        ("/skillforge_test", "/skillforge_be05_test", "/skillforge_be13_test")
     ),
     reason="Dedicated test database required",
 )

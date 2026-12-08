@@ -66,7 +66,7 @@ def test_concurrent_spec_version_allocation():
     from backend.app.db.models import Project, SpecVersion
     from backend.app.db.session import SessionLocal
 
-    assert engine.url.database == "skillforge_test"
+    assert engine.url.database in {"skillforge_test", "skillforge_be13_test"}
 
     with SessionLocal() as db:
         project = Project(name="BE-07 Concurrent Versions")
@@ -117,7 +117,7 @@ def test_advisory_lock_timeout():
     from sqlalchemy.exc import DBAPIError
     from backend.app.services.job_lock import get_job_lock_key
 
-    assert engine.url.database == "skillforge_test"
+    assert engine.url.database in {"skillforge_test", "skillforge_be13_test"}
 
     run_id = uuid4()
 
@@ -153,7 +153,7 @@ def test_stale_answers_execution_is_ignored(monkeypatch):
     from backend.app.db.models import DesignRun, Project
     from backend.app.db.session import SessionLocal
 
-    assert engine.url.database == "skillforge_test"
+    assert engine.url.database in {"skillforge_test", "skillforge_be13_test"}
 
     with SessionLocal() as db:
         project = Project(name=f"BE07 Stale Answers {uuid4()}")
