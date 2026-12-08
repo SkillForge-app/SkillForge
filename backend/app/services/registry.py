@@ -219,6 +219,14 @@ def publish_skill(
         )
 
 
+    versions = db.scalars(
+        select(SkillVersion)
+        .where(SkillVersion.skill_id == skill.id)
+    ).all()
+
+    for version in versions:
+        ensure_spec_not_blocked(db, version.spec_data)
+
     if skill.is_public:
         return skill
 

@@ -108,6 +108,25 @@ def _execute_benchmark_job(
             run.screening_usage,
         )
 
+        config = dict(task.config or {})
+        config.update(run.config or {})
+        validate_benchmark_config(config)
+
+        from backend.app.services.usage_limits import resolve_skill_budget
+
+        budget_usd = resolve_skill_budget(
+            config.get("budget_usd"),
+            get_ai_budget_limit(),
+        )
+        spent_usd = require_screening_cost(run.screening_usage)
+        screening_usage = dict(run.screening_usage or {})
+
+        usage_data = dict(screening_usage)
+        observation.cost_usd = spent_usd
+
+        if spent_usd >= budget_usd:
+            raise ValueError("Skill budget exceeded before benchmark.")
+
         compiler_entry = COMPILERS.get(run.platform) if run.platform is not None else None
         if compiler_entry is None:
             raise ValueError(f"Unsupported platform: {run.platform}")
@@ -124,10 +143,6 @@ def _execute_benchmark_job(
         ).hexdigest()
         run.instructions_hash = instructions_hash
         db.commit()
-        config = dict(task.config or {})
-        config.update(run.config or {})
-        validate_benchmark_config(config)
-
         skill_name = config.get("skill_name", "ai-engineer")
 
         dataset_version = validate_dataset_version(
@@ -148,21 +163,6 @@ def _execute_benchmark_job(
             / str(run.id)
         )
         output_dir.mkdir(parents=True, exist_ok=False)
-        from backend.app.services.usage_limits import resolve_skill_budget
-
-        budget_usd = resolve_skill_budget(
-            config.get("budget_usd"),
-            get_ai_budget_limit(),
-        )
-        spent_usd = require_screening_cost(run.screening_usage)
-        screening_usage = dict(run.screening_usage or {})
-
-        usage_data = dict(screening_usage)
-        observation.cost_usd = spent_usd
-
-        if spent_usd >= budget_usd:
-            raise ValueError("Skill budget exceeded before benchmark.")
-
         concurrency = int(config.get("concurrency", 2))
         backend_env = backend_env_name()
         previous_backend = os.environ.get(backend_env)

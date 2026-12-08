@@ -465,3 +465,50 @@ def test_takedown_audit_is_recorded_once(setup):
     assert record["action"] == "takedown"
     assert record["reason"] == "Policy violation"
     assert record["created_at"] is not None
+
+
+def test_blocked_historical_version_prevents_publication(setup):
+    from sqlalchemy import select
+
+    from backend.app.db.models import SkillVersion
+    from backend.app.services.moderation_blocklist import block_spec
+
+    client, db, owner, admin = setup
+
+    skill = create(client)
+    skill_id = UUID(skill["id"])
+
+    first = db.scalar(
+        select(SkillVersion)
+        .where(SkillVersion.skill_id == skill_id)
+    )
+
+    assert first is not None
+
+    second = payload(
+        name=skill["name"],
+        version="2.0",
+    )
+
+    second["spec"]["skill"]["summary"] = (
+        "A distinct safe skill for technical documentation."
+    )
+
+    response = client.post(
+        f"{BASE}/{skill_id}/versions",
+        json=second,
+    )
+
+    assert response.status_code == 201, response.text
+
+    block_spec(db, skill_id, first.spec_data)
+    db.commit()
+
+    response = client.post(
+        f"{BASE}/{skill_id}/publish"
+    )
+
+    assert response.status_code == 409
+
+    db.expire_all()
+    assert db.get(Skill, skill_id).is_public is False

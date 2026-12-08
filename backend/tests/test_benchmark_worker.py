@@ -696,3 +696,51 @@ def test_be14_worker_rejects_missing_clearance(
 
     assert run.status == "failed"
     compiler.assert_not_called()
+
+
+def test_be14_exhausted_budget_prevents_all_preparation(
+    worker_setup, monkeypatch, tmp_path
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, _ = worker_setup
+
+    monkeypatch.setattr(
+        worker.settings,
+        "USER_SKILL_BUDGET_USD",
+        0.5,
+    )
+
+    run.screening_usage["cost_usd"] = 0.5
+
+    compiler = Mock()
+    loader = Mock()
+    resolver = Mock()
+    benchmark = Mock()
+
+    monkeypatch.setattr(
+        worker,
+        "COMPILERS",
+        {
+            "claude_code": (
+                compiler,
+                SimpleNamespace(instruction_file="CLAUDE.md"),
+            )
+        },
+    )
+
+    monkeypatch.setattr(worker, "load_skill", loader)
+    monkeypatch.setattr(worker, "resolve_release_dir", resolver)
+    monkeypatch.setattr(worker, "run_benchmark", benchmark)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    assert run.usage["cost_usd"] == pytest.approx(0.5)
+
+    compiler.assert_not_called()
+    loader.assert_not_called()
+    resolver.assert_not_called()
+    benchmark.assert_not_called()
+
+    assert not (tmp_path / "benchmark_runs").exists()
