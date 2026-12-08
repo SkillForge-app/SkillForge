@@ -226,7 +226,9 @@ cmd_live() {
       *) die "live: unknown argument $1" ;;
     esac
   done
-  [ -n "${skill}" ] && [ -n "${instructions}" ] || die "live needs --skill NAME --instructions FILE"
+  if [ -z "${skill}" ] || [ -z "${instructions}" ]; then
+    die "live needs --skill NAME --instructions FILE"
+  fi
   [[ "${skill}" =~ ^[a-z0-9-]+$ ]] || die "live: --skill must be a skill name (a-z, 0-9, -)"
   [ -z "${limit}" ] || [[ "${limit}" =~ ^[0-9]+$ ]] || die "live: --limit must be a number"
   [ -f "${instructions}" ] || die "live: ${instructions} not found"
