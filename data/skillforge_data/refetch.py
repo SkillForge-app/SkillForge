@@ -102,7 +102,7 @@ class PageState:
     late: bool = False                    # the attempts were spread over more than ATTEMPT_WINDOW
     cause: str | None = None              # FetchResult.cause and cause_detail of the last attempt
     cause_detail: str | None = None
-    refused_by: str | None = None         # the host whose robots.txt refused (401/403), also after a redirect
+    refused_by: str | None = None         # the host whose robots.txt closes the whole site, also after a redirect
 
     @property
     def url(self) -> str:
@@ -238,7 +238,7 @@ def _attempt(conn, storage, fetcher, item, now, originals, pipeline_version, run
     item.http_status = fetched.http_status
     item.final_url = fetched.final_url
     item.cause, item.cause_detail = fetched.cause, fetched.cause_detail
-    if fetched.cause == "robots_refused":
+    if fetched.cause == "robots_refused" or (fetched.cause, fetched.cause_detail) == ("robots_disallowed", "site"):
         item.refused_by = urlsplit(fetched.redirects[-1] if fetched.redirects else item.asked_url).hostname
     if fetched.cause_detail == "url":                               # on the deny-list of removed URLs: keep nothing that names it
         item.page = replace(item.page, url=REMOVED_URL)
@@ -308,14 +308,14 @@ def _report(state: RefetchState) -> RefetchReport:
     for item in robots_removed:
         if item.cause == "robots_refused":
             removed_sites[item.refused_by or item.page.host] = f"robots.txt refused with {item.cause_detail}"
+        elif item.cause_detail == "site":
+            removed_sites[item.refused_by or item.page.host] = "robots.txt rules disallow the whole site"
 
     failed_sites: dict[str, str] = {}
     held: list[PageState] = []
     for host, items in sorted(hosts.items()):
         if removed_sites.get(host) and any(i.result in ("same", "changed") for i in items):
-            open_cases.append(f"{host}: robots.txt refuses the site although other pages of it worked: what happens to those is not said")
-        if len(items) >= SITE_MIN_PAGES and all(i.cause == "robots_disallowed" for i in items):
-            removed_sites.setdefault(host, "robots.txt rules forbid every page")
+            open_cases.append(f"{host}: robots.txt closes the site although other pages of it worked: what happens to those is not said")
         rest = [i for i in items if i.cause not in ROBOTS_CAUSES]
         if len(rest) < SITE_MIN_PAGES or any(i.result is None for i in rest):
             continue
@@ -333,9 +333,6 @@ def _report(state: RefetchState) -> RefetchReport:
     base = needed - len(robots_removed)
     percent = 100 * len(temporary) / base if base else 0
     over = 100 * len(temporary) > STOP_PERCENT * base               # whole numbers: exactly 5% is not "more than"
-    if over and not 100 * len(temporary) > STOP_PERCENT * needed:
-        open_cases.append(f"the 5%: pages removed for robots.txt are left out of the base; with them in the base it is "
-                          f"{100 * len(temporary) / needed:.1f}%, which would not stop")
 
     warnings = []
     if over:
