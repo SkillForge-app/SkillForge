@@ -59,6 +59,10 @@ Why these numbers:
 - **Compile runs.** 20 at once is a demo where everyone compiles their skill for a target at the same moment. A
   compile job runs for seconds; the compile worker polls PostgreSQL every 3 s. Max 3 compile workers.
 
+  _Changed after run 1 (the target did not change):_ the compile maximum is **5**. Run 1 missed the target on
+  compile runs with 3 (p95 33.7 s, see Evidence): 3 workers cannot clear 20 jobs of 2-10 s in 30 s on this
+  laptop. A compile worker never calls a model (no provider limit), uses at most 1 CPU and about 70 MB idle.
+
 ## How it works
 
 Every 5 s the autoscaler reads:
@@ -160,8 +164,104 @@ protocol=tcp`). CI runs the same `prove` on a GitHub runner ([../../.github/work
 
 ## Evidence
 
-_Pending: the measured runs are added below once made._
+**Done.** With the load above, in fake LLM mode, the p95 queue wait was **8.6 s for design runs and 14.7 s for
+compile runs** (target: under 30 s). No job waited 30 s; no job failed; the workers scaled up within 8 s of the
+burst and were back at 1 each 3.4 minutes after the last job. With autoscaling off, the same burst's p95 was
+241 s.
+
+Measured 8 Dec 2026 on a laptop (Windows 11, Docker Desktop 29.9.3: 12 CPUs, 7.6 GB for Docker; compose v5.7.0 on
+the host, v5.7.1 in the autoscaler), compose project `ops20`, Backend at the pinned 6401120, fake LLM mode. Other
+stacks ran on the same machine throughout (another branch's perf stack, and an unrelated project with one container
+at 99% CPU), so these numbers include CPU contention. Times in the files are the Docker VM's clock, which was about
+4.5 h behind the host after a sleep; every time is taken from that one clock, so the waits are unaffected.
+
+| Run | Folder | Setting | Design runs: p95 / max wait | Compile runs: p95 / max wait | Target |
+|---|---|---|---|---|---|
+| 1 | [run1-compile-max3](evidence/run1-compile-max3/) | compile max 3 | 10.2 / 10.4 s (24 of 31 jobs recorded) | **33.7** / 34.2 s (2 of 20 ≥ 30 s) | **missed** |
+| 2 | [run2-compile-max5](evidence/run2-compile-max5/) | compile max 5 | 8.6 / 9.0 s (31 jobs) | 18.9 / 19.2 s (20 jobs) | met |
+| **3** | [**prove**](evidence/prove/) | **final code** | **8.6 / 9.0 s** (31 jobs) | **14.7 / 14.9 s** (20 jobs) | **met** |
+| baseline | [baseline](evidence/baseline/) | autoscaling off, 1 worker, t=0 spike only | 241.3 / 241.3 s (6 jobs, 5 ≥ 30 s) | none | missed (expected) |
+
+Each folder has `summary.json` (the numbers), `jobs.csv` (every job: enqueued, started, wait, run time),
+`samples.csv` (every 2 s: ready, running, oldest wait, replicas, desired replicas), `autoscale.svg` and
+`autoscaler.log` (the autoscaler's JSON decision log).
+
+### Run 3 (the done-when)
+
+![Run 3: workers, jobs waiting and each job's queue wait over the run](evidence/prove/autoscale.svg)
+
+| Time (from the start) | What happened ([autoscaler.log](evidence/prove/autoscaler.log)) |
+|---|---|
+| before | `config_check`: both services' replicas match compose's hash (`worker` 2cb97eef24c3, `compile-worker` 173b7e456a8c) |
+| 0:00 | 6 design runs enqueued, 1 worker |
+| 0:06 | `worker` 1 → 6 (demand 6; the compose call took 1.6 s) |
+| 0:20 | 20 compile runs |
+| 0:26 | `compile-worker` 1 → 5 (demand 16, the maximum) |
+| 2:15 | `worker` 6 → 4: the window's peak had fallen to 4 (the spike's two real runs end in seconds), just as the sustained load arrived |
+| 2:25, 2:45 | `worker` 4 → 5 → 6 again; the jobs caught in that dip waited 6-9 s |
+| 2:40, 3:45 | `compile-worker` 5 → 3 → 1 |
+| 6:07 | the last job ends |
+| 7:20, 8:25, 9:30 | `worker` 6 → 5 → 3 → 1 (the peak of the last 120 s, at most 2 at a time, 60 s apart) |
+
+Prometheus agreed (`summary.json`, `prometheus`): it counted 32 design-run waits (the 31 plus the load test's
+warm-up run) and 20 compile waits, none at or over 30 s; histogram p95 9.2 s and 14.5 s (interpolated in buckets).
+`OpsQueueWaitHigh` never went pending.
+
+### Baseline: the same burst without autoscaling
+
+![Baseline: one worker, the jobs queue one minute apart](evidence/baseline/autoscale.svg)
+
+One worker takes the 60 s jobs one at a time: they wait 0, 60, 120 and 180 s, and the two real design runs
+queued behind them 240 and 241 s. `OpsQueueWaitHigh` went
+**pending** (a job waited over 30 s) but did not fire: the burst drained in about 4 minutes, under the alert's 5.
+Run 1 shows it firing: compile runs over target for 5 minutes of its 10-minute window.
+
+### What the runs found, and what changed
+
+- **Run 1: the compile maximum was too low.** 3 compile workers cleared 20 jobs of 2-10 s in 34 s: 2 jobs waited
+  more than 30 s, and `OpsQueueWaitHigh` fired, as it should. The maximum became 5 ("Target", the note under
+  Compile runs); the target did not change.
+- **Run 1: compile workers never scaled down.** `docker top <id> -eo args` fails ("Couldn't find PID field in ps
+  output"): the daemon needs a PID column. The busy check failed on every tick, so the autoscaler held 3 compile
+  workers (safe, but stuck). Fixed (`-eo pid,args`), and any failed step now counts in
+  `skillforge_autoscaler_scale_errors_total`, so `OpsAutoscalerFailing` would have caught it.
+- **Run 1: the load test lost 7 design runs.** Backend's design-run jobs keep their result for RQ's default 500 s,
+  and their hashes were gone when the report ran. The load test now records each job while the run goes on (run 2
+  and 3: all 31).
+- **Run 2: Prometheus double-counted.** A restarted autoscaler counted the jobs still in RQ's finished registry
+  (run 1's, kept 2 h) as new waits (56 instead of 31). It now ignores jobs that started before it came up (unit
+  test `QueueWaits`); run 3 counted 32.
+- **The dip at 2:15 (runs 2 and 3).** The scale-down followed the window's peak exactly, with no spare. It stayed
+  inside the target, so it is left as it is; if it matters on a real host, raise `AUTOSCALE_DOWN_WINDOW` or keep a
+  spare worker (minimum 2).
+- **No busy worker was removed.** Every job of every run finished (`failed: 0`): scale-downs took only idle
+  replicas.
+
+### Not covered here
+
+- Live LLM mode (no `--live` run; fake mode only, as asked). Real design-run durations will change how many
+  workers the load needs, not the scale-up time.
+- A benchmark run (also queue `skills`) was not part of the load; it is the same queue and the same workers.
+- CI's `prove` job runs the same test on a GitHub runner on every PR that touches this folder; its evidence is
+  the run's artifact.
 
 ## On a real host later (OPS-16)
 
-_Pending._
+OPS-16 has no host yet (devops/go-live.md: "waiting on hosting decision"). What carries over, whichever it is:
+**the target, the metric names, both alerts and their runbooks, and the load test** (loadgen.py needs only the
+API, Redis and PostgreSQL). What changes is who turns "how many workers" into containers:
+
+| If OPS-16 is... | The autoscaler | Notes |
+|---|---|---|
+| **One VM with Docker Compose** (the smallest step from today) | Runs as it is, with `AUTOSCALE_COMPOSE_FILES` listing the production files | The socket trust boundary stays: keep the VM single-purpose, and the autoscaler the only container with the socket. Scaling stops at the VM's size: set the maxima from its CPUs and memory, not from this laptop's. |
+| **Kubernetes** | Replaced by KEDA (a `redis` trigger on `rq:queue:skills`, a `postgresql` trigger with the same `jobs` query) driving an HPA | The policy maps 1:1: `behavior.scaleUp.stabilizationWindowSeconds: 0`; `scaleDown.stabilizationWindowSeconds: 120` with a policy of 2 pods per 60 s; min/max as here. No Docker socket at all. A busy worker is protected by `terminationGracePeriodSeconds` ≥ the job timeout (900 s; RQ finishes its job on SIGTERM) instead of picking idle victims. Keep exporting the queue-wait histogram (this exporter, without the scaling part) so the alert keeps working. |
+| **A managed container service** (ECS, Cloud Run, Fly) | Replaced by its autoscaler on a custom metric: ready jobs per worker | Same up-fast/down-slow settings where the service allows them; same queue-wait export and alert. |
+
+Before calling it done there, measure again on that host (`autoscale.sh prove` against it, fake mode):
+
+- **Worker start time.** 13 s here with the image already on the machine. A new node that must pull a 1.5 GB worker
+  image first takes minutes: keep at least one warm node, or pre-pull, or the 30 s target fails on a cold burst.
+- **The maxima.** `worker` max from the provider's rate limits and the demo key's budget (workers × AI's
+  per-process limits), not from CPUs; `compile-worker` max from CPU.
+- **Real design-run durations.** Replace the 45-75 s assumption with the live p50/p95 once AI-21's metrics have
+  them: the worker count the target needs grows with it (Little's law), the scale-up time does not.
