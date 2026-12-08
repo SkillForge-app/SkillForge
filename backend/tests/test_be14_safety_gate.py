@@ -37,7 +37,7 @@ def test_rejected_request_never_creates_job(
 
     monkeypatch.setattr(
         design_runs,
-        "budgeted_screen",
+        "prequeue_analysis",
         Mock(
             side_effect=HTTPException(
                 status_code=status_code,
@@ -85,6 +85,10 @@ def test_rejected_answers_never_enqueue(
         id=uuid4(),
         status="needs_input",
         request_text="Create an assistant",
+        selected_targets=["claude"],
+        safety_conditions=[],
+        step="analyze",
+        queue_job_id=None,
         analyzed={
             "questions": [
                 {"id": "q1", "text": "What is the purpose?"}
@@ -98,6 +102,10 @@ def test_rejected_answers_never_enqueue(
             SimpleNamespace(
                 question_id="q1",
                 text="Safety test answer",
+                model_dump=lambda: {
+                    "question_id": "q1",
+                    "text": "Safety test answer",
+                },
             )
         ]
     )
@@ -118,7 +126,7 @@ def test_rejected_answers_never_enqueue(
     )
 
     monkeypatch.setattr(
-        design_runs, "budgeted_screen", screen
+        design_runs, "prequeue_analysis", screen
     )
 
     claim = Mock()
@@ -148,12 +156,15 @@ def test_rejected_answers_never_enqueue(
 
     assert run.status == "needs_input"
 
-    assert screen.call_args.args[2] == [
+    assert screen.call_args.kwargs["answers"] == [
         {
-            "question": "What is the purpose?",
-            "answer": "Safety test answer",
+            "question_id": "q1",
+            "text": "Safety test answer",
         }
     ]
+
+    assert screen.call_args.kwargs["analyzed"] == run.analyzed
+    assert screen.call_args.kwargs["request_text"] == run.request_text
 
     assert screen.call_args.kwargs["spent_usd"] == 0.05
 
@@ -170,6 +181,10 @@ def test_rejected_answers_persist_usage(monkeypatch):
         id=uuid4(),
         status="needs_input",
         request_text="Create an assistant",
+        selected_targets=["claude"],
+        safety_conditions=[],
+        step="analyze",
+        queue_job_id=None,
         analyzed={
             "questions": [
                 {"id": "q1", "text": "Purpose?"}
@@ -183,6 +198,10 @@ def test_rejected_answers_persist_usage(monkeypatch):
             SimpleNamespace(
                 question_id="q1",
                 text="Rejected answer",
+                model_dump=lambda: {
+                    "question_id": "q1",
+                    "text": "Rejected answer",
+                },
             )
         ]
     )
@@ -198,7 +217,7 @@ def test_rejected_answers_persist_usage(monkeypatch):
 
     monkeypatch.setattr(
         design_runs,
-        "budgeted_screen",
+        "prequeue_analysis",
         Mock(
             side_effect=ScreeningRejected(
                 HTTPException(422, "Rejected"),

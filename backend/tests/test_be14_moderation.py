@@ -512,3 +512,39 @@ def test_blocked_historical_version_prevents_publication(setup):
 
     db.expire_all()
     assert db.get(Skill, skill_id).is_public is False
+
+
+def test_ledger_failure_never_applies_takedown(
+    published_skill, be14_external_ledger_test_storage
+):
+    client, db, owner, admin, skill = published_skill
+
+    admin.role = "admin"
+    db.commit()
+
+    app.dependency_overrides[get_current_user] = lambda: admin
+
+    storage = be14_external_ledger_test_storage
+    storage.client.put_object.side_effect = OSError("Unavailable")
+
+    response = client.post(
+        f"{BASE}/{skill['id']}/takedown",
+        json={"reason": "Storage failure test"},
+    )
+
+    assert response.status_code == 503
+
+    db.expire_all()
+
+    stored = db.get(Skill, UUID(skill["id"]))
+
+    assert stored.is_public is True
+    assert stored.taken_down_at is None
+
+    assert db.execute(
+        text("""
+            SELECT count(*) FROM moderation_audit_log
+            WHERE skill_id = :skill_id
+        """),
+        {"skill_id": stored.id},
+    ).scalar_one() == 0

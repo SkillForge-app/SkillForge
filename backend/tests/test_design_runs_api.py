@@ -2,7 +2,9 @@ from backend.tests.database_guard import is_safe_test_database
 
 import asyncio
 import os
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -289,15 +291,18 @@ def test_a_blocked_request_stores_nothing(make_client, session):
     client = make_client(pipeline)
     project_id = create_project(client)
 
-    run_id = start_run(client, project_id).json()["id"]
+    response = start_run(client, project_id)
 
-    run = client.get(f"/api/v1/design-runs/{run_id}").json()
-    assert run["status"] == "blocked"
-    assert run["user_message"] == "We can't create this skill."
-    assert run["error_code"] == "blocked.fraud_scams"
-    assert run["spec_version_id"] is None
-    assert client.get(f"/api/v1/projects/{project_id}/versions").json() == []
-    assert session.get(DesignRun, run_id).analyzed is None
+    assert response.status_code == 422
+
+    assert session.query(DesignRun).filter_by(
+        project_id=UUID(project_id)
+    ).count() == 0
+
+    assert client.get(
+        f"/api/v1/projects/{project_id}/versions"
+    ).json() == []
+
     assert pipeline.steps == ["analyze"]
 
 
@@ -349,12 +354,15 @@ def test_a_crashing_pipeline_gives_a_failed_run_without_details(make_client):
             raise RuntimeError("secret internal detail")
 
     client = make_client(Crashing())
-    run_id = start_run(client, create_project(client)).json()["id"]
+    project_id = create_project(client)
+    response = start_run(client, project_id)
 
-    run = client.get(f"/api/v1/design-runs/{run_id}").json()
-    assert run["status"] == "failed"
-    assert run["error_code"] == "internal_error"
-    assert "secret internal detail" not in str(run)
+    assert response.status_code == 503
+    assert "secret internal detail" not in response.text
+
+    assert client.get(
+        f"/api/v1/projects/{project_id}/design-runs"
+    ).json() == []
 
 
 def test_worker_marks_run_failed_when_pipeline_initialization_fails(
@@ -575,20 +583,78 @@ def test_design_answers_rate_limit(make_client, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def be14_mock_safety_screen(monkeypatch):
-    from backend.app.api.routes import design_runs as routes
+def be14_pipeline_safety_context(monkeypatch):
+    @dataclass
+    class Totals:
+        calls: int = 0
+        input_tokens: int = 0
+        output_tokens: int = 0
+        cost_usd: float = 0.0
 
-    def allowed_screen(*args, **kwargs):
-        return {
+    @contextmanager
+    def budget_context(self, skill_id=None, spent_usd=0):
+        previous = getattr(self, "_test_budget", None)
+
+        context = SimpleNamespace(
+            totals=Totals(),
+            exhausted=False,
+        )
+
+        self._test_budget = context
+
+        try:
+            yield context
+        finally:
+            self._test_budget = previous
+
+    def screened(self, outcome, request):
+        context = getattr(self, "_test_budget", None)
+
+        if context is not None:
+            context.totals = Totals(
+                **{
+                    key: outcome.usage.get(key, 0)
+                    for key in Totals.__dataclass_fields__
+                }
+            )
+
+        if outcome.status not in ("ok", "needs_input"):
+            return outcome
+
+        value = dict(outcome.value or {})
+        value["request"] = request.strip()
+        value["safety"] = {
             "conditions": [],
-            "usage": {
-                "calls": 0,
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "cost_usd": 0.0,
-            },
+            "prompt_version": 1,
         }
 
+        return replace(outcome, value=value)
+
+    original_analyze = ScriptedPipeline.analyze
+    original_clarify = ScriptedPipeline.clarify
+
+    async def analyze(self, text, targets):
+        outcome = await original_analyze(self, text, targets)
+        return screened(self, outcome, text)
+
+    async def clarify(self, analyzed_request, answers):
+        outcome = await original_clarify(
+            self, analyzed_request, answers
+        )
+
+        return screened(
+            self, outcome, analyzed_request["request"]
+        )
+
     monkeypatch.setattr(
-        routes, "budgeted_screen", allowed_screen
+        ScriptedPipeline, "budget_context",
+        budget_context, raising=False
+    )
+
+    monkeypatch.setattr(
+        ScriptedPipeline, "analyze", analyze
+    )
+
+    monkeypatch.setattr(
+        ScriptedPipeline, "clarify", clarify
     )

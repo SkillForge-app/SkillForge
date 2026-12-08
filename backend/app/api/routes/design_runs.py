@@ -24,11 +24,11 @@ from backend.app.db.models import DesignRun, Project, SpecVersion, User
 from backend.app.services.usage_limits import enforce_user_quota
 from backend.app.pipeline.safety_adapter import (
     ScreeningRejected,
-    budgeted_screen,
 )
 from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
+from backend.app.pipeline.prequeue_analysis import prequeue_analysis
 from backend.app.queues import skills_queue
 from backend.app.core.config import settings
 from backend.app.core.trace_context import capture_trace_context
@@ -160,18 +160,36 @@ def create_design_run(
 
     enforce_user_quota(user.id)
 
-    screening = budgeted_screen(
-        pipeline, payload.request
+    outcome = prequeue_analysis(
+        pipeline,
+        request_text=payload.request,
+        targets=payload.targets,
     )
+
+    analyzed = outcome.value
+
+    if analyzed is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Analysis unavailable.",
+        )
+
+    waiting = outcome.status == "needs_input"
 
     run = create_run(
         db,
         payload.project_id,
         payload.request,
         payload.targets,
-        initial_usage=screening["usage"],
-        safety_conditions=screening["conditions"],
+        initial_usage=outcome.usage,
+        safety_conditions=analyzed["safety"]["conditions"],
+        analyzed=analyzed,
+        initial_status="needs_input" if waiting else "queued",
+        initial_step="analyze" if waiting else "design",
     )
+
+    if waiting:
+        return _response(db, run)
 
     try:
         skills_queue.enqueue(
@@ -303,30 +321,26 @@ def answer_design_run(
 
     enforce_user_quota(user.id)
 
-    questions_by_id = {
-        question["id"]: question["text"]
-        for question in (run.analyzed or {}).get("questions", [])
-    }
-
-    pairs = [
-        {
-            "question": questions_by_id[item.question_id],
-            "answer": item.text,
-        }
-        for item in payload.answers
-    ]
-
+    previous_analysis = run.analyzed
+    previous_conditions = list(run.safety_conditions or [])
+    previous_step = run.step
+    previous_queue_job_id = run.queue_job_id
     previous_usage = dict(run.usage or {})
 
+    if previous_analysis is None:
+        raise HTTPException(503, "Analysis unavailable.")
+
+    answers = [item.model_dump() for item in payload.answers]
+
     try:
-        screening = budgeted_screen(
+        outcome = prequeue_analysis(
             pipeline,
-            run.request_text,
-            pairs,
+            request_text=run.request_text,
+            targets=run.selected_targets,
+            analyzed=previous_analysis,
+            answers=answers,
             skill_id=str(run.id),
-            spent_usd=float(
-                previous_usage.get("cost_usd", 0)
-            ),
+            spent_usd=float(previous_usage.get("cost_usd", 0)),
         )
     except ScreeningRejected as exc:
         for key in (
@@ -344,7 +358,7 @@ def answer_design_run(
         db.commit()
         raise
 
-    screening_usage = screening["usage"]
+    screening_usage = outcome.usage
 
     for key in (
         "calls",
@@ -359,10 +373,26 @@ def answer_design_run(
 
     run.usage = previous_usage
 
-    run.safety_conditions = sorted(
-        set(run.safety_conditions or [])
-        | set(screening["conditions"])
+    updated_analysis = outcome.value
+
+    if updated_analysis is None:
+        raise HTTPException(503, "Analysis unavailable.")
+
+    conditions = sorted(
+        set(previous_conditions)
+        | set(updated_analysis["safety"]["conditions"])
     )
+
+    run.analyzed = {
+        **updated_analysis,
+        "safety": {
+            **updated_analysis["safety"],
+            "conditions": conditions,
+        },
+    }
+
+    run.safety_conditions = conditions
+    run.step = "design"
 
     queue_job_id = str(uuid4())
 
@@ -372,13 +402,11 @@ def answer_design_run(
             detail="This run is already continuing",
         )
 
-    answers = [item.model_dump() for item in payload.answers]
-
     try:
         skills_queue.enqueue(
             "backend.app.services.design_runs.execute_answers_job",
             str(run_id),
-            answers,
+            [],
             job_id=queue_job_id,
             job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
             meta={"trace_context": capture_trace_context()},
@@ -391,6 +419,10 @@ def answer_design_run(
         )
 
         run.status = "needs_input"
+        run.analyzed = previous_analysis
+        run.safety_conditions = previous_conditions
+        run.step = previous_step
+        run.queue_job_id = previous_queue_job_id
         run.error_code = "queue_unavailable"
         run.user_message = QUEUE_ERROR_MESSAGE
         run.updated_at = datetime.now(timezone.utc)

@@ -132,7 +132,7 @@ def test_answers_claim_conflict(monkeypatch):
 
     database = Mock()
 
-    database.get.return_value = SimpleNamespace(id=run_id, project_id=uuid4(), status='needs_input', analyzed={'questions': []}, usage={}, request_text='Create a test assistant', safety_conditions=[])
+    database.get.return_value = SimpleNamespace(id=run_id, project_id=uuid4(), status='needs_input', analyzed={'questions': []}, usage={}, request_text='Create a test assistant', safety_conditions=[], step="analyze", queue_job_id=None, selected_targets=["claude"])
 
     payload = SimpleNamespace(answers=[])
 
@@ -181,7 +181,7 @@ def test_answers_queue_failure(monkeypatch):
 
     database = Mock()
 
-    run = SimpleNamespace(id=run_id, project_id=uuid4(), status='needs_input', analyzed={'questions': []}, error_code=None, user_message=None, updated_at=None, completed_at=None, usage={}, request_text='Create a test assistant', safety_conditions=[])
+    run = SimpleNamespace(id=run_id, project_id=uuid4(), status='needs_input', analyzed={'questions': []}, error_code=None, user_message=None, updated_at=None, completed_at=None, usage={}, request_text='Create a test assistant', safety_conditions=[], step="analyze", queue_job_id=None, selected_targets=["claude"])
 
     database.get.return_value = run
 
@@ -281,19 +281,29 @@ def test_invalid_sse_cursor(cursor, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def be14_mock_safety_screen(monkeypatch):
-    from backend.app.api.routes import design_runs as routes
+    from backend.app.pipeline.outcome import StepOutcome
 
-    def allowed_screen(*args, **kwargs):
-        return {
-            "conditions": [],
-            "usage": {
+    def allowed_analysis(*args, **kwargs):
+        return StepOutcome(
+            step="clarify" if kwargs.get("analyzed") else "analyze",
+            status="ok",
+            value={
+                "request": kwargs["request_text"],
+                "needs_clarification": False,
+                "questions": [],
+                "safety": {
+                    "conditions": [],
+                    "prompt_version": 1,
+                },
+            },
+            usage={
                 "calls": 0,
                 "input_tokens": 0,
                 "output_tokens": 0,
                 "cost_usd": 0.0,
             },
-        }
+        )
 
     monkeypatch.setattr(
-        routes, "budgeted_screen", allowed_screen
+        design_runs, "prequeue_analysis", allowed_analysis
     )
