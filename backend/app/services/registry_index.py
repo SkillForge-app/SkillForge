@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from backend.app.services.registry_embeddings import (
     EMBEDDING_DIMENSIONS,
     EMBEDDING_MODEL,
+    EMBEDDING_VERSION,
     normalize_vector,
 )
 
@@ -27,10 +28,12 @@ class RegistrySkillIndex:
         gap = import_module("core.analysis.gap_checker")
 
         with self.session_factory() as db:
+            db.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
             rows = db.execute(
                 text("""
                     SELECT
                         e.embedding_model,
+                        e.embedding_version,
                         vector_dims(e.embedding) AS dimensions,
                         count(*) AS total
                     FROM skill_registry_embeddings e
@@ -41,6 +44,7 @@ class RegistrySkillIndex:
                     WHERE s.is_public IS TRUE
                     GROUP BY
                         e.embedding_model,
+                        e.embedding_version,
                         vector_dims(e.embedding)
                 """)
             ).mappings().all()
@@ -52,6 +56,9 @@ class RegistrySkillIndex:
             raise ValueError("Registry contains incompatible embeddings")
 
         row = rows[0]
+
+        if row["embedding_version"] != EMBEDDING_VERSION:
+            raise ValueError("Registry embedding rebuild required")
 
         return gap.IndexInfo(
             int(row["total"]),
@@ -84,6 +91,7 @@ class RegistrySkillIndex:
         models = import_module("core.spec.models")
 
         with self.session_factory() as db:
+            db.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
             rows = db.execute(
                 text("""
                     SELECT
@@ -99,6 +107,7 @@ class RegistrySkillIndex:
                         AND v.skill_id = s.id
                     WHERE s.is_public IS TRUE
                         AND e.embedding_model = :model
+                        AND e.embedding_version = :version
                         AND vector_dims(e.embedding) = :dimensions
                     ORDER BY
                         round(
@@ -114,6 +123,7 @@ class RegistrySkillIndex:
                 {
                     "embedding": json.dumps(vector),
                     "model": EMBEDDING_MODEL,
+                    "version": EMBEDDING_VERSION,
                     "dimensions": EMBEDDING_DIMENSIONS,
                     "limit": k,
                 },

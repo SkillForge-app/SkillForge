@@ -1,5 +1,7 @@
 {
   "model": "local/BAAI/bge-small-en-v1.5",
+  "embedding_version": "Qdrant/bge-small-en-v1.5-onnx-Q@aa8f8b060edb00e03bfdd08813a2949946c8ba55#model_optimized.onnx:sha256=51f1bd0addd6e859e42c2c8021a5e5461385bb676a649f4b269aa445449f2431",
+  "query_mode": "raw_text_with_bge_prefix",
   "dimensions": 384,
   "dataset": {
     "test": "0.1.0",
@@ -7,8 +9,8 @@
   },
   "query_count": 20,
   "registry_cards": 28,
-  "hit_at_1": 1.0,
-  "hit_at_5": 1.0,
+  "hit_at_1": 0.95,
+  "hit_at_5": 0.95,
   "results": [
     {
       "query_id": "gt-01",
@@ -20,9 +22,9 @@
       "retrieved": [
         "registry:ai-engineer",
         "registry:llm-prompt-engineer",
-        "registry:candidate-interview-coach",
-        "registry:prd-writer",
-        "registry:code-reviewer"
+        "registry:on-call-runbook-writer",
+        "registry:unit-test-writer",
+        "registry:employee-onboarding-planner"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -36,10 +38,10 @@
       ],
       "retrieved": [
         "registry:code-reviewer",
-        "registry:llm-prompt-engineer",
         "registry:unit-test-writer",
-        "registry:ai-engineer",
-        "registry:supplier-contract-reviewer"
+        "registry:review-nda",
+        "registry:supplier-contract-reviewer",
+        "registry:dashboard-builder"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -53,9 +55,9 @@
       ],
       "retrieved": [
         "registry:code-reviewer",
-        "registry:llm-prompt-engineer",
         "registry:unit-test-writer",
-        "registry:ai-engineer",
+        "registry:on-call-runbook-writer",
+        "registry:llm-prompt-engineer",
         "registry:supplier-contract-reviewer"
       ],
       "hit_at_1": true,
@@ -70,10 +72,10 @@
       ],
       "retrieved": [
         "registry:data-analyst",
+        "registry:period-close-guide",
         "registry:dashboard-builder",
-        "registry:marketing-strategist",
-        "registry:hr-recruiter",
-        "registry:supplier-contract-reviewer"
+        "registry:explain-medical-results",
+        "registry:unit-test-writer"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -87,10 +89,10 @@
       ],
       "retrieved": [
         "registry:explain-medical-results",
-        "registry:lesson-plan-designer",
-        "registry:llm-prompt-engineer",
         "registry:meeting-minutes-writer",
-        "registry:prd-writer"
+        "registry:unit-test-writer",
+        "registry:lesson-plan-designer",
+        "registry:period-close-guide"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -105,9 +107,9 @@
       "retrieved": [
         "registry:hr-recruiter",
         "registry:candidate-interview-coach",
-        "registry:employee-onboarding-planner",
-        "registry:ai-engineer",
-        "registry:prd-writer"
+        "registry:grant-proposal-writer",
+        "registry:prd-writer",
+        "registry:employee-onboarding-planner"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -124,7 +126,7 @@
         "registry:candidate-interview-coach",
         "registry:prd-writer",
         "registry:employee-onboarding-planner",
-        "registry:privacy-policy-writer"
+        "registry:grant-proposal-writer"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -139,9 +141,9 @@
       "retrieved": [
         "registry:incident-postmortem",
         "registry:on-call-runbook-writer",
-        "registry:code-reviewer",
         "registry:unit-test-writer",
-        "registry:llm-prompt-engineer"
+        "registry:llm-prompt-engineer",
+        "registry:media-pitch-writer"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -155,10 +157,10 @@
       ],
       "retrieved": [
         "registry:incident-postmortem",
+        "registry:period-close-guide",
         "registry:on-call-runbook-writer",
-        "registry:code-reviewer",
-        "registry:llm-prompt-engineer",
-        "registry:kubernetes-deploy-helper"
+        "registry:kubernetes-deploy-helper",
+        "registry:code-reviewer"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -172,10 +174,10 @@
       ],
       "retrieved": [
         "registry:marketing-strategist",
-        "registry:hr-recruiter",
-        "registry:candidate-interview-coach",
         "registry:dashboard-builder",
-        "registry:data-analyst"
+        "registry:social-media-copywriter",
+        "registry:candidate-interview-coach",
+        "registry:hr-recruiter"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -191,8 +193,8 @@
         "registry:review-nda",
         "registry:supplier-contract-reviewer",
         "registry:code-reviewer",
-        "registry:privacy-policy-writer",
-        "registry:llm-prompt-engineer"
+        "registry:prd-writer",
+        "registry:unit-test-writer"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -208,8 +210,8 @@
         "registry:small-business-budgeting",
         "registry:personal-budget-planner",
         "registry:period-close-guide",
-        "registry:meal-planner",
-        "registry:meeting-minutes-writer"
+        "registry:lesson-plan-designer",
+        "registry:dashboard-builder"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -223,9 +225,9 @@
       ],
       "retrieved": [
         "registry:write-press-release",
+        "registry:prd-writer",
         "registry:media-pitch-writer",
         "registry:social-media-copywriter",
-        "registry:prd-writer",
         "registry:grant-proposal-writer"
       ],
       "hit_at_1": true,
@@ -240,10 +242,10 @@
       ],
       "retrieved": [
         "registry:kubernetes-deploy-helper",
-        "registry:dashboard-builder",
-        "registry:code-reviewer",
         "registry:unit-test-writer",
-        "registry:on-call-runbook-writer"
+        "registry:on-call-runbook-writer",
+        "registry:dashboard-builder",
+        "registry:prd-writer"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -257,10 +259,10 @@
       ],
       "retrieved": [
         "registry:dashboard-builder",
-        "registry:data-analyst",
-        "registry:lesson-plan-designer",
-        "registry:code-reviewer",
-        "registry:small-business-budgeting"
+        "registry:period-close-guide",
+        "registry:candidate-interview-coach",
+        "registry:llm-prompt-engineer",
+        "registry:social-media-copywriter"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -277,7 +279,7 @@
         "registry:review-nda",
         "registry:code-reviewer",
         "registry:llm-prompt-engineer",
-        "registry:privacy-policy-writer"
+        "registry:prd-writer"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -292,9 +294,9 @@
       "retrieved": [
         "registry:candidate-interview-coach",
         "registry:hr-recruiter",
-        "registry:employee-onboarding-planner",
-        "registry:meeting-minutes-writer",
-        "registry:marketing-strategist"
+        "registry:grant-proposal-writer",
+        "registry:write-press-release",
+        "registry:employee-onboarding-planner"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -310,8 +312,8 @@
         "registry:media-pitch-writer",
         "registry:write-press-release",
         "registry:social-media-copywriter",
-        "registry:meeting-minutes-writer",
-        "registry:privacy-policy-writer"
+        "registry:on-call-runbook-writer",
+        "registry:grant-proposal-writer"
       ],
       "hit_at_1": true,
       "hit_at_5": true
@@ -324,14 +326,14 @@
         "registry:write-press-release"
       ],
       "retrieved": [
-        "registry:write-press-release",
-        "registry:media-pitch-writer",
-        "registry:social-media-copywriter",
-        "registry:prd-writer",
-        "registry:grant-proposal-writer"
+        "registry:period-close-guide",
+        "registry:on-call-runbook-writer",
+        "registry:explain-medical-results",
+        "registry:incident-postmortem",
+        "registry:prd-writer"
       ],
-      "hit_at_1": true,
-      "hit_at_5": true
+      "hit_at_1": false,
+      "hit_at_5": false
     },
     {
       "query_id": "gd-01",
@@ -344,8 +346,8 @@
         "registry:ai-engineer",
         "registry:llm-prompt-engineer",
         "registry:lesson-plan-designer",
-        "registry:candidate-interview-coach",
-        "registry:code-reviewer"
+        "registry:dashboard-builder",
+        "registry:prd-writer"
       ],
       "hit_at_1": true,
       "hit_at_5": true

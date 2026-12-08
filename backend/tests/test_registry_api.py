@@ -26,7 +26,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def fake_embedding(value):
+def fake_embedding(value, *, query=False):
     return [1.0] + [0.0] * 383
 
 

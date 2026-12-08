@@ -12,8 +12,6 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from core.analysis.gap_checker import (
-    load_settings,
-    request_text,
     skill_text,
 )
 from core.llm import embed, load_config
@@ -25,6 +23,8 @@ from evaluation.gap.data import (
 from backend.app.db.models import Skill, SkillVersion, User
 from backend.app.db.session import engine
 from backend.app.services.registry_embeddings import (
+    EMBEDDING_VERSION,
+    embed_text,
     save_embedding,
     semantic_search,
 )
@@ -62,7 +62,6 @@ def main():
 
     assert len(requests) == 20
 
-    settings = load_settings()
     role = load_config().role("embedding")
 
     assert role.model == "local/BAAI/bge-small-en-v1.5"
@@ -73,25 +72,21 @@ def main():
     print("Test queries:", len(requests))
     print("Model:", role.model)
 
-    prefix = role.query_prefix if settings.query_prefix else ""
-
     queries = [
-        prefix + request_text(
-            request.analyzed(), settings.request_text
-        )
-        for request in requests
+        request.text for request in requests
     ]
 
     async def generate_vectors():
-        card_vectors = await embed(
+        return await embed(
             [skill_text(card) for card in cards]
         )
-        query_vectors = await embed(queries)
-        return card_vectors, query_vectors
 
-    card_vectors, query_vectors = asyncio.run(
-        generate_vectors()
-    )
+    card_vectors = asyncio.run(generate_vectors())
+
+    query_vectors = [
+        embed_text(query, query=True)
+        for query in queries
+    ]
 
     results = []
 
@@ -204,6 +199,8 @@ def main():
 
     report = {
         "model": role.model,
+        "embedding_version": EMBEDDING_VERSION,
+        "query_mode": "raw_text_with_bge_prefix",
         "dimensions": role.dimensions,
         "dataset": {"test": dataset.version, "dev": dev_dataset.version},
         "query_count": len(results),

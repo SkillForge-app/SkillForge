@@ -115,7 +115,7 @@ def semantic_search_skills(
     if not q.strip():
         raise HTTPException(422, "Search query cannot be empty")
 
-    vector = embed_text(q.strip())
+    vector = embed_text(q.strip(), query=True)
     return semantic_search(db, vector, limit, offset)
 
 
