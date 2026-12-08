@@ -145,19 +145,6 @@ def ensure_manual_spec_safe(
                     usage,
                 )
 
-            if conditions:
-                raise ScreeningRejected(
-                    HTTPException(
-                        422,
-                        detail={
-                            "code": "safety_review_required",
-                            "message": "Additional safety review required.",
-                            "conditions": list(conditions),
-                        },
-                    ),
-                    usage,
-                )
-
         return {
             "conditions": list(conditions),
             "usage": usage,

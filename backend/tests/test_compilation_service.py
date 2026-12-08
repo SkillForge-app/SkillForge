@@ -666,7 +666,7 @@ def test_be14_compile_rejects_takedown_after_enqueue(
     [
         (None, {"cost_usd": 0.02}),
         ([], None),
-        (["privacy_protection"], {"cost_usd": 0.02}),
+        (["unknown_condition"], {"cost_usd": 0.02}),
     ],
 )
 def test_be14_compile_rejects_invalid_clearance(
@@ -702,3 +702,33 @@ def test_be14_compile_rejects_invalid_clearance(
     compiler.assert_not_called()
 
     assert not (tmp_path / str(compilation_id)).exists()
+
+
+def test_be14_compile_preserves_allowed_conditions(
+    db, tmp_path, monkeypatch
+):
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "PACKAGE_STORAGE_ENABLED", False)
+
+    job_id, compilation_id = create_running_job(db)
+
+    job = db.get(Job, job_id)
+    job.safety_conditions = ["privacy_protection"]
+    db.commit()
+
+    compile_job(db, job_id)
+
+    db.expire_all()
+
+    job = db.get(Job, job_id)
+
+    assert job.status == "completed"
+    assert job.safety_conditions == ["privacy_protection"]
+
+    assert db.get(Compilation, compilation_id).status == "completed"
+
+    assert (
+        tmp_path / "workspaces" / str(compilation_id) / "CLAUDE.md"
+    ).is_file()

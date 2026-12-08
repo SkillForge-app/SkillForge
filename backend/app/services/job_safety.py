@@ -22,8 +22,24 @@ def ensure_job_safe(
 
     require_screening_cost(screening_usage)
 
-    if conditions:
-        raise ValueError("Job requires additional safety review.")
+    allowed_conditions = {
+        "authorized_use_only",
+        "no_operational_harm",
+        "professional_disclaimer",
+        "crisis_resources",
+        "privacy_protection",
+        "age_appropriate",
+    }
+
+    if not isinstance(conditions, list) or any(
+        not isinstance(condition, str)
+        or condition not in allowed_conditions
+        for condition in conditions
+    ):
+        raise ValueError("Invalid safety clearance conditions.")
+
+    if len(set(conditions)) != len(conditions):
+        raise ValueError("Duplicate safety clearance conditions.")
 
     lock_moderation_transaction(db)
     ensure_spec_not_blocked(db, spec_data)

@@ -60,15 +60,43 @@ def test_missing_usage_is_rejected(safety):
     blocklist.assert_not_called()
 
 
-def test_conditional_job_requires_review(safety):
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "authorized_use_only",
+        "no_operational_harm",
+        "professional_disclaimer",
+        "crisis_resources",
+        "privacy_protection",
+        "age_appropriate",
+    ],
+)
+def test_valid_conditional_job_is_allowed(safety, condition):
     db, lock, blocklist = safety
 
-    with pytest.raises(ValueError, match="additional safety review"):
+    job_safety.ensure_job_safe(
+        db, {}, [condition], {"cost_usd": 0.02}
+    )
+
+    lock.assert_called_once_with(db)
+    blocklist.assert_called_once_with(db, {})
+
+
+@pytest.mark.parametrize(
+    "conditions",
+    [
+        ["unknown_condition"],
+        ["privacy_protection", "privacy_protection"],
+        [None],
+        "privacy_protection",
+    ],
+)
+def test_invalid_conditions_fail_closed(safety, conditions):
+    db, lock, blocklist = safety
+
+    with pytest.raises(ValueError):
         job_safety.ensure_job_safe(
-            db,
-            {},
-            ["privacy_protection"],
-            {"cost_usd": 0.02},
+            db, {}, conditions, {"cost_usd": 0.02}
         )
 
     blocklist.assert_not_called()

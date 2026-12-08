@@ -181,17 +181,24 @@ def test_budget_exhausted_during_screening(screening):
     assert error.value.detail["code"] == "budget_exceeded"
 
 
-def test_conditions_require_review(screening):
-    screening[0].return_value.conditions = [
-        "privacy_protection"
-    ]
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "authorized_use_only",
+        "no_operational_harm",
+        "professional_disclaimer",
+        "crisis_resources",
+        "privacy_protection",
+        "age_appropriate",
+    ],
+)
+def test_allowed_conditions_are_preserved(screening, condition):
+    screening[0].return_value.conditions = [condition]
 
-    with pytest.raises(HTTPException) as error:
-        adapter.ensure_manual_spec_safe({})
+    result = adapter.ensure_manual_spec_safe({})
 
-    assert error.value.status_code == 422
-    assert error.value.detail["code"] == "safety_review_required"
-    assert error.value.detail["conditions"] == ["privacy_protection"]
+    assert result["conditions"] == [condition]
+    assert result["usage"]["cost_usd"] == 0.02
 
 
 def test_invalid_safety_verdict(screening):
