@@ -181,6 +181,7 @@ at 99% CPU), so these numbers include CPU contention. Times in the files are the
 | 2 | [run2-compile-max5](evidence/run2-compile-max5/) | compile max 5 | 8.6 / 9.0 s (31 jobs) | 18.9 / 19.2 s (20 jobs) | met |
 | **3** | [**prove**](evidence/prove/) | **final code** | **8.6 / 9.0 s** (31 jobs) | **14.7 / 14.9 s** (20 jobs) | **met** |
 | baseline | [baseline](evidence/baseline/) | autoscaling off, 1 worker, t=0 spike only | 241.3 / 241.3 s (6 jobs, 5 ≥ 30 s) | none | missed (expected) |
+| CI | [run 48125502401](https://github.com/SkillForge-app/SkillForge/actions/runs/48125502401) (artifact `autoscale-evidence`) | final code, GitHub runner (ubuntu-24.04) | 9.0 / 9.1 s | 10.3 / 11.5 s | met |
 
 Each folder has `summary.json` (the numbers), `jobs.csv` (every job: enqueued, started, wait, run time),
 `samples.csv` (every 2 s: ready, running, oldest wait, replicas, desired replicas), `autoscale.svg` and
