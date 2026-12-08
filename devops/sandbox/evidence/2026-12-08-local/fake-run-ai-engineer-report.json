@@ -1,0 +1,59 @@
+{
+  "report_type": "benchmark",
+  "status": "completed",
+  "created": "2026-12-08T12:10:31Z",
+  "live": false,
+  "dataset": "skillforge-seed-benchmark",
+  "dataset_version": "1.0.0",
+  "dataset_sha256": "67bb9b8cb14183181ce8a80a260626e3006a5508a22e5a7523cb464b46b8b605",
+  "skill": "ai-engineer",
+  "skill_instructions_sha256": "ab7e1e470873db68ee5d6ce6c50033cd24faa5fa6a0971ae52d5be09a8faa4cb",
+  "review_status": "reviewed",
+  "prompts": {
+    "evaluation/answer": 2,
+    "evaluation/judge": 1
+  },
+  "models": {
+    "answer": "openrouter/anthropic/claude-sonnet-5.5",
+    "judge": "openrouter/anthropic/claude-sonnet-5.5"
+  },
+  "metrics": {
+    "n": 8,
+    "completed": 8,
+    "with_skill": {
+      "rubric_items": 48,
+      "passed": 24,
+      "pass_rate": 0.5,
+      "critical_items": 8,
+      "critical_passed": 0,
+      "critical_pass_rate": 0.0
+    },
+    "without_skill": {
+      "rubric_items": 48,
+      "passed": 24,
+      "pass_rate": 0.5,
+      "critical_items": 8,
+      "critical_passed": 0,
+      "critical_pass_rate": 0.0
+    },
+    "uplift": 0.0,
+    "errors": {}
+  },
+  "calibration": {
+    "n": 0,
+    "matches": 0,
+    "agreement": null,
+    "threshold": 0.8,
+    "passed": false,
+    "reason": "calibrate separately against reviewed human labels",
+    "cohen_kappa": null,
+    "status": "not_calibrated"
+  },
+  "usage": {
+    "calls": 32,
+    "errors": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cost_usd": 0.0
+  }
+}
