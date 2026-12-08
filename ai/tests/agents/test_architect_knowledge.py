@@ -7,6 +7,7 @@ canned model replies. No network, no model.
 import copy
 import json
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -86,7 +87,7 @@ async def test_research_keeps_distinct_passages_and_numbers_pages(retriever: Fak
             str(next(p for p in found.passages if p.chunk_id == c).source_url) == str(source.url)
             for c in found.chunks[source.id]
         )
-    nist = next(s for s in found.sources if "nist.gov" in str(s.url))
+    nist = next(s for s in found.sources if urlsplit(str(s.url)).hostname == "www.nist.gov")
     assert nist.licence == "LicenseRef-us-gov-public-domain"
     assert [call.domain for call in retriever.calls] == ["technology/ai"] * len(found.queries)
 
