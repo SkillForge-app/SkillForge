@@ -23,7 +23,7 @@ def validate_install_package(files: dict[str, bytes]) -> None:
 
     platforms = [
         platform
-        for platform in ("claude_code", "codex")
+        for platform in ("claude_code", "codex", "chatgpt", "generic")
         if load_platform_schema(platform).instruction_file in files
     ]
 
@@ -40,6 +40,11 @@ def validate_install_package(files: dict[str, bytes]) -> None:
         schema.instruction_file,
         schema.config_file,
     }
+
+    if platform in {"chatgpt", "generic"}:
+        if set(decoded) != required:
+            raise ValueError("Unexpected portable package files")
+        return
 
     directory = SKILL_DIRECTORIES[platform]
 

@@ -145,7 +145,7 @@ def validate_package(
     files: Mapping[str, str],
     platform: str,
 ) -> None:
-    if platform not in SKILL_DIRECTORIES:
+    if platform not in SKILL_DIRECTORIES and platform not in {"chatgpt", "generic"}:
         raise PackageValidationError(
             f"Unsupported platform: {platform}"
         )
@@ -230,6 +230,43 @@ def validate_package(
         raise PackageValidationError(
             "Invalid platform configuration."
         ) from exc
+
+    if platform in {"chatgpt", "generic"}:
+        try:
+            manifest = json.loads(files[schema.config_file])
+        except json.JSONDecodeError as exc:
+            raise PackageValidationError(
+                "Invalid package manifest."
+            ) from exc
+
+        if not isinstance(manifest, dict):
+            raise PackageValidationError("Invalid package manifest.")
+
+        if manifest.get("platform") != platform:
+            raise PackageValidationError("Invalid manifest platform.")
+
+        if manifest.get("instruction_file") != schema.instruction_file:
+            raise PackageValidationError("Invalid instruction file.")
+
+        name = manifest.get("name")
+        if (
+            not isinstance(name, str)
+            or len(name) > 64
+            or SKILL_NAME_PATTERN.fullmatch(name) is None
+        ):
+            raise PackageValidationError("Invalid skill name.")
+
+        version = manifest.get("version")
+        if not isinstance(version, str) or not version.strip():
+            raise PackageValidationError("Invalid skill version.")
+
+        if manifest.get("autonomy_level") not in ("low", "medium", "high"):
+            raise PackageValidationError("Invalid autonomy level.")
+
+        if not files[schema.instruction_file].startswith("# "):
+            raise PackageValidationError("Invalid Markdown instructions.")
+
+        return
 
     directory = SKILL_DIRECTORIES[platform]
 

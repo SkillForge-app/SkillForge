@@ -71,10 +71,21 @@ def load_valid_spec():
     )
 
 
+@pytest.mark.parametrize(
+    "platform,instruction_file",
+    [
+        ("claude_code", "CLAUDE.md"),
+        ("codex", "AGENTS.md"),
+        ("chatgpt", "INSTRUCTIONS.md"),
+        ("generic", "SKILL.md"),
+    ],
+)
 def test_design_spec_compile_end_to_end(
     client_and_db,
     monkeypatch,
     tmp_path,
+    platform,
+    instruction_file,
 ):
     client, session, connection = client_and_db
     spec = load_valid_spec()
@@ -139,7 +150,7 @@ def test_design_spec_compile_end_to_end(
         json={
             "project_id": project_id,
             "spec_version_id": version["id"],
-            "target_platform": "claude_code",
+            "target_platform": platform,
         },
     )
 
@@ -149,6 +160,7 @@ def test_design_spec_compile_end_to_end(
     run_id = run["id"]
 
     assert run["status"] == "pending"
+    assert run["target_platform"] == platform
 
     # 5. Execute the worker inside the isolated test transaction.
     from backend.app import worker
@@ -254,7 +266,7 @@ def test_design_spec_compile_end_to_end(
     assert artifacts
 
     assert any(
-        Path(artifact.file_path).name == "CLAUDE.md"
+        artifact.file_path == instruction_file
         for artifact in artifacts
     )
 
@@ -265,7 +277,7 @@ def test_design_spec_compile_end_to_end(
 
     # 9. Verify generated files.
     generated_files = list(
-        tmp_path.rglob("CLAUDE.md")
+        tmp_path.rglob(instruction_file)
     )
 
     assert generated_files
@@ -274,3 +286,28 @@ def test_design_spec_compile_end_to_end(
     assert generated_files[0].read_text(
         encoding="utf-8"
     ).strip()
+
+    # 10. Verify the owner can download a valid package.
+    import io
+    import zipfile
+
+    from backend.app.compiler.package_validator import validate_package
+
+    download = client.get(f"/api/v1/runs/{run_id}/download")
+    assert download.status_code == 200, download.text
+
+    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+        assert archive.testzip() is None
+        files = {
+            name: archive.read(name).decode("utf-8")
+            for name in archive.namelist()
+        }
+
+    assert instruction_file in files
+    validate_package(files, platform)
+
+    if platform in {"chatgpt", "generic"}:
+        assert set(files) == {instruction_file, "manifest.json"}
+        manifest = json.loads(files["manifest.json"])
+        assert manifest["platform"] == platform
+        assert manifest["instruction_file"] == instruction_file

@@ -2,8 +2,12 @@
 
 from pathlib import Path
 
+from collections.abc import Callable
+from backend.app.compiler.base_compiler import BaseCompiler
 from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
 from backend.app.compiler.compilers.codex_compiler import CodexCompiler
+from backend.app.compiler.compilers.chatgpt_compiler import ChatGPTCompiler
+from backend.app.compiler.compilers.generic_compiler import GenericMarkdownCompiler
 from backend.app.pipeline.spec_safety_adapter import ensure_manual_spec_safe
 from backend.app.services.package_builder import build_package
 from backend.app.spec.validator import load_spec
@@ -16,9 +20,11 @@ def compile_skill(
 ) -> Path:
     spec = load_spec(source)
 
-    compilers = {
+    compilers: dict[str, Callable[[], BaseCompiler]] = {
         "claude": ClaudeCompiler,
         "codex": CodexCompiler,
+        "chatgpt": ChatGPTCompiler,
+        "generic": GenericMarkdownCompiler,
     }
 
     compiler_class = compilers.get(platform)

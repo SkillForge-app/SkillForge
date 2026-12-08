@@ -1,0 +1,5 @@
+{
+  "name": "generic",
+  "instruction_file": "SKILL.md",
+  "config_file": "manifest.json"
+}
