@@ -4,9 +4,9 @@ Status: **draft, version 2, 29 November 2026; the job was written on 30 November
 It includes AI's decisions on permanent and temporary failures (Zaid, relayed on 29 November). Where it says **DE's reading**, Zaid did not say it.
 Read from the code: `skillforge_data/crawler/` (`fetcher.py`, `run.py`, `robots.py`, `ratelimit.py`) and `pipeline/process.py`.
 
-## Rules recorded on 5 December 2026
+## Rules recorded on 5 and 7 December 2026
 
-Where a row, a reading or a question further down says otherwise, these rules count. "The fetcher's results" and the older readings were not rewritten.
+Where a row, a reading or a question further down says otherwise, these rules count (and rules 5 to 7 where they differ from 1 to 4). "The fetcher's results" and the older readings were not rewritten.
 
 1. **`robots.txt` answers (Zaid).** 401 or 403 is **permanent**. Not available for another reason (**429, over 512 KB, redirect problems**) is **temporary**, like a 5xx or a
    timeout. This settles the `robots.txt` rows of "The fetcher's results" and the `robots.txt` part of questions 1 and 2. **Still open:** a deny-listed host; 401, 403 or 451
@@ -18,8 +18,30 @@ Where a row, a reading or a question further down says otherwise, these rules co
 4. **A host with 3 or more such pages (Zaid, 5 December, his answer on the decisions; the 3-page limit was already in his review of PR #52, 30 November).** Failing **temporarily**, or **all 404 or 410**: stop, report, delete nothing. **`robots.txt` forbids the
    whole site:** remove, and write it in the report. **Still open:** a mix of the three, and whether 401 or 403 on `robots.txt` counts as forbidding the site.
 
-`skillforge_data/refetch.py` applies rules 1 and 3. **It does not apply rules 2 and 4:** its stop rule still takes every host, also one with a single page, and
-does not tell the cases of rule 4 apart.
+**Zaid, review of PR #82, 7 December:**
+
+5. **One page.** 404 and 410: permanent, removed. 401 and 403 on the page itself: permanent for that page. A temporary failure gets 3 attempts within 24 hours.
+6. **The switch stops in four cases only.** For a host with 3 or more pages that needed a re-fetch, when **all** of them (1) failed temporarily, (2) answered 404 or 410
+   (nothing removed: the site may have moved), or (3) answered 401 or 403 (nothing removed: the crawler may be blocked). And (4) when the temporary failures are
+   more than 5% of the pages that needed a re-fetch in the run. A host with fewer than 3 follows rule 5 only. **A mixed host does not stop the switch.**
+7. **`robots.txt` first.** 401 or 403 for a host's `robots.txt` forbids the whole site: its pages are removed, and the report says why. A 5xx, a timeout or 429 on
+   `robots.txt` is temporary. Pages that `robots.txt` removes are **left out of the counts of rule 6**. A case the rules do not cover is not guessed: it is
+   listed as open in the report.
+
+**Zaid's answer on `robots.txt` rules (recorded 8 December):**
+
+8. **A rule that disallows a page** counts like 401 or 403 on the page: removed for good, with the reason. **A rule that disallows the whole site:** the whole
+   site is removed and recorded. Pages that `robots.txt` removes are not in the base of the 5%.
+
+`skillforge_data/refetch.py` applies rules 1 and 3 to 8. **How the code reads what is not spelled out (to confirm):**
+- the "whole site" is disallowed when our group has `Disallow: /` (or `*`, `/*`) and **no `Allow` rule**. With any `Allow`, each page is judged alone;
+- `removed_sites` records the host, but the job lists only the pages that needed a re-fetch: the rebuild has to drop the host's other pages itself;
+- a disallowed page never stops the switch and is not part of the counts of rule 6;
+- after a redirect, a closed site is reported under the host that closed it.
+
+**Open, listed in `report.open_cases` and left to a person:** a host whose 3 or more pages all failed in a way no rule covers (451, `too_large`, redirect
+problems of the page, a deny-listed host): the switch is not stopped for it and nothing is removed; a host that refuses its `robots.txt` after some of its
+pages already worked.
 
 ## Why a job is needed
 
@@ -61,16 +83,14 @@ Each run is a `crawl_runs` row, so the identified user agent, the counters and t
 | **permanent** | HTTP 404, HTTP 410, `robots.txt` **forbids** the page | the page is removed (it is not in the rebuilt set) |
 | **temporary** | timeout, 5xx, 429, `robots.txt` **cannot be reached** (5xx or timeout) | **3 attempts within 24 hours** |
 
-**The stop rule.** After the 3 attempts, the switch **stops and the case goes to Zaid** when either is true:
-- the pages still failing temporarily are **more than 5%** of the number of pages that needed a re-fetch;
-- **a whole site** failed.
+**The stop rule.** After the 3 attempts, the switch **stops and the case goes to Zaid** in the four cases of rule 6 above.
 
 **When neither is true (AI's decision, 30 November):** the still failing pages are **removed from the live index at the swap**, and their v1 does not stay, because search must not return v1 and v2 together. Their URLs stay on the re-fetch list and they come back as v2 at the first re-crawl (DE-09 schedule). v1 is kept 7 days for rollback only. The rebuild report records how many. What the code needs before they really come back: "Pages removed at the swap" in `de-rebuild-after-extraction-change.md`.
 
 **DE's reading, to confirm:**
 - one attempt = one `fetch()` call. It already retries 3 times inside (below), so a page with 5xx can get 12 requests in a day;
 - the attempts are **more than 10 minutes apart**, because an unreachable `robots.txt` is remembered for 10 minutes;
-- a "site" is one host, and it "failed" when every page of that host that needed a re-fetch failed. A host with one such page then stops the switch by itself.
+- a "site" is one host.
 
 ## The fetcher's results
 
@@ -99,7 +119,7 @@ A redirect to another page (for example the home page for a removed article) end
 
 | `robots.txt` answer | `cause` | `cause_detail` | `robots_allowed` | Remembered for |
 |---|---|---|---|---|
-| 200, a rule forbids the URL | `robots_disallowed` | - | `False` | 24 h |
+| 200, a rule forbids the URL | `robots_disallowed` | `site` when the rules close the whole site, else - | `False` | 24 h |
 | 401 or 403 | `robots_refused` | `401`, `403` | `False` | 24 h |
 | another status, for example 503 or 429 | `robots_unreachable` | the status | `None` | 10 min |
 | timeout, network error | `robots_unreachable` | `timeout`, `network error` | `None` | 10 min |
@@ -139,14 +159,14 @@ failures are only listed. There is no command line and no scheduler.
 
 - `dry_run=True` is the default: nothing is written to the database or to storage. **The pages are still requested.**
 - Same content: the raw page is stored and recorded. Other content: handed to the pipeline the caller gives (it must be the old AI code).
-- Permanent (including `robots.txt` answered 401 or 403, rule 1), temporary (3 attempts, at least 10 minutes apart), and **undecided** for the cases still
-  open in questions 1 to 3 (listed, not removed, not retried).
+- Permanent (404, 410, 401, 403, and what `robots.txt` forbids), temporary (3 attempts, at least 10 minutes apart), and **undecided** for the rest (451,
+  `too_large`, redirect problems of the page, the deny-list: listed, not removed, not retried).
 - **A URL on the deny-list of removed URLs:** the state, the report and `crawl_runs.error` keep `(removed URL)` and the host, never the URL. The job learns
   this from the fetcher, so **the caller must build the fetcher with `url_denied`**.
-- The report: counts and URLs per result, the temporary percentage, failed sites, `stop_rule`, redirected pages, and warnings (for example a 404
-  on a canonical URL with no original, or attempts spread over more than 24 hours).
-- The percentage is of all pages that needed a re-fetch (rule 3); rejected pages and duplicates are in it (**DE's reading, to confirm**). A site counts as
-  failed when all of its pages failed, permanent ones included, **which rules 2 and 4 no longer allow**.
+- The report: counts and URLs per result, the temporary percentage, `failed_sites` with the reason, `held` (answered as gone or refused, but not to be
+  removed), `removed_sites` with the reason, `open_cases`, `stop_rule`, redirected pages, and warnings (for example a 404 on a canonical URL with no
+  original, or attempts spread over more than 24 hours).
+- Rejected pages and duplicates are in the counts (**DE's reading, to confirm**).
 - Only `web_page` sources are taken, not SKILL.md or repository files. A raw object that still exists is not copied by this job.
 
 **Not built, and needed first:** the original URLs (a map the caller must give), copying the raw pages that still exist, storage in production,
@@ -156,12 +176,12 @@ where the job runs so that it shares the rate limit with the crawler, and a firs
 
 Answered on 29 November: an unreachable `robots.txt` is temporary, not a forbidding rule; how long a temporary failure is retried and when it stops the switch.
 
-1. **AI (Zaid):** are "`robots.txt` refused (401/403)" and a deny-listed host permanent, as DE reads it?
-2. **AI (Zaid):** is HTTP 401, 403 or 451 on the page itself permanent or temporary? And `robots.txt` answered with 429 or another status, too large, or a redirect loop?
+1. **AI (Zaid)** (`robots.txt` answered by rules 1 and 7; a deny-listed host is open): are "`robots.txt` refused (401/403)" and a deny-listed host permanent, as DE reads it?
+2. **AI (Zaid)** (answered by rules 1 and 5, except 451): is HTTP 401, 403 or 451 on the page itself permanent or temporary? And `robots.txt` answered with 429 or another status, too large, or a redirect loop?
 3. **AI (Zaid):** `too_large`: permanent, temporary, or keep blocking the switch?
 4. ~~Temporary failures at 5% or less with no whole site failed: does the switch go ahead?~~ **Answered, 30 November:** yes, those pages leave search at the swap and come back at the first re-crawl.
 5. **AI (Zaid)** (partly answered by rule 3; rejected pages and duplicates are still open): is the 5% base only the pages really re-fetched (raw gone), or every page of `needs_refetch`, which includes raw that is copied? Are rejected pages and duplicates in it?
-6. **AI (Zaid)** (answered by rules 2 and 4, except for a mix): what is "a whole site", and do permanent failures count towards it?
+6. ~~**AI (Zaid):**~~ **Answered by rules 2, 4 and 6:** what is "a whole site", and do permanent failures count towards it?
 7. **AI (Zaid):** where do the original URLs come from? Should DE store the original URL from now on (a column: **Backend** too)?
 8. **AI (Zaid):** a redirect to a different page: accept it as the new content, or treat the old page as gone?
 9. **DevOps:** where the job runs, so that it shares the rate limit with the crawler or never runs beside it; where the copied raw objects live and when they are deleted.
