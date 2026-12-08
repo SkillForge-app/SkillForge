@@ -5,6 +5,8 @@ from zipfile import BadZipFile
 import sys
 from pathlib import Path
 
+from fastapi import HTTPException
+
 from backend.app.cli.compile import compile_skill
 from backend.app.cli.create import create_skill
 from backend.app.pipeline.core_adapter import PipelineUnavailable
@@ -39,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     compile_parser.add_argument(
         "--platform",
         required=True,
-        choices=["claude", "codex"],
+        choices=["claude", "codex", "chatgpt", "generic"],
     )
 
     compile_parser.add_argument(
@@ -98,6 +100,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.output,
             )
             return 0
+        except HTTPException as exc:
+            detail = exc.detail
+            if isinstance(detail, dict):
+                message = detail.get("message", "Safety screening failed.")
+            else:
+                message = "Safety screening failed."
+
+            print(f"Error: {message}", file=sys.stderr)
+            return 1
         except (ValueError, OSError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1

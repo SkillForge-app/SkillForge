@@ -14,6 +14,24 @@ from backend.app.pipeline.runner import RunState
 SPEC = Path(__file__).parent / "fixtures" / "skillspec.yaml"
 
 
+@pytest.fixture(autouse=True)
+def mock_cli_screening(monkeypatch):
+    screen = Mock(
+        return_value={
+            "conditions": [],
+            "usage": {"cost_usd": 0.02},
+        }
+    )
+
+    monkeypatch.setattr(
+        "backend.app.cli.compile.ensure_manual_spec_safe",
+        screen,
+    )
+
+    return screen
+
+
+
 @pytest.mark.parametrize("platform", ["claude", "codex"])
 def test_compile_and_install(platform, tmp_path):
     package = tmp_path / "skill.zip"
@@ -377,3 +395,76 @@ def test_cli_matches_shared_compiler(platform, tmp_path):
         }
 
     assert actual == expected
+
+
+@pytest.mark.parametrize("status", [422, 429, 503])
+@pytest.mark.parametrize("platform", ["claude", "codex"])
+def test_be14_cli_rejected_compile_has_no_output(
+    status, platform, tmp_path, monkeypatch, mock_cli_screening
+):
+    from fastapi import HTTPException
+
+    mock_cli_screening.side_effect = HTTPException(
+        status_code=status,
+        detail={
+            "code": "test_rejection",
+            "message": "Safety screening rejected.",
+        },
+    )
+
+    compiler = Mock()
+
+    monkeypatch.setattr(
+        "backend.app.cli.compile.ClaudeCompiler",
+        compiler,
+    )
+
+    monkeypatch.setattr(
+        "backend.app.cli.compile.CodexCompiler",
+        compiler,
+    )
+
+    output = tmp_path / "packages" / "skill.zip"
+
+    result = main([
+        "compile",
+        str(SPEC),
+        "--platform", platform,
+        "-o", str(output),
+    ])
+
+    assert result == 1
+    assert not output.exists()
+    assert not output.parent.exists()
+
+    mock_cli_screening.assert_called_once()
+    compiler.assert_not_called()
+
+
+def test_be14_cli_allowed_compile(
+    tmp_path, mock_cli_screening
+):
+    mock_cli_screening.return_value = {
+        "conditions": ["privacy_protection"],
+        "usage": {"cost_usd": 0.02},
+    }
+
+    output = tmp_path / "skill.zip"
+
+    compile_skill(SPEC, "claude", output)
+
+    mock_cli_screening.assert_called_once()
+    assert output.is_file()
+
+
+def test_be14_cli_existing_output_does_not_screen(
+    tmp_path, mock_cli_screening
+):
+    output = tmp_path / "skill.zip"
+    output.write_bytes(b"original")
+
+    with pytest.raises(FileExistsError):
+        compile_skill(SPEC, "claude", output)
+
+    mock_cli_screening.assert_not_called()
+    assert output.read_bytes() == b"original"

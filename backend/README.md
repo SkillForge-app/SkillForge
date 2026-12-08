@@ -169,3 +169,68 @@ Pending:
 - Align AI and backend Pydantic lockfile versions.
 - Verify integration against the latest AI revision in CI.
 - Verify RQ worker timeout while waiting for an advisory lock.
+
+## BE-21: Public API Documentation
+
+The API reference uses ReDoc and the versioned OpenAPI contract.
+
+Preview locally:
+
+    python3 -m http.server 8081 --bind 127.0.0.1 --directory backend/docs/api
+
+Open http://localhost:8081.
+
+After updating the API contract, synchronize the public copy:
+
+    cp backend/contracts/openapi.v1.json backend/docs/api/openapi.json
+
+ReDoc requires internet access to load its CDN bundle.
+Production DEBUG settings remain unchanged.
+
+Validation: 32 tests passed, zero failures.
+Public hosting and deployment URL verification remain pending.
+
+## BE-21: Public API Documentation
+
+The API reference uses ReDoc and the versioned OpenAPI contract.
+
+Preview locally:
+
+    python3 -m http.server 8081 --bind 127.0.0.1 --directory backend/docs/api
+
+Open http://localhost:8081.
+
+After updating the API contract, synchronize the public copy:
+
+    cp backend/contracts/openapi.v1.json backend/docs/api/openapi.json
+
+ReDoc requires internet access to load its CDN bundle.
+Production DEBUG settings remain unchanged.
+
+Validation: 32 tests passed, zero failures.
+Public hosting and deployment URL verification remain pending.
+
+## BE-23: ChatGPT and Generic Markdown Compilers
+
+The compilation API supports four target platforms:
+
+- `claude_code`
+- `codex`
+- `chatgpt`
+- `generic`
+
+ChatGPT packages contain `INSTRUCTIONS.md` and `manifest.json`.
+Generic Markdown packages contain `SKILL.md` and `manifest.json`.
+
+Both formats use the shared SkillSpec validation, safety screening,
+package validation, artifact persistence and ZIP download flow.
+
+CLI compilation supports `--platform chatgpt` and
+`--platform generic`. The install command extracts portable
+packages into an existing local destination without overwriting files.
+
+ChatGPT instructions require manual configuration in ChatGPT.
+Generic Markdown packages require a compatible consumer.
+Neither format provides automatic native agent activation.
+
+Benchmark execution remains limited to Claude Code and Codex.

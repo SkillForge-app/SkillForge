@@ -12,8 +12,13 @@ from botocore.exceptions import (
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from collections.abc import Callable
+from backend.app.compiler.base_compiler import BaseCompiler
 from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
 from backend.app.compiler.compilers.codex_compiler import CodexCompiler
+from backend.app.compiler.compilers.chatgpt_compiler import ChatGPTCompiler
+from backend.app.compiler.compilers.generic_compiler import GenericMarkdownCompiler
+from backend.app.services.job_safety import ensure_job_safe
 from backend.app.core.config import settings
 
 
@@ -29,9 +34,11 @@ from backend.app.services.retry_policy import (
 )
 
 
-COMPILERS = {
+COMPILERS: dict[str, Callable[[], BaseCompiler]] = {
     "claude_code": ClaudeCompiler,
     "codex": CodexCompiler,
+    "chatgpt": ChatGPTCompiler,
+    "generic": GenericMarkdownCompiler,
 }
 
 
@@ -117,6 +124,13 @@ def compile_job(db: Session, job_id: UUID) -> None:
             raise ValueError(
                 "Associated spec version was not found."
             )
+
+        ensure_job_safe(
+            db,
+            spec_version.spec_data,
+            job.safety_conditions,
+            job.screening_usage,
+        )
 
         compiler_class = COMPILERS.get(
             compilation.target_platform

@@ -35,6 +35,7 @@ class RunStateError(RuntimeError):
 class RunState:
     status: str = "queued"
     skill_id: str | None = None
+    safety_conditions: list[str] = field(default_factory=list)
     step: str | None = None
     analyzed: dict[str, Any] | None = None
     spec: dict[str, Any] | None = None
@@ -151,11 +152,53 @@ async def answer(
 def _apply_analysis(state: RunState, outcome: StepOutcome) -> bool:
     """Record an analyze/clarify result. True when the run can go on to design."""
     if outcome.status == "ok" and outcome.value is not None:
-        state.analyzed = outcome.value
+        state.analyzed = dict(outcome.value)
+
+        clearance = state.analyzed.get("safety")
+
+        if clearance is not None:
+            state.safety_conditions = sorted(
+                set(state.safety_conditions)
+                | set(clearance.get("conditions", []))
+            )
+
+            state.analyzed["safety"] = {
+                **clearance,
+                "conditions": state.safety_conditions,
+            }
+
+        elif state.safety_conditions:
+            state.analyzed = None
+            _stop(state, outcome, "failed")
+            state.error_code = "missing_safety_clearance"
+            state.user_message = "Safety clearance is unavailable."
+            return False
+
         return True
 
     if outcome.status == "needs_input" and outcome.value is not None:
-        state.analyzed = outcome.value
+        state.analyzed = dict(outcome.value)
+
+        clearance = state.analyzed.get("safety")
+
+        if clearance is not None:
+            state.safety_conditions = sorted(
+                set(state.safety_conditions)
+                | set(clearance.get("conditions", []))
+            )
+
+            state.analyzed["safety"] = {
+                **clearance,
+                "conditions": state.safety_conditions,
+            }
+
+        elif state.safety_conditions:
+            state.analyzed = None
+            _stop(state, outcome, "failed")
+            state.error_code = "missing_safety_clearance"
+            state.user_message = "Safety clearance is unavailable."
+            return False
+
         _stop(state, outcome, "needs_input")
         return False
 
@@ -169,6 +212,89 @@ def _apply_analysis(state: RunState, outcome: StepOutcome) -> bool:
         if outcome.status == "ok":  # "ok" without a value is a pipeline bug
             state.error_code = "empty_result"
     return False
+
+
+async def continue_screened_design(
+    pipeline: DesignPipeline,
+    state: RunState,
+    existing_names: Sequence[str] = (),
+    save: Save = _noop,
+) -> RunState:
+    """Continue from a server-stored, safety-screened analysis."""
+    if state.status not in ("queued", "running"):
+        raise RunStateError("Run is not ready for design.")
+
+    analyzed = state.analyzed
+
+    if not isinstance(analyzed, dict):
+        state.status = "failed"
+        state.error_code = "missing_analysis"
+        state.user_message = "Safety analysis is unavailable."
+        save(state)
+        return state
+
+    clearance = analyzed.get("safety")
+
+    allowed_conditions = {
+        "authorized_use_only",
+        "no_operational_harm",
+        "professional_disclaimer",
+        "crisis_resources",
+        "privacy_protection",
+        "age_appropriate",
+    }
+
+    conditions = (
+        clearance.get("conditions")
+        if isinstance(clearance, dict)
+        else None
+    )
+
+    version = (
+        clearance.get("prompt_version")
+        if isinstance(clearance, dict)
+        else None
+    )
+
+    valid_clearance = (
+        isinstance(conditions, list)
+        and all(
+            isinstance(item, str)
+            and item in allowed_conditions
+            for item in conditions
+        )
+        and len(conditions) == len(set(conditions))
+        and type(version) is int
+        and version >= 1
+    )
+
+    if not valid_clearance:
+        state.status = "failed"
+        state.error_code = "missing_safety_clearance"
+        state.user_message = "Safety clearance is unavailable."
+        save(state)
+        return state
+
+    if analyzed.get("needs_clarification") is not False:
+        state.status = "failed"
+        state.error_code = "open_questions"
+        state.user_message = "The request is not ready for design."
+        save(state)
+        return state
+
+    if (
+        not isinstance(conditions, list)
+        or set(conditions) != set(state.safety_conditions)
+    ):
+        state.status = "failed"
+        state.error_code = "safety_clearance_mismatch"
+        state.user_message = "Safety clearance is inconsistent."
+        save(state)
+        return state
+
+    return await _design(
+        pipeline, state, existing_names, save
+    )
 
 
 async def _design(

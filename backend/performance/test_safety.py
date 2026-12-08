@@ -40,8 +40,26 @@ def test_unsafe_target_rejected(host, settings):
     )
 
     with patch.dict(os.environ, settings, clear=True):
+        from unittest.mock import Mock as SafetyMock
+        from types import SimpleNamespace as SafetyNamespace
+        _safety_fire = SafetyMock()
+        user.environment = SafetyNamespace(
+            process_exit_code=None,
+            events=SafetyNamespace(
+                request=SafetyNamespace(fire=_safety_fire),
+            ),
+        )
+        user.reject_unsafe_start = (
+            GenerationUser.reject_unsafe_start.__get__(user)
+        )
         with pytest.raises(StopUser):
             GenerationUser.on_start(user)
+        assert user.environment.process_exit_code == 1
+        _safety_fire.assert_called_once()
+        _event = _safety_fire.call_args.kwargs
+        assert _event["request_type"] == "SAFETY"
+        assert _event["name"] == "Load Test / Startup"
+        assert isinstance(_event["exception"], RuntimeError)
 
     user.request_json.assert_not_called()
 
@@ -114,8 +132,26 @@ def test_unverified_server_rejected(status, payload):
         {"SKILLFORGE_LOAD_TEST": "1"},
         clear=True,
     ):
+        from unittest.mock import Mock as SafetyMock
+        from types import SimpleNamespace as SafetyNamespace
+        _safety_fire = SafetyMock()
+        user.environment = SafetyNamespace(
+            process_exit_code=None,
+            events=SafetyNamespace(
+                request=SafetyNamespace(fire=_safety_fire),
+            ),
+        )
+        user.reject_unsafe_start = (
+            GenerationUser.reject_unsafe_start.__get__(user)
+        )
         with pytest.raises(StopUser):
             GenerationUser.on_start(user)
+        assert user.environment.process_exit_code == 1
+        _safety_fire.assert_called_once()
+        _event = _safety_fire.call_args.kwargs
+        assert _event["request_type"] == "SAFETY"
+        assert _event["name"] == "Load Test / Startup"
+        assert isinstance(_event["exception"], RuntimeError)
 
     user.request_json.assert_not_called()
 

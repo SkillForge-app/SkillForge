@@ -1,7 +1,8 @@
 """Store and drive design runs: the database side of pipeline/runner.py.
 
 The API starts a run and returns at once (202); `execute_start` and `execute_answers` then run in
-a FastAPI background task, in the API process. That is enough for the demo. When the queue is
+a FastAPI b
+ackground task, in the API process. That is enough for the demo. When the queue is
 chosen (compose.yaml: RQ, recommended), these two functions are what the worker calls instead.
 They block the event loop for the few milliseconds of each database write; the pipeline's own
 network calls are awaited as normal.
@@ -60,16 +61,32 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def create_run(db: Session, project_id: UUID, request_text: str, targets: Sequence[str]) -> DesignRun:
+def create_run(
+    db: Session,
+    project_id: UUID,
+    request_text: str,
+    targets: Sequence[str],
+    *,
+    initial_usage: dict[str, Any] | None = None,
+    safety_conditions: Sequence[str] = (),
+    analyzed: dict[str, Any] | None = None,
+    initial_status: str = "queued",
+    initial_step: str | None = None,
+) -> DesignRun:
     run = DesignRun(
         project_id=project_id,
         request_text=request_text,
         selected_targets=list(targets),
-        status="queued",
-        queue_job_id=str(uuid4()),
+        status=initial_status,
+        step=initial_step,
+        analyzed=analyzed,
+        queue_job_id=(
+            str(uuid4()) if initial_status == "queued" else None
+        ),
         progress=[],
         issues=[],
-        usage={},
+        usage=dict(initial_usage or {}),
+        safety_conditions=list(safety_conditions),
     )
     db.add(run)
     db.commit()
@@ -121,6 +138,7 @@ def to_state(run: DesignRun) -> RunState:
         error_code=run.error_code,
         issues=list(run.issues or []),
         usage={**(run.usage or {})},
+        safety_conditions=list(run.safety_conditions or []),
     )
 
 
@@ -132,6 +150,7 @@ def apply_state(run: DesignRun, state: RunState) -> None:
     run.progress = list(state.progress)
     run.issues = list(state.issues)
     run.usage = dict(state.usage)
+    run.safety_conditions = list(state.safety_conditions)
     run.user_message = state.user_message
     run.error_code = state.error_code
     run.updated_at = _now()
@@ -171,16 +190,31 @@ def _saver(db: Session, run: DesignRun) -> Callable[[RunState], None]:
 
     return save
 
+async def execute_start(
+    session_factory: SessionFactory,
+    pipeline: DesignPipeline,
+    run_id: UUID,
+) -> None:
+    def call(db: Session, run: DesignRun, save: Callable[[RunState], None]):
+        state = to_state(run)
+        names = existing_skill_names(db, run.project_id)
 
-async def execute_start(session_factory: SessionFactory, pipeline: DesignPipeline, run_id: UUID) -> None:
-    await _execute(session_factory, run_id, lambda db, run, save: runner.start(
-        pipeline,
-        to_state(run),
-        run.request_text,
-        run.selected_targets,
-        existing_skill_names(db, run.project_id),
-        save=save,
-    ))
+        if run.step == "design":
+            return runner.continue_screened_design(
+                pipeline, state, names, save=save
+            )
+
+        return runner.start(
+            pipeline,
+            state,
+            run.request_text,
+            run.selected_targets,
+            names,
+            save=save,
+        )
+
+    await _execute(session_factory, run_id, call)
+
 
 
 async def execute_answers(
@@ -191,6 +225,15 @@ async def execute_answers(
 ) -> None:
     def call(db: Session, run: DesignRun, save: Callable[[RunState], None]):
         state = to_state(run)
+
+        if run.step == "design":
+            return runner.continue_screened_design(
+                pipeline,
+                state,
+                existing_skill_names(db, run.project_id),
+                save=save,
+            )
+
         # claim_for_answers already moved the row to "running"; the runner expects the state the
         # run was claimed from.
         state.status = "needs_input"
@@ -248,7 +291,7 @@ def _is_current_queue_execution(
     run_id: UUID,
     expected_status: str,
     *,
-    expected_step: str | None = None,
+    expected_step: str | tuple[str, ...] | None = None,
 ) -> bool:
     job = get_current_job()
 
@@ -258,8 +301,15 @@ def _is_current_queue_execution(
         if run is None or run.status != expected_status:
             return False
 
-        if expected_step is not None and run.step != expected_step:
-            return False
+        if expected_step is not None:
+            allowed_steps = (
+                (expected_step,)
+                if isinstance(expected_step, str)
+                else expected_step
+            )
+
+            if run.step not in allowed_steps:
+                return False
 
         if job is not None and run.queue_job_id != job.id:
             logger.warning(
@@ -393,7 +443,7 @@ def _execute_answers_job_locked(
         if not _is_current_queue_execution(
             parsed_run_id,
             "running",
-            expected_step="analyze",
+            expected_step=("analyze", "design"),
         ):
             return
 

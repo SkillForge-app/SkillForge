@@ -22,9 +22,13 @@ from backend.app.core.authorization import (
 )
 from backend.app.db.models import DesignRun, Project, SpecVersion, User
 from backend.app.services.usage_limits import enforce_user_quota
+from backend.app.pipeline.safety_adapter import (
+    ScreeningRejected,
+)
 from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
+from backend.app.pipeline.prequeue_analysis import prequeue_analysis
 from backend.app.queues import skills_queue
 from backend.app.core.config import settings
 from backend.app.core.trace_context import capture_trace_context
@@ -134,11 +138,15 @@ def _get_run(
     response_model=DesignRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
     responses={
+        422: {
+            "model": ErrorResponse | ValidationErrorResponse,
+            "description": "Invalid request or safety rejection",
+        },
         404: {"model": ErrorResponse, "description": 'Project not found'},
         401: {"model": ErrorResponse, "description": "Authentication required"},
         429: {
             "model": ErrorResponse,
-            "description": "User usage quota exceeded",
+            "description": "User quota or skill budget exceeded",
             "headers": {
                 "Retry-After": {"schema": {"type": "integer"}}
             },
@@ -163,13 +171,38 @@ def create_design_run(
         ) from None
 
     enforce_user_quota(user.id)
+    pipeline = pipeline_dependency()
+
+    outcome = prequeue_analysis(
+        pipeline,
+        request_text=payload.request,
+        targets=payload.targets,
+    )
+
+    analyzed = outcome.value
+
+    if analyzed is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Analysis unavailable.",
+        )
+
+    waiting = outcome.status == "needs_input"
 
     run = create_run(
         db,
         payload.project_id,
         payload.request,
         payload.targets,
+        initial_usage=outcome.usage,
+        safety_conditions=analyzed["safety"]["conditions"],
+        analyzed=analyzed,
+        initial_status="needs_input" if waiting else "queued",
+        initial_step="analyze" if waiting else "design",
     )
+
+    if waiting:
+        return _response(db, run)
 
     try:
         skills_queue.enqueue(
@@ -257,11 +290,11 @@ def list_design_runs(
     responses={
         404: {"model": ErrorResponse, "description": 'Design run not found'},
         409: {"model": ErrorResponse, "description": 'Run is not waiting for answers or already continuing'},
-        422: {"model": ValidationErrorResponse, "description": 'Unknown question or invalid request'},
+        422: {"model": ErrorResponse | ValidationErrorResponse, "description": "Invalid answers or safety rejection"},
         401: {"model": ErrorResponse, "description": "Authentication required"},
         429: {
             "model": ErrorResponse,
-            "description": "User usage quota exceeded",
+            "description": "User quota or skill budget exceeded",
             "headers": {
                 "Retry-After": {"schema": {"type": "integer"}}
             },
@@ -277,6 +310,8 @@ def answer_design_run(
 ):
     """Submit answers and enqueue continuation of the design run in RQ."""
     run = _get_run(db, run_id, user)
+
+    db.refresh(run, with_for_update=True)
 
     if run.status != "needs_input":
         raise HTTPException(
@@ -308,6 +343,80 @@ def answer_design_run(
         ) from None
 
     enforce_user_quota(user.id)
+    pipeline = pipeline_dependency()
+
+    previous_analysis = run.analyzed
+    previous_conditions = list(run.safety_conditions or [])
+    previous_step = run.step
+    previous_queue_job_id = run.queue_job_id
+    previous_usage = dict(run.usage or {})
+
+    if previous_analysis is None:
+        raise HTTPException(503, "Analysis unavailable.")
+
+    answers = [item.model_dump() for item in payload.answers]
+
+    try:
+        outcome = prequeue_analysis(
+            pipeline,
+            request_text=run.request_text,
+            targets=run.selected_targets,
+            analyzed=previous_analysis,
+            answers=answers,
+            skill_id=str(run.id),
+            spent_usd=float(previous_usage.get("cost_usd", 0)),
+        )
+    except ScreeningRejected as exc:
+        for key in (
+            "calls",
+            "input_tokens",
+            "output_tokens",
+            "cost_usd",
+        ):
+            previous_usage[key] = (
+                previous_usage.get(key, 0)
+                + exc.usage.get(key, 0)
+            )
+
+        run.usage = previous_usage
+        db.commit()
+        raise
+
+    screening_usage = outcome.usage
+
+    for key in (
+        "calls",
+        "input_tokens",
+        "output_tokens",
+        "cost_usd",
+    ):
+        previous_usage[key] = (
+            previous_usage.get(key, 0)
+            + screening_usage.get(key, 0)
+        )
+
+    run.usage = previous_usage
+
+    updated_analysis = outcome.value
+
+    if updated_analysis is None:
+        raise HTTPException(503, "Analysis unavailable.")
+
+    conditions = sorted(
+        set(previous_conditions)
+        | set(updated_analysis["safety"]["conditions"])
+    )
+
+    run.analyzed = {
+        **updated_analysis,
+        "safety": {
+            **updated_analysis["safety"],
+            "conditions": conditions,
+        },
+    }
+
+    run.safety_conditions = conditions
+    run.step = "design"
 
     queue_job_id = str(uuid4())
 
@@ -317,13 +426,11 @@ def answer_design_run(
             detail="This run is already continuing",
         )
 
-    answers = [item.model_dump() for item in payload.answers]
-
     try:
         skills_queue.enqueue(
             "backend.app.services.design_runs.execute_answers_job",
             str(run_id),
-            answers,
+            [],
             job_id=queue_job_id,
             job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
             meta={
@@ -339,6 +446,10 @@ def answer_design_run(
         )
 
         run.status = "needs_input"
+        run.analyzed = previous_analysis
+        run.safety_conditions = previous_conditions
+        run.step = previous_step
+        run.queue_job_id = previous_queue_job_id
         run.error_code = "queue_unavailable"
         run.user_message = QUEUE_ERROR_MESSAGE
         run.updated_at = datetime.now(timezone.utc)
