@@ -1,0 +1,10 @@
+{"check": "name crawler does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name crawler-schedule does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name scraping-proxy does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "no TCP to crawler-schedule on scraping (172.22.0.2:8000)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to crawler-schedule on scraping-data (172.24.0.3:8000)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to scraping-proxy on scraping (172.22.0.1:3128)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to scraping-proxy on scraping-egress (172.23.0.2:3128)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "redis (redis:6379) answers from here", "detail": "connected", "group": "control", "ok": true}
+{"check": "postgres (postgres:5432) answers from here", "detail": "connected", "group": "control", "ok": true}
+{"summary": true, "mode": "peer", "checks": 9, "failed": 0, "seconds": 22.5}
