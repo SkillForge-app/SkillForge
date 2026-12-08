@@ -169,3 +169,43 @@ Pending:
 - Align AI and backend Pydantic lockfile versions.
 - Verify integration against the latest AI revision in CI.
 - Verify RQ worker timeout while waiting for an advisory lock.
+
+## BE-21: Public API Documentation
+
+The API reference uses ReDoc and the versioned OpenAPI contract.
+
+Preview locally:
+
+    python3 -m http.server 8081 --bind 127.0.0.1 --directory backend/docs/api
+
+Open http://localhost:8081.
+
+After updating the API contract, synchronize the public copy:
+
+    cp backend/contracts/openapi.v1.json backend/docs/api/openapi.json
+
+ReDoc requires internet access to load its CDN bundle.
+Production DEBUG settings remain unchanged.
+
+Validation: 32 tests passed, zero failures.
+Public hosting and deployment URL verification remain pending.
+
+## BE-21: Public API Documentation
+
+The API reference uses ReDoc and the versioned OpenAPI contract.
+
+Preview locally:
+
+    python3 -m http.server 8081 --bind 127.0.0.1 --directory backend/docs/api
+
+Open http://localhost:8081.
+
+After updating the API contract, synchronize the public copy:
+
+    cp backend/contracts/openapi.v1.json backend/docs/api/openapi.json
+
+ReDoc requires internet access to load its CDN bundle.
+Production DEBUG settings remain unchanged.
+
+Validation: 32 tests passed, zero failures.
+Public hosting and deployment URL verification remain pending.
