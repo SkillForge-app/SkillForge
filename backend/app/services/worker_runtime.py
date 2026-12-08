@@ -11,6 +11,10 @@ logger = logging.getLogger("skillforge.worker_runtime")
 
 
 def run_queue_worker() -> None:
+    from backend.app.core.worker_logging import configure_worker_logging
+
+    configure_worker_logging()
+
     validate_job_settings()
 
     worker_class = (

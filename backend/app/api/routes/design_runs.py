@@ -136,7 +136,6 @@ def create_design_run(
     payload: DesignRunCreate,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    pipeline: DesignPipeline = Depends(pipeline_dependency),
 ):
     """Create a design run and enqueue its execution in RQ."""
     require_project_access(db, payload.project_id, user)
@@ -240,7 +239,6 @@ def answer_design_run(
     payload: DesignRunAnswers,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    pipeline: DesignPipeline = Depends(pipeline_dependency),
 ):
     """Submit answers and enqueue continuation of the design run in RQ."""
     run = _get_run(db, run_id, user)

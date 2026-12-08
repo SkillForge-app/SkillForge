@@ -22,6 +22,7 @@ from rq.timeouts import JobTimeoutException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from backend.app.core.job_platform import classify_platform
 from backend.app.core.job_cost import calculate_job_cost, read_usage_cost
 from backend.app.core.job_observability import JobObservation, observe_queue_job
 from backend.app.db.models import DesignRun, Project, SpecVersion
@@ -300,6 +301,23 @@ def _read_design_observation(
         logger.warning("Design observation unavailable")
 
 
+def _read_design_platform(run_id: UUID) -> str:
+    try:
+        with session_scope() as db:
+            run = db.get(DesignRun, run_id)
+
+            if run is None:
+                return "unknown"
+
+            return classify_platform(run.selected_targets)
+
+    except JobTimeoutException:
+        raise
+    except Exception:
+        logger.warning("Design platform observation unavailable")
+        return "unknown"
+
+
 def _read_design_cost(run_id: UUID) -> float | None:
     try:
         with session_scope() as db:
@@ -326,6 +344,7 @@ def _execute_start_job_locked(run_id: str) -> None:
         if not _is_current_queue_execution(parsed_run_id, "queued"):
             return
 
+        observation.platform = _read_design_platform(parsed_run_id)
         before = _read_design_cost(parsed_run_id)
 
         try:
@@ -373,6 +392,7 @@ def _execute_answers_job_locked(
         ):
             return
 
+        observation.platform = _read_design_platform(parsed_run_id)
         before = _read_design_cost(parsed_run_id)
 
         try:

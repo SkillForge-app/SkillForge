@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import math
 
@@ -28,7 +28,14 @@ def record_job_execution(
     status: str,
     duration_seconds: float,
     cost_usd: float | None = None,
+    *,
+    platform: str = "unknown",
 ) -> None:
+    if platform not in {
+        "claude_code", "codex", "multi", "unknown"
+    }:
+        raise ValueError("Unsupported job platform")
+
     if job_type not in _ALLOWED_JOB_TYPES:
         raise ValueError("Unsupported job type")
 
@@ -46,6 +53,7 @@ def record_job_execution(
             "job_execution",
             job_type=job_type,
             status=status,
+            platform=platform,
             duration_seconds=duration_seconds,
             cost_usd=cost_usd,
         )
@@ -54,5 +62,6 @@ def record_job_execution(
             "job_execution",
             job_type=job_type,
             status=status,
+            platform=platform,
             duration_seconds=duration_seconds,
         )

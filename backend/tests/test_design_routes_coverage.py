@@ -94,7 +94,6 @@ def test_create_design_run_queue_failure(monkeypatch):
             payload,
             database,
             Mock(role="admin"),
-            Mock(),
         )
 
     assert error.value.status_code == 503
@@ -161,7 +160,6 @@ def test_answers_claim_conflict(monkeypatch):
             payload,
             database,
             Mock(role="admin"),
-            Mock(),
         )
 
     assert error.value.status_code == 409
@@ -227,7 +225,6 @@ def test_answers_queue_failure(monkeypatch):
             payload,
             database,
             Mock(role="admin"),
-            Mock(),
         )
 
     assert error.value.status_code == 503

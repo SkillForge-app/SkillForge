@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import logging
 import os
@@ -8,7 +8,10 @@ from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.export import (
+    BatchSpanProcessor,
+    ConsoleSpanExporter,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -16,6 +19,18 @@ logger = logging.getLogger(__name__)
 _lock = Lock()
 _provider: TracerProvider | None = None
 _provider_pid: int | None = None
+
+
+def tracing_enabled() -> bool:
+    disabled = os.getenv(
+        "OTEL_SDK_DISABLED", "false"
+    ).strip().lower() == "true"
+
+    enabled = os.getenv(
+        "OTEL_ENABLED", "false"
+    ).strip().lower() in {"true", "1", "yes"}
+
+    return enabled and not disabled
 
 
 def _reset_after_fork() -> None:
@@ -30,8 +45,11 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_after_fork)
 
 
-def configure_tracing() -> TracerProvider:
+def configure_tracing() -> TracerProvider | None:
     global _provider, _provider_pid
+
+    if not tracing_enabled():
+        return None
 
     pid = os.getpid()
 
@@ -57,8 +75,24 @@ def configure_tracing() -> TracerProvider:
             "",
         ).strip()
 
-        if endpoint:
-            try:
+        exporter_name = os.getenv(
+            "OTEL_TRACES_EXPORTER",
+            "otlp" if endpoint else "console",
+        ).strip().lower()
+
+        try:
+            if exporter_name == "console":
+                provider.add_span_processor(
+                    BatchSpanProcessor(
+                        ConsoleSpanExporter()
+                    )
+                )
+            elif exporter_name == "otlp":
+                if not endpoint:
+                    raise ValueError(
+                        "OTLP endpoint is required"
+                    )
+
                 provider.add_span_processor(
                     BatchSpanProcessor(
                         OTLPSpanExporter(
@@ -67,10 +101,13 @@ def configure_tracing() -> TracerProvider:
                         )
                     )
                 )
-            except Exception:
-                logger.warning(
-                    "Trace exporter initialization failed"
-                )
+            elif exporter_name != "none":
+                raise ValueError("Unsupported trace exporter")
+
+        except Exception:
+            logger.warning(
+                "Trace exporter initialization failed"
+            )
 
         _provider = provider
         _provider_pid = pid
@@ -80,7 +117,12 @@ def configure_tracing() -> TracerProvider:
 
 def get_tracer() -> trace.Tracer:
     try:
-        return configure_tracing().get_tracer(
+        provider = configure_tracing()
+
+        if provider is None:
+            return trace.NoOpTracer()
+
+        return provider.get_tracer(
             "skillforge.backend"
         )
     except Exception:
