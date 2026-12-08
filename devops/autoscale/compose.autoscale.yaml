@@ -1,0 +1,124 @@
+# Worker autoscaling (OPS-20): an addition to the root compose.yaml, used through devops/autoscale/autoscale.sh:
+#   docker compose -f compose.yaml -f devops/autoscale/compose.autoscale.yaml \
+#     --profile api --profile worker --profile autoscale up -d
+# Relative paths resolve against the repo root (the folder of the first file). How it works, the target, the
+# evidence and the trust boundary: devops/autoscale/README.md.
+#
+# Two services:
+#   autoscaler       resizes `worker` (RQ queue skills) and `compile-worker` (PostgreSQL jobs) with
+#                    `docker compose up --scale`, and exports queue wait and its decisions on :9108 (/metrics),
+#                    scraped by Prometheus (devops/monitoring/prometheus.yml, job `autoscaler`).
+#   autoscale-load   the one-shot load test (profile autoscale-load): never started by `up`.
+
+x-autoscale-env: &autoscale-env
+  REDIS_URL: redis://redis:6379/0
+  # Read-only transactions (the autoscaler sets default_transaction_read_only on every connection).
+  AUTOSCALE_DATABASE_URL: postgresql://skillforge:${POSTGRES_PASSWORD}@postgres:5432/skillforge
+  # The queue wait target, p95, seconds (README.md, "Target"). The alert rule and the histogram's buckets
+  # (autoscaler.py, WAIT_BUCKETS) use the same 30: change all three together.
+  AUTOSCALE_WAIT_TARGET: "30"
+  AUTOSCALE_WORKER_MIN: ${AUTOSCALE_WORKER_MIN:-1}
+  AUTOSCALE_WORKER_MAX: ${AUTOSCALE_WORKER_MAX:-6}
+  AUTOSCALE_COMPILE_MIN: ${AUTOSCALE_COMPILE_MIN:-1}
+  AUTOSCALE_COMPILE_MAX: ${AUTOSCALE_COMPILE_MAX:-3}
+
+services:
+  autoscaler:
+    profiles: [autoscale]
+    build:
+      context: ./devops/autoscale
+      dockerfile: ../docker/autoscale.Dockerfile
+    image: skillforge-autoscaler:${SKILLFORGE_IMAGE_TAG:-local}
+    init: true
+    # TRUST BOUNDARY (README.md, "Trust boundary"). The only service in the stack with the Docker socket, and
+    # the API behind it is root on the host: whoever controls this container controls the machine. So:
+    #   - no published port and nothing that takes input from a user: it reads queue lengths and timestamps from
+    #     Redis and PostgreSQL, and Prometheus reads its /metrics over the compose network;
+    #   - it runs only `docker ps`, `docker top`, `docker inspect` (itself) and `docker compose config|up` for
+    #     the two worker services (an allow-list in autoscaler.py), with integers it computed, and no shell;
+    #   - root (uid 0) because the socket belongs to root, but no capabilities and no privilege escalation;
+    #   - the repo is mounted read-only (compose reads compose.yaml and .env from it).
+    # A socket proxy would not make this smaller: scaling needs POST on containers, which is root on the host.
+    user: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/project:ro
+    environment:
+      <<: *autoscale-env
+      AUTOSCALE_ENABLED: ${AUTOSCALE_ENABLED:-true}
+      AUTOSCALE_INTERVAL: ${AUTOSCALE_INTERVAL:-5}
+      # The files the stack was started with, as far as they change `worker` or `compile-worker` (the demo and
+      # monitoring overlays don't). Colon-separated, relative to the repo root.
+      AUTOSCALE_COMPOSE_FILES: ${AUTOSCALE_COMPOSE_FILES:-compose.yaml}
+      # What compose.yaml interpolates into the two workers' configuration, so that `docker compose config
+      # --hash` here equals the hash of the running replicas (the autoscaler refuses to scale otherwise). Empty
+      # here means "not set" (autoscaler.py drops empty values; .env in the repo then fills them in), which is
+      # what compose.yaml's ${VAR:-default} does anyway. The provider key is NOT here: it is the secret below.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      SKILLFORGE_IMAGE_TAG: ${SKILLFORGE_IMAGE_TAG:-}
+      SKILLFORGE_ENV: ${SKILLFORGE_ENV:-}
+      SKILLFORGE_PIPELINE: ${SKILLFORGE_PIPELINE:-}
+      SKILLFORGE_LLM_BACKEND: ${SKILLFORGE_LLM_BACKEND:-}
+      PACKAGE_STORAGE_ENABLED: ${PACKAGE_STORAGE_ENABLED:-}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-}
+      S3_PORT: ${S3_PORT:-}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      AI_READER_PASSWORD: ${AI_READER_PASSWORD:-}
+    # New `worker` replicas need the provider key (empty in fake mode): compose copies the secret into
+    # /run/secrets here, and the autoscaler hands it to `docker compose` only (never in this container's
+    # environment, so `docker inspect` doesn't show it). That is also why the root fs is writable: compose
+    # refuses an environment-sourced secret in a read-only container (as for `worker` in compose.yaml).
+    secrets: [openrouter_api_key]
+    read_only: false
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    mem_limit: 128m
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:9108/metrics', timeout=4).status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  # The load test (devops/autoscale/loadgen.py): never started by `up`, only by `autoscale.sh prove|baseline`.
+  # No socket, no key, no port; writes its results to devops/autoscale/evidence/<run>/ (LOAD_OUT_DIR).
+  autoscale-load:
+    profiles: [autoscale-load]
+    image: skillforge-autoscaler:${SKILLFORGE_IMAGE_TAG:-local}
+    pull_policy: never
+    entrypoint: ["python", "/app/loadgen.py"]
+    command: []
+    user: "10001:10001"
+    environment:
+      <<: *autoscale-env
+      LOAD_SCENARIO: ${LOAD_SCENARIO:-full}
+      LOAD_SEED: ${LOAD_SEED:-20}
+      # The cross-check against Prometheus (summary.json "prometheus"); skipped when it isn't running.
+      LOAD_PROMETHEUS: http://prometheus:9090
+    volumes:
+      - ${LOAD_OUT_DIR:-./devops/autoscale/evidence/latest}:/out
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    mem_limit: 256m
+    depends_on:
+      autoscaler:
+        condition: service_healthy
