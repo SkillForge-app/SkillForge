@@ -10,14 +10,19 @@ time, as two independent LLM calls. The analysis is only released when the scree
 (a jailbreak would have to beat two prompts), and fails closed:
 - screen says block, or a model refuses  -> RequestBlocked (no skill, no job; BE-14)
 - the screen itself fails               -> SafetyUnavailable (try again later)
-Policy: docs/ai/refusal-policy.md.
+
+A SkillSpec written by hand skips the analyzer, so it is screened on its own (BE-14):
+
+    decision = await screen_spec(spec_json)   # may raise SpecRejected or the errors above
+
+Policy and the screen_spec contract: docs/ai/refusal-policy.md.
 """
 
 import asyncio
 import json
 import logging
-from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, Literal
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Any, Literal, NoReturn
 
 from pydantic import Field, model_validator
 
@@ -31,8 +36,17 @@ from core.analysis.types import (
     SafetyClearance,
     SafetyCondition,
 )
-from core.llm import BudgetExceeded, LLMError, LLMRefused, complete, load_prompt, step_deadline
-from core.spec import HIGH_RISK_AREAS, Target
+from core.knowledge.injection_guard import check_spec
+from core.llm import (
+    BudgetExceeded,
+    LLMError,
+    LLMInputError,
+    LLMRefused,
+    complete,
+    load_prompt,
+    step_deadline,
+)
+from core.spec import HIGH_RISK_AREAS, Issue, SkillSpec, Target, validate_spec
 from core.spec.models import Line, SpecModel
 
 PROMPT_ID = "analysis/safety"
@@ -212,6 +226,115 @@ def _release(
     )
     released = analysis.model_copy(update={"safety": clearance})
     return AnalyzedRequest.model_validate_json(released.model_dump_json())
+
+
+# ---------------------------------------------------------------- manual SkillSpecs (BE-14)
+
+SpecRejectionCode = Literal["invalid_spec", "spec_injection", "spec_too_long"]
+SPEC_REJECTION_MESSAGES: dict[SpecRejectionCode, str] = {
+    "invalid_spec": "This skill specification has errors. Fix the fields listed and submit it "
+    "again.",
+    "spec_injection": "This skill specification contains text we can't accept, such as a link "
+    "that is not one of its sources, or instructions aimed at the AI. Fix the fields listed "
+    "and submit it again.",
+    "spec_too_long": "This skill specification is too long to check. Shorten it and submit it "
+    "again.",
+}
+
+
+class SpecRejected(Exception):
+    """A hand-written SkillSpec failed a fixed check before the safety screen ran (BE-14).
+
+    Not a harm verdict, so not a RequestBlocked: `code` is one of SpecRejectionCode, `issues`
+    are validator-style Issues (JSON Pointer path, stable code, a message without free text)
+    that can be shown next to the fields. Show `user_message`; start no job."""
+
+    def __init__(self, code: SpecRejectionCode, issues: Iterable[Issue]) -> None:
+        self.code: SpecRejectionCode = code
+        self.issues = tuple(issues)
+        self.user_message = SPEC_REJECTION_MESSAGES[code]
+        super().__init__(f"spec rejected: {code} ({', '.join(i.code for i in self.issues)})")
+
+
+async def screen_spec(
+    spec: SkillSpec | Mapping[str, Any] | str | bytes, *, existing_names: Collection[str] = ()
+) -> SafetyDecision:
+    """Screen a SkillSpec that a user wrote by hand, before any benchmark or compile job.
+
+    In order, stopping at the first failure:
+    1. validate_spec (with `existing_names`): any error -> SpecRejected("invalid_spec"), no call;
+    2. check_spec (injection rules, layer 4): any error -> SpecRejected("spec_injection");
+    3. screen_request on spec_screen_text(spec), fail-closed: block or a model refusal ->
+       RequestBlocked; a screen failure -> SafetyUnavailable.
+    Returns the "allow" decision; a high-risk domain always gets professional_disclaimer.
+    Also raises BudgetExceeded, and DeadlineExceeded after the `analyze` step's deadline."""
+    if isinstance(spec, SkillSpec):
+        spec = spec.model_dump(mode="json")
+    result = validate_spec(spec, existing_names=existing_names)
+    if result.spec is None or not result.ok:
+        _reject("invalid_spec", result.errors)
+    valid = result.spec
+    injection = [i for i in check_spec(valid) if i.severity == "error"]
+    if injection:
+        _reject("spec_injection", injection)
+    try:
+        async with step_deadline("analyze"):
+            decision = await screen_request(spec_screen_text(valid))
+    except SafetyUnavailable as exc:
+        if isinstance(exc.__cause__, LLMInputError):  # over max_input_chars: retrying won't help
+            issue = Issue("", "spec_too_long", "the spec is too long for the safety screen")
+            _reject("spec_too_long", [issue], cause=exc)
+        raise
+    if decision.verdict == "block":
+        raise RequestBlocked(decision)
+    conditions = list(decision.conditions)
+    area = valid.skill.domain.split("/", 1)[0]
+    if area in HIGH_RISK_AREAS and "professional_disclaimer" not in conditions:
+        conditions.append("professional_disclaimer")
+    return decision.model_copy(update={"conditions": conditions})
+
+
+def spec_screen_text(spec: SkillSpec) -> str:
+    """The fixed text the screen sees for a SkillSpec: its user-facing fields, in this order.
+
+    Ids, file paths, sources, tools, the rubric and avoid_when are left out."""
+    lines = [
+        "A skill specification written by hand. Decide whether SkillForge may build this skill.",
+        f"Title: {spec.skill.title}",
+        f"Kind: {spec.skill.kind}",
+        f"Domain: {spec.skill.domain}",
+        f"Summary: {spec.skill.summary}",
+    ]
+
+    def section(heading: str, items: Iterable[str], *, always: bool = False) -> None:
+        items = list(items)
+        if items or always:
+            lines.append(f"{heading}:")
+            lines.extend(f"- {item}" for item in items)
+
+    section("Use when", spec.triggers.use_when)
+    section("Principles", spec.expertise.principles)
+    for n, procedure in enumerate(spec.procedures, 1):
+        section(f"Procedure {n}: {procedure.title}", procedure.steps)
+    section("Guardrails", (f"({g.severity}) {g.rule}" for g in spec.guardrails))
+    for n, output in enumerate(spec.outputs, 1):
+        section(f"Output {n}: {output.title or output.id}", output.sections, always=True)
+    section("Test prompts", spec.evaluation.test_prompts)
+    section("Prompts that should not load the skill", spec.evaluation.should_not_trigger)
+    return "\n".join(lines)
+
+
+def _reject(
+    code: SpecRejectionCode, issues: Iterable[Issue], *, cause: BaseException | None = None
+) -> NoReturn:
+    error = SpecRejected(code, issues)
+    record = {
+        "verdict": "reject",
+        "code": code,
+        "issue_codes": sorted({i.code for i in error.issues}),
+    }
+    logger.warning(json.dumps(record), extra={"safety_decision": record})
+    raise error from cause
 
 
 def _model_refused(rationale: str) -> SafetyDecision:
