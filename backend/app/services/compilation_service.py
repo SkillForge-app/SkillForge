@@ -143,7 +143,8 @@ def compile_job(db: Session, job_id: UUID) -> None:
             )
 
         generated_files = compiler_class().compile(
-            spec_version.spec_data
+            spec_version.spec_data,
+            descriptions=spec_version.descriptions,
         )
 
         if not generated_files:

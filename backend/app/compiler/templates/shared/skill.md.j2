@@ -37,7 +37,7 @@
 {% for output in spec.outputs %}
 
 ## Output: {{ output.title }}
-{% if output.template %}
+{% if output.template and include_output_templates | default(false) %}
 Template: `{{ output.template }}`
 {% endif %}
 {% for section in output.sections %}

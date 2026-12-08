@@ -158,11 +158,17 @@ def test_compile_job_saves_artifacts_and_workspace(
             ".claude/commands/design-rag.md",
             ".claude/commands/review-ai-risk.md",
             ".claude/skills/ai-engineer/SKILL.md",
+            ".claude/skills/ai-engineer/templates/design-doc.md",
+            ".claude/skills/ai-engineer/templates/risk-review.md",
+            ".claude/skills/ai-engineer/templates/eval-plan.md",
         },
         "codex": {
             "AGENTS.md",
             ".codex/config.toml",
             ".agents/skills/ai-engineer/SKILL.md",
+            ".agents/skills/ai-engineer/templates/design-doc.md",
+            ".agents/skills/ai-engineer/templates/risk-review.md",
+            ".agents/skills/ai-engineer/templates/eval-plan.md",
         },
     }
 

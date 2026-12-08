@@ -15,5 +15,6 @@ class NoOpCompiler(BaseCompiler):
         skill_spec: Mapping[str, Any],
         *,
         autonomy_level: AutonomyLevel = "medium",
+        descriptions: Mapping[str, str] | None = None,
     ) -> dict[str, str]:
         return {}

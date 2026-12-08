@@ -14,7 +14,7 @@ def test_claude_rejects_invalid_package(monkeypatch):
     monkeypatch.setattr(
         claude_compiler,
         "render_native_skill",
-        lambda *args: {},
+        lambda *args, **kwargs: {},
     )
 
     with pytest.raises(
@@ -30,7 +30,7 @@ def test_codex_rejects_invalid_package(monkeypatch):
     monkeypatch.setattr(
         codex_compiler,
         "render_native_skill",
-        lambda *args: {},
+        lambda *args, **kwargs: {},
     )
 
     with pytest.raises(
@@ -46,7 +46,7 @@ def test_claude_rejects_unsafe_output(monkeypatch):
     monkeypatch.setattr(
         claude_compiler,
         "render_native_skill",
-        lambda *args: {"../unsafe.md": "unsafe"},
+        lambda *args, **kwargs: {"../unsafe.md": "unsafe"},
     )
 
     with pytest.raises(
@@ -62,7 +62,7 @@ def test_codex_rejects_unsafe_output(monkeypatch):
     monkeypatch.setattr(
         codex_compiler,
         "render_native_skill",
-        lambda *args: {"../unsafe.md": "unsafe"},
+        lambda *args, **kwargs: {"../unsafe.md": "unsafe"},
     )
 
     with pytest.raises(
