@@ -24,6 +24,13 @@
 #
 # Settings (environment, all optional):
 #   DC         the compose command (default: docker compose with the four profiles, from the repo root)
+#   CHECK_S3_DIRECT=HOST:PORT   step 4 sends the link's requests to the object store at HOST:PORT
+#              over plain HTTP, as GitHub's port forwarder hands them to a codespace: the link's own
+#              host in Host, then in X-Forwarded-Host only (both must download), then neither (must
+#              be refused). For CI and laptops, to test a codespace-style S3_PUBLIC_ENDPOINT without
+#              a codespace.
+# In a codespace (links signed for its forwarded port 9000, which is Private), step 4 sends the
+# codespace's GITHUB_TOKEN as X-Github-Token, from a file, never on a command line.
 # The web app's and the API's addresses are read from the running stack (docker compose port).
 # What it leaves behind: its projects, runs and package (in the stack's database and object store).
 # The admin user it makes for the download link is deleted at the end. It never prints a secret.
@@ -37,7 +44,7 @@ KILL=0
 case "${1:-}" in
   --kill) KILL=1 ;;
   "") ;;
-  -h | --help) sed -n '2,32p' "$0"; exit 0 ;;
+  -h | --help) sed -n '2,37p' "$0"; exit 0 ;;
   *) echo "usage: $0 [--kill]" >&2; exit 2 ;;
 esac
 
@@ -124,6 +131,7 @@ for pid in [p for p in os.listdir("/proc") if p.isdigit() and int(p) not in (1, 
 
 ADMIN_EMAIL=""
 cleanup() {
+  rm -f "${WORK}/s3-headers"  # a codespace token, if step 4 stopped half-way
   release_lock
   if [ -n "${ADMIN_EMAIL}" ]; then
     sql "DELETE FROM users WHERE email = '${ADMIN_EMAIL}'" > /dev/null 2>&1 || true
@@ -207,11 +215,59 @@ case "${URL}" in
 esac
 [ "$(field checksum < "${WORK}/link.json")" = "${SUM}" ] || fail "the link's checksum differs from the stored one"
 echo "link: ${URL%%\?*}?<signature> (expires in $(field expires_in < "${WORK}/link.json") s)"
-curl -fsS --max-time 30 -o "${WORK}/package.zip" -w 'download: HTTP %{http_code}, %{size_download} bytes\n' "${URL}"
+# s3_get URL CURL-ARGS...: fetches a download link the way this machine can reach it.
+S3_HEADERS="${WORK}/s3-headers"
+: > "${S3_HEADERS}"
+chmod 600 "${S3_HEADERS}"
+host_path="${URL#*://}"
+LINK_HOST="${host_path%%/*}"
+if [ -n "${CODESPACE_NAME:-}" ] && [ -n "${GITHUB_TOKEN:-}" ] \
+  && [[ "${LINK_HOST}" == *".${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}" ]]; then
+  # A Private forwarded port answers a script only with the codespace's token (GitHub's docs,
+  # "Using command-line tools and REST clients to access ports"). Unsigned by the link, so allowed.
+  printf 'X-Github-Token: %s\n' "${GITHUB_TOKEN}" > "${S3_HEADERS}"
+  echo "codespace: the link goes through GitHub's port forwarder (Private port, with this codespace's token)"
+fi
+# With CHECK_S3_DIRECT, S3_VIA says how the simulated forwarder hands the request on: "host" keeps
+# the link's host in Host; "forwarded" puts the store's own address in Host and the link's host in
+# X-Forwarded-Host; "lost" drops the link's host altogether (the signature must then fail).
+S3_VIA=host
+s3_get() {
+  local url="$1"
+  shift
+  if [ -n "${CHECK_S3_DIRECT:-}" ]; then
+    local rest="${url#*://}"
+    rest="/${rest#*/}"
+    local -a via
+    case "${S3_VIA}" in
+      host) via=(-H "Host: ${LINK_HOST}" -H "X-Forwarded-Proto: https") ;;
+      forwarded) via=(-H "X-Forwarded-Host: ${LINK_HOST}" -H "X-Forwarded-Proto: https") ;;
+      lost) via=() ;;
+    esac
+    curl "${via[@]}" "$@" "http://${CHECK_S3_DIRECT}${rest}"
+  else
+    curl -H "@${S3_HEADERS}" "$@" "${url}"
+  fi
+}
+[ -z "${CHECK_S3_DIRECT:-}" ] \
+  || echo "simulated forwarder: sending to http://${CHECK_S3_DIRECT} with Host: ${LINK_HOST}"
+s3_get "${URL}" -fsS --max-time 30 -o "${WORK}/package.zip" -w 'download: HTTP %{http_code}, %{size_download} bytes\n'
+if [ -n "${CHECK_S3_DIRECT:-}" ]; then
+  # GitHub doesn't document which header carries the public host on to the codespace; both work.
+  S3_VIA=forwarded
+  code="$(s3_get "${URL}" -sS -o /dev/null -w '%{http_code}' --max-time 10)"
+  [ "${code}" = 200 ] || fail "with the link's host in X-Forwarded-Host only, the store answered ${code}, not 200"
+  S3_VIA=lost
+  code="$(s3_get "${URL}" -sS -o /dev/null -w '%{http_code}' --max-time 10)"
+  [ "${code}" = 403 ] || fail "without the link's host, the store answered ${code}, not 403: the test proves nothing"
+  S3_VIA=host
+  echo "simulated forwarder: host in Host 200, in X-Forwarded-Host 200, lost 403"
+fi
 got="$("${PY}" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "${WORK}/package.zip")"
 [ "${got}" = "${SUM}" ] || fail "the downloaded file's sha256 is ${got}, not ${SUM}"
 "${PY}" -c 'import sys, zipfile; print("files:", ", ".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "${WORK}/package.zip"
-code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "${URL/X-Amz-Expires=/X-Amz-Expires=1}")"
+code="$(s3_get "${URL/X-Amz-Expires=/X-Amz-Expires=1}" -sS -o /dev/null -w '%{http_code}' --max-time 10)"
+rm -f "${S3_HEADERS}"
 [ "${code}" = 403 ] || fail "a changed link answered ${code}, not 403"
 pass "package downloaded from ${S3_PUBLIC} with sha256 ${SUM:0:16}...; no token: 401; changed link: 403"
 

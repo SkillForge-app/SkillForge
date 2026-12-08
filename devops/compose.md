@@ -405,10 +405,82 @@ To follow one service live: `docker compose logs -f worker`. Its first lines say
   `docker compose exec postgres psql -U skillforge_ai_reader -d skillforge -c 'SELECT count(*) FROM knowledge.knowledge_chunks'`.
 - **DevOps:** run `… check --kill` once before people join, and keep `… status` open.
 
-**In a codespace, download links point at `127.0.0.1:9000`.** They work from the codespace's terminal, and in a
-local browser through VS Code desktop connected to the codespace (it forwards 9000 to your `127.0.0.1:9000`).
-They don't work in a browser-only codespace: the forwarded URL is another host, and the link's signature
-covers the host. Not tested in a codespace yet.
+In a codespace, see [Codespaces](#codespaces): machine size, ports, and where download links point.
+
+## Codespaces
+Integration day runs in a GitHub codespace with the same one command as on a laptop. Each person works in their
+own codespace, and each forwarded port is Private, so only its owner can open it.
+
+**1. Create one.** On github.com: SkillForge-app/SkillForge → **Code** → **Codespaces** → **⋯** → **New with
+options**. Pick the branch integration day runs from (`DevOps` until it's merged into `main`) and the
+**2-core** machine (8 GB RAM, 32 GB disk), the smallest. Or from a terminal:
+`gh codespace create -R SkillForge-app/SkillForge -b DevOps` (it asks for the machine type). The first start
+runs `devops/demo/post-create.sh`: uv, the sources and every image. Wait for "post-create: done" in the
+creation log before the next step.
+
+**Machine size: 2-core is enough.** Measured on 8 December 2026 on Docker Desktop, with the whole stack built
+from scratch (`--no-cache`) and then `integration-day.sh up` (memory sampled every 3 s):
+
+| | Measured | 2-core codespace |
+|---|---|---|
+| Memory, the stack running (api, worker, compile-worker, web, objectstore, postgres, redis) | about 0.7 GB | 8 GB |
+| Memory, the build's peak above that | about 1.3 GB more | |
+| Disk: images (about 4 GB: api and worker share theirs) and the build cache one build leaves (about 4.2 GB) | about 8 GB | 32 GB |
+
+Monitoring (`DEMO_MONITORING=1`, Prometheus, Alertmanager, Grafana) wasn't part of this measurement; it should fit in
+the 5 GB or more left. Two cores make the first build slower than on a laptop (the build wasn't timed on 2 cores);
+later runs reuse the cache. Pick 4-core only to build faster, not for memory.
+
+**2. The one command,** in the codespace's terminal:
+
+```
+bash devops/compose/integration-day.sh
+```
+
+It's the same as on a laptop ([Integration day](#integration-day-9-december)), with one difference: package
+download links point at the codespace's forwarded port 9000 (below), not `127.0.0.1:9000`.
+`… status` prints this codespace's URLs.
+
+**3. Open the ports.** VS Code's **Ports** tab (or the URLs `… status` prints): the globe icon opens a port in
+the browser, and GitHub asks you to sign in the first time. They are all Private: only you.
+
+| Who | Port | What |
+|---|---|---|
+| Frontend, everyone | 3000 | the web app. The API is under `/api` on the same origin. The only port that may be made Public (right-click → **Port Visibility**), by hand, for a demo to others; set it back after. |
+| Backend, AI | 8000 | the API directly: `/health`, `/docs`. Keep Private. |
+| DevOps | 3001 | Grafana, with `DEMO_MONITORING=1 bash devops/compose/integration-day.sh` ([monitoring.md](monitoring.md)). Keep Private. |
+| Backend, Frontend | 9000 | package downloads (below). Keep Private, never Public. |
+| | 5433, 6379 | postgres, redis: never forwarded. Use `docker compose exec` ([Connect](#connect)). |
+
+**Package downloads (port 9000).** In a codespace, `devops/demo/demo.sh` sets
+`S3_PUBLIC_ENDPOINT=https://${CODESPACE_NAME}-9000.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}`, so the API signs
+download links for that host. An `S3_PUBLIC_ENDPOINT` already set in your shell wins.
+- **Does the signature survive GitHub's forwarder?** SigV4 signs the host. The object store (SeaweedFS) accepts
+  the link's host in the `Host` header or in `X-Forwarded-Host`, and refuses the link when neither carries it.
+  Tested with a pinned SeaweedFS and a simulated forwarder: both headers download (HTTP 200), and dropping the
+  host gets 403. GitHub doesn't document which header carries the host to the codespace, so it hasn't been
+  confirmed in a real codespace yet: `… check` there does (below). The compose workflow tests both cases on
+  every run (`CHECK_S3_DIRECT`, in the worker job), so a SeaweedFS update can't break them unnoticed.
+- **In a browser:** open port 9000 once from the Ports tab, so GitHub signs you in to it (the page itself
+  answers `AccessDenied`: that's fine). Then download links open directly. A link expires after 15 minutes.
+- **From the codespace's terminal:** a Private port needs the codespace's token:
+  `curl -H "X-Github-Token: $GITHUB_TOKEN" -o package.zip "<link>"`. `integration-check.sh` does this itself
+  in a codespace, so `… check` is the real test: run it once in your codespace before people join.
+- **If a download gets 403 `SignatureDoesNotMatch` in a real codespace:** the forwarder handed the host on in
+  some other way. Sign the links for the codespace itself instead:
+  `S3_PUBLIC_ENDPOINT=http://127.0.0.1:9000 bash devops/compose/integration-day.sh`. Then download from the
+  codespace's terminal, or in VS Code desktop connected to the codespace (it forwards 9000 to your own
+  `127.0.0.1:9000`). Not in a browser-only codespace. Then tell DevOps: the lasting fix is a download route
+  through the web app's `/api` (an API endpoint that streams the package), which is Backend's code.
+
+**Reset.**
+- The data (database, Redis, packages, model cache): `bash devops/compose/integration-day.sh reset` (asks
+  first), then the command again.
+- After the codespace stopped (30 minutes idle by default) and started again: run the command again. The images
+  and volumes are kept. A `worker` that comes back `unhealthy` is the
+  [after-sleep case](#troubleshooting): `docker compose restart worker`.
+- Everything: delete the codespace (github.com → **Codespaces** → **⋯** → **Delete**) and create a new one.
+- Stop a codespace you're done with (**⋯** → **Stop codespace**): it bills core-hours while it runs.
 
 ## The demo
 `bash devops/demo/demo.sh` runs this stack with every profile for a demo, in GitHub Codespaces or on a laptop.
@@ -438,7 +510,7 @@ code or lock, or `devops/`. Not a required check. Jobs:
 - **api:** the Python images' pins (base digest, uv sha256s, every `FROM` the base or an earlier stage,
   `worker` the last stage, the build tools hash-pinned); the image builds, migrates, answers on `/health`, sends
   no `server` header, trusts proxy headers only from compose's subnets (OPS-11), runs as non-root.
-- **worker** (about 15 minutes):
+- **worker** (about 17 minutes):
   1. `integration-day.sh` (the whole stack, then the end-to-end check);
   2. both images are non-root, hold no `.env`, and import `ai/` with `python -I`; the four app services
      rotate their logs;
@@ -446,7 +518,10 @@ code or lock, or `devops/`. Not a required check. Jobs:
   4. Backend's 8 AI integration tests in the `backend-tests` image, against a `skillforge_test` database: it
      needs exactly "8 passed" (a broken `ai/` would make them skip);
   5. Backend's benchmark worker tests, when `ai/evaluation/harness/` exists (AI-16, on the AI branch today);
-  6. the model cache works offline, and an empty one fails with the model-init message.
+  6. integration day again with codespace-style download links (signed for
+     `https://ci-codespace-9000.app.github.dev`) and GitHub's forwarder simulated: the link's host in `Host`,
+     then in `X-Forwarded-Host` only (both download), then missing (403);
+  7. the model cache works offline, and an empty one fails with the model-init message.
 
 `backend/` and `frontend/` come from the checkout when it has them (a PR into Backend or Frontend tests its own
 code), else from the pinned commits (`devops/compose/ci-sources.sh`). To test another branch: Actions → compose

@@ -113,7 +113,7 @@ demo day. Production TLS is OPS-16.
 | api (uvicorn) | 8000 | forwarded, **Private** | only for you (`/docs` in dev); browsers reach it through web |
 | Grafana | 3001 | forwarded, Private | `compose.monitoring.https.yaml` (below) |
 | Prometheus, Alertmanager | 9090, 9093 | Private, no auth | never Public |
-| objectstore (S3) | 9000 | not forwarded | not reachable from a browser; presigned downloads need it later (OPS-16) |
+| objectstore (S3) | 9000 | forwarded, **Private** (integration day's package downloads) | presigned download links (`S3_PUBLIC_ENDPOINT`, [compose.md, Codespaces](compose.md#codespaces)); never Public: with it Public, anyone holding a link could download until it expires |
 | postgres, redis | 5433, 6379 | never forwarded | not HTTP |
 
 **api (`devops/docker/python.Dockerfile`, target `api`).** uvicorn runs with:

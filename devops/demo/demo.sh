@@ -44,6 +44,14 @@ case "${DEMO_STORAGE:-0}" in
   1)
     PROFILES+=(--profile objectstore)
     export PACKAGE_STORAGE_ENABLED=true
+    # In a codespace, download links are signed for the object store's forwarded port (Private, so
+    # only you, signed in to GitHub, can open it): a browser outside the codespace can't reach
+    # 127.0.0.1. The signature covers this host; the object store accepts it in Host or in
+    # X-Forwarded-Host, so it survives GitHub's forwarder (devops/compose.md, "Codespaces").
+    # An S3_PUBLIC_ENDPOINT from your shell wins.
+    if [ -n "${CODESPACE_NAME:-}" ] && [ -n "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" ]; then
+      export S3_PUBLIC_ENDPOINT="${S3_PUBLIC_ENDPOINT:-https://${CODESPACE_NAME}-${S3_PORT:-9000}.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}}"
+    fi
     ;;
   0 | "") export PACKAGE_STORAGE_ENABLED=false ;;
   *) printf 'demo: ERROR: DEMO_STORAGE must be 1 or 0 (got %s)\n' "${DEMO_STORAGE}" >&2; exit 1 ;;
@@ -360,7 +368,11 @@ cmd_status() {
       echo "  Grafana, for you only (port 3001 stays Private):"
       echo "    https://${CODESPACE_NAME}-3001.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
     fi
-    echo "  Ports 8000, 5433 and 6379 always stay Private, and so do monitoring's 3001, 9090 and 9093."
+    if [ "${DEMO_STORAGE:-0}" = 1 ]; then
+      echo "  Package download links, for you only (port 9000 stays Private; GitHub asks you to sign in):"
+      echo "    ${S3_PUBLIC_ENDPOINT}/skillforge-packages/..."
+    fi
+    echo "  Ports 8000, 9000, 5433 and 6379 always stay Private, and so do monitoring's 3001, 9090 and 9093."
   else
     echo "  Web: http://$(published web 3000)   API docs: http://$(published api 8000)/docs"
   fi
