@@ -1,4 +1,4 @@
-﻿from typing import Literal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -9,7 +9,7 @@ class RunCreate(BaseModel):
 
     project_id: UUID
     spec_version_id: UUID
-    target_platform: Literal["claude_code", "codex"]
+    target_platform: Literal["claude_code", "codex", "chatgpt", "generic"]
 
 
 class RunResponse(BaseModel):

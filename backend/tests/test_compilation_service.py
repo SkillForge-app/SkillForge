@@ -440,7 +440,9 @@ def test_compilation_retry_lifecycle(
         assert claim_next_job(db) is None
 
 
-@pytest.mark.parametrize("platform", ["claude_code", "codex"])
+@pytest.mark.parametrize(
+    "platform", ["claude_code", "codex", "chatgpt", "generic"]
+)
 def test_compile_job_persists_package(
     db, tmp_path, monkeypatch, platform
 ):

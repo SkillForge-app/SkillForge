@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     compile_parser.add_argument(
         "--platform",
         required=True,
-        choices=["claude", "codex"],
+        choices=["claude", "codex", "chatgpt", "generic"],
     )
 
     compile_parser.add_argument(

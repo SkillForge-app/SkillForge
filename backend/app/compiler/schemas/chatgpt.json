@@ -1,0 +1,5 @@
+{
+  "name": "chatgpt",
+  "instruction_file": "INSTRUCTIONS.md",
+  "config_file": "manifest.json"
+}
