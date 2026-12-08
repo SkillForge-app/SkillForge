@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
 from backend.app.compiler.compilers.codex_compiler import CodexCompiler
+from backend.app.services.job_safety import ensure_job_safe
 from backend.app.core.config import settings
 
 
@@ -117,6 +118,13 @@ def compile_job(db: Session, job_id: UUID) -> None:
             raise ValueError(
                 "Associated spec version was not found."
             )
+
+        ensure_job_safe(
+            db,
+            spec_version.spec_data,
+            job.safety_conditions,
+            job.screening_usage,
+        )
 
         compiler_class = COMPILERS.get(
             compilation.target_platform

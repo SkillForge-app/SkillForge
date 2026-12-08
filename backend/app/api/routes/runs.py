@@ -1,12 +1,15 @@
+from backend.app.schemas.safety import SafetyErrorResponse
 import re
 from datetime import datetime, timezone
 from typing import Literal, cast
 from uuid import UUID
 
+from backend.app.pipeline.spec_safety_adapter import ensure_manual_spec_safe
+
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
-from backend.app.schemas.common import ErrorResponse
+from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
 from backend.app.core.config import settings
 from backend.app.core.trace_context import capture_trace_context
 from backend.app.core.auth_dependencies import (
@@ -19,6 +22,11 @@ from datetime import timedelta
 
 from backend.app.schemas.packages import PackageDownloadResponse
 from backend.app.services.package_service import get_package
+from backend.app.services.moderation_blocklist import (
+    ensure_spec_not_blocked,
+    ensure_package_not_blocked,
+    lock_moderation_transaction,
+)
 from backend.app.services.package_storage import (
     DOWNLOAD_TTL_SECONDS,
     PackageStorage,
@@ -67,9 +75,26 @@ def to_run_response(compilation: Compilation) -> RunResponse:
     response_model=RunResponse,
     status_code=status.HTTP_201_CREATED,
     responses={
+
         404: {
             "model": ErrorResponse,
             "description": "Project or spec version not found",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "Skill content is under moderation",
+        },
+        422: {
+            "model": SafetyErrorResponse | ValidationErrorResponse,
+            "description": "Invalid request, invalid spec or safety rejection",
+        },
+        429: {
+            "model": SafetyErrorResponse,
+            "description": "Skill budget exceeded",
+        },
+        503: {
+            "model": SafetyErrorResponse,
+            "description": "Safety provider unavailable or deadline exceeded",
         },
     },
 )
@@ -88,6 +113,13 @@ def create_run(
     if spec_version is None:
         raise HTTPException(status_code=404, detail="Agent version not found")
 
+    ensure_spec_not_blocked(db, spec_version.spec_data)
+
+    screening = ensure_manual_spec_safe(spec_version.spec_data)
+
+    lock_moderation_transaction(db)
+    ensure_spec_not_blocked(db, spec_version.spec_data)
+
     compilation = Compilation(
         project_id=payload.project_id,
         spec_version_id=payload.spec_version_id,
@@ -100,6 +132,8 @@ def create_run(
         db.flush()
 
         job = Job(
+            safety_conditions=screening["conditions"],
+            screening_usage=screening["usage"],
             compilation_id=compilation.id,
             job_type="compiler_run",
             status="queued",
@@ -296,6 +330,22 @@ def download_run_files(
             detail=f"Run is {compilation.status}; there are no files to download",
         )
 
+    lock_moderation_transaction(db)
+
+    stored_spec = db.get(
+        SpecVersion,
+        compilation.spec_version_id,
+    )
+
+    if stored_spec is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Spec version unavailable",
+        )
+
+    ensure_spec_not_blocked(db, stored_spec.spec_data)
+
+
     artifacts = db.query(Artifact).filter(
         Artifact.compilation_id == compilation.id
     ).all()
@@ -343,6 +393,8 @@ def download_run_files(
             detail="Artifact files are unavailable",
         ) from None
 
+    ensure_package_not_blocked(db, package.checksum)
+
     return Response(
         content=package.data,
         media_type="application/zip",
@@ -386,6 +438,22 @@ def create_package_download_link(
             detail="Run is not completed",
         )
 
+    lock_moderation_transaction(db)
+
+    stored_spec = db.get(
+        SpecVersion,
+        compilation.spec_version_id,
+    )
+
+    if stored_spec is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Spec version unavailable",
+        )
+
+    ensure_spec_not_blocked(db, stored_spec.spec_data)
+
+
     package = get_package(db, run_id)
 
     if package is None:
@@ -393,6 +461,8 @@ def create_package_download_link(
             status_code=404,
             detail="Package not available in object storage",
         )
+
+    ensure_package_not_blocked(db, package.checksum)
 
     try:
         storage = PackageStorage.from_env()

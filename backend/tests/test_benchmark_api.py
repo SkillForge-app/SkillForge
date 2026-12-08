@@ -1,3 +1,4 @@
+import json
 from backend.tests.database_guard import is_safe_test_database
 
 import os
@@ -25,7 +26,15 @@ engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
 @pytest.fixture
-def client(auth_headers_factory):
+def client(auth_headers_factory, monkeypatch):
+    from backend.app.api.routes import benchmark
+
+    monkeypatch.setattr(
+        benchmark,
+        "ensure_manual_spec_safe",
+        lambda spec: {"conditions": [], "usage": {"cost_usd": 0.0, "calls": 0}},
+    )
+
     connection = engine.connect()
     transaction = connection.begin()
     session = Session(bind=connection, join_transaction_mode="create_savepoint")
@@ -226,3 +235,84 @@ def test_benchmark_admin_quota(client, monkeypatch):
 
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.parametrize("status_code", [422, 429, 503])
+def test_be14_rejected_benchmark_creates_no_job(
+    client, monkeypatch, status_code,
+):
+    from fastapi import HTTPException
+    from unittest.mock import Mock
+
+    from backend.app.api.routes import benchmark
+    from backend.app.db.models import (
+        Project, SpecVersion, EvaluationTask, EvaluationRun,
+    )
+    from backend.tests.skillspec_fixtures import load_valid_spec
+
+    db = next(app.dependency_overrides[get_db]())
+
+    project = Project(name=f"BE14 Benchmark {uuid4()}")
+    db.add(project)
+    db.flush()
+
+    spec = SpecVersion(
+        project_id=project.id,
+        version_number=1,
+        spec_data=json.loads(json.dumps(load_valid_spec(), default=str)),
+    )
+
+    task = EvaluationTask(
+        name=f"BE14-{uuid4()}",
+        task_type="code_generation",
+        config={},
+    )
+
+    db.add_all([spec, task])
+    db.commit()
+
+    runs_before = db.query(EvaluationRun).count()
+
+    screen = Mock(side_effect=HTTPException(
+        status_code=status_code,
+        detail="Safety screening rejected.",
+    ))
+
+    enqueue = Mock()
+
+    monkeypatch.setattr(
+        benchmark,
+        "enforce_user_quota",
+        Mock(),
+    )
+
+    monkeypatch.setattr(
+        benchmark,
+        "ensure_manual_spec_safe",
+        screen,
+    )
+
+    monkeypatch.setattr(
+        benchmark.skills_queue,
+        "enqueue",
+        enqueue,
+    )
+
+    response = client.post(
+        "/api/v1/benchmark/runs",
+        json={
+            "task_id": str(task.id),
+            "spec_version_id": str(spec.id),
+            "platform": "claude_code",
+            "live": True,
+        },
+    )
+
+    assert response.status_code == status_code, response.text
+
+    screen.assert_called_once()
+    enqueue.assert_not_called()
+
+    db.expire_all()
+
+    assert db.query(EvaluationRun).count() == runs_before

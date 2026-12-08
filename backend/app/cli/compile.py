@@ -4,6 +4,7 @@ from pathlib import Path
 
 from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
 from backend.app.compiler.compilers.codex_compiler import CodexCompiler
+from backend.app.pipeline.spec_safety_adapter import ensure_manual_spec_safe
 from backend.app.services.package_builder import build_package
 from backend.app.spec.validator import load_spec
 
@@ -25,9 +26,14 @@ def compile_skill(
     if compiler_class is None:
         raise ValueError("Unsupported platform")
 
-    generated = compiler_class().compile(
-        spec.model_dump(mode="json")
-    )
+    if output.exists() or output.is_symlink():
+        raise FileExistsError("Refusing to overwrite existing package")
+
+    spec_data = spec.model_dump(mode="json")
+
+    ensure_manual_spec_safe(spec_data)
+
+    generated = compiler_class().compile(spec_data)
 
     package = build_package({
         name: content.encode("utf-8")

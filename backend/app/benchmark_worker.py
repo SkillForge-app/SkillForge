@@ -23,6 +23,7 @@ from backend.app.compiler.platform_schema import (
     CLAUDE_CODE_SCHEMA,
     CODEX_SCHEMA,
 )
+from backend.app.services.job_safety import ensure_job_safe
 from backend.app.core.config import settings  # noqa: E402
 from backend.app.core.benchmark_security import (  # noqa: E402
     validate_benchmark_config,
@@ -45,6 +46,11 @@ from backend.app.core.job_observability import (  # noqa: E402
     observe_queue_job,
 )
 
+
+from backend.app.services.screening_usage import (
+    merge_screening_usage,
+    require_screening_cost,
+)
 
 logger = logging.getLogger("skillforge.benchmark_worker")
 COMPILERS = {
@@ -76,6 +82,8 @@ def _execute_benchmark_job(
     observation: JobObservation,
 ) -> None:
     db = SessionLocal()
+    screening_usage = {}
+    usage_data = None
     try:
         run = db.get(EvaluationRun, UUID(run_id))
         if run is None or run.status != "queued":
@@ -93,6 +101,32 @@ def _execute_benchmark_job(
             raise ValueError("Benchmark task was not found.")
         if spec_version is None:
             raise ValueError("Spec version was not found.")
+        ensure_job_safe(
+            db,
+            spec_version.spec_data,
+            run.safety_conditions,
+            run.screening_usage,
+        )
+
+        config = dict(task.config or {})
+        config.update(run.config or {})
+        validate_benchmark_config(config)
+
+        from backend.app.services.usage_limits import resolve_skill_budget
+
+        budget_usd = resolve_skill_budget(
+            config.get("budget_usd"),
+            get_ai_budget_limit(),
+        )
+        spent_usd = require_screening_cost(run.screening_usage)
+        screening_usage = dict(run.screening_usage or {})
+
+        usage_data = dict(screening_usage)
+        observation.cost_usd = spent_usd
+
+        if spent_usd >= budget_usd:
+            raise ValueError("Skill budget exceeded before benchmark.")
+
         compiler_entry = COMPILERS.get(run.platform) if run.platform is not None else None
         if compiler_entry is None:
             raise ValueError(f"Unsupported platform: {run.platform}")
@@ -109,10 +143,6 @@ def _execute_benchmark_job(
         ).hexdigest()
         run.instructions_hash = instructions_hash
         db.commit()
-        config = dict(task.config or {})
-        config.update(run.config or {})
-        validate_benchmark_config(config)
-
         skill_name = config.get("skill_name", "ai-engineer")
 
         dataset_version = validate_dataset_version(
@@ -133,12 +163,6 @@ def _execute_benchmark_job(
             / str(run.id)
         )
         output_dir.mkdir(parents=True, exist_ok=False)
-        from backend.app.services.usage_limits import resolve_skill_budget
-
-        budget_usd = resolve_skill_budget(
-            config.get("budget_usd"),
-            get_ai_budget_limit(),
-        )
         concurrency = int(config.get("concurrency", 2))
         backend_env = backend_env_name()
         previous_backend = os.environ.get(backend_env)
@@ -147,6 +171,7 @@ def _execute_benchmark_job(
         try:
             with skill_run(
                 str(run.id),
+                spent_usd=spent_usd,
                 budget_usd=budget_usd,
             ) as usage_context:
                 try:
@@ -159,9 +184,11 @@ def _execute_benchmark_job(
                         )
                     )
                 finally:
-                    observation.cost_usd = read_usage_cost(
-                        asdict(usage_context.totals)
+                    usage_data = merge_screening_usage(
+                        screening_usage,
+                        asdict(usage_context.totals),
                     )
+                    observation.cost_usd = read_usage_cost(usage_data)
         finally:
             set_gateway(None)
             if previous_backend is None:
@@ -179,7 +206,10 @@ def _execute_benchmark_job(
         report_data["report_sha256"] = report_sha256
         report_data["instructions_hash"] = instructions_hash
         report_data["platform"] = run.platform
-        usage_data = asdict(usage_context.totals)
+        usage_data = merge_screening_usage(
+            screening_usage,
+            asdict(usage_context.totals),
+        )
         observation.cost_usd = read_usage_cost(usage_data)
         calibration = report_data.get("calibration") or {}
         calibration_passed = (
@@ -262,6 +292,8 @@ def _execute_benchmark_job(
         db.rollback()
         run = db.get(EvaluationRun, UUID(run_id))
         if run is not None:
+            if usage_data is not None:
+                run.usage = usage_data
             run.status = "failed"
             run.error_message = "worker_failure: Benchmark execution failed unexpectedly."
             run.completed_at = datetime.now(timezone.utc)

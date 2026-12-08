@@ -76,6 +76,14 @@ def create_running_job(db, platform="claude_code"):
     db.flush()
 
     job = Job(
+        safety_conditions=[],
+        screening_usage={
+            "cost_usd": 0.02,
+            "calls": 1,
+            "errors": 0,
+            "input_tokens": 100,
+            "output_tokens": 20,
+        },
         compilation_id=compilation.id,
         job_type="compiler_run",
         status="running",
@@ -606,3 +614,121 @@ def test_package_storage_failure_retry(
     assert not (
         tmp_path / "workspaces" / str(compilation_id)
     ).exists()
+
+
+def test_be14_compile_rejects_takedown_after_enqueue(
+    db, tmp_path, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from backend.app.core.config import settings
+    from backend.app.services.compilation_service import COMPILERS
+    from backend.app.services.moderation_blocklist import block_spec
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+
+    job_id, compilation_id = create_running_job(db)
+
+    compilation = db.get(Compilation, compilation_id)
+    spec = db.get(SpecVersion, compilation.spec_version_id)
+
+    from uuid import uuid4
+
+    block_spec(db, uuid4(), spec.spec_data)
+    db.commit()
+
+    compiler = Mock()
+
+    monkeypatch.setitem(
+        COMPILERS,
+        "claude_code",
+        compiler,
+    )
+
+    compile_job(db, job_id)
+
+    assert db.get(Job, job_id).status == "failed"
+    assert db.get(Compilation, compilation_id).status == "failed"
+
+    compiler.assert_not_called()
+
+    assert db.execute(
+        select(Artifact).where(
+            Artifact.compilation_id == compilation_id
+        )
+    ).scalars().all() == []
+
+    assert not (tmp_path / str(compilation_id)).exists()
+
+
+@pytest.mark.parametrize(
+    "conditions,usage",
+    [
+        (None, {"cost_usd": 0.02}),
+        ([], None),
+        (["unknown_condition"], {"cost_usd": 0.02}),
+    ],
+)
+def test_be14_compile_rejects_invalid_clearance(
+    db, tmp_path, monkeypatch, conditions, usage
+):
+    from unittest.mock import Mock
+
+    from backend.app.core.config import settings
+    from backend.app.services.compilation_service import COMPILERS
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+
+    job_id, compilation_id = create_running_job(db)
+
+    job = db.get(Job, job_id)
+    job.safety_conditions = conditions
+    job.screening_usage = usage
+    db.commit()
+
+    compiler = Mock()
+
+    monkeypatch.setitem(
+        COMPILERS,
+        "claude_code",
+        compiler,
+    )
+
+    compile_job(db, job_id)
+
+    assert db.get(Job, job_id).status == "failed"
+    assert db.get(Compilation, compilation_id).status == "failed"
+
+    compiler.assert_not_called()
+
+    assert not (tmp_path / str(compilation_id)).exists()
+
+
+def test_be14_compile_preserves_allowed_conditions(
+    db, tmp_path, monkeypatch
+):
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "PACKAGE_STORAGE_ENABLED", False)
+
+    job_id, compilation_id = create_running_job(db)
+
+    job = db.get(Job, job_id)
+    job.safety_conditions = ["privacy_protection"]
+    db.commit()
+
+    compile_job(db, job_id)
+
+    db.expire_all()
+
+    job = db.get(Job, job_id)
+
+    assert job.status == "completed"
+    assert job.safety_conditions == ["privacy_protection"]
+
+    assert db.get(Compilation, compilation_id).status == "completed"
+
+    assert (
+        tmp_path / "workspaces" / str(compilation_id) / "CLAUDE.md"
+    ).is_file()

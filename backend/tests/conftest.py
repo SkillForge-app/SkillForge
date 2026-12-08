@@ -40,3 +40,20 @@ def auth_headers_factory(monkeypatch):
         }
 
     return create_headers
+
+
+@pytest.fixture(autouse=True)
+def be14_external_ledger_test_storage(monkeypatch):
+    """Keep automated tests independent of external storage."""
+    from unittest.mock import Mock
+    from backend.app.services.moderation_ledger_storage import LedgerStorage
+
+    storage = LedgerStorage(Mock())
+
+    monkeypatch.setattr(
+        LedgerStorage,
+        "from_env",
+        classmethod(lambda cls: storage),
+    )
+
+    return storage

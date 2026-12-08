@@ -1055,12 +1055,50 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "409": {
+            "description": "Skill content is under moderation",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request, invalid spec or safety rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SafetyErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                    }
+                  ],
+                  "title": "Response 422 Create Run Api V1 Runs Post"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Skill budget exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafetyErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Safety provider unavailable or deadline exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafetyErrorResponse"
                 }
               }
             }
@@ -1416,6 +1454,24 @@
               }
             }
           },
+          "422": {
+            "description": "Invalid request or safety rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                    }
+                  ],
+                  "title": "Response 422 Create Design Run Api V1 Design Runs Post"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Project not found",
             "content": {
@@ -1427,7 +1483,7 @@
             }
           },
           "429": {
-            "description": "User usage quota exceeded",
+            "description": "User quota or skill budget exceeded",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -1449,16 +1505,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1688,17 +1734,25 @@
             }
           },
           "422": {
-            "description": "Unknown question or invalid request",
+            "description": "Invalid answers or safety rejection",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                    }
+                  ],
+                  "title": "Response 422 Answer Design Run Api V1 Design Runs  Run Id  Answers Post"
                 }
               }
             }
           },
           "429": {
-            "description": "User usage quota exceeded",
+            "description": "User quota or skill budget exceeded",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -2001,18 +2055,39 @@
               }
             }
           },
-          "422": {
-            "description": "Repository project mismatch",
+          "409": {
+            "description": "Skill content is under moderation",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request, configuration or safety rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SafetyErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                    }
+                  ],
+                  "title": "Response 422 Create Benchmark Run Api V1 Benchmark Runs Post"
                 }
               }
             }
           },
           "429": {
-            "description": "User usage quota exceeded",
+            "description": "Skill budget or user quota exceeded",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -2023,17 +2098,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SafetyErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    }
+                  ],
+                  "title": "Response 429 Create Benchmark Run Api V1 Benchmark Runs Post"
                 }
               }
             }
           },
           "503": {
-            "description": "Worker queue unavailable",
+            "description": "Safety provider or worker queue unavailable",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SafetyErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    }
+                  ],
+                  "title": "Response 503 Create Benchmark Run Api V1 Benchmark Runs Post"
                 }
               }
             }
@@ -3418,6 +3509,102 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/registry/skills/{skill_id}/takedown": {
+      "post": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "Takedown",
+        "operationId": "takedown_api_v1_registry_skills__skill_id__takedown_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "skill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Skill Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillTakedownRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillModerationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Skill not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid takedown reason",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                    }
+                  ],
+                  "title": "Response 422 Takedown Api V1 Registry Skills  Skill Id  Takedown Post"
                 }
               }
             }
@@ -5412,6 +5599,73 @@
         ],
         "title": "RunResultCreate"
       },
+      "SafetyErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "issues": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SafetyIssue"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issues"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SafetyErrorDetail"
+      },
+      "SafetyErrorResponse": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/SafetyErrorDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "SafetyErrorResponse"
+      },
+      "SafetyIssue": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "code",
+          "message"
+        ],
+        "title": "SafetyIssue"
+      },
       "ScorecardCreate": {
         "properties": {
           "metrics": {
@@ -5671,6 +5925,63 @@
         ],
         "title": "SkillMeta"
       },
+      "SkillModerationResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "is_public": {
+            "type": "boolean",
+            "title": "Is Public"
+          },
+          "taken_down_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taken Down At"
+          },
+          "taken_down_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taken Down By"
+          },
+          "takedown_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Takedown Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "is_public",
+          "taken_down_at",
+          "taken_down_by",
+          "takedown_reason"
+        ],
+        "title": "SkillModerationResponse"
+      },
       "SkillRequestAnswers": {
         "properties": {
           "answers": {
@@ -5923,6 +6234,20 @@
         ],
         "title": "SkillSpec",
         "description": "A platform-neutral skill, compiled into Claude, Codex, ChatGPT or generic packages."
+      },
+      "SkillTakedownRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "SkillTakedownRequest"
       },
       "SkillVersionCreate": {
         "properties": {

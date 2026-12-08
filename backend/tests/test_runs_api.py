@@ -27,7 +27,15 @@ engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
 @pytest.fixture
-def client(auth_headers_factory):
+def client(auth_headers_factory, monkeypatch):
+    from backend.app.api.routes import runs
+
+    monkeypatch.setattr(
+        runs,
+        "ensure_manual_spec_safe",
+        lambda spec: {"conditions": [], "usage": {"cost_usd": 0.0, "calls": 0}},
+    )
+
     connection = engine.connect()
     transaction = connection.begin()
     session = Session(bind=connection, join_transaction_mode="create_savepoint")
@@ -307,3 +315,64 @@ def test_compilation_cross_user_authorization(
     response = client.get(f"/api/v1/runs/{run_id}")
 
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("status_code", [422, 429, 503])
+def test_be14_rejected_compile_creates_no_job(
+    client, monkeypatch, status_code,
+):
+    from fastapi import HTTPException
+    from unittest.mock import Mock
+
+    from backend.app.api.routes import runs
+    from backend.app.db.models import Compilation, Job
+
+    project = client.post(
+        "/api/v1/projects",
+        json={"name": f"BE14 Safety {uuid4()}"},
+    )
+
+    assert project.status_code == 201, project.text
+
+    project_id = project.json()["id"]
+
+    version = client.post(
+        f"/api/v1/projects/{project_id}/versions",
+        json={"spec": load_valid_spec()},
+    )
+
+    assert version.status_code == 201, version.text
+
+    db = next(app.dependency_overrides[get_db]())
+
+    compilations_before = db.query(Compilation).count()
+    jobs_before = db.query(Job).count()
+
+    screen = Mock(side_effect=HTTPException(
+        status_code=status_code,
+        detail="Safety screening rejected.",
+    ))
+
+    monkeypatch.setattr(
+        runs,
+        "ensure_manual_spec_safe",
+        screen,
+    )
+
+    response = client.post(
+        "/api/v1/runs",
+        json={
+            "project_id": project_id,
+            "spec_version_id": version.json()["id"],
+            "target_platform": "claude_code",
+        },
+    )
+
+    assert response.status_code == status_code, response.text
+
+    screen.assert_called_once()
+
+    db.expire_all()
+
+    assert db.query(Compilation).count() == compilations_before
+    assert db.query(Job).count() == jobs_before

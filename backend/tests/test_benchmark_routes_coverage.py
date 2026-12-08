@@ -128,7 +128,7 @@ def test_benchmark_queue_failure(
                 config={},
                 dataset_version="1.0.0",
             ),
-            SpecVersion: Mock(),
+            SpecVersion: Mock(spec_data={"skill": {"name": "test-skill"}}),
         },
     )
 
@@ -229,4 +229,26 @@ def be13_test_admin():
         id=uuid4(),
         role="admin",
         is_active=True,
+    )
+
+
+@pytest.fixture(autouse=True)
+def be14_mock_benchmark_safety(monkeypatch):
+    monkeypatch.setattr(
+        benchmark,
+        "ensure_spec_not_blocked",
+        Mock(),
+    )
+    monkeypatch.setattr(
+        benchmark,
+        "lock_moderation_transaction",
+        Mock(),
+    )
+    monkeypatch.setattr(
+        benchmark,
+        "ensure_manual_spec_safe",
+        Mock(return_value={
+            "conditions": [],
+            "usage": {"cost_usd": 0.0, "calls": 0},
+        }),
     )

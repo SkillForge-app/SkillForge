@@ -122,6 +122,14 @@ def create_run(
         lambda *args, **kwargs: None,
     )
 
+    monkeypatch.setattr(
+        "backend.app.api.routes.benchmark.ensure_manual_spec_safe",
+        lambda *args, **kwargs: {
+            "conditions": [],
+            "usage": {"cost_usd": 0.0, "calls": 0},
+        },
+    )
+
     response = client.post(
         "/api/v1/benchmark/runs",
         json={

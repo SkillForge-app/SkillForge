@@ -16,6 +16,10 @@ from sqlalchemy.sql.elements import ColumnClause
 from backend.app.db.models import Skill, SkillVersion, User
 from backend.app.spec.models import SkillSpec
 from backend.app.spec.validator import validate_spec
+from backend.app.services.moderation_blocklist import (
+    ensure_spec_not_blocked,
+    lock_moderation_transaction,
+)
 
 
 def get_owned_skill(
@@ -76,7 +80,16 @@ def create_version(
     user: User,
     spec: SkillSpec,
 ) -> SkillVersion:
+    lock_moderation_transaction(db)
+
     skill = get_owned_skill(db, skill_id, user)
+
+    if skill.taken_down_at is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Skill is under administrative moderation",
+        )
+
 
     if spec.skill.name != skill.name:
         raise HTTPException(
@@ -115,6 +128,11 @@ def create_version(
             raise HTTPException(
                 409, "Skill version already exists"
             )
+
+    if skill.is_public:
+        ensure_spec_not_blocked(
+            db, spec.model_dump(mode="json")
+        )
 
     vector = (
         embed_text(skill_embedding_text(spec))
@@ -190,7 +208,24 @@ def publish_skill(
     skill_id: UUID,
     user: User,
 ) -> Skill:
+    lock_moderation_transaction(db)
+
     skill = get_owned_skill(db, skill_id, user)
+
+    if skill.taken_down_at is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Skill is under administrative moderation",
+        )
+
+
+    versions = db.scalars(
+        select(SkillVersion)
+        .where(SkillVersion.skill_id == skill.id)
+    ).all()
+
+    for version in versions:
+        ensure_spec_not_blocked(db, version.spec_data)
 
     if skill.is_public:
         return skill
@@ -229,6 +264,10 @@ def publish_skill(
         raise HTTPException(
             409, "A published skill with this name already exists"
         )
+
+    ensure_spec_not_blocked(
+        db, result.spec.model_dump(mode="json")
+    )
 
     vector = embed_text(
         skill_embedding_text(result.spec)

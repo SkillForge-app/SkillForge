@@ -103,6 +103,14 @@ def test_failed_upload_does_not_create_record():
 def test_download_link(monkeypatch):
     db = Mock()
     db.get.return_value.status = "completed"
+    db.get.return_value.spec_data = {
+        "skill": {
+            "name": "test-skill",
+            "version": "1.0",
+        }
+    }
+    db.execute.return_value.scalar_one.return_value = False
+
 
     package = Mock()
     package.id = uuid4()
@@ -166,6 +174,14 @@ def test_incomplete_run():
 def test_missing_package():
     db = Mock()
     db.get.return_value.status = "completed"
+    db.get.return_value.spec_data = {
+        "skill": {
+            "name": "test-skill",
+            "version": "1.0",
+        }
+    }
+    db.execute.return_value.scalar_one.return_value = False
+
     db.scalar.return_value = None
 
     with pytest.raises(HTTPException) as error:
@@ -177,6 +193,14 @@ def test_missing_package():
 def test_storage_unavailable(monkeypatch):
     db = Mock()
     db.get.return_value.status = "completed"
+    db.get.return_value.spec_data = {
+        "skill": {
+            "name": "test-skill",
+            "version": "1.0",
+        }
+    }
+    db.execute.return_value.scalar_one.return_value = False
+
 
     def unavailable():
         raise RuntimeError("Storage unavailable")
@@ -203,6 +227,14 @@ def test_download_link_http(monkeypatch):
     run_id = uuid4()
     db = Mock()
     db.get.return_value.status = "completed"
+    db.get.return_value.spec_data = {
+        "skill": {
+            "name": "test-skill",
+            "version": "1.0",
+        }
+    }
+    db.execute.return_value.scalar_one.return_value = False
+
 
     package = Mock()
     package.id = uuid4()
