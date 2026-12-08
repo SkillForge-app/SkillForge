@@ -19,6 +19,16 @@ from datetime import timedelta
 
 from backend.app.schemas.packages import PackageDownloadResponse
 from backend.app.services.package_service import get_package
+from backend.app.services.moderation_blocklist import (
+    ensure_spec_not_blocked,
+    ensure_package_not_blocked,
+    lock_moderation_transaction,
+)
+from backend.app.services.moderation_blocklist import (
+    ensure_spec_not_blocked,
+    ensure_package_not_blocked,
+    lock_moderation_transaction,
+)
 from backend.app.services.package_storage import (
     DOWNLOAD_TTL_SECONDS,
     PackageStorage,
@@ -296,6 +306,36 @@ def download_run_files(
             detail=f"Run is {compilation.status}; there are no files to download",
         )
 
+    lock_moderation_transaction(db)
+
+    stored_spec = db.get(
+        SpecVersion,
+        compilation.spec_version_id,
+    )
+
+    if stored_spec is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Spec version unavailable",
+        )
+
+    ensure_spec_not_blocked(db, stored_spec.spec_data)
+
+    lock_moderation_transaction(db)
+
+    stored_spec = db.get(
+        SpecVersion,
+        compilation.spec_version_id,
+    )
+
+    if stored_spec is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Spec version unavailable",
+        )
+
+    ensure_spec_not_blocked(db, stored_spec.spec_data)
+
     artifacts = db.query(Artifact).filter(
         Artifact.compilation_id == compilation.id
     ).all()
@@ -343,6 +383,10 @@ def download_run_files(
             detail="Artifact files are unavailable",
         ) from None
 
+    ensure_package_not_blocked(db, package.checksum)
+
+    ensure_package_not_blocked(db, package.checksum)
+
     return Response(
         content=package.data,
         media_type="application/zip",
@@ -386,6 +430,36 @@ def create_package_download_link(
             detail="Run is not completed",
         )
 
+    lock_moderation_transaction(db)
+
+    stored_spec = db.get(
+        SpecVersion,
+        compilation.spec_version_id,
+    )
+
+    if stored_spec is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Spec version unavailable",
+        )
+
+    ensure_spec_not_blocked(db, stored_spec.spec_data)
+
+    lock_moderation_transaction(db)
+
+    stored_spec = db.get(
+        SpecVersion,
+        compilation.spec_version_id,
+    )
+
+    if stored_spec is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Spec version unavailable",
+        )
+
+    ensure_spec_not_blocked(db, stored_spec.spec_data)
+
     package = get_package(db, run_id)
 
     if package is None:
@@ -393,6 +467,10 @@ def create_package_download_link(
             status_code=404,
             detail="Package not available in object storage",
         )
+
+    ensure_package_not_blocked(db, package.checksum)
+
+    ensure_package_not_blocked(db, package.checksum)
 
     try:
         storage = PackageStorage.from_env()

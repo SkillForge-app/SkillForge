@@ -16,7 +16,10 @@ from sqlalchemy.sql.elements import ColumnClause
 from backend.app.db.models import Skill, SkillVersion, User
 from backend.app.spec.models import SkillSpec
 from backend.app.spec.validator import validate_spec
-from backend.app.services.moderation_blocklist import ensure_spec_not_blocked
+from backend.app.services.moderation_blocklist import (
+    ensure_spec_not_blocked,
+    lock_moderation_transaction,
+)
 
 
 def get_owned_skill(
@@ -77,6 +80,8 @@ def create_version(
     user: User,
     spec: SkillSpec,
 ) -> SkillVersion:
+    lock_moderation_transaction(db)
+
     skill = get_owned_skill(db, skill_id, user)
 
     if skill.taken_down_at is not None:
@@ -203,6 +208,8 @@ def publish_skill(
     skill_id: UUID,
     user: User,
 ) -> Skill:
+    lock_moderation_transaction(db)
+
     skill = get_owned_skill(db, skill_id, user)
 
     if skill.taken_down_at is not None:

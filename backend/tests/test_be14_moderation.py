@@ -361,3 +361,107 @@ def test_fingerprint_is_independent_of_name_and_version():
     second["skill"]["version"] = "2.0"
 
     assert fingerprint_spec(first) == fingerprint_spec(second)
+
+
+def test_package_checksum_remains_blocked_after_deletion(setup):
+    from fastapi import HTTPException
+    from sqlalchemy import select
+
+    from backend.app.db.models import Package, SkillVersion
+    from backend.app.services.moderation_blocklist import (
+        ensure_package_not_blocked,
+    )
+
+    client, db, owner, admin = setup
+
+    skill = create(client)
+    publish(client, skill["id"])
+
+    version = db.scalar(
+        select(SkillVersion).where(
+            SkillVersion.skill_id == UUID(skill["id"])
+        )
+    )
+
+    assert version is not None
+
+    checksum = "b" * 64
+
+    package = Package(
+        skill_version_id=version.id,
+        target_platform="claude_code",
+        storage_key="test/package.zip",
+        checksum=checksum,
+    )
+
+    db.add(package)
+    db.commit()
+
+    ensure_package_not_blocked(db, checksum)
+
+    admin.role = "admin"
+    db.commit()
+
+    app.dependency_overrides[get_current_user] = lambda: admin
+
+    response = client.post(
+        f"{BASE}/{skill['id']}/takedown",
+        json={"reason": "Policy violation"},
+    )
+
+    assert response.status_code == 200
+
+    with pytest.raises(HTTPException) as error:
+        ensure_package_not_blocked(db, checksum)
+
+    assert error.value.status_code == 409
+
+    db.delete(package)
+    db.commit()
+
+    with pytest.raises(HTTPException) as error:
+        ensure_package_not_blocked(db, checksum)
+
+    assert error.value.status_code == 409
+
+    ensure_package_not_blocked(db, "c" * 64)
+
+
+def test_takedown_audit_is_recorded_once(setup):
+    client, db, owner, admin = setup
+
+    skill = create(client)
+    publish(client, skill["id"])
+
+    admin.role = "admin"
+    db.commit()
+
+    app.dependency_overrides[get_current_user] = lambda: admin
+
+    for reason in ("Policy violation", "Repeated request"):
+        response = client.post(
+            f"{BASE}/{skill['id']}/takedown",
+            json={"reason": reason},
+        )
+
+        assert response.status_code == 200
+
+    records = db.execute(
+        text("""
+            SELECT skill_id, admin_id, action,
+                   reason, created_at
+            FROM moderation_audit_log
+            WHERE skill_id = :skill_id
+        """),
+        {"skill_id": skill["id"]},
+    ).mappings().all()
+
+    assert len(records) == 1
+
+    record = records[0]
+
+    assert str(record["skill_id"]) == skill["id"]
+    assert record["admin_id"] == admin.id
+    assert record["action"] == "takedown"
+    assert record["reason"] == "Policy violation"
+    assert record["created_at"] is not None
