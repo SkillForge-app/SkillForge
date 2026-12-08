@@ -16,6 +16,7 @@ from sqlalchemy.sql.elements import ColumnClause
 from backend.app.db.models import Skill, SkillVersion, User
 from backend.app.spec.models import SkillSpec
 from backend.app.spec.validator import validate_spec
+from backend.app.services.moderation_blocklist import ensure_spec_not_blocked
 
 
 def get_owned_skill(
@@ -122,6 +123,11 @@ def create_version(
             raise HTTPException(
                 409, "Skill version already exists"
             )
+
+    if skill.is_public:
+        ensure_spec_not_blocked(
+            db, spec.model_dump(mode="json")
+        )
 
     vector = (
         embed_text(skill_embedding_text(spec))
@@ -243,6 +249,10 @@ def publish_skill(
         raise HTTPException(
             409, "A published skill with this name already exists"
         )
+
+    ensure_spec_not_blocked(
+        db, result.spec.model_dump(mode="json")
+    )
 
     vector = embed_text(
         skill_embedding_text(result.spec)

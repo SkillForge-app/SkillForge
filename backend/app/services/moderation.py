@@ -7,7 +7,8 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.db.models import Skill, User
+from backend.app.db.models import Skill, SkillVersion, User
+from backend.app.services.moderation_blocklist import block_spec
 
 
 def takedown_skill(
@@ -41,6 +42,14 @@ def takedown_skill(
 
     if skill.taken_down_at is not None:
         return skill
+
+    versions = db.scalars(
+        select(SkillVersion)
+        .where(SkillVersion.skill_id == skill.id)
+    ).all()
+
+    for version in versions:
+        block_spec(db, skill.id, version.spec_data)
 
     skill.is_public = False
     skill.taken_down_at = datetime.now(timezone.utc)

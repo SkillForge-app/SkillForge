@@ -202,3 +202,162 @@ def test_database_prevents_public_takedown(published_skill):
         with db.begin_nested():
             item.is_public = True
             db.flush()
+
+
+def test_takedown_hides_nearest_semantic_match(setup):
+    import json
+
+    client, db, owner, admin = setup
+
+    blocked = create(client)
+    publish(client, blocked["id"])
+
+    public_ids = set()
+
+    for _ in range(10):
+        public = create(client)
+        publish(client, public["id"])
+        public_ids.add(public["id"])
+
+        db.execute(
+            text("""
+                UPDATE skill_registry_embeddings
+                SET embedding = CAST(:vector AS vector)
+                WHERE skill_id = :skill_id
+            """),
+            {
+                "vector": json.dumps(
+                    [0.8, 0.6] + [0.0] * 382
+                ),
+                "skill_id": public["id"],
+            },
+        )
+
+    db.commit()
+
+    # The blocked candidate is the exact nearest match.
+    response = client.get(
+        f"{BASE}/semantic-search",
+        params={"q": "LLM", "limit": 1},
+    )
+
+    assert response.status_code == 200
+    assert response.json()[0]["id"] == blocked["id"]
+
+    admin.role = "admin"
+    db.commit()
+
+    app.dependency_overrides[get_current_user] = lambda: admin
+
+    response = client.post(
+        f"{BASE}/{blocked['id']}/takedown",
+        json={"reason": "Moderation regression test"},
+    )
+
+    assert response.status_code == 200
+
+    response = client.get(
+        f"{BASE}/semantic-search",
+        params={"q": "LLM", "limit": 10},
+    )
+
+    assert response.status_code == 200
+
+    returned = {item["id"] for item in response.json()}
+
+    assert blocked["id"] not in returned
+    assert returned == public_ids
+
+    response = client.get(
+        f"{BASE}/search",
+        params={"q": "LLM", "limit": 100},
+    )
+
+    assert response.status_code == 200
+    assert blocked["id"] not in {
+        item["id"] for item in response.json()
+    }
+
+    retained = db.execute(
+        text("""
+            SELECT count(*)
+            FROM skill_registry_embeddings
+            WHERE skill_id = :skill_id
+        """),
+        {"skill_id": blocked["id"]},
+    ).scalar_one()
+
+    assert retained == 1
+
+
+@pytest.mark.parametrize("rename", [False, True])
+def test_blocklist_prevents_republication(setup, rename):
+    from copy import deepcopy
+
+    client, db, owner, admin = setup
+
+    data = payload()
+
+    original = create(client, data)
+    publish(client, original["id"])
+
+    admin.role = "admin"
+    db.commit()
+
+    app.dependency_overrides[get_current_user] = lambda: admin
+
+    response = client.post(
+        f"{BASE}/{original['id']}/takedown",
+        json={"reason": "Policy violation"},
+    )
+
+    assert response.status_code == 200
+
+    count = db.execute(
+        text("""
+            SELECT count(*)
+            FROM moderation_blocklist
+            WHERE skill_id = :skill_id
+        """),
+        {"skill_id": original["id"]},
+    ).scalar_one()
+
+    assert count >= 1
+
+    duplicate = deepcopy(data)
+
+    if rename:
+        duplicate["spec"]["skill"]["name"] += "-copy"
+        duplicate["spec"]["skill"]["version"] = "2.0"
+
+    app.dependency_overrides[get_current_user] = lambda: owner
+
+    recreated = create(client, duplicate)
+
+    assert recreated["id"] != original["id"]
+
+    response = client.post(
+        f"{BASE}/{recreated['id']}/publish"
+    )
+
+    assert response.status_code == 409
+
+    response = client.get(
+        f"{BASE}/{recreated['id']}"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_public"] is False
+
+
+def test_fingerprint_is_independent_of_name_and_version():
+    from copy import deepcopy
+    from backend.app.services.moderation_blocklist import fingerprint_spec
+
+    first = payload()["spec"]
+    second = deepcopy(first)
+
+    second["skill"]["name"] = "renamed-skill"
+    second["skill"]["version"] = "2.0"
+
+    assert fingerprint_spec(first) == fingerprint_spec(second)
