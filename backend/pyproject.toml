@@ -28,6 +28,9 @@ dependencies = [
     "prometheus-client>=0.26,<1",
 ]
 
+[project.scripts]
+skillforge = "backend.app.cli.main:main"
+
 [dependency-groups]
 dev = [
     "hypothesis>=6.170.14",
