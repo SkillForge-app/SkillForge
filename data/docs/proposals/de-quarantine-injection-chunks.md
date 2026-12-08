@@ -2,7 +2,7 @@
 
 Status: **draft, version 5, 2 December 2026** (version 4: 29 November; AI's screening decision of 30 November is below). **Nothing is applied, and the SQL below does not yet hold the screening decision.** Version 5 changes only `release_quarantined` and the review log, with Zaid's three conditions (see "Tested"). It adds three tables in `knowledge`: **Backend and AI (Zaid) must approve**. See "Tested" for what was tried and its limits.
 
-## AI's answers (recorded 7 December 2026)
+## AI's answers (5 December 2026)
 
 - **AI approves version 5 on three conditions, to be met before it is applied.** None is met yet:
   1. the 60 checks of version 4 are run again on version 5;
