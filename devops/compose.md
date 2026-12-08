@@ -414,22 +414,24 @@ own codespace, and each forwarded port is Private, so only its owner can open it
 **1. Create one.** On github.com: SkillForge-app/SkillForge → **Code** → **Codespaces** → **⋯** → **New with
 options**. Pick the branch integration day runs from (`DevOps` until it's merged into `main`) and the
 **2-core** machine (8 GB RAM, 32 GB disk), the smallest. Or from a terminal:
-`gh codespace create -R SkillForge-app/SkillForge -b DevOps` (it asks for the machine type). The first start
-runs `devops/demo/post-create.sh`: uv, the sources and every image. Wait for "post-create: done" in the
-creation log before the next step.
+`gh codespace create -R SkillForge-app/SkillForge -b DevOps -m basicLinux32gb`. The first start runs
+`devops/demo/post-create.sh`: uv, the sources and the images. Wait for "post-create: done" in the creation log
+before the next step. Create it the day before: the first creation is slow. Settings, quota and who pays:
+[docs/devops/demo-codespaces.md](../docs/devops/demo-codespaces.md).
 
-**Machine size: 2-core is enough.** Measured on 8 December 2026 on Docker Desktop, with the whole stack built
-from scratch (`--no-cache`) and then `integration-day.sh up` (memory sampled every 3 s):
+**Machine size: 2-core (8 GB) is enough; teams don't need a bigger one.** Two measurements added up:
 
-| | Measured | 2-core codespace |
+| | Measured | Where |
 |---|---|---|
-| Memory, the stack running (api, worker, compile-worker, web, objectstore, postgres, redis) | about 0.7 GB | 8 GB |
-| Memory, the build's peak above that | about 1.3 GB more | |
-| Disk: images (about 4 GB: api and worker share theirs) and the build cache one build leaves (about 4.2 GB) | about 8 GB | 32 GB |
+| The editor server and the dev container, before the stack | about 2.5 GB | a real 2-core codespace (demo-codespaces.md, "Measured") |
+| The integration-day stack running (api, worker, compile-worker, web, objectstore, postgres, redis) | about 0.7 GB | Docker Desktop, 8 Dec 2026 |
+| A from-scratch build's peak, above that | about 1.3 GB more | Docker Desktop, 8 Dec 2026, `--no-cache`, sampled every 3 s |
+| Monitoring (`DEMO_MONITORING=1`) | about 0.4 GB | [monitoring.md](monitoring.md) |
+| **Peak in a codespace: build, or stack plus monitoring** | **about 3.6 to 4.5 GB of 8** | |
+| Disk: the dev container (3.4 GB), images (about 4 GB: api and worker share theirs), build cache (about 4.2 GB), monitoring images (2.7 GB) | about 14 GB of 32 | `docker builder prune` frees the cache |
 
-Monitoring (`DEMO_MONITORING=1`, Prometheus, Alertmanager, Grafana) wasn't part of this measurement; it should fit in
-the 5 GB or more left. Two cores make the first build slower than on a laptop (the build wasn't timed on 2 cores);
-later runs reuse the cache. Pick 4-core only to build faster, not for memory.
+The whole stack hasn't run in a real codespace yet: `… check` there is the first time. Two cores make the
+first build slower than on a laptop; later runs reuse the cache. Pick 4-core only to build faster.
 
 **2. The one command,** in the codespace's terminal:
 
