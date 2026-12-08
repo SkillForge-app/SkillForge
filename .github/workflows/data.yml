@@ -1,7 +1,9 @@
 # Data Engineering CI (OPS-02), called by ci.yml when data/ changed.
 # Skeleton: devops/ci/run-project.sh finds the project type and runs install, lint and tests if they
 # exist. Data Engineering replaces or extends these steps when it needs more.
-# Tests run against a real PostgreSQL + pgvector, and the job fails if any test is skipped.
+# build: tests run against a real PostgreSQL + pgvector, and the job fails if any test is skipped.
+# ai-real: the `ai_real` tests that build deselects (data/pyproject.toml addopts), against AI's real
+# code installed as a package, on a closed network (data/docs/ai-install.md).
 name: data
 
 on:
@@ -84,4 +86,119 @@ jobs:
           for line in skipped:
               print(f"::error::skipped: {line}")
           sys.exit(1 if skipped else 0)
+          EOF
+
+  ai-real:
+    name: ai-real
+    # Data Engineering's contract tests of skillforge_data/adapters/ai.py against AI's real code (the
+    # `ai_real` marker; `build` deselects them). AI's code is installed the way python.Dockerfile does
+    # it: data/ first, then AI's locked set, hash-checked, with --no-deps (where both pin a package,
+    # AI's version wins, as in the worker image), then ai/ as the editable `skillforge` package built
+    # by the hash-pinned hatchling. Never `pip install skillforge`: that name on PyPI is not ours.
+    # The tests skip (importorskip) when AI's package is missing, so the job fails unless at least
+    # AI_REAL_MIN of them passed and none was skipped.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      UV_PYTHON: "3.11"
+      # The number of ai_real tests in data/tests/test_ai_adapter_real.py. Raise it when DE adds some.
+      AI_REAL_MIN: "7"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the ai_real tests are in this branch
+        id: present
+        run: |
+          if [ ! -f data/tests/test_ai_adapter_real.py ]; then
+            echo "::notice::data/ has no ai_real tests in this branch; nothing to run"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          elif [ ! -f ai/pyproject.toml ] || [ ! -f ai/uv.lock ]; then
+            echo "::error::data/ has ai_real tests but ai/ is not in this branch, so they cannot run"
+            exit 1
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        if: steps.present.outputs.present == 'true'
+        with:
+          version: "0.13.0"
+          enable-cache: true
+          cache-dependency-glob: |
+            data/pyproject.toml
+            ai/uv.lock
+            devops/docker/ai-build-requirements.txt
+
+      - name: Install data/, then AI's locked dependencies and ai/ (as python.Dockerfile)
+        if: steps.present.outputs.present == 'true'
+        env:
+          VENV_PY: ${{ github.workspace }}/data/.venv/bin/python
+          WORK: ${{ runner.temp }}/ai-real
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK/wheels"
+          echo "::group::data/ with its dev extra"
+          (cd data && uv venv && uv pip install --python "$VENV_PY" -e ".[dev]")
+          echo "::endgroup::"
+          echo "::group::AI's locked set (the worker image's: --no-dev --extra pgvector), hash-checked"
+          (cd ai && uv export --locked --no-dev --no-emit-project --extra pgvector \
+            --format requirements-txt --output-file "$WORK/ai-requirements.txt" > /dev/null)
+          uv pip install --python "$VENV_PY" --require-hashes --no-deps --requirement "$WORK/ai-requirements.txt"
+          echo "::endgroup::"
+          echo "::group::ai/ as the editable skillforge package (hatchling in a throwaway venv)"
+          uv venv "$WORK/build"
+          uv pip install --python "$WORK/build/bin/python" --require-hashes --no-deps \
+            --requirement devops/docker/ai-build-requirements.txt
+          (cd ai && "$WORK/build/bin/python" -c \
+            "import sys, hatchling.build as b; print(b.build_editable(sys.argv[1]))" "$WORK/wheels")
+          "$WORK/build/bin/python" -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); [print(n, '->', z.read(n).decode().strip()) for n in z.namelist() if n.endswith('.pth')]" "$WORK"/wheels/*.whl
+          uv pip install --python "$VENV_PY" --no-deps "$WORK"/wheels/*.whl
+          echo "::endgroup::"
+          uv pip check --python "$VENV_PY"
+          # From outside the checkout, with no PYTHONPATH: `core` must import through the package's .pth.
+          (cd "$WORK" && "$VENV_PY" -c "import core.knowledge, core.llm; print('core from', core.__file__)")
+
+      - name: pytest -m ai_real (no network)
+        if: steps.present.outputs.present == 'true'
+        working-directory: data
+        env:
+          JUNIT: ${{ runner.temp }}/ai-real/junit.xml
+          # LiteLLM must not fetch its price map, and nothing may download the embedding model.
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
+          HF_HUB_OFFLINE: "1"
+        # A network namespace with only loopback, as ai.yml: any outbound connection fails.
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare --map-root-user --net sh -c '
+            ip link set lo up
+            if curl -sS --max-time 5 -o /dev/null https://pypi.org 2>/dev/null; then
+              echo "network is still reachable" >&2
+              exit 1
+            fi
+            exec .venv/bin/python -m pytest -m ai_real -rs -p no:cacheprovider --junitxml="$JUNIT"
+          '
+
+      - name: Fail unless at least AI_REAL_MIN ai_real tests ran, none skipped
+        if: steps.present.outputs.present == 'true'
+        env:
+          JUNIT: ${{ runner.temp }}/ai-real/junit.xml
+        run: |
+          python3 - "$JUNIT" "$AI_REAL_MIN" <<'EOF'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse(sys.argv[1]).getroot()
+          minimum = int(sys.argv[2])
+          cases = list(root.iter("testcase"))
+          skipped = [c for c in cases if c.find("skipped") is not None]
+          bad = [c for c in cases if c.find("failure") is not None or c.find("error") is not None]
+          passed = len(cases) - len(skipped) - len(bad)
+          print(f"ai_real: {len(cases)} test(s), {passed} passed, {len(skipped)} skipped, {len(bad)} failed")
+          for c in skipped:
+              print(f"::error::skipped: {c.get('classname')}::{c.get('name')}: {c.find('skipped').get('message', '')}")
+          if passed < minimum:
+              print(f"::error::only {passed} ai_real test(s) passed; expected at least {minimum}")
+          sys.exit(1 if skipped or bad or passed < minimum else 0)
           EOF

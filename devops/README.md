@@ -63,7 +63,9 @@ Grafana gets its HTTPS settings from `monitoring/compose.monitoring.https.yaml`.
 
 `.github/workflows/ci.yml` runs on every PR into `main` or a department branch, and every push to `main`
 (`ci-ok` is required only on `main`). `data.yml` and `backend.yml` test against a throwaway pgvector database
-(`backend.yml` runs Backend's Alembic migrations first) and fail if any test is skipped:
+(`backend.yml` runs Backend's Alembic migrations first) and fail if any test is skipped. `data.yml`'s `ai-real` job
+also runs Data Engineering's `ai_real` tests (deselected in its default run) against `ai/` installed as a package, as
+`python.Dockerfile` installs it, with no network, and fails unless at least 7 of them pass:
 
 | Job | What it does |
 |---|---|
