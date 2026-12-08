@@ -21,15 +21,19 @@ AI never reads object storage. It reads `knowledge_chunks` only.
 - **Raw pages are content-addressed** by the document's `content_hash` (sha256 of the fetched bytes). The same
   bytes from the same host always get the same key, so a re-run writes nothing new. This keeps DE-05 idempotent.
 - **Clean text is keyed by document and extraction version,** not by content hash: `<document_id>/<extract_fingerprint>`.
-  `extract_fingerprint` is AI's `ExtractConfig.fingerprint()` (the same value as in `chunk_config`). Until AI finishes
-  that function, use the literal `v0`. Re-running the same document with the same extraction gives the same key.
+  `extract_fingerprint` is AI's `ExtractConfig.fingerprint()` (the same value as in `chunk_config`; AI finished the function on
+  1 November 2026, so the pipeline always has it and `v0` is no longer written). Re-running the same document with the same extraction
+  gives the same key.
 
 | Bucket | Key pattern | Example |
 | --- | --- | --- |
 | `skillforge-raw` | `<host>/<hash[0:2]>/<hash>.<ext>` | `docs.python.org/3f/3f9a....html` |
-| `skillforge-clean` | `<document_id>/<extract_fingerprint>.txt` | `3b9f2c1e-.../v0.txt` |
+| `skillforge-clean` | `<document_id>/<extract_fingerprint>.txt` | `3b9f2c1e-.../f33bf1b5...5483.txt` |
 | `skillforge-packages` | `<skill_id>/<version>/package.zip` | `pandas-groupby/1.2.0/package.zip` |
 
+- **The packages key in the table is the final key** of a published skill, and **DE-03 agrees to it**: `<skill_id>/<version>/package.zip`. **BE-11 defines the
+  form of `skill_id` and `version`; DevOps defines the retention.** Until BE-11 uses it, Backend's code writes a **provisional key per compilation**: `<project_id>/<compilation_id>/<checksum>/package.zip` (Backend, PR #73, commit `40e89f3`; read, not run by DE;
+  not on `main`).
 - The 2-character prefix of raw keys spreads objects across prefixes.
 - **Why the clean key has the document id.** Two documents can have the same `content_hash` (the same page text on two
   sources). With a hash-only key they would share one clean object, and deleting the old version of one document
@@ -84,7 +88,8 @@ row gets the new key and `raw_deleted_at` is cleared.
 | Old chunks and embeddings | Deleted when newer clean text replaces it | DE-05 (`ON DELETE CASCADE` from chunks to embeddings) |
 | Old `documents` rows | 90 days | DE-05 retention job |
 | Packages | The last 5 successful versions of a skill are kept. The version currently in use is never deleted (agreed with Backend) | DevOps (the bucket's retention and deletion). Backend never deletes |
-| Orphans | 24 hours | Daily sweep |
+| Orphans, `raw` and `clean` only | 24 hours | Daily sweep |
+| Compilation packages (provisional key): retention, orphans, and deletion when a project is deleted | **not decided** | Backend and DevOps decide. Not DE |
 
 Clean text is deleted by the pipeline, not by a bucket rule, because it depends on database
 state. A bucket rule would delete clean text that is still current.
@@ -108,25 +113,78 @@ state. A bucket rule would delete clean text that is still current.
 - Credentials come from environment variables, never from the repo.
 - Raw pages are untrusted data. They are stored and parsed, never executed or rendered.
 - Upload size limit per object (proposed: 20 MB). Larger files are skipped and logged.
+- **Packages:** Backend's code limits a package to **20 MiB (20,971,520 bytes)**. It is Backend's limit, DevOps has not confirmed it, and it is a different
+  limit from the one on the pages DE fetches (`MAX_BYTES` in `crawler/fetcher.py`), even though the number is the same today.
 
-## 6. Local development: MinIO (needs DevOps approval)
+## 6. Local development: SeaweedFS (DevOps' decision, OPS-12)
 
-MinIO speaks the S3 API, so the same code runs locally and in production (AWS S3, Cloudflare R2
-or similar). Proposed addition to the root `compose.yaml`, to be added by DevOps:
+The local object store is **SeaweedFS**, not MinIO: DevOps reports that MinIO's community edition has been source-only
+since October 2025 and that its repository was archived on 25 April 2026 (`devops/compose.md`, "Object storage"; DE did
+not check this itself). SeaweedFS speaks the S3 API, so the same code is meant to run locally and in production (AWS S3,
+Cloudflare R2 or similar).
 
-- Service `minio`, bound to `127.0.0.1` only.
-- A one-off init step that creates the three buckets and the raw lifecycle rule.
-- Throwaway local credentials in `.env.example`.
+**Where it is:** in `compose.yaml` on the `DevOps` branch, profile `objectstore`, image `chrislusf/seaweedfs:4.53`.
+**It is not on `main` yet.** A one-shot `objectstore-init` creates the three buckets and the raw lifecycle rule and reads
+it back. Only the S3 port is published, on `127.0.0.1:9000`.
 
-Environment variables the pipeline reads:
+Environment variables the pipeline reads (`S3Storage.from_env`):
 
 | Variable | Example (local) |
 | --- | --- |
-| `S3_ENDPOINT` | `http://127.0.0.1:9000` |
+| `S3_ENDPOINT` | `http://127.0.0.1:9000` (`http://objectstore:8333` from another compose service) |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | from `.env` |
-| `S3_BUCKET_RAW` | `skillforge-raw` |
-| `S3_BUCKET_CLEAN` | `skillforge-clean` |
-| `S3_BUCKET_PACKAGES` | `skillforge-packages` |
+| `S3_REGION` | optional, default `us-east-1` |
+
+The bucket names are **constants in the code** (`storage/base.py`: `skillforge-raw`, `skillforge-clean`,
+`skillforge-packages`). An earlier version of this document listed `S3_BUCKET_*` variables; the code does not read them.
+
+The local store has one key pair: the per-role credentials of section 5 are not set up locally.
+
+### Backend's variables (`PackageStorage.from_env`, packages bucket only)
+
+Read from `backend/app/services/package_storage.py` at commit `40e89f3` (not on `main`; not run by DE).
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `S3_ENDPOINT` | yes | where Backend uploads |
+| `S3_ACCESS_KEY` | yes | |
+| `S3_SECRET_KEY` | yes | |
+| `S3_REGION` | no | default `us-east-1` |
+| `S3_PUBLIC_ENDPOINT` | no | used to sign download URLs that work from outside the Docker network. **DE does not read it.** **In production it must be `https`** (see below) |
+
+Backend's note also has `PACKAGE_STORAGE_ENABLED=false` (`backend/docs/package-builder.md`).
+
+**`https` in production:** Backend's **PR #77 (still open; not in #73)** refuses to start when `APP_ENV == "production"` and the download endpoint
+(`S3_PUBLIC_ENDPOINT`, or `S3_ENDPOINT` when there is none) is not `https` (read at commit `1ba243e`, `backend/app/core/config.py`; not run by DE).
+
+### Test plan for `s3.py` on SeaweedFS (**not run: nothing in this section was tried by DE**)
+
+DevOps' `objectstore-init smoke` makes the same boto3 calls, but not through `S3Storage`, and the unit tests use a fake
+client. This plan runs DE's own class against the real store. Use a **scratch compose project** with empty volumes:
+several steps delete objects.
+
+| # | What | Expected |
+| --- | --- | --- |
+| 1 | `head` and `exists` on a missing key | `None` and `False`: the store's error code is one of `404`, `NoSuchKey`, `NotFound` (`head_object`) |
+| 2 | `put` a new key, then `head` | `True`; same size; `last_modified` has a time zone (the daily job subtracts it from an aware time) |
+| 3 | `put` the same key again, other bytes, some seconds later | `False`; bytes **and `last_modified` unchanged** (the 30 days count from it) |
+| 4 | `get`; `get` on a missing key | the bytes; `ObjectNotFound` (`get_object`) |
+| 5 | `delete`, then `delete` again | no error both times; `exists` is `False` (`delete_object`) |
+| 6 | `list` with and without a prefix, with **more than 1,000 keys** | every key once, with size and time (`list_objects_v2` paginator) |
+| 7 | `put` with the content type and the three metadata fields of the pipeline (`source-url`, `crawl-run-id`, `fetched-at`), with a long URL and an empty `crawl-run-id` | stored and returned by `head_object` unchanged. A URL with non-ASCII characters: record what happens |
+| 8 | an object of 20 MB | stored and read back identical |
+| 9 | a wrong secret key | an error is raised, **not** treated as "missing" |
+| 10 | restart the container | objects, their times and the lifecycle rule are still there |
+| 11 | read the lifecycle of the three buckets | `skillforge-raw`: one enabled rule, 35 days; the other two: none |
+| 12 | expiry itself, on a probe bucket with a rule whose date is in the past, then a manual lifecycle pass | the object is deleted. 35 real days cannot be waited for |
+| 13 | `run_daily_storage_job` with a throwaway database and a `now` 31 days ahead; then remove a raw object by hand and run again | raw deleted and the rows cleared first; the missing key repaired; orphans swept |
+
+**The 35 days are only the safety net** behind the daily job that deletes raw pages at 30 days (section 4). DevOps notes
+that SeaweedFS runs expiry once a day, so an object can outlive its 35 days by up to a day.
+
+**A restore resets the clock.** DevOps' restore cannot keep `LastModified` (`devops/runbooks/backup-restore.md`), so
+after a restore a raw page counts its 30 and 35 days **from the restore** and can live longer than 30 days from its real
+first upload. The original time is in the backup's manifest. No step uses it today: **open (DevOps, DE)**.
 
 ## 7. Open questions
 
@@ -135,6 +193,8 @@ Environment variables the pipeline reads:
   last 5 successful versions, and never delete the version currently in use.
 - DevOps: confirm you take the `packages` bucket, and what "successful" and "currently in use" mean for the retention job
   (it needs to know which version is in use, which is Backend's data).
-- DevOps: approve MinIO in `compose.yaml`, and which provider is used for staging (OPS-06)?
-- DevOps: the 20 MB size limit and the 15-minute presigned URL time are proposals.
-- DevOps: the 35-day safety-net rule on the raw bucket, and that `LastModified` of an object is kept when the upload is skipped.
+- ~~DevOps: approve MinIO in `compose.yaml`~~ **Answered:** SeaweedFS (OPS-12, section 6). Open: which provider is used for staging (OPS-06)?
+- DevOps: the 20 MB size limit and the 15-minute presigned URL time are proposals. Backend's 20 MiB package limit is not confirmed either.
+- Backend and DevOps: retention and clean-up of the compilation packages (section 4). BE-11: the form of `skill_id` and `version` in the final package key; DevOps: its retention (section 2).
+- ~~DevOps: the 35-day safety-net rule on the raw bucket~~ **Set on the `DevOps` branch.** That `LastModified` is kept when the upload is skipped: step 3 of the test plan, not run.
+- DevOps and DE: the restore resets `LastModified` (section 6).
