@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "node .next/standalone/apps/web/server.js",
     "lint": "eslint app components lib next.config.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -30,6 +31,8 @@
     "eslint-config-next": "16.4.0",
     "prettier": "^3.6.2",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "@testing-library/react": "^16.3.3",
+    "vitest": "^5.1.1"
   }
 }

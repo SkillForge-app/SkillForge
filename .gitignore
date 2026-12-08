@@ -1,29 +1,19 @@
-# Repo-wide safety net. Department folders keep local tool rules in their own .gitignore.
+# Repo-wide safety net. Each department folder keeps its own .gitignore for its tools.
 
 # Secrets
-.env*
+.env
+.env.*
 !.env.example
 *.pem
 *.key
 
-# Node/frontend outputs
-node_modules/
-.next/
-out/
-build/
-coverage/
-.vercel/
-*.tsbuildinfo
-npm-debug.log*
-yarn-debug.log*
-pnpm-debug.log*
-
-# Python environments and caches
+# Environments and caches
 .venv/
 venv/
 __pycache__/
+node_modules/
 
-# AI local files
+# ai/ local files: ignored on every branch, not only AI (ai/.gitignore exists only where ai/ is checked in)
 ai/.data/
 ai/.venv/
 ai/.env

@@ -137,9 +137,9 @@ services:
       context: ./frontend
       dockerfile: ../devops/docker/web.Dockerfile
       args:
-        # Browser calls stay same-origin; Next's server forwards /api to this Compose service.
-        API_INTERNAL_URL: ${API_INTERNAL_URL:-http://api:8000}
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
+        # Baked into the browser code at build time: the URL the BROWSER calls, so a host URL,
+        # not a service name. Changing it needs a rebuild (--build).
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
     image: skillforge-web:local
     init: true
     ports:

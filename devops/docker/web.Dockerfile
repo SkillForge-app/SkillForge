@@ -3,8 +3,9 @@
 #   docker compose --profile web up -d --build
 # web.Dockerfile.dockerignore (next to this file) decides what of frontend/ is sent to the build.
 #
-# NEXT_PUBLIC_API_BASE_URL is baked into the browser code at build time. Leave it empty for the
-# same-origin /api rewrite. API_INTERNAL_URL is read while building the rewrite destination.
+# NEXT_PUBLIC_API_BASE_URL is baked into the browser code at build time, so it is a build arg, and it
+# is the URL the browser uses (a host URL such as http://localhost:8000, not a compose service name).
+# Changing it means rebuilding the image.
 
 # Node 24.21.0 (frontend/.nvmrc), Debian slim, pinned by digest (multi-arch index) to an image at
 # least two weeks old. Keep it in step with frontend/.nvmrc.
@@ -19,10 +20,8 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 
 # ---------------------------------------------------------------- build
 FROM deps AS build
-ARG API_INTERNAL_URL=http://api:8000
-ARG NEXT_PUBLIC_API_BASE_URL=
-ENV API_INTERNAL_URL=${API_INTERNAL_URL} \
-    NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL} \
+ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+ENV NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL} \
     NEXT_TELEMETRY_DISABLED=1
 COPY . .
 RUN npm run build && rm -rf apps/web/.next/cache
