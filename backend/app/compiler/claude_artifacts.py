@@ -51,7 +51,7 @@ def _truncate(text: str, limit: int) -> str:
 
     prefix = text[:available]
 
-    if not text[available].isspace():
+    if not text[available].isspace() and not prefix[-1].isspace():
         prefix = prefix.rsplit(maxsplit=1)[0] if any(
             char.isspace() for char in prefix
         ) else ""

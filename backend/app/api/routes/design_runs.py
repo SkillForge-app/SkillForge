@@ -21,12 +21,18 @@ from backend.app.core.authorization import (
     require_project_access,
 )
 from backend.app.db.models import DesignRun, Project, SpecVersion, User
+from backend.app.services.usage_limits import enforce_user_quota
 from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
 from backend.app.queues import skills_queue
 from backend.app.core.config import settings
 from backend.app.core.trace_context import capture_trace_context
+from backend.app.core.load_test_safety import (
+    UnsafeLoadTestEnvironment,
+    load_test_metadata,
+)
+
 from backend.app.services.queue_failure import handle_queue_failure
 from backend.app.schemas.design_runs import (
     DesignRunAnswers,
@@ -129,6 +135,14 @@ def _get_run(
     status_code=status.HTTP_202_ACCEPTED,
     responses={
         404: {"model": ErrorResponse, "description": 'Project not found'},
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        429: {
+            "model": ErrorResponse,
+            "description": "User usage quota exceeded",
+            "headers": {
+                "Retry-After": {"schema": {"type": "integer"}}
+            },
+        },
         503: {"model": ErrorResponse, "description": 'Design service unavailable'},
     },
 )
@@ -139,6 +153,16 @@ def create_design_run(
 ):
     """Create a design run and enqueue its execution in RQ."""
     require_project_access(db, payload.project_id, user)
+
+    try:
+        safety_metadata = load_test_metadata()
+    except UnsafeLoadTestEnvironment:
+        raise HTTPException(
+            status_code=503,
+            detail="Unsafe load testing configuration",
+        ) from None
+
+    enforce_user_quota(user.id)
 
     run = create_run(
         db,
@@ -153,7 +177,10 @@ def create_design_run(
             str(run.id),
             job_id=run.queue_job_id,
             job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
-            meta={"trace_context": capture_trace_context()},
+            meta={
+                "trace_context": capture_trace_context(),
+                **safety_metadata,
+            },
             on_failure=handle_queue_failure,
         )
     except Exception:
@@ -231,6 +258,14 @@ def list_design_runs(
         404: {"model": ErrorResponse, "description": 'Design run not found'},
         409: {"model": ErrorResponse, "description": 'Run is not waiting for answers or already continuing'},
         422: {"model": ValidationErrorResponse, "description": 'Unknown question or invalid request'},
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        429: {
+            "model": ErrorResponse,
+            "description": "User usage quota exceeded",
+            "headers": {
+                "Retry-After": {"schema": {"type": "integer"}}
+            },
+        },
         503: {"model": ErrorResponse, "description": 'Design service unavailable'},
     },
 )
@@ -264,6 +299,16 @@ def answer_design_run(
             detail=f"Answers to questions that were not asked: {', '.join(unknown)}",
         )
 
+    try:
+        safety_metadata = load_test_metadata()
+    except UnsafeLoadTestEnvironment:
+        raise HTTPException(
+            status_code=503,
+            detail="Unsafe load testing configuration",
+        ) from None
+
+    enforce_user_quota(user.id)
+
     queue_job_id = str(uuid4())
 
     if not claim_for_answers(db, run_id, queue_job_id):
@@ -281,7 +326,10 @@ def answer_design_run(
             answers,
             job_id=queue_job_id,
             job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
-            meta={"trace_context": capture_trace_context()},
+            meta={
+                "trace_context": capture_trace_context(),
+                **safety_metadata,
+            },
             on_failure=handle_queue_failure,
         )
     except Exception:

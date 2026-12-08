@@ -83,16 +83,23 @@ class CorePipeline:
         self._inner = inner
 
     def budget_context(self, skill_id: str | None, spent_usd: float):
-        from contextlib import nullcontext
-
         llm = import_ai_module("core.llm")
         get_limits = llm.get_limits
         skill_run = llm.skill_run
 
-        budget = get_limits().skill_budget_usd
+        from backend.app.core.config import settings
+        from backend.app.services.usage_limits import validate_limits
 
-        if budget is None:
-            return nullcontext()
+        validate_limits()
+
+        configured_budget = settings.USER_SKILL_BUDGET_USD
+        ai_budget = get_limits().skill_budget_usd
+
+        budget = (
+            configured_budget
+            if ai_budget is None
+            else min(configured_budget, ai_budget)
+        )
 
         return skill_run(
             skill_id,

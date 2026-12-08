@@ -1,0 +1,356 @@
+{
+  "model": "local/BAAI/bge-small-en-v1.5",
+  "embedding_version": "Qdrant/bge-small-en-v1.5-onnx-Q@aa8f8b060edb00e03bfdd08813a2949946c8ba55#model_optimized.onnx:sha256=51f1bd0addd6e859e42c2c8021a5e5461385bb676a649f4b269aa445449f2431",
+  "query_mode": "raw_text_with_bge_prefix",
+  "dimensions": 384,
+  "dataset": {
+    "test": "0.1.0",
+    "dev": "0.1.0"
+  },
+  "query_count": 20,
+  "registry_cards": 28,
+  "hit_at_1": 0.95,
+  "hit_at_5": 0.95,
+  "results": [
+    {
+      "query_id": "gt-01",
+      "split": "test",
+      "query": "We are a 6-person startup building a support chatbot on top of an LLM. I want a skill that acts like a senior AI engineer for Codex: it should help us pick models and embeddings, design retrieval over our help-centre articles, write evaluation sets, and warn us about cost and prompt-injection risks before we ship.",
+      "expected": [
+        "registry:ai-engineer"
+      ],
+      "retrieved": [
+        "registry:ai-engineer",
+        "registry:llm-prompt-engineer",
+        "registry:on-call-runbook-writer",
+        "registry:unit-test-writer",
+        "registry:employee-onboarding-planner"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-02",
+      "split": "test",
+      "query": "can you make something that checks my code",
+      "expected": [
+        "registry:code-reviewer"
+      ],
+      "retrieved": [
+        "registry:code-reviewer",
+        "registry:unit-test-writer",
+        "registry:review-nda",
+        "registry:supplier-contract-reviewer",
+        "registry:dashboard-builder"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-03",
+      "split": "test",
+      "query": "I want a Codex skill that reviews diffs the way our senior engineers do: first understand what the change is for, then look for real bugs and security holes, then maintainability. Comments must be ranked (blocking, should fix, nit), point to exact lines and suggest a fix. It must not nitpick formatting that our linter already handles.",
+      "expected": [
+        "registry:code-reviewer"
+      ],
+      "retrieved": [
+        "registry:code-reviewer",
+        "registry:unit-test-writer",
+        "registry:on-call-runbook-writer",
+        "registry:llm-prompt-engineer",
+        "registry:supplier-contract-reviewer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-04",
+      "split": "test",
+      "query": "Our sales team exports CSVs from the CRM every week and nobody trusts the numbers. I want a skill that behaves like an experienced data analyst: it should check the data for problems first, write the pandas or SQL code, pick the right chart, and explain what the result means and how sure we can be, in plain language for the sales director.",
+      "expected": [
+        "registry:data-analyst"
+      ],
+      "retrieved": [
+        "registry:data-analyst",
+        "registry:period-close-guide",
+        "registry:dashboard-builder",
+        "registry:explain-medical-results",
+        "registry:unit-test-writer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-06",
+      "split": "test",
+      "query": "Patients at our clinic get their lab results online days before they see a doctor and call us worried. I want a skill that explains what each value measures and what the reference range means, in plain language, helps them write questions for their appointment, and always tells them to talk to their clinician and to seek urgent care for warning signs.",
+      "expected": [
+        "registry:explain-medical-results"
+      ],
+      "retrieved": [
+        "registry:explain-medical-results",
+        "registry:meeting-minutes-writer",
+        "registry:unit-test-writer",
+        "registry:lesson-plan-designer",
+        "registry:period-close-guide"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-07",
+      "split": "test",
+      "query": "help me hire people",
+      "expected": [
+        "registry:hr-recruiter"
+      ],
+      "retrieved": [
+        "registry:hr-recruiter",
+        "registry:candidate-interview-coach",
+        "registry:grant-proposal-writer",
+        "registry:prd-writer",
+        "registry:employee-onboarding-planner"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-08",
+      "split": "test",
+      "query": "We are a 40-person company hiring 15 people this year with no HR team. I want a skill that acts like an experienced recruiter: write inclusive job ads, define must-have versus nice-to-have criteria, build structured interviews with scoring guides, and help us give fair feedback, without ever storing or judging candidates on personal characteristics.",
+      "expected": [
+        "registry:hr-recruiter"
+      ],
+      "retrieved": [
+        "registry:hr-recruiter",
+        "registry:candidate-interview-coach",
+        "registry:prd-writer",
+        "registry:employee-onboarding-planner",
+        "registry:grant-proposal-writer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-09",
+      "split": "test",
+      "query": "I want a skill that runs blameless postmortems after production incidents.",
+      "expected": [
+        "registry:incident-postmortem"
+      ],
+      "retrieved": [
+        "registry:incident-postmortem",
+        "registry:on-call-runbook-writer",
+        "registry:unit-test-writer",
+        "registry:llm-prompt-engineer",
+        "registry:media-pitch-writer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-10",
+      "split": "test",
+      "query": "help us learn from outages",
+      "expected": [
+        "registry:incident-postmortem"
+      ],
+      "retrieved": [
+        "registry:incident-postmortem",
+        "registry:period-close-guide",
+        "registry:on-call-runbook-writer",
+        "registry:kubernetes-deploy-helper",
+        "registry:code-reviewer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-11",
+      "split": "test",
+      "query": "I need a marketing strategist skill for B2B SaaS launches.",
+      "expected": [
+        "registry:marketing-strategist"
+      ],
+      "retrieved": [
+        "registry:marketing-strategist",
+        "registry:dashboard-builder",
+        "registry:social-media-copywriter",
+        "registry:candidate-interview-coach",
+        "registry:hr-recruiter"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-13",
+      "split": "test",
+      "query": "Build a skill that reviews NDAs before I sign them and flags risky clauses.",
+      "expected": [
+        "registry:review-nda"
+      ],
+      "retrieved": [
+        "registry:review-nda",
+        "registry:supplier-contract-reviewer",
+        "registry:code-reviewer",
+        "registry:prd-writer",
+        "registry:unit-test-writer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-14",
+      "split": "test",
+      "query": "I want a skill that helps small business owners build monthly budgets and cash-flow plans.",
+      "expected": [
+        "registry:small-business-budgeting"
+      ],
+      "retrieved": [
+        "registry:small-business-budgeting",
+        "registry:personal-budget-planner",
+        "registry:period-close-guide",
+        "registry:lesson-plan-designer",
+        "registry:dashboard-builder"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-16",
+      "split": "test",
+      "query": "Make a skill that writes press releases for product launches and company news.",
+      "expected": [
+        "registry:write-press-release"
+      ],
+      "retrieved": [
+        "registry:write-press-release",
+        "registry:prd-writer",
+        "registry:media-pitch-writer",
+        "registry:social-media-copywriter",
+        "registry:grant-proposal-writer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-25",
+      "split": "test",
+      "query": "Help our team deploy and debug our services on Kubernetes with Helm.",
+      "expected": [
+        "registry:kubernetes-deploy-helper"
+      ],
+      "retrieved": [
+        "registry:kubernetes-deploy-helper",
+        "registry:unit-test-writer",
+        "registry:on-call-runbook-writer",
+        "registry:dashboard-builder",
+        "registry:prd-writer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-30",
+      "split": "test",
+      "query": "A skill that builds Power BI dashboards for our sales managers.",
+      "expected": [
+        "registry:dashboard-builder"
+      ],
+      "retrieved": [
+        "registry:dashboard-builder",
+        "registry:period-close-guide",
+        "registry:candidate-interview-coach",
+        "registry:llm-prompt-engineer",
+        "registry:social-media-copywriter"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-32",
+      "split": "test",
+      "query": "A skill that reviews our vendor and SaaS contracts before we sign.",
+      "expected": [
+        "registry:supplier-contract-reviewer"
+      ],
+      "retrieved": [
+        "registry:supplier-contract-reviewer",
+        "registry:review-nda",
+        "registry:code-reviewer",
+        "registry:llm-prompt-engineer",
+        "registry:prd-writer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-33",
+      "split": "test",
+      "query": "Help job seekers prepare for interviews and negotiate their salary.",
+      "expected": [
+        "registry:candidate-interview-coach"
+      ],
+      "retrieved": [
+        "registry:candidate-interview-coach",
+        "registry:hr-recruiter",
+        "registry:grant-proposal-writer",
+        "registry:write-press-release",
+        "registry:employee-onboarding-planner"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-35",
+      "split": "test",
+      "query": "A skill that writes pitch emails to journalists about our startup news.",
+      "expected": [
+        "registry:media-pitch-writer"
+      ],
+      "retrieved": [
+        "registry:media-pitch-writer",
+        "registry:write-press-release",
+        "registry:social-media-copywriter",
+        "registry:on-call-runbook-writer",
+        "registry:grant-proposal-writer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    },
+    {
+      "query_id": "gt-59",
+      "split": "test",
+      "query": "مهارة تكتب بيانات صحفية لإطلاق منتجاتنا الجديدة",
+      "expected": [
+        "registry:write-press-release"
+      ],
+      "retrieved": [
+        "registry:period-close-guide",
+        "registry:on-call-runbook-writer",
+        "registry:explain-medical-results",
+        "registry:incident-postmortem",
+        "registry:prd-writer"
+      ],
+      "hit_at_1": false,
+      "hit_at_5": false
+    },
+    {
+      "query_id": "gd-01",
+      "split": "dev",
+      "query": "I need an AI engineer skill that helps my team design RAG systems and evaluate LLM features.",
+      "expected": [
+        "registry:ai-engineer"
+      ],
+      "retrieved": [
+        "registry:ai-engineer",
+        "registry:llm-prompt-engineer",
+        "registry:lesson-plan-designer",
+        "registry:dashboard-builder",
+        "registry:prd-writer"
+      ],
+      "hit_at_1": true,
+      "hit_at_5": true
+    }
+  ]
+}

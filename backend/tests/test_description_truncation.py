@@ -37,3 +37,21 @@ def test_long_description_preserves_complete_words() -> None:
     assert result[:-1].split() == text.split()[
         :len(result[:-1].split())
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "limit", "expected"),
+    [
+        ("Alpha beta gamma", 12, "Alpha beta\u2026"),
+        ("Alpha beta gamma", 13, "Alpha beta\u2026"),
+        ("Alpha beta gamma", 7, "Alpha\u2026"),
+    ],
+)
+def test_truncation_at_whitespace_boundary(
+    text: str,
+    limit: int,
+    expected: str,
+) -> None:
+    result = _truncate(text, limit)
+    assert result == expected
+    assert len(result) <= limit

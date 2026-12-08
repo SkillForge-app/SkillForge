@@ -23,6 +23,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.core.job_platform import classify_platform
+from backend.app.core.load_test_safety import require_fake_ai
 from backend.app.core.job_cost import calculate_job_cost, read_usage_cost
 from backend.app.core.job_observability import JobObservation, observe_queue_job
 from backend.app.db.models import DesignRun, Project, SpecVersion
@@ -349,6 +350,10 @@ def _execute_start_job_locked(run_id: str) -> None:
 
         try:
             try:
+                job = get_current_job()
+                if job is not None and job.meta.get("load_test") is True:
+                    require_fake_ai()
+
                 pipeline = retry_initialization(get_pipeline)
             except JobTimeoutException:
                 raise
@@ -397,6 +402,10 @@ def _execute_answers_job_locked(
 
         try:
             try:
+                job = get_current_job()
+                if job is not None and job.meta.get("load_test") is True:
+                    require_fake_ai()
+
                 pipeline = retry_initialization(get_pipeline)
             except JobTimeoutException:
                 raise

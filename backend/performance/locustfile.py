@@ -46,6 +46,30 @@ class GenerationUser(HttpUser):
         ):
             raise StopUser()
 
+        try:
+            response = self.client.get(
+                "/internal/load-test-safety",
+                name="Safety / Fake AI",
+                timeout=5,
+                allow_redirects=False,
+            )
+
+            if response.status_code != 200:
+                raise StopUser()
+
+            if response.json() != {
+                "load_test": True,
+                "fake_ai": True,
+            }:
+                raise StopUser()
+
+        except (ValueError, OSError):
+            raise StopUser() from None
+
+        self.client.headers.update(
+            {"X-SkillForge-Load-Test": "1"}
+        )
+
         email = f"load-{uuid4().hex}@example.com"
         password = f"LoadTest-{uuid4().hex}!"
 

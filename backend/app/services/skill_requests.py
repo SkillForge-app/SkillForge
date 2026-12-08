@@ -1,4 +1,6 @@
 import asyncio
+import math
+from contextlib import nullcontext
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -6,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.db.models import SkillRequest
+from backend.app.services.usage_limits import enforce_user_quota, resolve_skill_budget
 from backend.app.pipeline.core_adapter import get_pipeline
 from backend.app.pipeline.outcome import StepOutcome
 from backend.app.schemas.design_runs import ClarifyingQuestion
@@ -15,7 +18,38 @@ from backend.app.schemas.skill_requests import (
 )
 
 
+def request_budget_context(
+    pipeline, request_id=None, spent_usd: float = 0.0
+):
+    factory = getattr(pipeline, "budget_context", None)
+
+    if factory is None:
+        return nullcontext()
+
+    return factory(request_id, spent_usd)
+
+
+def outcome_cost(outcome: StepOutcome) -> float:
+    raw = outcome.usage.get("cost_usd")
+
+    if raw is None:
+        return 0.0
+
+    value = float(raw)
+
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("Invalid AI usage cost")
+
+    return value
+
+
 def check_outcome(outcome: StepOutcome) -> None:
+    if outcome.error_code == "budget_exceeded":
+        raise HTTPException(
+            status_code=429,
+            detail="Skill budget exceeded. Please start a new request.",
+        )
+
     if outcome.status == "blocked":
         raise HTTPException(
             status_code=422,
@@ -43,15 +77,18 @@ def create_skill_request(
     user_id: UUID,
     payload: SkillRequestCreate,
 ) -> SkillRequest:
+    enforce_user_quota(user_id)
+
     try:
         pipeline = get_pipeline()
 
-        outcome = asyncio.run(
-            pipeline.analyze(
-                payload.request,
-                payload.targets,
+        with request_budget_context(pipeline):
+            outcome = asyncio.run(
+                pipeline.analyze(
+                    payload.request,
+                    payload.targets,
+                )
             )
-        )
     except Exception as exc:
         raise HTTPException(
             status_code=503,
@@ -93,6 +130,7 @@ def create_skill_request(
         analyzed=analyzed,
         questions=questions,
         answers=[],
+        cost_usd=outcome_cost(outcome),
     )
 
     db.add(item)
@@ -166,17 +204,34 @@ def submit_answers(
         for answer in payload.answers
     ]
 
+    if item.cost_usd >= resolve_skill_budget():
+        raise HTTPException(
+            status_code=429,
+            detail="Skill budget exceeded. Please start a new request.",
+        )
+
+    enforce_user_quota(user_id)
+
     try:
         pipeline = get_pipeline()
 
-        outcome = asyncio.run(
-            pipeline.clarify(item.analyzed, answers)
-        )
+        with request_budget_context(
+            pipeline, str(item.id), item.cost_usd
+        ):
+            outcome = asyncio.run(
+                pipeline.clarify(item.analyzed, answers)
+            )
     except Exception as exc:
         raise HTTPException(
             status_code=503,
             detail="Clarification service unavailable",
         ) from exc
+
+    item.cost_usd += outcome_cost(outcome)
+
+    # Persist reported usage even when clarification fails.
+    if outcome.status != "ok" or outcome.value is None:
+        db.commit()
 
     check_outcome(outcome)
 

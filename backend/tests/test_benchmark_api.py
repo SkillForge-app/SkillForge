@@ -109,3 +109,120 @@ def test_invalid_benchmark_task_returns_422(client):
     )
 
     assert response.status_code == 422
+
+
+def test_benchmark_requires_authentication(client):
+    response = client.post(
+        "/api/v1/benchmark/runs",
+        headers={"Authorization": ""},
+        json={
+            "task_id": str(uuid4()),
+            "spec_version_id": str(uuid4()),
+            "platform": "claude_code",
+            "live": True,
+        },
+    )
+
+    assert response.status_code == 401
+
+
+def test_benchmark_requires_admin(client):
+    from backend.app.core.auth_dependencies import get_current_user
+    from backend.app.db.models import User
+
+    user = User(
+        id=uuid4(),
+        email="be13-test@example.com",
+        role="user",
+        is_active=True,
+    )
+
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    try:
+        response = client.post(
+            "/api/v1/benchmark/runs",
+            json={
+                "task_id": str(uuid4()),
+                "spec_version_id": str(uuid4()),
+                "platform": "claude_code",
+                "live": True,
+            },
+        )
+
+        assert response.status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_benchmark_admin_quota(client, monkeypatch):
+    from fastapi import HTTPException
+    from unittest.mock import Mock
+
+    from backend.app.api.routes import benchmark
+    from backend.app.core.auth_dependencies import get_current_user
+    from backend.app.db.models import (
+        User, Project, SpecVersion, EvaluationTask,
+    )
+    from backend.app.db.session import get_db
+
+    db = next(app.dependency_overrides[get_db]())
+
+    admin = User(
+        id=uuid4(),
+        email=f"{uuid4()}@example.com",
+        role="admin",
+        is_active=True,
+    )
+
+    project = Project(name="BE13 Benchmark Quota")
+    db.add(project)
+    db.flush()
+
+    spec = SpecVersion(
+        project_id=project.id,
+        version_number=1,
+        spec_data={},
+    )
+
+    task = EvaluationTask(
+        name=f"BE13-{uuid4()}",
+        task_type="code_generation",
+        config={},
+    )
+
+    db.add_all([spec, task])
+    db.commit()
+
+    app.dependency_overrides[get_current_user] = lambda: admin
+
+    quota = Mock(side_effect=HTTPException(
+        status_code=429,
+        detail="Daily usage quota exceeded.",
+        headers={"Retry-After": "60"},
+    ))
+
+    enqueue = Mock()
+
+    monkeypatch.setattr(benchmark, "enforce_user_quota", quota)
+    monkeypatch.setattr(benchmark.skills_queue, "enqueue", enqueue)
+
+    try:
+        response = client.post(
+            "/api/v1/benchmark/runs",
+            json={
+                "task_id": str(task.id),
+                "spec_version_id": str(spec.id),
+                "platform": "claude_code",
+                "live": True,
+            },
+        )
+
+        assert response.status_code == 429
+        assert response.headers["Retry-After"] == "60"
+
+        quota.assert_called_once_with(admin.id)
+        enqueue.assert_not_called()
+
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

@@ -2,6 +2,8 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse, Response
+from backend.app.api.routes.ratings import router as ratings_router
+from backend.app.api.routes.registry import router as registry_router
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -163,3 +165,39 @@ def prometheus_metrics() -> Response:
 
 
 app.middleware("http")(observe_request)
+
+app.include_router(registry_router)
+
+app.include_router(ratings_router)
+
+
+@app.get("/internal/load-test-safety", include_in_schema=False)
+def load_test_safety_status():
+    from fastapi import HTTPException
+
+    from backend.app.core.load_test_safety import (
+        fake_ai_enabled,
+        load_test_enabled,
+    )
+
+    if not load_test_enabled() or not fake_ai_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+
+    return {"load_test": True, "fake_ai": True}
+
+
+@app.middleware("http")
+async def guard_load_test_requests(request, call_next):
+    from backend.app.core.load_test_safety import (
+        fake_ai_enabled,
+        load_test_enabled,
+    )
+
+    if "x-skillforge-load-test" in request.headers:
+        if not load_test_enabled() or not fake_ai_enabled():
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Unsafe load testing configuration"},
+            )
+
+    return await call_next(request)

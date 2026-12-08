@@ -257,3 +257,37 @@ imports, two Windows symbolic-link tests, and one Linux-specific
 RQ timeout test.
 
 Linux CI and official OPS-13 acceptance remain pending.
+
+## Load-test safety enforcement
+
+Load testing must use an isolated local test environment.
+
+Required environment variables for the API and AI worker:
+
+- APP_ENV=test
+- SKILLFORGE_PIPELINE=fake
+- SKILLFORGE_LLM_BACKEND=fake
+
+The API and Locust client also require:
+
+- SKILLFORGE_LOAD_TEST=1
+
+Safety controls:
+
+- Locust accepts only the configured loopback test target.
+- The client checks /internal/load-test-safety before registration.
+- Locust marks subsequent requests with X-SkillForge-Load-Test.
+- The API rejects marked requests with HTTP 503 when the
+  required safety configuration is missing.
+- Design jobs submitted in load-test mode carry load_test
+  metadata in the queue.
+- Workers validate fake-AI configuration before initializing
+  the pipeline for marked jobs.
+- Unsafe worker initialization is recorded as a failed run.
+
+Use dedicated PostgreSQL and Redis test databases.
+Never run this workload against production services.
+
+The safety checks do not replace an end-to-end load test.
+Fake-AI results must not be interpreted as live-model
+performance or cost measurements.
