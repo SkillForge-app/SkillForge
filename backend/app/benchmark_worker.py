@@ -51,6 +51,12 @@ COMPILERS = {
     "claude_code": (ClaudeCompiler, CLAUDE_CODE_SCHEMA),
     "codex": (CodexCompiler, CODEX_SCHEMA),
 }
+def get_ai_budget_limit() -> float:
+    from core.llm import get_limits
+
+    return float(get_limits().skill_budget_usd)
+
+
 def _flatten_metrics(value, prefix=""):
     flattened = {}
     if isinstance(value, dict):
@@ -127,12 +133,11 @@ def _execute_benchmark_job(
             / str(run.id)
         )
         output_dir.mkdir(parents=True, exist_ok=False)
-        from core.llm import get_limits
         from backend.app.services.usage_limits import resolve_skill_budget
 
         budget_usd = resolve_skill_budget(
             config.get("budget_usd"),
-            get_limits().skill_budget_usd,
+            get_ai_budget_limit(),
         )
         concurrency = int(config.get("concurrency", 2))
         backend_env = backend_env_name()
