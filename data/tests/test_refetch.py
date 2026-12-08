@@ -407,7 +407,7 @@ def refused(status):
                                    error=f"robots.txt refused (401/403): {url}")
 
 
-FORBIDDEN = failed("robots_disallowed", outcome="blocked")
+FORBIDDEN = failed("robots_disallowed", outcome="blocked")      # a rule forbids this page, not the whole site
 MANY_OK = {"fill.example": [ok()] * 60}                      # keeps the temporary failures of a small site under 5%
 
 
@@ -448,11 +448,6 @@ def test_a_site_that_refuses_its_robots_txt_is_removed_with_the_reason_and_does_
     assert list(report.removed_sites) == ["no.example"] and str(status) in report.removed_sites["no.example"]
     assert not report.stop_rule and report.failed_sites == {}
     assert any("no.example" in warning and "robots.txt" in warning for warning in report.warnings)
-
-
-def test_a_site_whose_rules_forbid_every_page_is_removed_and_reported():
-    report = run_sites({"no.example": [FORBIDDEN] * 3, **MANY_OK})
-    assert len(report.permanent) == 3 and list(report.removed_sites) == ["no.example"] and not report.stop_rule
 
 
 def test_three_pages_that_all_fail_temporarily_stop_the_swap():
@@ -499,10 +494,10 @@ def test_pages_removed_for_robots_leave_the_count_of_a_site():
     assert report.stop_rule and len(report.held) == 3 and [p.reason for p in report.permanent] == ["robots_disallowed None"]
 
 
-def test_pages_removed_for_robots_leave_the_base_of_the_percentage_and_that_is_said_open():
+def test_pages_removed_for_robots_leave_the_base_of_the_percentage():
     report = run_sites({"a.example": [DOWN] + [ok()] * 18, "no.example": [refused(403)]})
     assert report.needed == 20 and report.temporary_percent == pytest.approx(100 / 19) and report.stop_rule
-    assert any("base" in case and "5.0%" in case for case in report.open_cases)
+    assert report.open_cases == [], "decided: they are not in the base (AI)"
 
 
 def test_a_site_the_rules_do_not_cover_is_listed_open_and_not_guessed():
@@ -524,3 +519,31 @@ def test_a_refusal_after_a_redirect_names_the_site_that_refused():
 
     report = run_sites({"old.example": [moved], **MANY_OK})
     assert list(report.removed_sites) == ["new.example"] and len(report.permanent) == 1
+
+
+def run_with_rules(rules, *paths):
+    """One round with the real fetcher: no.example serves `rules` as its robots.txt, and no page may be requested."""
+    def handler(request):
+        if request.url.path != "/robots.txt":
+            raise AssertionError("a disallowed page was requested")
+        return httpx.Response(200, text=rules)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
+    pages = [PageState(Page(f"https://no.example{path}", "no.example", "0" * 64, "unknown", "unknown", "visible", f"d-{path}",
+                            f"s-{path}", ("technology/ai",))) for path in paths]
+    _, report = run_refetch(None, None, HttpFetcher(FetchConfig(min_interval=0.0), client=client), now=NOW,
+                            state=RefetchState(True, pages), config=FetchConfig(), pipeline_version="p1")
+    return report
+
+
+def test_a_disallowed_page_is_removed_with_the_reason_and_says_nothing_about_the_site():
+    report = run_with_rules("User-agent: *\nDisallow: /private\n", "/private/1", "/private/2", "/private/3")
+    assert len(report.permanent) == 3 and all("disallowed by robots.txt" in p.reason for p in report.permanent)
+    assert report.removed_sites == {}, "only these paths are disallowed, not the site"
+    assert not report.stop_rule and report.held == []
+
+
+def test_a_site_that_disallows_everything_is_removed_and_recorded_even_with_one_page():
+    report = run_with_rules("User-agent: *\nDisallow: /\n", "/guide")
+    assert len(report.permanent) == 1 and not report.stop_rule
+    assert list(report.removed_sites) == ["no.example"] and "whole site" in report.removed_sites["no.example"]
