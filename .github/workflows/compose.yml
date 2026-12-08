@@ -3,7 +3,8 @@
 # - stack:  postgres + redis healthy, with the first-start init (pgvector, DE's data/db/) applied.
 # - web:    the web image builds, answers as non-root, and forwards /api/* to the api service (the
 #           same-origin rewrite), with no API origin in the browser code.
-# - api:    the API image builds, migrates, answers, trusts proxy headers only from compose.
+# - api:    the API image builds, migrates, answers, trusts proxy headers only from compose; its
+#           keys arrive as compose secrets only, a login works, /metrics answers.
 # - worker: the whole stack the way integration day runs it (devops/compose/integration-day.sh):
 #           object store on, PACKAGE_STORAGE_ENABLED=true, fake LLM mode (no model is ever called
 #           here: no key exists in CI). One design run through RQ, one compile run through the
@@ -298,6 +299,28 @@ jobs:
             [ "$(sql "SELECT to_regclass('knowledge.knowledge_chunks') IS NOT NULL")" = t ]
             echo "DE's knowledge schema is intact"
           fi
+      - name: The API's keys arrive as compose secrets only; a login works; /metrics answers
+        # BE-16/BE-20: JWT_SECRET_KEY and SESSION_SECRET_KEY (.env.example's placeholders here) reach the
+        # API process through /run/secrets and the image's entrypoint, never its configuration.
+        run: |
+          docker compose --profile api exec -T api sh -c \
+            'test -s /run/secrets/jwt_secret_key && test -s /run/secrets/session_secret_key'
+          echo "both secret files are there"
+          if docker inspect "$(docker compose --profile api ps -q api)" | grep -qE 'local-dev-only-(jwt|oauth)'; then
+            echo "::error::an API key is visible in docker inspect"
+            exit 1
+          fi
+          echo "neither key is in docker inspect"
+          code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/v1/projects)"
+          [ "${code}" = 401 ] || { echo "::error::/api/v1/projects without a login answered ${code}, not 401"; exit 1; }
+          # A token is signed with the JWT key: a missing or short key makes register answer 500.
+          curl -fsS -o /dev/null -w 'register: HTTP %{http_code}\n' -X POST -H 'Content-Type: application/json' \
+            --data '{"email": "ci-api@example.com", "password": "ci-only-password-0123", "full_name": "CI api job"}' \
+            http://127.0.0.1:8000/api/v1/auth/register
+          echo "no login: 401; a new user got a signed token"
+          metrics="$(curl -fsS http://127.0.0.1:8000/metrics)"
+          grep -q '^http_requests_total{' <<< "${metrics}"
+          echo "/metrics: $(grep -c '^http_requests_total{' <<< "${metrics}") request series"
       - name: Logs
         if: failure()
         run: docker compose --profile api logs --no-color migrate api

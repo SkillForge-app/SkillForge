@@ -159,6 +159,9 @@ browser ──https──> <codespace>-3000 (web, Next.js) ──rewrite /api/:p
 - **The API stays Private.** Port 8000 is never made Public; only 3000 is, on demo day.
 - Every API route is under `/api/v1/` (plus `/health`, and `/docs` in dev), so `/api/:path*` covers all of them
   and keeps the path unchanged.
+- **`/metrics` and `/ready` are outside `/api/`** (Backend BE-19/20), so the rewrite never forwards them: a
+  browser on port 3000 gets the web app's 404, never the API's request counts. Only Prometheus reads `/metrics`,
+  inside the compose network. Checked by the integration check's run ([compose.md](compose.md#evidence)).
 
 ## What each department adds
 
@@ -216,9 +219,10 @@ browser ──https──> <codespace>-3000 (web, Next.js) ──rewrite /api/:p
    ```
 
    DevOps sets it: `http://localhost:3000` locally, `https://<codespace>-3000.<domain>` in a codespace. That is
-   also the callback URL to register with GitHub and Google.
+   also the callback URL to register with GitHub and Google. **Done** in Backend `cb91c5e` (BE-20,
+   `routes/auth.py`); compose sets `PUBLIC_BASE_URL` for the api, and `demo.sh` the codespace's.
 5. (HIGH, above) `backend/Dockerfile`: add a non-root `USER`, or remove the file if `python.Dockerfile` is the one
-   in use.
+   in use. **Done** in Backend `cb91c5e` (`USER 10001:10001`).
 
 ### Frontend (Omar)
 

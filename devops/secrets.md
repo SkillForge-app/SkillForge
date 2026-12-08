@@ -41,15 +41,16 @@ PRs from forks never get secrets.
 | `SKILLFORGE_PGVECTOR_DSN` | The AI's read-only database connection: holds the `skillforge_ai_reader` role's password | `ai/core/knowledge/store.py` | Shell; the local role's password is a placeholder (below) | Not used yet | Environment secret, with a newly generated password | AI (role: Data Engineering) |
 | `ONCALL_TELEGRAM_BOT_TOKEN` | The on-call bot's token, for Alertmanager | Alertmanager, from the compose secret `telegram_bot_token` (`devops/monitoring/compose.monitoring.yaml`); `devops/monitoring/monitor.sh` checks it | Shell only | Codespaces secret | Environment secret, once monitoring is deployed | DevOps (OPS-10) |
 | `ONCALL_TELEGRAM_CHAT_ID` | The on-call group's chat id. Not a credential, but kept with the token: with both, anyone can post to the group | As above (`telegram_chat_id`) | Shell only | Codespaces secret | Environment secret | DevOps (OPS-10) |
-| `JWT_SECRET_KEY` | Signs the API's access tokens (at least 32 bytes) | `backend/app/core/config.py`, `security.py` (the `Backend` branch) | Backend's own setup | Not wired yet | Environment secret | Backend |
-| `SESSION_SECRET_KEY` | Signs the OAuth login session | `backend/app/core/config.py`, `routes/auth.py` | Backend's own setup | Not wired yet | Environment secret | Backend |
+| `JWT_SECRET_KEY` | Signs the API's access tokens (at least 32 bytes, different from the session key) | `backend/app/core/config.py`, `security.py`, `production_config.py`; in the api container, `devops/docker/worker-entrypoint.sh` from the compose secret `jwt_secret_key` | Placeholder in `.env.example` (below) | The same placeholder | Environment secret, newly generated | Backend |
+| `SESSION_SECRET_KEY` | Signs the OAuth login's session cookie (at least 32 bytes) | `backend/app/core/config.py`, `main.py`, `routes/auth.py`; in the api container, the entrypoint from the compose secret `session_secret_key` | Placeholder in `.env.example` (below) | The same placeholder | Environment secret, newly generated | Backend |
 | `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET` | The OAuth apps' secrets. Their `..._CLIENT_ID`s are not secret: environment **variables** | `backend/app/core/config.py`, `oauth.py` | Backend's own setup | Not wired yet | Environment secret (the ids: environment variable) | Backend |
 | GitHub tokens (`gh` login, personal access tokens) | A person's access to GitHub | `gh`, `git` | The person's keyring | The codespace's own token | Not used: Actions uses `github.token` | That person |
 
-**Backend's secrets are not wired into the stack yet:** `compose.yaml`'s `api` service passes only
-`DATABASE_URL` and `REDIS_URL`. When login is added, they go in as compose secrets like the worker's key
-(`devops/docker/worker-entrypoint.sh`), never as `environment:`, and their names (empty) go in an
-`.env.example`.
+**Backend's two keys are wired as compose secrets** (since the Backend pin `cb91c5e`, BE-20): `compose.yaml`
+gives `api` the secrets `jwt_secret_key` and `session_secret_key`, from `JWT_SECRET_KEY` and `SESSION_SECRET_KEY`
+in the shell or `.env`, never `environment:`. The image's entrypoint exports them to the API process, so they are
+not in `docker inspect`. Locally they are placeholders; a deployment generates both (independent, 32 bytes or
+more: `openssl rand -base64 48`). The OAuth client secrets are not wired: no provider is configured locally.
 
 ### Local placeholders (not secrets)
 
@@ -61,6 +62,8 @@ These are in `.env.example` and `data/db/roles-local.sql` on purpose. They work 
 | `POSTGRES_PASSWORD` | `compose.yaml` (`postgres`, and `DATABASE_URL` for `migrate` and `api`); `data/.env.example`'s `DATABASE_URL` | Environment secret, newly generated |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | `compose.yaml` (`objectstore`, `objectstore-init`); `data/skillforge_data/storage/s3.py` | Environment secrets, newly generated |
 | `GRAFANA_ADMIN_PASSWORD` | `devops/monitoring/compose.monitoring.yaml` (Grafana's admin pages) | Environment secret, newly generated |
+| `JWT_SECRET_KEY`, `SESSION_SECRET_KEY` (the local values) | `compose.yaml`'s `api` secrets | Environment secrets, newly generated (the real-secrets table above) |
+| The demo user's password (`demo@example.com`) | `devops/demo/seed.py`; `DEMO_USER_PASSWORD` in the shell overrides it | Not used: no seed data in a deployment |
 | `skillforge_ai_reader`'s password | `data/db/roles-local.sql`, then `SKILLFORGE_PGVECTOR_DSN` | Environment secret, newly generated (a production roles file without a password) |
 
 A placeholder is never copied to a deployed environment. Generate a new value for each environment, for example

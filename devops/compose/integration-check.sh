@@ -8,10 +8,12 @@
 # `bash devops/compose/integration-day.sh up` starts one, and its `check` runs this. CI (the compose
 # workflow's `worker` job) runs it with --kill. What it proves, and a recorded run: devops/compose.md.
 #
-#   1. web -> /api rewrite -> api: a project created through the web app's origin is the API's.
+#   1. web -> /api rewrite -> api: without a login the API answers 401 (Backend's BE-16); a user the
+#      check registers creates a project through the web app's origin, the API has it, and another
+#      user gets 404 for it (project ownership, BE-17).
 #   2. A design run goes through RQ (queue `skills`) and the worker, to a SkillSpec version.
 #   3. A compile run goes through the compile worker (PostgreSQL queue) to completed.
-#   4. Its package is in SeaweedFS, and an admin's presigned link (signed for S3_PUBLIC_ENDPOINT)
+#   4. Its package is in SeaweedFS, and its owner's presigned link (signed for S3_PUBLIC_ENDPOINT)
 #      downloads it from this machine with the recorded sha256; a changed link is refused.
 #   --kill
 #   5. The RQ worker is killed (SIGKILL) mid-job: it restarts, and the abandoned design run is failed
@@ -33,7 +35,9 @@
 # codespace's GITHUB_TOKEN as X-Github-Token, from a file, never on a command line.
 # The web app's and the API's addresses are read from the running stack (docker compose port).
 # What it leaves behind: its projects, runs and package (in the stack's database and object store).
-# The admin user it makes for the download link is deleted at the end. It never prints a secret.
+# Its users (integration-check-<time>-<pid>-<n>@example.com, random passwords, role user) stay too:
+# they own those projects, and Backend keeps a user who owns projects. Their tokens reach curl from
+# a file, never a command line, deleted at the end. It never prints a secret.
 # It refuses to run unless the worker logs LLM mode FAKE: no model is ever called.
 set -euo pipefail
 
@@ -44,7 +48,7 @@ KILL=0
 case "${1:-}" in
   --kill) KILL=1 ;;
   "") ;;
-  -h | --help) sed -n '2,37p' "$0"; exit 0 ;;
+  -h | --help) sed -n '2,41p' "$0"; exit 0 ;;
   *) echo "usage: $0 [--kill]" >&2; exit 2 ;;
 esac
 
@@ -73,8 +77,27 @@ v = json.load(sys.stdin)
 for k in sys.argv[1:]:
     v = v[k]
 print("" if v is None else v)' "$@"; }
-post() { curl -fsS --max-time 20 -X POST -H 'Content-Type: application/json' --data "$2" "${WEB}$1"; }
-get() { curl -fsS --max-time 20 "${WEB}$1"; }
+# Every API call sends the check user's token from AUTH_HEADERS (filled in step 1; empty before).
+AUTH_HEADERS="${WORK}/auth-headers"
+OTHER_HEADERS="${WORK}/other-headers"
+: > "${AUTH_HEADERS}"
+chmod 600 "${AUTH_HEADERS}"
+post() { curl -fsS --max-time 20 -X POST -H "@${AUTH_HEADERS}" -H 'Content-Type: application/json' --data "$2" "${WEB}$1"; }
+get() { curl -fsS --max-time 20 -H "@${AUTH_HEADERS}" "${WEB}$1"; }
+# auth_header_for_new_user FILE: registers a user with a random password, and writes the header
+# that sends its token to FILE (mode 0600). The password is used once and never kept.
+auth_header_for_new_user() {
+  local email password token
+  email="integration-check-$(date +%s)-$$-${RANDOM}@example.com"
+  password="check-$(date +%s)-$$-${RANDOM}${RANDOM}${RANDOM}"
+  token="$(curl -fsS --max-time 20 -X POST -H 'Content-Type: application/json' \
+    --data "{\"email\": \"${email}\", \"password\": \"${password}\", \"full_name\": \"Integration check\"}" \
+    "${WEB}/api/v1/auth/register" | field token access_token)"
+  [ -n "${token}" ] || fail "registering a check user gave no token"
+  : > "$1"
+  chmod 600 "$1"
+  printf 'Authorization: Bearer %s\n' "${token}" > "$1"
+}
 
 # wait_for SECONDS WHAT COMMAND...: runs COMMAND every 3 s until it succeeds
 wait_for() {
@@ -129,13 +152,10 @@ for pid in [p for p in os.listdir("/proc") if p.isdigit() and int(p) not in (1, 
         os.kill(int(pid), 9)' "$2" < /dev/null || true
 }
 
-ADMIN_EMAIL=""
 cleanup() {
-  rm -f "${WORK}/s3-headers"  # a codespace token, if step 4 stopped half-way
+  # The tokens: the check users', and a codespace's if step 4 stopped half-way.
+  rm -f "${AUTH_HEADERS}" "${OTHER_HEADERS}" "${WORK}/s3-headers"
   release_lock
-  if [ -n "${ADMIN_EMAIL}" ]; then
-    sql "DELETE FROM users WHERE email = '${ADMIN_EMAIL}'" > /dev/null 2>&1 || true
-  fi
 }
 trap cleanup EXIT
 
@@ -161,14 +181,22 @@ S3_PUBLIC="$(dc exec -T api printenv S3_PUBLIC_ENDPOINT < /dev/null | tr -d '\r'
 pass "api, worker, compile-worker, web and objectstore healthy; LLM mode FAKE; storage on; links signed for ${S3_PUBLIC}"
 
 # ---------------------------------------------------------------- 1. web -> /api -> api
-step "1. the browser's path: web (${WEB}) -> /api rewrite -> api"
-headers="$(curl -fsS --max-time 20 -D - -o "${WORK}/projects.json" "${WEB}/api/v1/projects" | tr -d '\r')"
+step "1. the browser's path: web (${WEB}) -> /api rewrite -> api, with a login"
+code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "${WEB}/api/v1/projects")"
+[ "${code}" = 401 ] || fail "/api/v1/projects without a login answered ${code}, not 401"
+auth_header_for_new_user "${AUTH_HEADERS}"
+echo "no login: 401; registered the check user"
+headers="$(curl -fsS --max-time 20 -H "@${AUTH_HEADERS}" -D - -o "${WORK}/projects.json" "${WEB}/api/v1/projects" | tr -d '\r')"
 printf '%s\n' "${headers}" | grep -iE '^(HTTP/|content-type:|content-security-policy:)' | cut -c1-110
 printf '%s\n' "${headers}" | grep -qi '^content-type: application/json' || fail "/api/v1/projects through web is not JSON"
 PROJECT="$(post /api/v1/projects "{\"name\": \"integration check $(date +%s)\", \"description\": \"devops/compose/integration-check.sh\"}" | field id)"
-[ "$(curl -fsS --max-time 10 "${API}/api/v1/projects/${PROJECT}" | field id)" = "${PROJECT}" ] \
+[ "$(curl -fsS --max-time 10 -H "@${AUTH_HEADERS}" "${API}/api/v1/projects/${PROJECT}" | field id)" = "${PROJECT}" ] \
   || fail "the project created through web is not in the API"
-pass "project ${PROJECT} created through ${WEB}/api, read back from the API at ${API}"
+auth_header_for_new_user "${OTHER_HEADERS}"
+code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -H "@${OTHER_HEADERS}" "${API}/api/v1/projects/${PROJECT}")"
+rm -f "${OTHER_HEADERS}"
+[ "${code}" = 404 ] || fail "another user's request for project ${PROJECT} answered ${code}, not 404"
+pass "project ${PROJECT} created through ${WEB}/api, read back from the API at ${API}; another user: 404"
 
 # ---------------------------------------------------------------- 2. design run (RQ)
 step "2. a design run through RQ (queue skills) and the worker"
@@ -194,20 +222,14 @@ dc logs --no-log-prefix compile-worker | tr -d '\r' | grep -F "${JOB}" | cut -c1
 pass "compile run ${COMPILE} completed (job: ${attempts})"
 
 # ---------------------------------------------------------------- 4. package and download
-step "4. the package is in SeaweedFS; an admin's presigned link downloads it from this machine"
+step "4. the package is in SeaweedFS; its owner's presigned link downloads it from this machine"
 row="$(sql "SELECT object_key || ' ' || size_bytes || ' ' || checksum FROM compilation_packages WHERE compilation_id = '${COMPILE}'")"
 [ -n "${row}" ] || fail "no compilation_packages row: was the package uploaded?"
 read -r KEY SIZE SUM <<< "${row}"
 echo "stored: skillforge-packages/${KEY} (${SIZE} bytes)"
-# Backend has no admin bootstrap: the check registers a user and promotes it in SQL, then deletes it.
-ADMIN_EMAIL="integration-check-$(date +%s)-$$@example.com"
-PASSWORD="check-$(date +%s)-$$-$RANDOM$RANDOM"
-post /api/v1/auth/register "{\"email\": \"${ADMIN_EMAIL}\", \"password\": \"${PASSWORD}\", \"full_name\": \"Integration check\"}" > /dev/null
-sql "UPDATE users SET role = 'admin' WHERE email = '${ADMIN_EMAIL}'" > /dev/null
-TOKEN="$(post /api/v1/auth/login "{\"email\": \"${ADMIN_EMAIL}\", \"password\": \"${PASSWORD}\"}" | field token access_token)"
 code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST "${WEB}/api/v1/runs/${COMPILE}/download-link")"
 [ "${code}" = 401 ] || fail "a download link without a token answered ${code}, not 401"
-curl -fsS --max-time 10 -X POST -H "Authorization: Bearer ${TOKEN}" "${WEB}/api/v1/runs/${COMPILE}/download-link" > "${WORK}/link.json"
+post "/api/v1/runs/${COMPILE}/download-link" "" > "${WORK}/link.json"
 URL="$(field download_url < "${WORK}/link.json")"
 case "${URL}" in
   "${S3_PUBLIC}"/*) ;;

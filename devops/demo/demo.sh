@@ -57,6 +57,11 @@ case "${DEMO_STORAGE:-0}" in
   *) printf 'demo: ERROR: DEMO_STORAGE must be 1 or 0 (got %s)\n' "${DEMO_STORAGE}" >&2; exit 1 ;;
 esac
 SEED_PROJECT="SkillForge demo"
+# In a codespace the browser reaches the web app at its forwarded port 3000, and Backend builds its
+# OAuth callback URLs from this origin (compose.yaml's default is http://localhost:<WEB_PORT>).
+if [ -n "${CODESPACE_NAME:-}" ] && [ -n "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" ]; then
+  export PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-https://${CODESPACE_NAME}-3000.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}}"
+fi
 
 # Monitoring's compose secrets need their variables to EXIST (empty is fine: no file, no channel).
 # Only a missing one is set, to empty; a value from the Codespaces secrets is kept as it is.
@@ -105,11 +110,15 @@ ensure_env() {
   if grep -qE '^[[:space:]]*(export[[:space:]]+)?OPENROUTER_API_KEY[[:space:]]*=' .env; then
     die ".env contains OPENROUTER_API_KEY: remove that line. The key comes only from the Codespaces secret (or your shell)."
   fi
-  # An .env made before OPS-03 has no JWT_SECRET_KEY: the API then can't sign logins (register and
-  # login answer 500). Named only; the value is never read.
-  if ! grep -qE '^[[:space:]]*JWT_SECRET_KEY[[:space:]]*=[[:space:]]*[^[:space:]]' .env; then
-    say "WARNING: .env has no JWT_SECRET_KEY, so logins fail: copy that line from .env.example"
-  fi
+  # The API's two keys are compose secrets (compose.yaml), and compose refuses to create the api
+  # while either variable is unset. An .env made before BE-20 lacks SESSION_SECRET_KEY (one made
+  # before OPS-03, JWT_SECRET_KEY too). Named only; no value is read.
+  local name
+  for name in JWT_SECRET_KEY SESSION_SECRET_KEY; do
+    if [ -z "${!name:-}" ] && ! grep -qE "^[[:space:]]*${name}[[:space:]]*=[[:space:]]*[^[:space:]]" .env; then
+      die ".env has no ${name}: copy that line from .env.example (a local placeholder)"
+    fi
+  done
 }
 
 # Where compose builds backend/ and frontend/ from: this checkout once they are on the branch,
@@ -204,9 +213,11 @@ worker_ready() { healthy worker && healthy compile-worker; }
 # host:port that a service publishes (127.0.0.1 only, from compose.yaml), or empty.
 published() { dc port "$1" "$2" 2> /dev/null | head -n 1 | tr -d '\r' || true; }
 
-seed_present() {
-  dc exec -T api python -c "import json, sys, urllib.request; sys.exit(0 if any(p['name'] == sys.argv[1] for p in json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/v1/projects', timeout=5))) else 1)" "${SEED_PROJECT}"
-}
+# seed.py inside the api container (no host Python needed). It logs in as the demo user, which owns
+# the seed project; -e passes DEMO_USER_PASSWORD from this shell only when it is set, by name, so the
+# value is on no command line.
+seed_py() { dc exec -T -e DEMO_USER_PASSWORD api python - "$@" < devops/demo/seed.py; }
+seed_present() { seed_py --check; }
 
 # ---------------------------------------------------------------- commands
 
@@ -245,7 +256,7 @@ cmd_up() {
   wait_until 240 workers worker_ready || ok=0
   wait_until 240 web healthy web || ok=0
   if [ "${ok}" = 1 ]; then
-    dc exec -T api python - < devops/demo/seed.py
+    seed_py
   else
     say "skipping the seed: the stack is not up (see the table below)"
   fi

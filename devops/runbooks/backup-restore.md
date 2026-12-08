@@ -51,6 +51,25 @@ bash devops/backup/backup.sh
 The last line it prints is the backup's folder. The buckets are included when `objectstore` is running in the
 project; `--no-objects` skips them. `-p <project>` backs up another project.
 
+## Before a migration
+**Back up first, then migrate: never the other way round.** A migration changes the schema in place, and
+production is never downgraded (Backend's `backend/docs/production-deployment.md`, BE-20), so the backup taken
+just before it is the way back.
+
+- **Locally**, before an `up` that brings new migrations (a new Backend pin in `devops/release/sources.env`, or
+  `SOURCES=heads`): with the data you want to keep, start only the stores, back up, then go on.
+  `docker compose up -d` (postgres and redis; `migrate` is in the `api` and `worker` profiles, so it doesn't run),
+  and `docker compose --profile objectstore up -d objectstore` for the buckets. Then
+  `bash devops/backup/backup.sh`, check it exits 0 and prints its folder, and only then
+  `bash devops/compose/integration-day.sh`.
+  - Example: the Backend pin `cb91c5e` brings `be17_project_ownership` (projects get an owner column; old
+    projects have none) and a trace-context column on compile jobs.
+- **OPS-16 deployments:** the deploy job backs up and checks the backup before it runs `migrate` as its own step
+  ([release.md](../release.md), "Backup before migrate"). No backup, no migration.
+- **If the migration fails:** stop; don't start the new version. Locally, restore the backup into the main stack
+  ([Restore into the main stack](#restore-into-the-main-stack)) and go back to the previous pin. In production,
+  the same restore, through a reviewer.
+
 ## Restore into a scratch project (the normal case)
 
 ```

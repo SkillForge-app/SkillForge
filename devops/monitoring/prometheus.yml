@@ -70,9 +70,18 @@ scrape_configs:
       - target_label: __address__
         replacement: blackbox:9115
 
-  # The API's request rate, errors and latency: Backend has no /metrics yet. When it does (for
-  # example prometheus-fastapi-instrumentator), uncomment this job; the Services dashboard's API
-  # row and devops/monitoring/rules/ops.yaml's commented API rules use it.
-  # - job_name: api
-  #   static_configs:
-  #     - targets: [api:8000]
+  # The API's request rate, errors and latency: Backend's GET /metrics (BE-19,
+  # backend/app/core/api_metrics.py): http_requests_total{method, handler, status="2xx".."5xx"} and
+  # http_request_duration_seconds. Used by APIErrorRateHigh (rules/ops.yaml) and the Services
+  # dashboard's API row. Found by DNS like the probes, so monitoring without the api (another
+  # profile) scrapes nothing here instead of raising OpsScrapeTargetDown. /metrics is on the API's
+  # own port only: the web app's /api/* rewrite can't reach it, and port 8000 is never Public.
+  - job_name: api
+    dns_sd_configs:
+      - names: [api]
+        type: A
+        port: 8000
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: instance
+        replacement: api

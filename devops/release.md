@@ -80,14 +80,19 @@ thrown away at the end. It is checked in two ways:
 - **Health:** `demo.sh` waits for every health check, runs the seed, and fails unless its health table is all up.
 - **Smoke test** (`devops/release/smoke.sh`):
   - the API answers `/health`;
-  - a project goes through a full round trip on the API (create, read, delete, then a 404);
+  - without a login, project routes answer 401 (Backend's BE-16); a throwaway user registers and gets a token;
+  - with that token, a project goes through a full round trip on the API (create, read, delete, then a 404),
+    and the user is deleted again;
   - the web app serves its page and its static assets;
   - every SkillForge container runs the image tagged with the version under test.
 
 You can run it locally after `demo.sh`: `SKILLFORGE_IMAGE_TAG=local bash devops/release/smoke.sh`.
 
 **What it is not:** a long-lived environment with real data. No data survives the run, and there are no live
-model calls.
+model calls. Nor is it Backend's `APP_ENV=staging`: compose always runs the API with `APP_ENV=development`.
+`staging` would switch on Backend's deployment check (BE-20), which demands an HTTPS `PUBLIC_BASE_URL`,
+`DEBUG=false` and generated keys, none of which the runner has, so the API wouldn't start. Never set it on the
+runner; OPS-16 sets it on a real host.
 
 ### Production: the gate is real, the deploy is not (yet)
 
@@ -98,6 +103,22 @@ deployments → production → Approve or Reject**. The reviewers are listed in
 Until OPS-16 brings a host, the deploy step only prints what it would deploy. The images are built and checked in
 `staging`, but they are not pushed anywhere, because nothing would pull them yet. OPS-16 adds both: pushing the
 version's images to a registry, and the deploy itself, in this same job, behind the same gate.
+
+**Backup before migrate (for OPS-16).** Backend's deployment sequence (`backend/docs/production-deployment.md`,
+BE-20) confirms a backup before the migration, and runs the migration as its own step before the new version
+starts. The deploy job will do it in this order, and stop at the first failure:
+
+1. Check the environment's settings and secrets (Backend checks them at start-up with `APP_ENV=production`).
+2. **Back up**, and check the backup is complete (OPS-12: the database and the buckets,
+   [runbooks/backup-restore.md](runbooks/backup-restore.md#before-a-migration)). No backup, no migration.
+3. Read the current revision (`alembic current`) and compare it with the release's (`alembic heads`).
+4. Run `migrate` alone (`alembic upgrade head`, under Backend's advisory lock). The old version still serves.
+5. Start the new version, then `/health` and `/ready`, then the smoke test with a login.
+6. If the migration fails: stop. Never `alembic downgrade` a production database; restore from step 2's backup
+   through the runbook, with a reviewer.
+
+The same order applies locally to a stack whose data you want to keep: `backup.sh` before an `up` that brings new
+migrations.
 
 ### Where the images come from
 

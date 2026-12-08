@@ -103,6 +103,13 @@ docker compose exec redis redis-cli
 - **`environment variable "OPENROUTER_API_KEY" not set` (or similar) when the workers start:** the worker's key
   is a compose secret, and compose needs its variable to exist. Use the scripts (they set it), or
   `export OPENROUTER_API_KEY=` (empty: fake mode) first. Never put the key in `.env`.
+- **`environment variable "SESSION_SECRET_KEY" not set`** (or `JWT_SECRET_KEY`) when the api starts: your `.env`
+  is older than Backend's BE-20. Copy both lines from `.env.example` (local placeholders). `demo.sh` stops with the
+  same advice.
+- **Every `/api/v1/...` call answers 401:** Backend needs a login since BE-16 ([migrate and api](#migrate-and-api)).
+- **Projects made before the Backend pin `cb91c5e` are gone from the list:** they have no owner (the BE-17
+  migration adds the column empty), so only an admin sees them. The seed makes the demo project again, owned by
+  the demo user. To keep old ones, set `owner_id` in SQL, or reset the data.
 - **`unable to prepare context: path "./backend" not found`:** this checkout has no `backend/`. Use the scripts
   (they fetch the pinned commit), or set `SKILLFORGE_BACKEND_SRC` to a folder with Backend's code.
 - **A worker is `unhealthy`:** `docker compose logs worker` (or `compile-worker`). The health check prints why:
@@ -174,7 +181,17 @@ commit releases pin (`devops/release/sources.env`), exported by `devops/demo/fet
 - **Migrations:** `migrate` runs `alembic -c backend/alembic.ini upgrade head` and exits. `api` and both
   workers start only after it exits with 0, and it runs on every `up`. A failed migration leaves them stopped:
   `docker compose --profile api logs migrate`.
-- **Open** `http://127.0.0.1:8000/health` (the docs are off outside dev: `SKILLFORGE_ENV`). Port: `API_PORT`.
+- **Open** `http://127.0.0.1:8000/health` (liveness) or `/ready` (PostgreSQL and Redis reachable: 200, else
+  503). Backend serves `/docs` only with `DEBUG=true`, which compose doesn't set. Port: `API_PORT`.
+- **A login for every project route** (Backend BE-16, since the pin `cb91c5e`): without a token they answer 401.
+  Register and log in with `POST /api/v1/auth/register` and `/api/v1/auth/login`; send
+  `Authorization: Bearer <access_token>`. Projects have owners (BE-17): another user's project answers 404,
+  an admin sees all. The demo's seed project belongs to `demo@example.com` (`devops/demo/seed.py`).
+- **`APP_ENV` is always `development`** in compose, never `staging` or `production`, on a laptop, in a codespace
+  and on the CI runner. With either, Backend's deployment check (BE-20) demands HTTPS for `PUBLIC_BASE_URL`,
+  `DEBUG=false` and real keys, and the API doesn't start. OPS-16 sets it on a real deployment.
+- **`/metrics`** (Prometheus, BE-19): request counts and latency per route. Only on the API's own port: the web
+  app's `/api/*` rewrite can't reach it. Monitoring scrapes it ([monitoring.md](monitoring.md)).
 - **Rebuild after a backend change** (`--build`): the image holds the code, not a live mount.
 - The API mounts the `artifacts` volume **read-only**: it serves the files the compile worker writes.
 - **Logs rotate** for `web`, `api`, `worker` and `compile-worker`: Docker's json-file driver, at most 3 files of
@@ -245,7 +262,24 @@ Shown by `integration-check.sh --kill` ([Evidence](#evidence)):
     minutes and loses nothing.
 
 ### Secrets
-- **The OpenRouter key** is the only secret, and only `worker` gets it. Compose copies it from the shell's
+Three compose secrets, each to the one service that needs it. Compose copies each from an environment variable
+into `/run/secrets/<name>` inside that container only, and the Python images' entrypoint
+(`devops/docker/worker-entrypoint.sh`) exports it to the service's process. None is ever in `docker inspect`.
+
+| Secret | From | To | Local value |
+|---|---|---|---|
+| `openrouter_api_key` | the shell's `OPENROUTER_API_KEY` (the Codespaces secret); never `.env` | `worker` | none: empty is fake mode |
+| `jwt_secret_key` | `JWT_SECRET_KEY` (shell or `.env`): signs login tokens | `api` | placeholder in `.env.example` |
+| `session_secret_key` | `SESSION_SECRET_KEY` (shell or `.env`): signs the OAuth login's session cookie | `api` | placeholder in `.env.example` |
+
+- **The API's two keys** (Backend BE-20): at least 32 bytes each, and different from each other. The local ones
+  are placeholders like the passwords in `.env.example`; staging and production take theirs from the secret
+  store ([secrets.md](secrets.md)). Compose refuses to create `api` while either variable is **unset**: an `.env`
+  made before BE-20 has no `SESSION_SECRET_KEY` (Troubleshooting). `api`'s root filesystem was never read-only,
+  so environment-sourced secrets work there as they are.
+- **A changed key needs a recreate:** compose doesn't see a new secret value as a change.
+  `docker compose up -d --force-recreate api` (a new JWT key logs everyone out).
+- **The OpenRouter key** is the only real secret locally, and only `worker` gets it. Compose copies it from the shell's
   `OPENROUTER_API_KEY` (the Codespaces secret) into `/run/secrets/openrouter_api_key` inside that container.
   The image's entrypoint (`devops/docker/worker-entrypoint.sh`) exports it to the worker process.
   - It's never in `.env`, `compose.yaml`, a host file or `docker inspect`; `demo.sh` refuses an `.env` with it.
@@ -262,8 +296,13 @@ Shown by `integration-check.sh --kill` ([Evidence](#evidence)):
 - **Why not the compile worker** (the task asked for both): it never calls a model, and least privilege says a
   process that doesn't need a key doesn't hold one. If Backend's compile path ever calls a model, add
   `secrets: [openrouter_api_key]` to it.
-- **Local placeholders**, not secrets: `POSTGRES_PASSWORD`, `JWT_SECRET_KEY` (Backend refuses one under 32
-  bytes), `S3_ACCESS_KEY` / `S3_SECRET_KEY`, `AI_READER_PASSWORD`, all in `.env.example`.
+- **Local placeholders**, not secrets: `POSTGRES_PASSWORD`, `JWT_SECRET_KEY`, `SESSION_SECRET_KEY`,
+  `S3_ACCESS_KEY` / `S3_SECRET_KEY`, `AI_READER_PASSWORD`, all in `.env.example`, and the demo user's password
+  (`seed.py`; `DEMO_USER_PASSWORD` from your shell overrides it).
+- **Other settings the API reads** (compose sets them): `PUBLIC_BASE_URL`, the web app's origin, from which
+  Backend builds OAuth callback URLs (default `http://localhost:<WEB_PORT>`; in a codespace, `demo.sh` sets
+  `https://<codespace>-3000.<domain>`); `S3_REGION` (default `us-east-1`; SeaweedFS ignores it, Backend signs
+  with it); `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT` and the S3 keys ([Object storage](#object-storage)).
 
 ### LLM mode
 Fake by default everywhere in compose: `SKILLFORGE_PIPELINE=fake` (AI's FakePipeline, the canned examples in
@@ -396,7 +435,10 @@ To follow one service live: `docker compose logs -f worker`. Its first lines say
   `… logs api worker compile-worker`. A design run that ends `failed` / `worker_failure` means a worker died
   under it ([When a worker dies](#when-a-worker-dies)).
 - **Frontend:** `DEMO_FRONTEND_REF=<branch or SHA>`, then open port 3000. API calls go through `/api` on the same
-  origin; a 500 on `/api/...` means the API is down: `… logs api`.
+  origin; a 500 on `/api/...` means the API is down: `… logs api`. A **401** means no login: since the Backend
+  pin `cb91c5e` every project route needs a token, and the web app at `4259274` sends none
+  ([For Frontend](#for-frontend), item 2). To try the API by hand, log in as the demo user
+  (`demo@example.com`, the password in `devops/demo/seed.py`) with `POST /api/v1/auth/login`.
 - **AI:** `ai/` comes from the checkout. To try the AI branch, in your own codespace:
   `git fetch origin AI && git checkout FETCH_HEAD -- ai`, run the command, and `git checkout HEAD -- ai` after.
   Live mode only by agreement (it spends the demo key): `DEMO_LLM_MODE=live`.
@@ -511,7 +553,9 @@ code or lock, or `devops/`. Not a required check. Jobs:
   service with no API origin in the browser code.
 - **api:** the Python images' pins (base digest, uv sha256s, every `FROM` the base or an earlier stage,
   `worker` the last stage, the build tools hash-pinned); the image builds, migrates, answers on `/health`, sends
-  no `server` header, trusts proxy headers only from compose's subnets (OPS-11), runs as non-root.
+  no `server` header, trusts proxy headers only from compose's subnets (OPS-11), runs as non-root. Its JWT and
+  session keys are files in `/run/secrets` and not in `docker inspect`; project routes answer 401 without a login,
+  and a new user gets a signed token; `/metrics` answers.
 - **worker** (about 17 minutes):
   1. `integration-day.sh` (the whole stack, then the end-to-end check);
   2. both images are non-root, hold no `.env`, and import `ai/` with `python -I`; the four app services
@@ -534,7 +578,7 @@ benchmark worker tests).
 Recorded on 7 December 2026, on Docker Desktop (Linux VM). Setup:
 - **The stack:** every profile plus the object store, with `PACKAGE_STORAGE_ENABLED=true` and fake LLM mode
   (no key, so no model call was possible).
-- **The code:** Backend `6401120` and Frontend `4259274` (the pins).
+- **The code:** Backend `6401120` and Frontend `4259274` (the pins then; Backend is `cb91c5e` since, below).
 - **The ports:** shifted to 13000 (web), 18000 (api) and 19000 (S3), so the run didn't touch the default stack.
 
 The output of `integration-check.sh --kill`, shortened:
@@ -577,6 +621,22 @@ Repeated on the final images (with log rotation, and `worker`'s writable root fo
 UTC: every step passed again. The design run failed (`worker_failure`) 156 s after the kill, and the compile
 run completed on attempt 2, 340 s after the kill.
 
+**Again on the Backend pin `cb91c5e`** (#83, BE-16..20), 8 December 2026, 12:03-12:20 UTC, fresh volumes, the
+same ports. `migrate` reached `be18_job_trace_context`; the seed created `demo@example.com` and the demo project
+owned by it (a second run created nothing). Every step of `integration-day.sh up` and `check --kill` passed:
+- **Step 1:** 401 without a login, then a registered user's project; another user gets 404.
+- **Step 4:** the owner's link downloads (no admin any more).
+- **Steps 5 and 6:** the design run failed (`worker_failure`) 157 s after the kill; the compile job completed on
+  attempt 2.
+
+Then `smoke.sh` passed: 401 without a login, the round trip with a throwaway user's token, the user deleted. Also
+checked:
+- uvicorn (PID 1) has both keys (42 and 44 bytes, different); neither is in `docker inspect`, and the worker has
+  neither;
+- `APP_ENV=development` and `PUBLIC_BASE_URL=http://localhost:13000` in the API;
+- `/metrics` on the API's port lists `http_requests_total` per route; through the web app, `/api/metrics` and
+  `/metrics` answer 404.
+
 How the check catches a job in flight:
 - **Step 5** holds the project's row lock, so the design job is stuck after the pipeline but before its spec is
   saved.
@@ -591,19 +651,22 @@ The same day, in the images:
   as uid 10001.
 
 ## For Backend
-Things DevOps can't change in `backend/` (OPS-03 doesn't touch it):
-1. **`app/benchmark_worker.py` puts `ai/` on `sys.path` itself.** The images install `ai/` as a package, so drop
-   that code; it would point at the wrong folder in an image.
-2. **The compile worker has no heartbeat.** Its health check can only see that the process runs. A timestamp
+Things DevOps can't change in `backend/` (OPS-03 doesn't touch it). As of the pin `cb91c5e` (#83, BE-16..20);
+the old item about `benchmark_worker.py` putting `ai/` on `sys.path` is fixed there.
+1. **The compile worker has no heartbeat.** Its health check can only see that the process runs. A timestamp
    written each loop (a Redis key or a row) would let the check catch a stuck loop.
-3. **Call AI's `install_json_logs`** at worker start-up (`core.ops.logs`), so monitoring's `ai-metrics` reads the
-   pipeline's events from Docker's logs (devops/monitoring.md).
-4. **No admin bootstrap:** an admin is a user promoted in SQL (the integration check does this). A management
-   command (`python -m backend.app.admin create`) would do for staging.
-5. **A `backend/.dockerignore`** is not needed for compose (DevOps's allow-list decides), but would keep other
+2. **Call AI's `install_json_logs`** at worker start-up (`core.ops.logs`), so monitoring's `ai-metrics` reads the
+   pipeline's events from Docker's logs (devops/monitoring.md). Still not called in `cb91c5e`.
+3. **No admin bootstrap:** an admin is a user promoted in SQL. Nothing in DevOps's scripts needs one any more
+   (a project's owner gets its download links), but staging will: a management command
+   (`python -m backend.app.admin create`) would do.
+4. **A `backend/.dockerignore`** is not needed for compose (DevOps's allow-list decides), but would keep other
    builds from sending `tests/` and `.env*`.
-6. **The API needs AI's code just to construct the pipeline** in `POST /design-runs`. If the route only queued the
+5. **The API needs AI's code just to construct the pipeline** in `POST /design-runs`. If the route only queued the
    job, the API image wouldn't need `ai/` at all.
+6. **`JWT_SECRET_KEY` and `SESSION_SECRET_KEY` are read from the environment only.** DevOps's entrypoint turns the
+   compose secret files into variables for the API process. Reading `*_FILE` (a path) as well would let any
+   deployment hand them over as files without a wrapper.
 
 ## For Frontend
 **Before Frontend merges into `main`: hand the DevOps files back.** Commit `4259274` (6 December, the same-origin
@@ -654,6 +717,12 @@ these files. Until OPS-03 is on `main`, a web image built from `main` has no `AP
 1. **`apps/web/test/` imports `vitest` and `@testing-library/react`**, which `package.json` doesn't list, so
    `next build` fails type-checking them. Add them as devDependencies (or exclude `test/` in `tsconfig.json`).
    Until then the web image's build doesn't send tests at all.
+2. **Login (urgent, for integration day).** Since Backend `cb91c5e` (BE-16, the pin), every project route answers
+   401 without `Authorization: Bearer <token>`. The web app at `4259274` (the Frontend pin and branch head on
+   8 December) sends no token, so its project pages fail with 401 against this stack. The app needs a login page
+   (`POST /api/v1/auth/login`, and `register`), and every API call through `/api` sends the token. OAuth
+   (`GET /api/v1/auth/{provider}/login`) needs a provider configured; email and password work as they are.
+   Until then: the API works (with a token) and the integration check passes; the web UI's project pages don't.
 
 ## For AI
 1. **`evaluation.harness` (AI-16) is on the AI branch only.** Until AI is merged into `main`, benchmark jobs fail

@@ -114,3 +114,34 @@ tests:
               summary: "More than 20 jobs wait in rq:queue:skills (provisional threshold)"
               threshold: "20"
               runbook_url: devops/runbooks/alerts/queuebacklog.md
+
+  # APIErrorRateHigh: 10% server errors at 2 requests a second fires; the same share on an idle
+  # API (4 requests a minute) doesn't. Backend's status label is the group ("5xx"), not the code.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="api",instance="api",method="POST",handler="/api/v1/projects",status="2xx"}'
+        values: "0+108x20"
+      - series: 'http_requests_total{job="api",instance="api",method="POST",handler="/api/v1/projects",status="5xx"}'
+        values: "0+12x20"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: APIErrorRateHigh
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: APIErrorRateHigh
+        exp_alerts:
+          - exp_labels: {severity: page, team: ops}
+            exp_annotations:
+              summary: "More than 5% of the API's answers are server errors (5xx) (provisional threshold)"
+              threshold: "0.05"
+              runbook_url: devops/runbooks/alerts/apierrorratehigh.md
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="api",instance="api",method="GET",handler="/health",status="2xx"}'
+        values: "0+3x20"
+      - series: 'http_requests_total{job="api",instance="api",method="GET",handler="/api/v1/projects",status="5xx"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: APIErrorRateHigh
+        exp_alerts: []
