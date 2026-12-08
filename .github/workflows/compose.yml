@@ -10,7 +10,8 @@
 #           compile worker, the package uploaded and downloaded by a signed link, web -> /api -> api,
 #           then each worker killed mid-job (devops/compose/integration-check.sh --kill). Then
 #           Backend's 8 AI integration tests inside the image (and its benchmark worker tests once
-#           ai/evaluation/harness/ exists), and the model cache's offline / empty-cache behaviour.
+#           ai/evaluation/harness/ exists), integration day again with codespace-style download
+#           links (GitHub's forwarder simulated), and the model cache's offline / empty-cache behaviour.
 # backend/ and frontend/ come from this checkout when it has them, else from the commits releases pin
 # (devops/release/sources.env); devops/compose/ci-sources.sh. Run it by hand with `backend-ref`,
 # `frontend-ref`, `ai-ref` or `data-ref` to test another branch's folder instead.
@@ -308,7 +309,8 @@ jobs:
     name: worker
     runs-on: ubuntu-24.04
     # Measured locally: about 5 minutes to build and start, 1 for the check, 8 for the crash tests
-    # (the compile worker's stuck-job recovery waits 330 s by design), 1 for the tests.
+    # (the compile worker's stuck-job recovery waits 330 s by design), 1 for the tests, 2 for the
+    # codespace-style check.
     timeout-minutes: 40
     env:
       IMAGE: skillforge-worker:local
@@ -401,6 +403,20 @@ jobs:
           fi
           ${DC} logs --no-log-prefix worker | grep -q 'worker: LLM mode FAKE'
           echo "worker: secret file present, not in docker inspect, LLM mode still FAKE"
+      - name: In a codespace, download links signed for the forwarded port still verify
+        # demo.sh signs the links for https://<codespace>-9000.app.github.dev when CODESPACE_NAME is
+        # set. GitHub's forwarder can't run here, so the check sends the request straight to the
+        # object store with that host in Host, the way the forwarder hands it on
+        # (devops/compose.md, "Codespaces"). Recreates api and both workers with that endpoint.
+        env:
+          CODESPACE_NAME: ci-codespace
+          GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN: app.github.dev
+          CHECK_S3_DIRECT: 127.0.0.1:9000
+        run: |
+          bash devops/compose/integration-day.sh up
+          endpoint="$(${DC} exec -T api printenv S3_PUBLIC_ENDPOINT < /dev/null | tr -d '\r')"
+          echo "api: S3_PUBLIC_ENDPOINT=${endpoint}"
+          [ "${endpoint}" = "https://ci-codespace-9000.app.github.dev" ]
       - name: The model cache is filled once, and an empty one fails clearly without downloading
         run: |
           # Without a network, this succeeds only when the pinned file is there with its sha256.
