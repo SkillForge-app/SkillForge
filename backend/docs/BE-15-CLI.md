@@ -34,7 +34,7 @@
 - Claude and Codex compilation passed.
 - Local installation passed.
 - Fake pipeline end-to-end passed.
-- 24 CLI tests passed.
+- 31 CLI tests passed.
 
 ## Pending
 

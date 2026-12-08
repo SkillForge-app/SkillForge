@@ -248,3 +248,132 @@ def test_install_requires_valid_platform_package(tmp_path):
         install_skill(package, destination)
 
     assert not list(destination.iterdir())
+
+
+@pytest.mark.parametrize("platform", ["claude", "codex"])
+def test_successful_creation(platform, tmp_path, monkeypatch):
+    import json
+    from backend.app.spec.validator import load_spec
+
+    spec = load_spec(SPEC).model_dump(mode="json")
+    output = tmp_path / "skill.json"
+
+    monkeypatch.setattr(create, "get_pipeline", Mock())
+
+    monkeypatch.setattr(
+        create, "start",
+        AsyncMock(return_value=RunState(
+            status="completed",
+            spec=spec,
+        )),
+    )
+
+    assert main([
+        "create", "Python assistant",
+        "--platform", platform,
+        "-o", str(output),
+    ]) == 0
+
+    assert json.loads(output.read_text()) == spec
+
+
+@pytest.mark.parametrize("final_status", ["completed", "blocked"])
+def test_create_clarification(
+    final_status, tmp_path, monkeypatch
+):
+    from backend.app.spec.validator import load_spec
+
+    spec = load_spec(SPEC).model_dump(mode="json")
+    output = tmp_path / "skill.json"
+
+    monkeypatch.setattr(create, "get_pipeline", Mock())
+
+    monkeypatch.setattr(
+        create, "start",
+        AsyncMock(return_value=RunState(
+            status="needs_input",
+            analyzed={
+                "questions": [
+                    {"id": "q1", "text": "Target audience?"},
+                    {"id": "q2", "text": "Output format?"},
+                ]
+            },
+        )),
+    )
+
+    responses = iter(["Developers", ""])
+
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda prompt: next(responses),
+    )
+
+    clarify = AsyncMock(return_value=RunState(
+        status=final_status,
+        spec=spec if final_status == "completed" else None,
+    ))
+
+    monkeypatch.setattr(create, "answer", clarify)
+
+    result = main([
+        "create", "Python assistant",
+        "--platform", "claude",
+        "-o", str(output),
+    ])
+
+    clarify.assert_awaited_once()
+
+    assert clarify.call_args.args[2] == [
+        {"question_id": "q1", "text": "Developers"},
+        {"question_id": "q2", "text": None},
+    ]
+
+    assert result == (0 if final_status == "completed" else 1)
+    assert output.exists() == (final_status == "completed")
+
+
+def test_ai_unavailable(tmp_path, monkeypatch):
+    from backend.app.pipeline.core_adapter import PipelineUnavailable
+
+    output = tmp_path / "skill.json"
+
+    monkeypatch.setattr(
+        create, "get_pipeline",
+        Mock(side_effect=PipelineUnavailable("Unavailable")),
+    )
+
+    assert main([
+        "create", "Python assistant",
+        "--platform", "claude",
+        "-o", str(output),
+    ]) == 1
+
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("platform", ["claude", "codex"])
+def test_cli_matches_shared_compiler(platform, tmp_path):
+    from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
+    from backend.app.compiler.compilers.codex_compiler import CodexCompiler
+    from backend.app.spec.validator import load_spec
+
+    compiler = {
+        "claude": ClaudeCompiler,
+        "codex": CodexCompiler,
+    }[platform]()
+
+    expected = compiler.compile(
+        load_spec(SPEC).model_dump(mode="json")
+    )
+
+    output = tmp_path / "skill.zip"
+
+    compile_skill(SPEC, platform, output)
+
+    with ZipFile(output) as archive:
+        actual = {
+            name: archive.read(name).decode("utf-8")
+            for name in archive.namelist()
+        }
+
+    assert actual == expected
