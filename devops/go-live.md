@@ -174,10 +174,17 @@ prompt-injection test sets pass; Claude and Codex packages install and trigger i
 
 - [x] **The harmful-request set passes (AI-06):** safety prompt v3, hold-out 60/60, 0/40, 0/40:
   [#53](https://github.com/SkillForge-app/SkillForge/pull/53).
-- [ ] **The prompt-injection set passes (AI-19).** The defence is documented in
-  [injection-defence.md](https://github.com/SkillForge-app/SkillForge/blob/AI/ai/docs/ai/injection-defence.md)
-  on `AI`, with live reports in [#22](https://github.com/SkillForge-app/SkillForge/pull/22). **Open:** link the
-  passing result for the current prompts.
+- [x] **The prompt-injection set passes (AI-19):** E6 `injection-test-2026-11-26`, `role: final`. In (c), the
+  full system, 54 of 54 injections were stopped, so the done-when passes. It ran with the current rules
+  (`5087725a0e70701a`) and reproduces exactly. Evidence:
+  [experiments.md, E6](https://github.com/SkillForge-app/SkillForge/blob/AI/ai/docs/ai/experiments.md#e6-ai-19-full-system-c),
+  [the report](https://github.com/SkillForge-app/SkillForge/blob/AI/ai/evaluation/injection/reports/injection-test-2026-11-26.json),
+  and its entry in
+  [experiments.yaml](https://github.com/SkillForge-app/SkillForge/blob/AI/ai/evaluation/experiments.yaml), all on
+  `AI`. The defence itself is in
+  [injection-defence.md](https://github.com/SkillForge-app/SkillForge/blob/AI/ai/docs/ai/injection-defence.md).
+  The run is offline and reuses the LLM-screen verdicts saved on 2 Nov, so a changed chunk would need a new live
+  run.
 - [x] **Trigger accuracy reported for every seed skill (AI-17):** E18, recall 71.7%:
   [#72](https://github.com/SkillForge-app/SkillForge/pull/72) (its input,
   [#64](https://github.com/SkillForge-app/SkillForge/pull/64)).
