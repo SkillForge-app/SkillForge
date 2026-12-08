@@ -1,0 +1,9 @@
+{
+  "name": "skillforge-sandbox-agents",
+  "private": true,
+  "description": "The agent CLIs of the OPS-14 evaluation sandbox's sandbox-agents image. Pinned exactly; package-lock.json pins every tarball by hash.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.331",
+    "@openai/codex": "0.171.0"
+  }
+}

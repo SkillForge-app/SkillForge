@@ -1,0 +1,6 @@
+# The only hosts the evaluation sandbox can reach (OPS-14), through egress_proxy.py, on port 443 only.
+# Exact names: no wildcards, no subdomains. One per line. Adding a host widens what a skill under test
+# can reach: it needs a DevOps review, and devops/sandbox/README.md's table must say why.
+openrouter.ai        # OpenRouter: every Claude role in ai/core/llm/models.yaml (the harness's answer + judge)
+api.anthropic.com    # Anthropic's API: the models.yaml fallback hop, and Claude Code (claude -p)
+api.openai.com       # OpenAI's API: Codex (codex exec) with CODEX_API_KEY
