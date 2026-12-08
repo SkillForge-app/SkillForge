@@ -126,8 +126,9 @@ WORKDIR /app
 # Read-only for the app user: no service writes to its own code.
 COPY ai /app/ai
 COPY devops/docker/worker_check.py devops/docker/worker_health.py /app/devops/
-# Exports OPENROUTER_API_KEY from the compose secret /run/secrets/openrouter_api_key, if there is one,
-# then runs the command: the key stays out of the container's configuration (docker inspect).
+# Exports the service's compose secrets (/run/secrets/: the OpenRouter key for the worker, the JWT and
+# session keys for the api), if it has any, then runs the command: they stay out of the container's
+# configuration (docker inspect).
 COPY --chmod=0555 devops/docker/worker-entrypoint.sh /app/devops/worker-entrypoint.sh
 
 # ---------------------------------------------------------------- ai (monitoring's ai-metrics)
@@ -183,6 +184,9 @@ EXPOSE 8000
 # --proxy-headers: the scheme and client address come from X-Forwarded-* (Codespaces terminates
 # TLS), but only from the subnets above, never `*`. --no-server-header: no "server: uvicorn".
 # Shell form only to fill in the subnets; `exec` replaces the shell, so uvicorn gets the signals.
+# The entrypoint first exports the JWT and session keys from the api service's compose secrets, then
+# execs this, so the keys never enter the container's configuration (docker inspect).
+ENTRYPOINT ["/app/devops/worker-entrypoint.sh"]
 CMD ["sh", "-c", "trusted=\"$(python /usr/local/lib/compose_subnets.py)\" && exec uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips \"$trusted\" --no-server-header"]
 
 # ---------------------------------------------------------------- backend-tests (CI only)

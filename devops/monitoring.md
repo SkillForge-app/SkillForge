@@ -74,6 +74,7 @@ Free and needs no card. A *page* arrives loud; a *ticket* arrives **silently** (
 | **Pipeline steps**, `budget_exceeded`, cost per skill | `StepEvent` | `skillforge_step_total`, `skillforge_step_cost_usd`, `skillforge_skill_cost_usd` |
 | Safety decisions, ingested pages, quality samples | AI's other events | `skillforge_safety_decisions_total`, `skillforge_ingest_pages_total`, ... |
 | **Service health** (api, web) | HTTP probes (`/health`, `/`) | `probe_success`, `probe_duration_seconds` |
+| **API requests**: rate, server errors, latency, per route | Backend's `GET /metrics` (BE-19), scraped as job `api` (found by DNS, like the probes) | `http_requests_total{handler, status="2xx".."5xx"}`, `http_request_duration_seconds` |
 | **Queue depth** | Redis `rq:queue:*` | `redis_key_size` |
 | The monitoring itself | Every scrape target | `up`, `skillforge_ops_exporter_lines_total` |
 
@@ -95,12 +96,12 @@ configuration, so the key is no longer in the worker's environment. It is a comp
 live mode with a dummy key: 0 matches in the worker's `docker inspect`, also through the proxy.
 
 **Not covered yet:**
-- **API request rate, errors and latency** need Backend's `/metrics` (for example
-  prometheus-fastapi-instrumentator). The scrape job and the rules are ready, commented, in `prometheus.yml` and
-  `rules/ops.yaml`.
 - **Real AI events** flow once Backend's worker calls `install_json_logs(sys.stdout)` (AI's
   backend-integration guide). Since OPS-03 the compose `worker` is Backend's real RQ worker, but Backend
-  6401120 does not call it yet, so only `test-cost`'s events appear (devops/compose.md, "For Backend").
+  `cb91c5e` (the pin) does not call it yet, so only `test-cost`'s events appear (devops/compose.md, "For
+  Backend").
+- **Backend's job metrics** (`backend/app/core/metrics.py`, BE-19) are log events (`job_execution`), not
+  Prometheus series; nothing reads them yet. The API's request metrics are covered (above).
 - **Logs:** no log store. AI's logs are metadata and already become metrics; `docker compose logs` /
   `demo.sh logs` is enough at this scale. Loki + Alloy can be added later (about +0.2 GB of RAM).
 - **Traces:** nothing emits OpenTelemetry yet. Add a collector when Backend does.
@@ -122,6 +123,8 @@ done outside it:
 DevOps' rules (`devops/monitoring/rules/ops.yaml`), each with its runbook in `devops/runbooks/alerts/` (all alerts:
 [runbooks/README.md](runbooks/README.md)):
 - `ServiceDown` (page)
+- `APIErrorRateHigh` (page): over 5% of the API's answers are `5xx` for 5 minutes, at 0.1 request/s or more
+  (provisional), from Backend's `/metrics`
 - `QueueBacklog` (ticket)
 - `AIMetricsExporterDown` (ticket)
 - `OpsScrapeTargetDown` (ticket)
@@ -192,7 +195,8 @@ when an alert has none.
 - an **external dead-man's switch**: if Alertmanager or Telegram delivery breaks, nothing here alerts. A free
   heartbeat service could watch for a periodic message. Until then, see [oncall.md, Known gaps](oncall.md#known-gaps);
 - the database: there is no postgres exporter yet;
-- the API's error rate: waiting for Backend's `/metrics`.
+- the API's latency: on the Services dashboard (p95 per route), but no alert until there is a baseline. Its error
+  rate alerts: `APIErrorRateHigh` ([runbook](runbooks/alerts/apierrorratehigh.md)).
 
 ## Measured
 On a laptop (Docker Desktop, WSL 2), with the whole demo running, from `docker stats --no-stream`: idle = 11 minutes
