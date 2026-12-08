@@ -171,6 +171,8 @@ jobs:
         # A network namespace with only loopback, as ai.yml: any outbound connection fails.
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # $JUNIT is meant to expand in the inner shell, from the step's env.
+          # shellcheck disable=SC2016
           unshare --map-root-user --net sh -c '
             ip link set lo up
             if curl -sS --max-time 5 -o /dev/null https://pypi.org 2>/dev/null; then
