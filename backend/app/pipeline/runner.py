@@ -35,6 +35,7 @@ class RunStateError(RuntimeError):
 class RunState:
     status: str = "queued"
     skill_id: str | None = None
+    safety_conditions: list[str] = field(default_factory=list)
     step: str | None = None
     analyzed: dict[str, Any] | None = None
     spec: dict[str, Any] | None = None
@@ -151,11 +152,53 @@ async def answer(
 def _apply_analysis(state: RunState, outcome: StepOutcome) -> bool:
     """Record an analyze/clarify result. True when the run can go on to design."""
     if outcome.status == "ok" and outcome.value is not None:
-        state.analyzed = outcome.value
+        state.analyzed = dict(outcome.value)
+
+        clearance = state.analyzed.get("safety")
+
+        if clearance is not None:
+            state.safety_conditions = sorted(
+                set(state.safety_conditions)
+                | set(clearance.get("conditions", []))
+            )
+
+            state.analyzed["safety"] = {
+                **clearance,
+                "conditions": state.safety_conditions,
+            }
+
+        elif state.safety_conditions:
+            state.analyzed = None
+            _stop(state, outcome, "failed")
+            state.error_code = "missing_safety_clearance"
+            state.user_message = "Safety clearance is unavailable."
+            return False
+
         return True
 
     if outcome.status == "needs_input" and outcome.value is not None:
-        state.analyzed = outcome.value
+        state.analyzed = dict(outcome.value)
+
+        clearance = state.analyzed.get("safety")
+
+        if clearance is not None:
+            state.safety_conditions = sorted(
+                set(state.safety_conditions)
+                | set(clearance.get("conditions", []))
+            )
+
+            state.analyzed["safety"] = {
+                **clearance,
+                "conditions": state.safety_conditions,
+            }
+
+        elif state.safety_conditions:
+            state.analyzed = None
+            _stop(state, outcome, "failed")
+            state.error_code = "missing_safety_clearance"
+            state.user_message = "Safety clearance is unavailable."
+            return False
+
         _stop(state, outcome, "needs_input")
         return False
 

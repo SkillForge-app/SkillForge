@@ -132,12 +132,7 @@ def test_answers_claim_conflict(monkeypatch):
 
     database = Mock()
 
-    database.get.return_value = SimpleNamespace(
-        id=run_id,
-        project_id=uuid4(),
-        status="needs_input",
-        analyzed={"questions": []},
-    )
+    database.get.return_value = SimpleNamespace(id=run_id, project_id=uuid4(), status='needs_input', analyzed={'questions': []}, usage={}, request_text='Create a test assistant', safety_conditions=[])
 
     payload = SimpleNamespace(answers=[])
 
@@ -186,16 +181,7 @@ def test_answers_queue_failure(monkeypatch):
 
     database = Mock()
 
-    run = SimpleNamespace(
-        id=run_id,
-        project_id=uuid4(),
-        status="needs_input",
-        analyzed={"questions": []},
-        error_code=None,
-        user_message=None,
-        updated_at=None,
-        completed_at=None,
-    )
+    run = SimpleNamespace(id=run_id, project_id=uuid4(), status='needs_input', analyzed={'questions': []}, error_code=None, user_message=None, updated_at=None, completed_at=None, usage={}, request_text='Create a test assistant', safety_conditions=[])
 
     database.get.return_value = run
 
@@ -241,7 +227,10 @@ def test_answers_queue_failure(monkeypatch):
     assert "Sensitive internal" not in run.user_message
 
     database.commit.assert_called_once()
-    database.refresh.assert_called_once_with(run)
+    assert database.refresh.call_count == 2
+    assert database.refresh.call_args_list[0].kwargs == {"with_for_update": True}
+    assert database.refresh.call_args_list[1].kwargs == {}
+    assert database.refresh.call_args_list[0].args == database.refresh.call_args_list[1].args
 
     queue_job_id = claim.call_args.args[2]
 
@@ -288,3 +277,23 @@ def test_invalid_sse_cursor(cursor, monkeypatch):
     assert error.value.detail == "Invalid Last-Event-ID"
 
     session_scope.assert_not_called()
+
+
+@pytest.fixture(autouse=True)
+def be14_mock_safety_screen(monkeypatch):
+    from backend.app.api.routes import design_runs as routes
+
+    def allowed_screen(*args, **kwargs):
+        return {
+            "conditions": [],
+            "usage": {
+                "calls": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cost_usd": 0.0,
+            },
+        }
+
+    monkeypatch.setattr(
+        routes, "budgeted_screen", allowed_screen
+    )

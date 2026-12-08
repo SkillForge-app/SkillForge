@@ -51,3 +51,31 @@ class SkillVersionResponse(BaseModel):
     version_number: int
     spec_data: dict[str, object]
     created_at: datetime
+
+
+class SkillTakedownRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        value = value.strip()
+
+        if not value or len(value) > 1000:
+            raise ValueError(
+                "Reason must contain 1 to 1000 characters"
+            )
+
+        return value
+
+
+class SkillModerationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    is_public: bool
+    taken_down_at: datetime | None
+    taken_down_by: UUID | None
+    takedown_reason: str | None

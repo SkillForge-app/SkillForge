@@ -562,3 +562,23 @@ def test_design_answers_rate_limit(make_client, monkeypatch):
     stored = client.get(f"/api/v1/design-runs/{run_id}")
 
     assert stored.json()["status"] == "needs_input"
+
+
+@pytest.fixture(autouse=True)
+def be14_mock_safety_screen(monkeypatch):
+    from backend.app.api.routes import design_runs as routes
+
+    def allowed_screen(*args, **kwargs):
+        return {
+            "conditions": [],
+            "usage": {
+                "calls": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cost_usd": 0.0,
+            },
+        }
+
+    monkeypatch.setattr(
+        routes, "budgeted_screen", allowed_screen
+    )

@@ -5,11 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.core.auth_dependencies import get_current_user
+from backend.app.core.auth_dependencies import get_current_user, require_admin
+from backend.app.services.moderation import takedown_skill
 from backend.app.db.models import Skill, SkillVersion, User
 from backend.app.db.session import get_db
 from backend.app.schemas.registry import (
     SkillCreate,
+    SkillTakedownRequest,
+    SkillModerationResponse,
     SkillResponse,
     SkillVersionCreate,
     SkillVersionResponse,
@@ -221,3 +224,25 @@ def read_skill_version(
         raise HTTPException(404, "Skill version not found")
 
     return version
+
+
+
+@router.post(
+    "/skills/{skill_id}/takedown",
+    response_model=SkillModerationResponse,
+    responses={
+        401: {"description": "Authentication required"},
+        403: {"description": "Admin access required"},
+        404: {"description": "Skill not found"},
+        422: {"description": "Invalid takedown reason"},
+    },
+)
+def takedown(
+    skill_id: UUID,
+    payload: SkillTakedownRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> Skill:
+    return takedown_skill(
+        db, skill_id, admin, payload.reason
+    )

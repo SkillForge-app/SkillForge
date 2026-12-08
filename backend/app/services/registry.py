@@ -78,6 +78,13 @@ def create_version(
 ) -> SkillVersion:
     skill = get_owned_skill(db, skill_id, user)
 
+    if skill.taken_down_at is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Skill is under administrative moderation",
+        )
+
+
     if spec.skill.name != skill.name:
         raise HTTPException(
             status_code=422,
@@ -191,6 +198,13 @@ def publish_skill(
     user: User,
 ) -> Skill:
     skill = get_owned_skill(db, skill_id, user)
+
+    if skill.taken_down_at is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Skill is under administrative moderation",
+        )
+
 
     if skill.is_public:
         return skill

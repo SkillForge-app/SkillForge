@@ -3425,6 +3425,66 @@
         }
       }
     },
+    "/api/v1/registry/skills/{skill_id}/takedown": {
+      "post": {
+        "tags": [
+          "Skill Registry"
+        ],
+        "summary": "Takedown",
+        "operationId": "takedown_api_v1_registry_skills__skill_id__takedown_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "skill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Skill Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillTakedownRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillModerationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin access required"
+          },
+          "404": {
+            "description": "Skill not found"
+          },
+          "422": {
+            "description": "Invalid takedown reason"
+          }
+        }
+      }
+    },
     "/api/v1/registry/skills/{skill_id}/versions/{version_id}/ratings": {
       "post": {
         "tags": [
@@ -5671,6 +5731,63 @@
         ],
         "title": "SkillMeta"
       },
+      "SkillModerationResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "is_public": {
+            "type": "boolean",
+            "title": "Is Public"
+          },
+          "taken_down_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taken Down At"
+          },
+          "taken_down_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taken Down By"
+          },
+          "takedown_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Takedown Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "is_public",
+          "taken_down_at",
+          "taken_down_by",
+          "takedown_reason"
+        ],
+        "title": "SkillModerationResponse"
+      },
       "SkillRequestAnswers": {
         "properties": {
           "answers": {
@@ -5923,6 +6040,20 @@
         ],
         "title": "SkillSpec",
         "description": "A platform-neutral skill, compiled into Claude, Codex, ChatGPT or generic packages."
+      },
+      "SkillTakedownRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "SkillTakedownRequest"
       },
       "SkillVersionCreate": {
         "properties": {

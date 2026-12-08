@@ -22,6 +22,10 @@ from backend.app.core.authorization import (
 )
 from backend.app.db.models import DesignRun, Project, SpecVersion, User
 from backend.app.services.usage_limits import enforce_user_quota
+from backend.app.pipeline.safety_adapter import (
+    ScreeningRejected,
+    budgeted_screen,
+)
 from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
@@ -152,11 +156,17 @@ def create_design_run(
 
     enforce_user_quota(user.id)
 
+    screening = budgeted_screen(
+        pipeline, payload.request
+    )
+
     run = create_run(
         db,
         payload.project_id,
         payload.request,
         payload.targets,
+        initial_usage=screening["usage"],
+        safety_conditions=screening["conditions"],
     )
 
     try:
@@ -264,6 +274,8 @@ def answer_design_run(
     """Submit answers and enqueue continuation of the design run in RQ."""
     run = _get_run(db, run_id, user)
 
+    db.refresh(run, with_for_update=True)
+
     if run.status != "needs_input":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -286,6 +298,67 @@ def answer_design_run(
         )
 
     enforce_user_quota(user.id)
+
+    questions_by_id = {
+        question["id"]: question["text"]
+        for question in (run.analyzed or {}).get("questions", [])
+    }
+
+    pairs = [
+        {
+            "question": questions_by_id[item.question_id],
+            "answer": item.text,
+        }
+        for item in payload.answers
+    ]
+
+    previous_usage = dict(run.usage or {})
+
+    try:
+        screening = budgeted_screen(
+            pipeline,
+            run.request_text,
+            pairs,
+            skill_id=str(run.id),
+            spent_usd=float(
+                previous_usage.get("cost_usd", 0)
+            ),
+        )
+    except ScreeningRejected as exc:
+        for key in (
+            "calls",
+            "input_tokens",
+            "output_tokens",
+            "cost_usd",
+        ):
+            previous_usage[key] = (
+                previous_usage.get(key, 0)
+                + exc.usage.get(key, 0)
+            )
+
+        run.usage = previous_usage
+        db.commit()
+        raise
+
+    screening_usage = screening["usage"]
+
+    for key in (
+        "calls",
+        "input_tokens",
+        "output_tokens",
+        "cost_usd",
+    ):
+        previous_usage[key] = (
+            previous_usage.get(key, 0)
+            + screening_usage.get(key, 0)
+        )
+
+    run.usage = previous_usage
+
+    run.safety_conditions = sorted(
+        set(run.safety_conditions or [])
+        | set(screening["conditions"])
+    )
 
     queue_job_id = str(uuid4())
 

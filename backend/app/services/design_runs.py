@@ -58,7 +58,15 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def create_run(db: Session, project_id: UUID, request_text: str, targets: Sequence[str]) -> DesignRun:
+def create_run(
+    db: Session,
+    project_id: UUID,
+    request_text: str,
+    targets: Sequence[str],
+    *,
+    initial_usage: dict[str, Any] | None = None,
+    safety_conditions: Sequence[str] = (),
+) -> DesignRun:
     run = DesignRun(
         project_id=project_id,
         request_text=request_text,
@@ -67,7 +75,8 @@ def create_run(db: Session, project_id: UUID, request_text: str, targets: Sequen
         queue_job_id=str(uuid4()),
         progress=[],
         issues=[],
-        usage={},
+        usage=dict(initial_usage or {}),
+        safety_conditions=list(safety_conditions),
     )
     db.add(run)
     db.commit()
@@ -119,6 +128,7 @@ def to_state(run: DesignRun) -> RunState:
         error_code=run.error_code,
         issues=list(run.issues or []),
         usage={**(run.usage or {})},
+        safety_conditions=list(run.safety_conditions or []),
     )
 
 
@@ -130,6 +140,7 @@ def apply_state(run: DesignRun, state: RunState) -> None:
     run.progress = list(state.progress)
     run.issues = list(state.issues)
     run.usage = dict(state.usage)
+    run.safety_conditions = list(state.safety_conditions)
     run.user_message = state.user_message
     run.error_code = state.error_code
     run.updated_at = _now()

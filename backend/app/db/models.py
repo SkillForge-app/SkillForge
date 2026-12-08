@@ -228,6 +228,13 @@ class DesignRun(Base):
 
     __tablename__ = "design_runs"
 
+    safety_conditions: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'[]'::jsonb"),
+    )
+
+
     id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), primary_key=True,
         server_default=text("gen_random_uuid()"),
@@ -599,9 +606,37 @@ class Skill(Base):
     is_public: Mapped[bool] = mapped_column(
         nullable=False, server_default=text("false"),
     )
+    taken_down_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+    )
+    taken_down_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey(
+            "users.id",
+            name="fk_skills_taken_down_by",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    )
+    takedown_reason: Mapped[str | None] = mapped_column(Text)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False,
         server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "taken_down_at IS NULL OR is_public IS FALSE",
+            name="chk_skill_takedown_private",
+        ),
+        CheckConstraint(
+            "(taken_down_at IS NULL AND taken_down_by IS NULL "
+            "AND takedown_reason IS NULL) OR "
+            "(taken_down_at IS NOT NULL AND taken_down_by IS NOT NULL "
+            "AND takedown_reason IS NOT NULL "
+            "AND length(trim(takedown_reason)) BETWEEN 1 AND 1000)",
+            name="chk_skill_takedown_metadata",
+        ),
     )
 
 
