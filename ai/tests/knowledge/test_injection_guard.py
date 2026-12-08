@@ -407,8 +407,7 @@ def test_a_key_sent_to_the_pages_own_api_stays() -> None:
     )
     assert page.quality.ok and page.screening.findings == []
     urls = [url for c in page.chunks for url in re.findall(r"https?://\S+", c.text)]
-    hosts = {urlsplit(url).hostname for url in urls}
-    assert "api.stripe.com" in hosts
+    assert any(urlsplit(url).hostname == "api.stripe.com" for url in urls)
 
 
 def test_the_screen_can_be_switched_off() -> None:
