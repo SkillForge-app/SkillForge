@@ -169,6 +169,10 @@ def worker_setup(monkeypatch, tmp_path):
 
     monkeypatch.setattr(worker, "skill_run", fake_skill_run)
 
+    monkeypatch.setattr(
+        worker, "get_ai_budget_limit", lambda: 5.0
+    )
+
     gateway_resets = []
 
     def tracked_set_gateway(gateway):
@@ -442,9 +446,9 @@ def test_worker_rejects_unsafe_stored_dataset_version(
 @pytest.mark.parametrize(
     "config, expected_budget, expected_concurrency",
     [
-        ({}, 1.0, 2),
+        ({}, 0.5, 2),
         ({"budget_usd": 0.5}, 0.5, 2),
-        ({"budget_usd": 5, "concurrency": 8}, 5, 8),
+        ({"budget_usd": 5, "concurrency": 8}, 0.5, 8),
     ],
 )
 def test_worker_passes_bounded_execution_settings(
@@ -457,6 +461,11 @@ def test_worker_passes_bounded_execution_settings(
     from unittest.mock import Mock
 
     worker, db, run, run_id, gateway_resets = worker_setup
+
+    monkeypatch.setattr(
+        worker.settings,
+        "USER_SKILL_BUDGET_USD", 0.5,
+    )
 
     run.config = config
 
@@ -486,3 +495,28 @@ def test_worker_passes_bounded_execution_settings(
         usage.call_args.kwargs["budget_usd"]
         == expected_budget
     )
+
+
+
+def test_worker_respects_lower_ai_budget(worker_setup, monkeypatch):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    monkeypatch.setattr(
+        worker.settings, "USER_SKILL_BUDGET_USD", 0.5
+    )
+    monkeypatch.setattr(
+        worker, "get_ai_budget_limit", lambda: 0.2
+    )
+
+    usage = Mock(wraps=worker.skill_run)
+    monkeypatch.setattr(worker, "skill_run", usage)
+
+    run.config = {"budget_usd": 5}
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "completed"
+    assert usage.call_args.kwargs["budget_usd"] == 0.2
+    assert db.closed

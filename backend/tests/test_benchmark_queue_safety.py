@@ -59,7 +59,12 @@ def test_benchmark_enqueue_uses_configured_timeout(
         2400,
     )
 
-    run = benchmark.create_benchmark_run(payload, db)
+    run = benchmark.create_benchmark_run(
+        payload,
+        db,
+        user=be13_test_admin(),
+        _admin=be13_test_admin(),
+    )
 
     assert run.status == "queued"
 
@@ -82,7 +87,12 @@ def test_benchmark_queue_error_does_not_expose_details(
     enqueue.side_effect = ConnectionError(private_error)
 
     with pytest.raises(HTTPException) as caught:
-        benchmark.create_benchmark_run(payload, db)
+        benchmark.create_benchmark_run(
+        payload,
+        db,
+        user=be13_test_admin(),
+        _admin=be13_test_admin(),
+    )
 
     assert caught.value.status_code == 503
 
@@ -98,3 +108,25 @@ def test_benchmark_queue_error_does_not_expose_details(
     assert private_error not in run.error_message
     assert private_error not in str(caught.value.detail)
     assert db.commit.call_count == 2
+
+
+import pytest  # noqa: E402 - Import after database safety guard
+
+
+@pytest.fixture(autouse=True)
+def be13_mock_quota(monkeypatch):
+    monkeypatch.setattr(
+        benchmark,
+        "enforce_user_quota",
+        lambda user_id: None,
+    )
+
+
+def be13_test_admin():
+    from uuid import uuid4
+
+    return SimpleNamespace(
+        id=uuid4(),
+        role="admin",
+        is_active=True,
+    )

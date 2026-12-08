@@ -1,3 +1,4 @@
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -20,10 +21,27 @@ router = APIRouter(
 )
 
 
+USAGE_LIMIT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    429: {
+        "description": "User usage quota exceeded",
+        "headers": {
+            "Retry-After": {
+                "schema": {"type": "integer"},
+                "description": "Seconds until retry",
+            },
+        },
+    },
+    503: {
+        "description": "Usage or AI service unavailable",
+    },
+}
+
+
 @router.post(
     "",
     response_model=SkillRequestResponse,
     status_code=201,
+    responses=USAGE_LIMIT_RESPONSES,
 )
 def create_request(
     payload: SkillRequestCreate,
@@ -52,6 +70,7 @@ def read_request(
 @router.post(
     "/{request_id}/answers",
     response_model=SkillRequestResponse,
+    responses=USAGE_LIMIT_RESPONSES,
 )
 def answer_request(
     request_id: UUID,
