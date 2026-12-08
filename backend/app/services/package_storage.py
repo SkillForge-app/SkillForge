@@ -1,8 +1,8 @@
 """BE-10: S3-compatible package storage."""
 
-import os
 from typing import Any
 
+from backend.app.core.config import settings
 from backend.app.services.package_builder import BuiltPackage
 
 
@@ -26,25 +26,17 @@ class PackageStorage:
         import boto3
         from botocore.config import Config
 
-        required = (
-            "S3_ENDPOINT",
-            "S3_ACCESS_KEY",
-            "S3_SECRET_KEY",
-        )
-
-        missing = [name for name in required if not os.getenv(name)]
-
-        if missing:
-            raise RuntimeError(
-                "Missing storage configuration: " + ", ".join(missing)
-            )
+        try:
+            settings.validate_storage_settings(required=True)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from None
 
         client = boto3.client(
             "s3",
-            endpoint_url=os.environ["S3_ENDPOINT"],
-            aws_access_key_id=os.environ["S3_ACCESS_KEY"],
-            aws_secret_access_key=os.environ["S3_SECRET_KEY"],
-            region_name=os.getenv("S3_REGION", "us-east-1"),
+            endpoint_url=settings.S3_ENDPOINT,
+            aws_access_key_id=settings.S3_ACCESS_KEY,
+            aws_secret_access_key=settings.S3_SECRET_KEY,
+            region_name=settings.S3_REGION,
             config=Config(
                 signature_version="s3v4",
                 s3={"addressing_style": "path"},
@@ -53,7 +45,7 @@ class PackageStorage:
             ),
         )
 
-        public_endpoint = os.getenv("S3_PUBLIC_ENDPOINT")
+        public_endpoint = settings.S3_PUBLIC_ENDPOINT
 
         if not public_endpoint:
             return cls(client)
@@ -61,9 +53,9 @@ class PackageStorage:
         signing_client = boto3.client(
             "s3",
             endpoint_url=public_endpoint,
-            aws_access_key_id=os.environ["S3_ACCESS_KEY"],
-            aws_secret_access_key=os.environ["S3_SECRET_KEY"],
-            region_name=os.getenv("S3_REGION", "us-east-1"),
+            aws_access_key_id=settings.S3_ACCESS_KEY,
+            aws_secret_access_key=settings.S3_SECRET_KEY,
+            region_name=settings.S3_REGION,
             config=Config(
                 signature_version="s3v4",
                 s3={"addressing_style": "path"},

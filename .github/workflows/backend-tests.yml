@@ -41,6 +41,7 @@ jobs:
 
     env:
       REDIS_URL: redis://127.0.0.1:6379/0
+      APP_ENV: test
       BE06_REDIS_INTEGRATION: "1"
       DATABASE_URL: postgresql+psycopg://postgres:test_password@127.0.0.1:5432/skillforge_test
 
@@ -59,26 +60,44 @@ jobs:
       - name: Install locked backend dependencies
         run: |
           uv lock --check --project backend
-          uv sync --locked --project backend --group dev
+          uv sync --locked --project backend --group dev --group performance
           echo "$GITHUB_WORKSPACE/backend/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Run Ruff lint checks
         run: |
-          python -m ruff check --config backend/pyproject.toml backend/app
+          python -m ruff check --config backend/pyproject.toml backend/app backend/tests backend/migrations
 
       - name: Run Mypy type checks
         run: |
           python -m mypy --config-file backend/pyproject.toml backend/app
 
-      - name: Apply database migrations
+      - name: Validate database migration round-trip
         working-directory: backend
-        run: python -m alembic upgrade head
+        run: |
+          python -m alembic upgrade head
+          python -m alembic downgrade base
+          python -m alembic upgrade head
 
       - name: Run health endpoint test
         run: python -m pytest backend/tests/test_health.py -v
 
-      - name: Run backend tests
-        run: python -m pytest backend/tests -q
+      - name: Run backend tests with coverage
+        run: |
+          python -m pytest backend/tests -q -rs \
+            --cov=backend.app.api \
+            --cov=backend.app.compiler \
+            --cov-report=term-missing \
+            --cov-report=json:coverage-be16.json
+
+      - name: Enforce API and compiler coverage
+        run: python backend/scripts/check_coverage.py coverage-be16.json
+
+      - name: Run performance safety tests
+        env:
+          LOCUST_SKIP_MONKEY_PATCH: "1"
+        run: |
+          python -m ruff check --config backend/pyproject.toml backend/performance
+          python -m pytest backend/performance/test_safety.py -q
 
       - name: Build backend Docker image
         run: |

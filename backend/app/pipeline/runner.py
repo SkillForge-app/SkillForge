@@ -177,7 +177,8 @@ async def _design(
     existing_names: Sequence[str],
     save: Save,
 ) -> RunState:
-    assert state.analyzed is not None
+    if state.analyzed is None:
+        raise RuntimeError("Design requires completed analysis.")
     _begin(state, "design")
     save(state)
 

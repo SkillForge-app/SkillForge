@@ -1,7 +1,15 @@
 import argparse
+import json
+import os
 import logging
 from uuid import UUID
 
+from opentelemetry.trace import Status, StatusCode
+
+from backend.app.core.job_observability import sanitize_trace_carrier
+from backend.app.core.structured_logging import log_event
+from backend.app.core.trace_context import restore_trace_context
+from backend.app.core.tracing import flush_tracing, get_tracer
 from backend.app.db.models import Job
 from backend.app.db.session import SessionLocal, engine
 from backend.app.services.compilation_service import compile_job
@@ -57,14 +65,71 @@ def execute_job(job_id: UUID, attempt: int) -> int:
                 attempt,
             )
 
-            compile_job(db, job_id)
+            raw_context = os.environ.pop(
+                "SKILLFORGE_JOB_TRACE_CONTEXT",
+                "",
+            )
+
+            carrier = sanitize_trace_carrier(job.trace_context)
+
+            if raw_context and len(raw_context) <= 2048:
+                try:
+                    parsed = sanitize_trace_carrier(
+                        json.loads(raw_context)
+                    )
+
+                    if parsed.get("traceparent"):
+                        carrier = parsed
+
+                except ValueError:
+                    pass
+
+            with restore_trace_context(carrier):
+                tracer = get_tracer()
+
+                with tracer.start_as_current_span(
+                    "backend.compilation.execute",
+                    record_exception=False,
+                    set_status_on_exception=False,
+                ) as span:
+                    span.set_attribute("job.type", "compilation")
+                    span.set_attribute("job.attempt", attempt)
+
+                    log_event(
+                        "backend_event",
+                        job_type="compilation",
+                        job_id=str(job_id),
+                        attempt=attempt,
+                        status="running",
+                    )
+
+                    try:
+                        compile_job(db, job_id)
+
+                        db.refresh(job)
+
+                        span.set_attribute(
+                            "job.status",
+                            job.status,
+                        )
+
+                        if job.status == "failed":
+                            span.set_status(
+                                Status(StatusCode.ERROR)
+                            )
+
+                    except Exception:
+                        span.set_status(
+                            Status(StatusCode.ERROR)
+                        )
+                        raise
 
             return 0
 
         except Exception:
             db.rollback()
 
-            logger.exception(
+            logger.error(
                 "Compilation executor failed for job %s",
                 job_id,
             )
@@ -73,6 +138,7 @@ def execute_job(job_id: UUID, attempt: int) -> int:
 
         finally:
             db.close()
+            flush_tracing()
 
 
 def main() -> None:

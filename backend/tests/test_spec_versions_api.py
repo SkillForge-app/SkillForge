@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import json
 import os
 from pathlib import Path
@@ -11,21 +13,21 @@ from sqlalchemy.orm import Session
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not is_safe_test_database(DATABASE_URL):
     pytest.skip(
         "Tests require DATABASE_URL pointing to skillforge_test",
         allow_module_level=True,
     )
 
-from backend.app.main import app
-from backend.app.db.session import get_db
+from backend.app.main import app  # noqa: E402 - Import after database safety guard
+from backend.app.db.session import get_db  # noqa: E402 - Import after database safety guard
 
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
 @pytest.fixture
-def client():
+def client(auth_headers_factory):
     connection = engine.connect()
     transaction = connection.begin()
     session = Session(bind=connection, join_transaction_mode="create_savepoint")
@@ -37,6 +39,9 @@ def client():
 
     try:
         with TestClient(app) as test_client:
+            test_client.headers.update(
+                auth_headers_factory(session, role="user")
+            )
             yield test_client
     finally:
         app.dependency_overrides.pop(get_db, None)

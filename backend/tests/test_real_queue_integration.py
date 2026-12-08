@@ -1,4 +1,6 @@
-﻿import os
+from backend.tests.database_guard import is_safe_test_database
+
+import os
 import time
 from uuid import uuid4
 
@@ -22,7 +24,7 @@ def test_real_worker_timeout_persists_failure(monkeypatch):
     if os.getenv("BE06_REDIS_INTEGRATION") != "1":
         pytest.skip("Redis integration test is not enabled")
 
-    if not os.getenv("DATABASE_URL", "").endswith("/skillforge_test"):
+    if not is_safe_test_database(os.getenv("DATABASE_URL", "")):
         pytest.fail("A dedicated test database is required")
 
     assert redis_connection.ping()
@@ -117,7 +119,7 @@ def test_real_worker_exhausts_initialization_retries(monkeypatch):
     if os.getenv("BE06_REDIS_INTEGRATION") != "1":
         pytest.skip("Redis integration test is not enabled")
 
-    if not os.getenv("DATABASE_URL", "").endswith("/skillforge_test"):
+    if not is_safe_test_database(os.getenv("DATABASE_URL", "")):
         pytest.fail("A dedicated test database is required")
 
     assert redis_connection.ping()
@@ -228,7 +230,7 @@ def test_answers_worker_timeout_while_waiting_for_lock(monkeypatch):
     if os.getenv("BE06_REDIS_INTEGRATION") != "1":
         pytest.skip("Redis integration test is not enabled")
 
-    assert engine.url.database == "skillforge_test"
+    assert is_safe_test_database(engine.url.render_as_string(hide_password=False))
     assert redis_connection.ping()
 
     queue = Queue(

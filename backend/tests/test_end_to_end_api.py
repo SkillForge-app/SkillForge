@@ -1,4 +1,6 @@
-﻿import json
+from backend.tests.database_guard import is_safe_test_database
+
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -12,23 +14,23 @@ from sqlalchemy.orm import Session
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not is_safe_test_database(DATABASE_URL):
     pytest.skip(
         "End-to-end tests require DATABASE_URL pointing to skillforge_test",
         allow_module_level=True,
     )
 
-from backend.app.main import app
-from backend.app.db.session import get_db
-from backend.app.db.models import Artifact, Job
-from backend.app.services.compilation_service import compile_job
+from backend.app.main import app  # noqa: E402 - Import after database safety guard
+from backend.app.db.session import get_db  # noqa: E402 - Import after database safety guard
+from backend.app.db.models import Artifact, Job  # noqa: E402 - Import after database safety guard
+from backend.app.services.compilation_service import compile_job  # noqa: E402 - Import after database safety guard
 
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
 @pytest.fixture
-def client_and_db():
+def client_and_db(auth_headers_factory):
     connection = engine.connect()
     transaction = connection.begin()
 
@@ -44,6 +46,9 @@ def client_and_db():
 
     try:
         with TestClient(app) as test_client:
+            test_client.headers.update(
+                auth_headers_factory(session, role="user")
+            )
             yield test_client, session, connection
 
     finally:
@@ -157,7 +162,9 @@ def test_design_spec_compile_end_to_end(
         *,
         timeout,
         check,
+        env,
     ):
+        assert "SKILLFORGE_JOB_TRACE_CONTEXT" in env
         assert command[1:3] == [
             "-m",
             "backend.app.compilation_executor",

@@ -2,7 +2,6 @@ import pytest
 
 from backend.app.core.config import settings
 from backend.app.services.retry_policy import (
-    build_rq_retry,
     get_retry_delay,
     should_retry,
     validate_job_settings,
@@ -61,21 +60,8 @@ def test_invalid_attempt_number():
         get_retry_delay(0)
 
 
-def test_rq_retry_configuration():
-    retry = build_rq_retry()
-
-    assert retry is not None
-    assert retry.max == 2
-    assert retry.intervals == [10, 30]
 
 
-def test_retries_disabled(monkeypatch):
-    monkeypatch.setattr(
-        settings, "JOB_MAX_ATTEMPTS", 1
-    )
-
-    assert build_rq_retry() is None
-    assert should_retry(1) is False
 
 
 @pytest.mark.parametrize(

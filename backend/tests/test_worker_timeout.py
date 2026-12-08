@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import os
 import subprocess
 import sys
@@ -58,7 +60,7 @@ def test_subprocess_failure_is_detected():
 def worker_db(monkeypatch):
     database_url = os.environ.get("DATABASE_URL", "")
 
-    if not database_url.endswith("/skillforge_test"):
+    if not is_safe_test_database(database_url):
         pytest.skip("Worker tests require skillforge_test database")
 
     from backend.app import worker
@@ -159,7 +161,8 @@ def test_worker_timeout_retry_lifecycle(
 
     real_subprocess_run = subprocess.run
 
-    def slow_executor(command, *, timeout, check):
+    def slow_executor(command, *, timeout, check, env):
+        assert "SKILLFORGE_JOB_TRACE_CONTEXT" in env
         assert command[1:3] == [
             "-m",
             "backend.app.compilation_executor",

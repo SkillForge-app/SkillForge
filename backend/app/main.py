@@ -1,4 +1,7 @@
-from fastapi import FastAPI
+from collections.abc import Awaitable, Callable
+
+from fastapi import FastAPI, Request
+from starlette.responses import JSONResponse, Response
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -12,7 +15,10 @@ from backend.app.api.routes.scorecards import router as scorecards_router
 from backend.app.api.routes.auth import router as auth_router
 
 from backend.app.api.routes.skill_requests import router as skill_requests_router
+from backend.app.core.api_metrics import metrics_response
 from backend.app.core.config import settings
+from backend.app.core.readiness import check_readiness
+from backend.app.core.observability_middleware import observe_request
 from backend.app.core.logging_config import setup_logging
 
 
@@ -30,7 +36,55 @@ logger = setup_logging()
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
+    docs_url="/docs" if settings.DEBUG else None,
+    redoc_url="/redoc" if settings.DEBUG else None,
+    openapi_url="/openapi.json" if settings.DEBUG else None,
 )
+
+
+DOCS_PATHS = {
+    "/docs",
+    "/docs/oauth2-redirect",
+    "/redoc",
+    "/openapi.json",
+}
+
+
+@app.middleware("http")
+async def security_headers(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    response = await call_next(request)
+
+    headers = response.headers
+
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("X-Frame-Options", "DENY")
+    headers.setdefault("Referrer-Policy", "no-referrer")
+    headers.setdefault(
+        "Cross-Origin-Resource-Policy",
+        "same-origin",
+    )
+
+    if request.url.path not in DOCS_PATHS or not settings.DEBUG:
+        headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'none'",
+        )
+
+    if (
+        request.url.path.startswith("/api/v1/auth")
+        or "authorization" in request.headers
+    ):
+        if response.headers.get(
+            "Content-Type", ""
+        ).startswith("text/event-stream"):
+            headers["Cache-Control"] = "no-store, no-transform"
+        else:
+            headers["Cache-Control"] = "no-store"
+
+    return response
 
 
 if settings.SESSION_SECRET_KEY:
@@ -78,6 +132,20 @@ def health_check() -> HealthResponse:
     )
 
 
+@app.get("/ready", include_in_schema=False)
+def readiness_check() -> JSONResponse:
+    checks = check_readiness()
+    ready = all(checks.values())
+
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={
+            "status": "ready" if ready else "not_ready",
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 app.include_router(projects_router)
 app.include_router(spec_versions_router)
 app.include_router(repositories_router)
@@ -87,3 +155,11 @@ app.include_router(benchmark_router)
 app.include_router(scorecards_router)
 app.include_router(auth_router)
 app.include_router(skill_requests_router)
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics() -> Response:
+    return metrics_response()
+
+
+app.middleware("http")(observe_request)

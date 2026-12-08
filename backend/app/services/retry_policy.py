@@ -1,5 +1,3 @@
-from rq import Retry
-
 from backend.app.core.config import settings
 
 
@@ -58,23 +56,4 @@ def get_retry_delay(attempts: int) -> int:
             delay,
             settings.JOB_RETRY_MAX_DELAY_SECONDS,
         )
-    )
-
-
-def build_rq_retry() -> Retry | None:
-    validate_job_settings()
-
-    max_retries = settings.JOB_MAX_ATTEMPTS - 1
-
-    if max_retries == 0:
-        return None
-
-    intervals = [
-        get_retry_delay(attempt)
-        for attempt in range(1, max_retries + 1)
-    ]
-
-    return Retry(
-        max=max_retries,
-        interval=intervals,
     )

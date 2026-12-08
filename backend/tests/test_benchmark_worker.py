@@ -1,4 +1,6 @@
-﻿from contextlib import contextmanager
+from backend.tests.database_guard import is_safe_test_database
+
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,11 +12,10 @@ import pytest
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not is_safe_test_database(DATABASE_URL):
     pytest.skip("Tests require skillforge_test database", allow_module_level=True)
 
-from backend.app.benchmark_worker import run_benchmark_job
-from backend.app.db.models import (
+from backend.app.db.models import (  # noqa: E402 - Import after database safety guard
     EvaluationArtifact,
     EvaluationRun,
     EvaluationScore,
@@ -130,12 +131,18 @@ def worker_setup(monkeypatch, tmp_path):
     release_dir = tmp_path / "release"
     release_dir.mkdir()
 
+    monkeypatch.setattr(
+        worker, "resolve_release_dir", lambda *args: release_dir
+    )
+    monkeypatch.setattr(
+        worker, "backend_env_name", lambda: "TEST_AI_BACKEND"
+    )
     monkeypatch.setattr(worker, "load_skill", lambda *args: object())
 
     async def fake_run_benchmark(*args, **kwargs):
         assert kwargs["live"] is run.live
         expected_backend = "litellm" if run.live else "fake"
-        assert os.environ[worker.BACKEND_ENV] == expected_backend
+        assert os.environ["TEST_AI_BACKEND"] == expected_backend
         return FakeReport(), []
 
     monkeypatch.setattr(worker, "run_benchmark", fake_run_benchmark)
@@ -163,11 +170,9 @@ def worker_setup(monkeypatch, tmp_path):
     monkeypatch.setattr(worker, "skill_run", fake_skill_run)
 
     gateway_resets = []
-    original_set_gateway = worker.set_gateway
 
     def tracked_set_gateway(gateway):
         gateway_resets.append(gateway)
-        original_set_gateway(gateway)
 
     monkeypatch.setattr(worker, "set_gateway", tracked_set_gateway)
     monkeypatch.setattr(worker.settings, "ARTIFACTS_DIR", str(tmp_path))
@@ -209,12 +214,12 @@ def test_worker_completes_run_and_saves_artifacts(worker_setup):
 def test_worker_selects_litellm_for_live_run(worker_setup, monkeypatch):
     worker, db, run, run_id, gateway_resets = worker_setup
     run.live = True
-    monkeypatch.setenv(worker.BACKEND_ENV, "fake")
+    monkeypatch.setenv("TEST_AI_BACKEND", "fake")
 
     worker.run_benchmark_job(str(run_id))
 
     assert run.status == "completed"
-    assert os.environ[worker.BACKEND_ENV] == "fake"
+    assert os.environ["TEST_AI_BACKEND"] == "fake"
     assert gateway_resets == [None, None]
     assert db.closed
 
@@ -223,18 +228,19 @@ def test_worker_restores_gateway_environment_after_failure(
     worker_setup, monkeypatch
 ):
     worker, db, run, run_id, gateway_resets = worker_setup
-    monkeypatch.setenv(worker.BACKEND_ENV, "previous")
+    monkeypatch.setenv("TEST_AI_BACKEND", "previous")
 
     async def failing_benchmark(*args, **kwargs):
-        assert os.environ[worker.BACKEND_ENV] == "fake"
-        raise RuntimeError("Benchmark execution failed")
+        assert os.environ["TEST_AI_BACKEND"] == "fake"
+        raise RuntimeError("PRIVATE_PROVIDER_ERROR_TEST")
 
     monkeypatch.setattr(worker, "run_benchmark", failing_benchmark)
     worker.run_benchmark_job(str(run_id))
 
     assert run.status == "failed"
-    assert "Benchmark execution failed" in run.error_message
-    assert os.environ[worker.BACKEND_ENV] == "previous"
+    assert run.error_message.startswith("worker_failure:")
+    assert "PRIVATE_PROVIDER_ERROR_TEST" not in run.error_message
+    assert os.environ["TEST_AI_BACKEND"] == "previous"
     assert gateway_resets == [None, None]
     assert db.closed
 
@@ -259,7 +265,7 @@ def test_worker_marks_run_failed_when_platform_is_unsupported(worker_setup):
     worker.run_benchmark_job(str(run_id))
 
     assert run.status == "failed"
-    assert "Unsupported platform" in run.error_message
+    assert run.error_message.startswith("worker_failure:")
     assert run.completed_at is not None
     assert db.rollbacks == 1
     assert gateway_resets == []
@@ -271,7 +277,7 @@ def test_worker_propagates_timeout(worker_setup, monkeypatch):
 
     worker, db, run, run_id, gateway_resets = worker_setup
 
-    monkeypatch.setenv(worker.BACKEND_ENV, "previous")
+    monkeypatch.setenv("TEST_AI_BACKEND", "previous")
 
     async def timed_out_benchmark(*args, **kwargs):
         raise JobTimeoutException("Benchmark timed out")
@@ -288,7 +294,7 @@ def test_worker_propagates_timeout(worker_setup, monkeypatch):
     assert run.status == "running"
     assert db.rollbacks == 1
     assert db.closed
-    assert os.environ[worker.BACKEND_ENV] == "previous"
+    assert os.environ["TEST_AI_BACKEND"] == "previous"
     assert gateway_resets == [None, None]
 
 
@@ -345,7 +351,8 @@ def test_benchmark_fails_after_exhausting_retries(
 
     assert loader.call_count == 3
     assert run.status == "failed"
-    assert "Dataset unavailable" in run.error_message
+    assert run.error_message.startswith("worker_failure:")
+    assert "Dataset unavailable" not in run.error_message
     assert run.completed_at is not None
     assert db.rollbacks == 1
     assert gateway_resets == []
@@ -372,3 +379,110 @@ def test_benchmark_does_not_repeat_ai_execution(
     assert run.completed_at is not None
     assert gateway_resets == [None, None]
     assert db.closed
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"release_dir": "../private"},
+        {"dataset_version": "../secret"},
+        {"skill_name": "../../secret"},
+        {"concurrency": 100},
+        {"budget_usd": -10},
+        {"budget_usd": float("inf")},
+    ],
+)
+def test_worker_rejects_unsafe_configuration(
+    worker_setup, monkeypatch, config
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    run.config = config
+
+    loader = Mock()
+    benchmark = Mock()
+
+    monkeypatch.setattr(worker, "load_skill", loader)
+    monkeypatch.setattr(worker, "run_benchmark", benchmark)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    assert run.completed_at is not None
+    assert db.rollbacks == 1
+    assert db.closed
+
+    loader.assert_not_called()
+    benchmark.assert_not_called()
+
+
+def test_worker_rejects_unsafe_stored_dataset_version(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    db.task.dataset_version = "../private"
+
+    loader = Mock()
+
+    monkeypatch.setattr(worker, "load_skill", loader)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    assert db.closed
+
+    loader.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "config, expected_budget, expected_concurrency",
+    [
+        ({}, 1.0, 2),
+        ({"budget_usd": 0.5}, 0.5, 2),
+        ({"budget_usd": 5, "concurrency": 8}, 5, 8),
+    ],
+)
+def test_worker_passes_bounded_execution_settings(
+    worker_setup,
+    monkeypatch,
+    config,
+    expected_budget,
+    expected_concurrency,
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    run.config = config
+
+    usage = Mock(wraps=worker.skill_run)
+    monkeypatch.setattr(worker, "skill_run", usage)
+
+    original_benchmark = worker.run_benchmark
+
+    async def checked_benchmark(*args, **kwargs):
+        assert kwargs["concurrency"] == expected_concurrency
+        return await original_benchmark(*args, **kwargs)
+
+    monkeypatch.setattr(
+        worker,
+        "run_benchmark",
+        checked_benchmark,
+    )
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "completed"
+    assert db.closed
+
+    usage.assert_called_once()
+
+    assert (
+        usage.call_args.kwargs["budget_usd"]
+        == expected_budget
+    )

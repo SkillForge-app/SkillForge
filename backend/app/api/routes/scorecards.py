@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.schemas.common import ErrorResponse
 from backend.app.db.models import EvaluationRun, EvaluationScore
+from backend.app.core.auth_dependencies import require_admin
 from backend.app.db.session import get_db
 from backend.app.schemas.scorecard import (
     ScorecardCreate,
@@ -18,6 +19,17 @@ from backend.app.schemas.scorecard import (
 router = APIRouter(
     prefix="/api/v1/benchmark",
     tags=["Benchmark Scorecards"],
+    dependencies=[Depends(require_admin)],
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
+        403: {
+            "model": ErrorResponse,
+            "description": "Admin access required",
+        },
+    },
 )
 
 

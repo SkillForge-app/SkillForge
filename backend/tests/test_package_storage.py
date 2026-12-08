@@ -2,6 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from backend.app.core.config import settings
 from backend.app.services.package_builder import build_package
 from backend.app.services.package_storage import (
     BUCKET_PACKAGES,
@@ -71,7 +72,7 @@ def test_missing_storage_configuration(monkeypatch):
         "S3_ACCESS_KEY",
         "S3_SECRET_KEY",
     ):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(settings, name, "")
 
     with pytest.raises(RuntimeError):
         PackageStorage.from_env()

@@ -15,6 +15,7 @@ from typing import Any
 
 # Fixed so that the same files always give the same zip bytes.
 _ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+MAX_ARTIFACT_BYTES = 20 * 1024 * 1024
 
 
 class ArtifactFilesError(RuntimeError):
@@ -29,8 +30,16 @@ def collect_files(
     Raises ArtifactFilesError if a file is missing, lies outside the compilation's folder, or has
     a different hash than the one recorded.
     """
-    folder = (artifacts_root / str(compilation_id)).resolve()
+    root = artifacts_root.resolve()
+    expected_folder = root / str(compilation_id)
+    folder = expected_folder.resolve()
+
+    if folder != expected_folder or not folder.is_relative_to(root):
+        raise ArtifactFilesError("Compilation folder points outside its location")
+
     files: dict[str, bytes] = {}
+    seen: set[str] = set()
+    remaining_bytes = MAX_ARTIFACT_BYTES
 
     for artifact in artifacts:
         stored = artifact.storage_url
@@ -43,7 +52,23 @@ def collect_files(
         if not path.is_file():
             raise ArtifactFilesError(f"Artifact file is missing: {artifact.file_path}")
 
-        data = path.read_bytes()
+        normalized = artifact.file_path.casefold()
+
+        if normalized in seen:
+            raise ArtifactFilesError("Duplicate artifact path")
+
+        seen.add(normalized)
+
+        try:
+            with path.open("rb") as handle:
+                data = handle.read(remaining_bytes + 1)
+        except OSError:
+            raise ArtifactFilesError("Artifact file is unavailable") from None
+
+        if len(data) > remaining_bytes:
+            raise ArtifactFilesError("Artifact files exceed size limit")
+
+        remaining_bytes -= len(data)
         if hashlib.sha256(data).hexdigest() != artifact.content_hash:
             raise ArtifactFilesError(f"Artifact file changed on disk: {artifact.file_path}")
         files[artifact.file_path] = data

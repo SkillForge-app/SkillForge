@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import os
 from uuid import UUID, uuid4
 
@@ -23,9 +25,7 @@ URL = os.environ.get("DATABASE_URL", "")
 BASE = "/api/v1/skills/requests"
 
 pytestmark = pytest.mark.skipif(
-    not URL.endswith(
-        ("/skillforge_test", "/skillforge_be05_test")
-    ),
+    not is_safe_test_database(URL),
     reason="Dedicated test database required",
 )
 

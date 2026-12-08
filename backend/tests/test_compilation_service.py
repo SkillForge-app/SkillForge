@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import hashlib
 import json
 import os
@@ -9,21 +11,21 @@ from sqlalchemy.orm import Session
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith(("/skillforge_test", "/skillforge_be10_test")):
+if not is_safe_test_database(DATABASE_URL):
     pytest.skip(
         "Tests require a dedicated SkillForge test database",
         allow_module_level=True,
     )
 
-from backend.app.db.models import (
+from backend.app.db.models import (  # noqa: E402 - Import after database safety guard
     Project,
     SpecVersion,
     Compilation,
     Job,
     Artifact,
 )
-from backend.app.services.compilation_service import compile_job
-from backend.tests.skillspec_fixtures import load_valid_spec
+from backend.app.services.compilation_service import compile_job  # noqa: E402 - Import after database safety guard
+from backend.tests.skillspec_fixtures import load_valid_spec  # noqa: E402 - Import after database safety guard
 
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
@@ -306,8 +308,7 @@ def test_compile_job_marks_unsupported_platform_failed(
     assert compilation.status == "failed"
 
     assert (
-        "Unsupported target platform"
-        in job.error_message
+        job.error_message == "Compilation execution failed unexpectedly."
     )
 
     artifacts = db.execute(
@@ -372,7 +373,7 @@ def test_compilation_retry_lifecycle(
     assert job.next_attempt_at is not None
     assert job.completed_at is None
     assert compilation.status == "pending"
-    assert "Temporary compilation failure" in job.error_message
+    assert job.error_message == "Compilation execution exceeded its time limit."
 
     # The retry must not run before its scheduled time.
     assert claim_next_job(db) is None
@@ -427,7 +428,7 @@ def test_compilation_retry_lifecycle(
         assert job.attempts == 3
         assert job.next_attempt_at is None
         assert job.completed_at is not None
-        assert "Temporary compilation failure" in job.error_message
+        assert job.error_message == "Compilation execution exceeded its time limit."
         assert claim_next_job(db) is None
 
 
@@ -448,7 +449,7 @@ def test_compile_job_persists_package(
     from backend.app.core.config import settings
 
     monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
-    monkeypatch.setenv("PACKAGE_STORAGE_ENABLED", "true")
+    monkeypatch.setattr(settings, "PACKAGE_STORAGE_ENABLED", True)
 
     storage = Mock()
 
@@ -524,7 +525,7 @@ def test_package_storage_failure_retry(
     monkeypatch.setattr(settings, "JOB_MAX_ATTEMPTS", 3)
     monkeypatch.setattr(settings, "JOB_RETRY_DELAY_SECONDS", 10)
     monkeypatch.setattr(settings, "JOB_RETRY_MAX_DELAY_SECONDS", 30)
-    monkeypatch.setenv("PACKAGE_STORAGE_ENABLED", "true")
+    monkeypatch.setattr(settings, "PACKAGE_STORAGE_ENABLED", True)
 
     endpoint = "http://storage.invalid"
 

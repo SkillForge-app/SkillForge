@@ -1,4 +1,4 @@
-﻿"""SkillSpec validation: schema errors and cross-field rules, reported as one list of issues.
+"""SkillSpec validation: schema errors and cross-field rules, reported as one list of issues.
 
     result = validate_spec(data)            # dict (e.g. from YAML) or JSON text
     if not result.ok:
@@ -112,7 +112,19 @@ def load_spec(path: str | Path, *, existing_names: Collection[str] = ()) -> Skil
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise SpecValidationError(str(path), [Issue("", "yaml_syntax", str(exc))]) from None
+        mark = getattr(exc, "problem_mark", None)
+        message = "Invalid YAML syntax."
+
+        if mark is not None:
+            message = (
+                f"Invalid YAML syntax at line {mark.line + 1}, "
+                f"column {mark.column + 1}."
+            )
+
+        raise SpecValidationError(
+            str(path),
+            [Issue("", "yaml_syntax", message)],
+        ) from None
     if not isinstance(data, Mapping):
         raise SpecValidationError(str(path), [Issue("", "not_a_mapping", "expected a mapping")])
     result = validate_spec(data, existing_names=existing_names)

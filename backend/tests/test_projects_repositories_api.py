@@ -1,4 +1,6 @@
-﻿import os
+from backend.tests.database_guard import is_safe_test_database
+
+import os
 from uuid import uuid4
 
 import pytest
@@ -8,20 +10,27 @@ from sqlalchemy.orm import Session
 
 # Only allow this test module to run against the dedicated test DB.
 database_url = os.environ.get("DATABASE_URL", "")
-if not database_url.endswith("/skillforge_test"):
+if not is_safe_test_database(database_url):
     pytest.skip(
         "Task 12 tests require DATABASE_URL pointing to skillforge_test",
         allow_module_level=True,
     )
 
-from backend.app.main import app
-from backend.app.db.session import get_db
+from backend.app.core.config import settings  # noqa: E402 - Import after database safety guard
+from backend.app.main import app  # noqa: E402 - Import after database safety guard
+from backend.app.db.session import get_db  # noqa: E402 - Import after database safety guard
 
 engine = create_engine(database_url, pool_pre_ping=True)
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    monkeypatch.setattr(
+        settings,
+        "JWT_SECRET_KEY",
+        "test-only-project-authorization-key-2026",
+    )
+
     connection = engine.connect()
     transaction = connection.begin()
     session = Session(bind=connection, join_transaction_mode="create_savepoint")
@@ -33,6 +42,8 @@ def client():
 
     try:
         with TestClient(app) as test_client:
+            headers = register_user(test_client)
+            test_client.headers.update(headers)
             yield test_client
     finally:
         app.dependency_overrides.pop(get_db, None)
@@ -175,3 +186,182 @@ def test_project_with_repository_cannot_be_deleted(client):
         f"/api/v1/projects/{project['id']}"
     )
     assert response.status_code == 409, response.text
+
+
+
+def register_user(client):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"{uuid4()}@example.com",
+            "password": "StrongPassword123!",
+            "full_name": "Authorization Test User",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+
+    return {
+        "Authorization": (
+            "Bearer " + response.json()["token"]["access_token"]
+        )
+    }
+
+
+def test_project_requires_authentication(client):
+    client.headers.pop("Authorization", None)
+
+    response = client.get("/api/v1/projects")
+
+    assert response.status_code == 401
+
+
+def test_project_rejects_invalid_token(client):
+    response = client.get(
+        "/api/v1/projects",
+        headers={"Authorization": "Bearer invalid-token"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_project_cross_user_access_denied(client):
+    project = create_project(client)
+    project_id = project["id"]
+
+    other_headers = register_user(client)
+
+    response = client.get(
+        f"/api/v1/projects/{project_id}",
+        headers=other_headers,
+    )
+    assert response.status_code == 404
+
+    response = client.patch(
+        f"/api/v1/projects/{project_id}",
+        json={"name": "Unauthorized update"},
+        headers=other_headers,
+    )
+    assert response.status_code == 404
+
+    response = client.delete(
+        f"/api/v1/projects/{project_id}",
+        headers=other_headers,
+    )
+    assert response.status_code == 404
+
+    response = client.get(
+        "/api/v1/projects",
+        headers=other_headers,
+    )
+    assert response.status_code == 200
+    assert all(
+        item["id"] != project_id
+        for item in response.json()
+    )
+
+    response = client.get(f"/api/v1/projects/{project_id}")
+    assert response.status_code == 200
+    assert response.json()["name"] == project["name"]
+
+
+def test_repository_cross_user_access_denied(client):
+    project = create_project(client)
+    project_id = project["id"]
+
+    repository = create_repository(client, project_id)
+    repository_id = repository["id"]
+
+    other_headers = register_user(client)
+
+    response = client.get(
+        f"/api/v1/projects/{project_id}/repositories",
+        headers=other_headers,
+    )
+    assert response.status_code == 404
+
+    response = client.post(
+        f"/api/v1/projects/{project_id}/repositories",
+        json={
+            "provider": "github",
+            "repository_url": "https://github.com/example/repo",
+        },
+        headers=other_headers,
+    )
+    assert response.status_code == 404
+
+    response = client.get(
+        f"/api/v1/repositories/{repository_id}",
+        headers=other_headers,
+    )
+    assert response.status_code == 404
+
+    response = client.patch(
+        f"/api/v1/repositories/{repository_id}",
+        json={"default_branch": "unauthorized"},
+        headers=other_headers,
+    )
+    assert response.status_code == 404
+
+    response = client.delete(
+        f"/api/v1/repositories/{repository_id}",
+        headers=other_headers,
+    )
+    assert response.status_code == 404
+
+    response = client.get(
+        f"/api/v1/repositories/{repository_id}"
+    )
+    assert response.status_code == 200
+    assert response.json()["default_branch"] == "main"
+
+
+def test_spec_versions_cross_user_access_denied(client):
+    project = create_project(client)
+    project_id = project["id"]
+
+    other_headers = register_user(client)
+
+    response = client.get(
+        f"/api/v1/projects/{project_id}/versions",
+        headers=other_headers,
+    )
+    assert response.status_code == 404
+
+    response = client.get(
+        f"/api/v1/projects/{project_id}/versions/diff",
+        params={"from_version": 1, "to_version": 2},
+        headers=other_headers,
+    )
+    assert response.status_code == 404
+
+    response = client.get(
+        f"/api/v1/projects/{project_id}/versions"
+    )
+    assert response.status_code == 200
+
+
+def test_cross_user_cannot_create_spec_version(client):
+    from fastapi.encoders import jsonable_encoder
+
+    from backend.tests.skillspec_fixtures import load_valid_spec
+
+    project = create_project(client)
+    project_id = project["id"]
+
+    other_headers = register_user(client)
+
+    response = client.post(
+        f"/api/v1/projects/{project_id}/versions",
+        headers=other_headers,
+        json={"spec": jsonable_encoder(load_valid_spec())},
+    )
+
+    assert response.status_code == 404, response.text
+
+    response = client.get(
+        f"/api/v1/projects/{project_id}/versions"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []

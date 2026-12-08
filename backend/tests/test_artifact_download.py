@@ -95,3 +95,92 @@ def test_zip_holds_every_file_and_is_deterministic():
         for name, content in files.items():
             assert archive.read(name) == content
     assert data == build_zip(dict(reversed(list(files.items()))))
+
+
+def test_duplicate_artifact_paths_rejected(tmp_path):
+    cid = uuid4()
+
+    artifact = write_artifact(
+        tmp_path, cid, "AGENTS.md", "content"
+    )
+
+    with pytest.raises(ArtifactFilesError, match="Duplicate"):
+        collect_files([artifact, artifact], tmp_path, cid)
+
+
+def test_case_insensitive_artifact_duplicates_rejected(tmp_path):
+    cid = uuid4()
+
+    artifact = write_artifact(
+        tmp_path, cid, "AGENTS.md", "content"
+    )
+
+    duplicate = SimpleNamespace(
+        **{
+            **vars(artifact),
+            "file_path": "agents.md",
+        }
+    )
+
+    with pytest.raises(ArtifactFilesError, match="Duplicate"):
+        collect_files([artifact, duplicate], tmp_path, cid)
+
+
+def test_oversized_artifact_rejected(tmp_path, monkeypatch):
+    from backend.app.services import artifact_download
+
+    monkeypatch.setattr(
+        artifact_download,
+        "MAX_ARTIFACT_BYTES",
+        8,
+    )
+
+    cid = uuid4()
+
+    artifact = write_artifact(
+        tmp_path, cid, "AGENTS.md", "123456789"
+    )
+
+    with pytest.raises(ArtifactFilesError, match="size limit"):
+        collect_files([artifact], tmp_path, cid)
+
+
+def test_combined_artifact_size_limit(tmp_path, monkeypatch):
+    from backend.app.services import artifact_download
+
+    monkeypatch.setattr(
+        artifact_download,
+        "MAX_ARTIFACT_BYTES",
+        8,
+    )
+
+    cid = uuid4()
+
+    artifacts = [
+        write_artifact(tmp_path, cid, "a.md", "12345"),
+        write_artifact(tmp_path, cid, "b.md", "67890"),
+    ]
+
+    with pytest.raises(ArtifactFilesError, match="size limit"):
+        collect_files(artifacts, tmp_path, cid)
+
+
+def test_symlink_compilation_folder_rejected(tmp_path):
+    cid = uuid4()
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    root = tmp_path / "artifacts"
+    root.mkdir()
+
+    try:
+        (root / str(cid)).symlink_to(
+            outside,
+            target_is_directory=True,
+        )
+    except (OSError, NotImplementedError):
+        pytest.skip("Directory symlinks unavailable")
+
+    with pytest.raises(ArtifactFilesError, match="outside"):
+        collect_files([], root, cid)

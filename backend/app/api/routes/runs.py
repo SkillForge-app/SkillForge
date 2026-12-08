@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session
 
 from backend.app.schemas.common import ErrorResponse
 from backend.app.core.config import settings
-from backend.app.core.auth_dependencies import require_admin
+from backend.app.core.trace_context import capture_trace_context
+from backend.app.core.auth_dependencies import (
+    get_current_user,
+    require_admin,
+)
+from backend.app.core.authorization import require_project_access
 
 from datetime import timedelta
 
@@ -20,16 +25,28 @@ from backend.app.services.package_storage import (
 )
 
 from backend.app.db.session import get_db
-from backend.app.db.models import Project, SpecVersion, Compilation, Job, Artifact
+from backend.app.db.models import SpecVersion, Compilation, Job, Artifact, User
 from backend.app.schemas.runs import RunCreate, RunResponse, RunResultCreate
 from backend.app.services.artifact_download import (
     ArtifactFilesError,
-    build_zip,
     collect_files,
+)
+from backend.app.services.package_builder import (
+    PackageBuildError,
+    build_package,
 )
 
 
-router = APIRouter(prefix="/api/v1/runs", tags=["Runs"])
+router = APIRouter(
+    prefix="/api/v1/runs",
+    tags=["Runs"],
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
+    },
+)
 
 
 def to_run_response(compilation: Compilation) -> RunResponse:
@@ -59,13 +76,9 @@ def to_run_response(compilation: Compilation) -> RunResponse:
 def create_run(
     payload: RunCreate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> RunResponse:
-    project = db.query(Project).filter(
-        Project.id == payload.project_id
-    ).first()
-
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    require_project_access(db, payload.project_id, user)
 
     spec_version = db.query(SpecVersion).filter(
         SpecVersion.id == payload.spec_version_id,
@@ -91,6 +104,7 @@ def create_run(
             job_type="compiler_run",
             status="queued",
             attempts=0,
+            trace_context=capture_trace_context(),
         )
 
         db.add(job)
@@ -117,6 +131,7 @@ def create_run(
 def get_run(
     run_id: UUID,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> RunResponse:
     compilation = db.query(Compilation).filter(
         Compilation.id == run_id
@@ -124,6 +139,8 @@ def get_run(
 
     if compilation is None:
         raise HTTPException(status_code=404, detail="Run not found")
+
+    require_project_access(db, compilation.project_id, user)
 
     return to_run_response(compilation)
 
@@ -146,6 +163,7 @@ def submit_run_result(
     run_id: UUID,
     payload: RunResultCreate,
     db: Session = Depends(get_db),
+    user: User = Depends(require_admin),
 ) -> RunResponse:
     try:
         # Lock jobs before the compilation, matching worker lock order.
@@ -169,6 +187,8 @@ def submit_run_result(
                 status_code=404,
                 detail="Run not found",
             )
+
+        require_project_access(db, compilation.project_id, user)
 
         if compilation.status not in ("pending", "running"):
             raise HTTPException(
@@ -257,6 +277,7 @@ def submit_run_result(
 def download_run_files(
     run_id: UUID,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> Response:
     """The compiled files of a completed run, as a zip."""
 
@@ -266,6 +287,8 @@ def download_run_files(
 
     if compilation is None:
         raise HTTPException(status_code=404, detail="Run not found")
+
+    require_project_access(db, compilation.project_id, user)
 
     if compilation.status != "completed":
         raise HTTPException(
@@ -284,8 +307,11 @@ def download_run_files(
             compilation.id,
         )
 
-    except ArtifactFilesError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    except ArtifactFilesError:
+        raise HTTPException(
+            status_code=409,
+            detail="Artifact files are unavailable",
+        ) from None
 
     if not files:
         raise HTTPException(
@@ -309,11 +335,20 @@ def download_run_files(
 
     filename = f"{skill_name}-{compilation.target_platform}.zip"
 
+    try:
+        package = build_package(files)
+    except PackageBuildError:
+        raise HTTPException(
+            status_code=409,
+            detail="Artifact files are unavailable",
+        ) from None
+
     return Response(
-        content=build_zip(files),
+        content=package.data,
         media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
         },
     )
 
@@ -322,10 +357,8 @@ def download_run_files(
 @router.post(
     "/{run_id}/download-link",
     response_model=PackageDownloadResponse,
-    dependencies=[Depends(require_admin)],
     responses={
         401: {"description": "Authentication required"},
-        403: {"description": "Admin access required"},
         404: {"description": "Run or package not found"},
         409: {"description": "Run is not completed"},
         503: {"description": "Package storage unavailable"},
@@ -335,6 +368,7 @@ def create_package_download_link(
     run_id: UUID,
     response: Response,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> PackageDownloadResponse:
     compilation = db.get(Compilation, run_id)
 
@@ -343,6 +377,8 @@ def create_package_download_link(
             status_code=404,
             detail="Run not found",
         )
+
+    require_project_access(db, compilation.project_id, user)
 
     if compilation.status != "completed":
         raise HTTPException(

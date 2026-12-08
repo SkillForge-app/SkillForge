@@ -1,3 +1,8 @@
+from uuid import UUID
+
+from datetime import datetime, timezone
+
+from backend.app.core.config import settings
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -10,6 +15,12 @@ from backend.app.db.models import (
     Repository,
     SpecVersion,
 )
+from backend.app.core.auth_dependencies import require_admin
+from backend.app.core.trace_context import capture_trace_context
+from backend.app.core.benchmark_security import (
+    validate_benchmark_config,
+    validate_dataset_version,
+)
 from backend.app.db.session import get_db
 from backend.app.queues import skills_queue
 from backend.app.services.queue_failure import handle_queue_failure
@@ -20,7 +31,21 @@ from backend.app.schemas.benchmark import (
     BenchmarkRunResponse,
 )
 
-router = APIRouter(prefix="/api/v1/benchmark", tags=["Benchmark"])
+router = APIRouter(
+    prefix="/api/v1/benchmark",
+    tags=["Benchmark"],
+    dependencies=[Depends(require_admin)],
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
+        403: {
+            "model": ErrorResponse,
+            "description": "Admin access required",
+        },
+    },
+)
 
 
 @router.post(
@@ -117,6 +142,21 @@ def create_benchmark_run(
                 detail="Experiment not found.",
             )
 
+    try:
+        config = dict(task.config or {})
+        config.update(payload.config)
+
+        validate_benchmark_config(config)
+
+        if task.dataset_version is not None:
+            validate_dataset_version(task.dataset_version)
+
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid benchmark configuration.",
+        ) from None
+
     run = EvaluationRun(
         task_id=payload.task_id,
         experiment_id=payload.experiment_id,
@@ -137,17 +177,20 @@ def create_benchmark_run(
         skills_queue.enqueue(
             "backend.app.benchmark_worker.run_benchmark_job",
             str(run.id),
+            job_timeout=settings.BENCHMARK_JOB_TIMEOUT_SECONDS,
             on_failure=handle_queue_failure,
+            meta={"trace_context": capture_trace_context()},
         )
-    except Exception as exc:
+    except Exception:
         run.status = "failed"
-        run.error_message = f"Could not enqueue benchmark run: {exc}"
+        run.error_message = "queue_unavailable: Benchmark worker queue is unavailable."
+        run.completed_at = datetime.now(timezone.utc)
         db.commit()
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Benchmark worker queue is unavailable.",
-        ) from exc
+        ) from None
 
     return run
 
@@ -160,7 +203,7 @@ def create_benchmark_run(
     },
 )
 def get_benchmark_run(
-    run_id: str,
+    run_id: UUID,
     db: Session = Depends(get_db),
 ):
     run = db.get(EvaluationRun, run_id)
