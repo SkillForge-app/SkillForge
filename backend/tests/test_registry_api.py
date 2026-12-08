@@ -21,6 +21,7 @@ pytestmark = pytest.mark.skipif(
     engine.url.database not in {
         "skillforge_test",
         "skillforge_be11_test",
+        "skillforge_be12_test",
     },
     reason="Dedicated test database required",
 )
