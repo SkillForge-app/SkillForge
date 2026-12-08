@@ -15,7 +15,7 @@
 #   SKILLFORGE_IMAGE_TAG   image tag (default local); use your own (e.g. ops20) to leave other stacks' images alone
 #   RUN_NAME               evidence folder name for prove/baseline (default: prove / baseline)
 #   POSTGRES_PORT, REDIS_PORT, API_PORT, PROMETHEUS_PORT   host ports, when the defaults are taken
-#   AUTOSCALE_WORKER_MIN/MAX, AUTOSCALE_COMPILE_MIN/MAX    replica limits (default 1-6 and 1-3)
+#   AUTOSCALE_WORKER_MIN/MAX, AUTOSCALE_COMPILE_MIN/MAX    replica limits (default 1-6 and 1-5)
 #   SKILLFORGE_BACKEND_SRC backend/ to build (default: ./backend, else the pinned export in .demo/src/backend)
 set -euo pipefail
 export MSYS_NO_PATHCONV=1 # Git Bash on Windows: keep /paths as they are for docker

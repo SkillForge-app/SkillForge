@@ -7,7 +7,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from autoscaler import Container, Limits, Observation, Policy, PolicyState, decide, safe_down_target  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from autoscaler import (  # noqa: E402
+    Container, Limits, Observation, Policy, PolicyState, RQQueue, decide, safe_down_target,
+)
 
 LIM = Limits(min=1, max=6)
 POL = Policy(up_after=2, up_cooldown=10, down_window=120, down_cooldown=60, down_step=2)
@@ -110,6 +114,42 @@ class Victims(unittest.TestCase):
     def test_busy_below_target_does_not_matter(self):
         busy = {self.CS[0].short_id}
         self.assertEqual(safe_down_target(1, self.CS, busy), (1, ""))
+
+
+class FakeRedis:
+    """Just the calls RQQueue.new_waits makes: registries (sorted sets) and job hashes."""
+
+    def __init__(self):
+        self.zsets: dict[str, list[bytes]] = {}
+        self.hashes: dict[str, dict[str, bytes]] = {}
+
+    def zrange(self, key, start, end):
+        return self.zsets.get(key, [])
+
+    def hmget(self, key, *fields):
+        h = self.hashes.get(key, {})
+        return [h.get(f) for f in fields]
+
+    def job(self, registry, job_id, enqueued, started, member=None):
+        self.zsets.setdefault(f"rq:{registry}:skills", []).append((member or job_id).encode())
+        ts = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.%fZ").encode()  # noqa: E731  RQ's format
+        self.hashes[f"rq:job:{job_id}"] = {"enqueued_at": ts(enqueued), "started_at": ts(started)}
+
+
+class QueueWaits(unittest.TestCase):
+    def test_each_job_once_and_none_from_before_the_start(self):
+        r = FakeRedis()
+        q = RQQueue("", "skills", client=r)
+        before = q.since - timedelta(minutes=30)
+        r.job("finished", "old", before, before + timedelta(seconds=40))  # an earlier run: never counted
+        after = q.since + timedelta(seconds=1)
+        r.job("wip", "a", after, after + timedelta(seconds=12), member="a:exec1")  # started registry: id:execution
+        r.job("finished", "b", after, after + timedelta(seconds=0.5))
+        self.assertEqual(sorted(q.new_waits()), [0.5, 12.0])
+        r.zsets["rq:finished:skills"].append(b"a")  # a finishes: it moves registries, still counted once
+        self.assertEqual(q.new_waits(), [])
+        self.assertIsInstance(q.since, datetime)
+        self.assertEqual(q.since.tzinfo, timezone.utc)
 
 
 if __name__ == "__main__":

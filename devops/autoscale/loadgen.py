@@ -105,6 +105,10 @@ class Load:
         self.api_runs: list[str] = []
         self.compile_runs: list[str] = []
         self.samples: list[dict] = []
+        # Every skills job seen since the start, kept as last seen: Backend's design-run jobs keep their result
+        # (and their hash) for RQ's default 500 s only, so they are recorded while the run goes on, not at the end.
+        self.rq_rows: dict[str, dict] = {}
+        self.rq_lock = threading.Lock()
         self.t0 = 0.0
         self.start_utc = now_utc()
         self.stop_sampling = threading.Event()
@@ -142,17 +146,22 @@ class Load:
                     row[f"{short}_replicas"] = m.get(("skillforge_autoscaler_replicas", s))
                     row[f"{short}_desired"] = m.get(("skillforge_autoscaler_desired_replicas", s))
                 self.samples.append(row)
+                self.rq_jobs()
             except Exception as exc:  # a missed sample is a gap in the graph, not a failed test
                 say(f"sample at t={t:.0f}s failed: {exc}")
             self.stop_sampling.wait(2)
 
     def rq_jobs(self) -> list[dict]:
-        """Every skills job enqueued since the start: ours (sim) and the API's design runs (Backend's job ids)."""
+        """Every skills job enqueued since the start: ours (sim) and the API's design runs (Backend's job ids).
+        Called every 2 s by the sampler; a job whose hash has expired keeps its last recorded row."""
+        with self.rq_lock:
+            return self._rq_jobs()
+
+    def _rq_jobs(self) -> list[dict]:
         ids = set(self.sim_ids)
         for key in ("rq:finished:skills", "rq:failed:skills", "rq:wip:skills"):
             ids |= {m.decode().split(":", 1)[0] for m in self.redis.zrange(key, 0, -1)}
         ids |= {m.decode() for m in self.redis.lrange("rq:queue:skills", 0, -1)}
-        rows = []
         for job_id in ids:
             enq, started, ended, status, desc = self.redis.hmget(
                 f"rq:job:{job_id}", "enqueued_at", "started_at", "ended_at", "status", "description")
@@ -160,7 +169,7 @@ class Load:
             if enq_t is None or enq_t < self.start_utc:
                 continue
             started_t = parse(started)
-            rows.append({
+            self.rq_rows[job_id] = {
                 "queue": "skills",
                 "kind": "sim" if job_id in self.sim_ids else "api",
                 "id": job_id,
@@ -169,8 +178,8 @@ class Load:
                 "started": started_t.isoformat() if started_t else "",
                 "wait_s": round((started_t - enq_t).total_seconds(), 2) if started_t else "",
                 "ran_s": round((parse(ended) - started_t).total_seconds(), 1) if started_t and parse(ended) else "",
-            })
-        return rows
+            }
+        return list(self.rq_rows.values())
 
     def compile_jobs(self) -> list[dict]:
         if not self.compile_runs:
@@ -293,8 +302,10 @@ class Load:
         def query(q: str) -> dict:
             url = f"{base}/api/v1/query?" + urllib.parse.urlencode({"query": q})
             with urllib.request.urlopen(url, timeout=10) as resp:
-                return {r["metric"].get("queue", r["metric"].get("alertstate", "")): float(r["value"][1])
-                        for r in json.loads(resp.read())["data"]["result"]}
+                result = json.loads(resp.read())["data"]["result"]
+            # NaN (a queue with no jobs: 0/0) is left out: summary.json stays valid JSON.
+            return {r["metric"].get("queue", r["metric"].get("alertstate", "")): float(r["value"][1])
+                    for r in result if math.isfinite(float(r["value"][1]))}
 
         try:
             return {

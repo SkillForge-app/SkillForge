@@ -101,7 +101,7 @@ class Config:
     def from_env() -> "Config":
         limits = {
             "worker": Limits(_env_int("AUTOSCALE_WORKER_MIN", 1), _env_int("AUTOSCALE_WORKER_MAX", 6)),
-            "compile-worker": Limits(_env_int("AUTOSCALE_COMPILE_MIN", 1), _env_int("AUTOSCALE_COMPILE_MAX", 3)),
+            "compile-worker": Limits(_env_int("AUTOSCALE_COMPILE_MIN", 1), _env_int("AUTOSCALE_COMPILE_MAX", 5)),
         }
         for service, lim in limits.items():
             if not 1 <= lim.min <= lim.max <= 20:
@@ -262,7 +262,8 @@ class Docker:
 
     def running_executor(self, container: Container) -> bool:
         """True when a compile worker container runs a compilation (its executor subprocess)."""
-        out = self._run(["docker", "top", container.id, "-eo", "args"], timeout=15)
+        # `pid` is required: the daemon parses ps's output and refuses it without a PID column.
+        out = self._run(["docker", "top", container.id, "-eo", "pid,args"], timeout=15)
         return "backend.app.compilation_executor" in out
 
     def compose_env(self) -> dict:
@@ -313,12 +314,17 @@ class RQQueue:
     """RQ 2.x in Redis: rq:queue:<q> (ready, oldest first), rq:wip:<q> (started, members job_id:execution_id),
     rq:finished:<q>, rq:failed:<q>, rq:workers:<q> -> rq:worker:<name> (state, hostname = container id)."""
 
-    def __init__(self, url: str, name: str):
-        import redis
+    def __init__(self, url: str, name: str, client=None):
+        if client is None:
+            import redis
 
-        self.r = redis.Redis.from_url(url, socket_timeout=5, socket_connect_timeout=5)
+            client = redis.Redis.from_url(url, socket_timeout=5, socket_connect_timeout=5)
+        self.r = client
         self.name = name
         self.seen: dict[str, float] = {}
+        # Jobs that started before the autoscaler came up are not counted: the registries keep finished jobs for
+        # their result TTL (up to hours), and a restart would count them again.
+        self.since = datetime.now(timezone.utc)
 
     def observe(self) -> tuple[int, int, float, set[str]]:
         q = f"rq:queue:{self.name}"
@@ -352,7 +358,8 @@ class RQQueue:
             enq, started = _parse_ts(enq), _parse_ts(started)
             if enq and started:
                 self.seen[job_id] = now
-                waits.append(max(0.0, (started - enq).total_seconds()))
+                if started >= self.since:
+                    waits.append(max(0.0, (started - enq).total_seconds()))
         for job_id, t in list(self.seen.items()):
             if t < now - 7200:  # past every registry's TTL
                 del self.seen[job_id]
@@ -406,7 +413,7 @@ class CompileQueue:
             )
             rows = cur.fetchall()
         waits = []
-        for job_id, wait, started in rows:
+        for job_id, wait, _started in rows:
             if job_id not in self.seen:
                 self.seen.add(job_id)
                 waits.append(max(0.0, float(wait)))
@@ -440,7 +447,10 @@ class Metrics:
             "skillforge_autoscaler_decisions_total", "Policy decisions, one per service per tick",
             ["service", "action", "reason"],
         )
-        self.scale_errors = Counter("skillforge_autoscaler_scale_errors_total", "Failed docker compose calls", s)
+        self.scale_errors = Counter(
+            "skillforge_autoscaler_scale_errors_total",
+            "Ticks where the service could not be scaled: a failed docker call or queue read", s,
+        )
         self.last_scale = Gauge("skillforge_autoscaler_last_scale_timestamp_seconds", "When it last scaled", s)
         self.config_match = Gauge(
             "skillforge_autoscaler_config_match", "1 when every replica matches compose's config hash", s
@@ -483,6 +493,8 @@ class Autoscaler:
             try:
                 self.tick_one(queue, service)
             except Exception as exc:  # one queue's failure never stops the other
+                # Counted like a failed scale: either way this service is not being scaled (OpsAutoscalerFailing).
+                self.metrics.scale_errors.labels(service).inc()
                 log.warning("%s: %s", service, exc)
                 event("error", service=service, error=str(exc)[:300])
 

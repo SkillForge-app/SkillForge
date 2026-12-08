@@ -4,15 +4,16 @@ Rule: `devops/monitoring/rules/autoscale.yaml`. Index: [../README.md](../README.
 How the autoscaler works: [../../autoscale/README.md](../../autoscale/README.md).
 
 ## What it means
-The autoscaler can't resize a service (the `service` label) for 5 minutes: either `docker compose up --scale`
-fails (`skillforge_autoscaler_scale_errors_total` rises), or the running replicas were not created from the
+The autoscaler can't resize a service (the `service` label) for 5 minutes: either a step fails
+(`skillforge_autoscaler_scale_errors_total` rises: `docker compose up --scale`, another docker call such as the
+busy check, or reading the queue from Redis or PostgreSQL), or the running replicas were not created from the
 configuration the autoscaler would create new ones from (`skillforge_autoscaler_config_match` is 0), and it
 refuses to scale so that new workers are never different from the running ones. The workers keep running at
 their current count; under load, queue wait grows ([opsqueuewaithigh.md](opsqueuewaithigh.md)).
 
 ## How to check
-1. Its log: `bash devops/autoscale/autoscale.sh logs`. Look for `scale_error` (the compose error is in it) and
-   `config_check` (`match: false`, with the hash compose computes and the replicas' hashes).
+1. Its log: `bash devops/autoscale/autoscale.sh logs`. Look for `scale_error` (the compose error is in it),
+   `error` (any other failed step, with the message) and `config_check` (`match: false`, with the hash compose computes and the replicas' hashes).
 2. A mismatch usually means the stack was started with other variables or files than the autoscaler has:
    another `SKILLFORGE_IMAGE_TAG`, an overlay that changes the workers, a changed `.env`, or `compose.yaml`
    changed since the workers were created.
