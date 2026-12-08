@@ -41,8 +41,11 @@ class FakeReport:
 
 @dataclass
 class FakeTotals:
-    total_cost: float = 0.01
-    total_tokens: int = 100
+    cost_usd: float = 0.01
+    calls: int = 1
+    errors: int = 0
+    input_tokens: int = 80
+    output_tokens: int = 20
 
 
 class FakeSession:
@@ -54,6 +57,7 @@ class FakeSession:
         self.commits = 0
         self.rollbacks = 0
         self.closed = False
+        self.blocked = False
 
     def get(self, model, object_id):
         if model is EvaluationRun:
@@ -63,6 +67,19 @@ class FakeSession:
         if model is SpecVersion:
             return self.spec if object_id == self.spec.id else None
         return None
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+
+        if "pg_advisory_xact_lock" in sql:
+            return SimpleNamespace()
+
+        if "moderation_blocklist" in sql:
+            return SimpleNamespace(
+                scalar_one=lambda: self.blocked
+            )
+
+        raise AssertionError("Unexpected database query")
 
     def add(self, obj):
         self.added.append(obj)
@@ -96,6 +113,14 @@ def worker_setup(monkeypatch, tmp_path):
         instructions_hash=None,
         report_data=None,
         usage=None,
+        safety_conditions=[],
+        screening_usage={
+            "cost_usd": 0.02,
+            "calls": 1,
+            "errors": 0,
+            "input_tokens": 100,
+            "output_tokens": 20,
+        },
         summary={},
         gates={},
         error_message=None,
@@ -520,3 +545,154 @@ def test_worker_respects_lower_ai_budget(worker_setup, monkeypatch):
     assert run.status == "completed"
     assert usage.call_args.kwargs["budget_usd"] == 0.2
     assert db.closed
+
+
+def test_be14_worker_includes_screening_cost(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, _ = worker_setup
+
+    monkeypatch.setattr(
+        worker.settings,
+        "USER_SKILL_BUDGET_USD",
+        0.5,
+    )
+
+    usage = Mock(wraps=worker.skill_run)
+    monkeypatch.setattr(worker, "skill_run", usage)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "completed"
+
+    usage.assert_called_once()
+
+    assert usage.call_args.kwargs["spent_usd"] == 0.02
+    assert usage.call_args.kwargs["budget_usd"] == 0.5
+
+    assert run.usage["cost_usd"] == pytest.approx(0.03)
+    assert run.usage["calls"] == 2
+    assert run.usage["input_tokens"] == 180
+    assert run.usage["output_tokens"] == 40
+
+
+def test_be14_worker_rejects_exhausted_budget(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, _ = worker_setup
+
+    monkeypatch.setattr(
+        worker.settings,
+        "USER_SKILL_BUDGET_USD",
+        0.5,
+    )
+
+    run.screening_usage["cost_usd"] = 0.5
+
+    benchmark = Mock()
+    monkeypatch.setattr(worker, "run_benchmark", benchmark)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    benchmark.assert_not_called()
+
+    assert run.usage["cost_usd"] == pytest.approx(0.5)
+
+
+def test_be14_worker_rejects_missing_screening_usage(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, _ = worker_setup
+
+    run.screening_usage = None
+
+    benchmark = Mock()
+    monkeypatch.setattr(worker, "run_benchmark", benchmark)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    benchmark.assert_not_called()
+
+
+def test_be14_worker_preserves_cost_on_failure(
+    worker_setup, monkeypatch
+):
+    worker, db, run, run_id, _ = worker_setup
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("Simulated execution failure")
+
+    monkeypatch.setattr(worker, "run_benchmark", fail)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    assert run.usage["cost_usd"] == pytest.approx(0.03)
+
+
+def test_be14_worker_rejects_takedown_before_compile(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, _ = worker_setup
+
+    db.blocked = True
+
+    compiler = Mock()
+    benchmark = Mock()
+
+    monkeypatch.setattr(
+        worker,
+        "COMPILERS",
+        {
+            "claude_code": (
+                compiler,
+                SimpleNamespace(instruction_file="CLAUDE.md"),
+            )
+        },
+    )
+
+    monkeypatch.setattr(worker, "run_benchmark", benchmark)
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    compiler.assert_not_called()
+    benchmark.assert_not_called()
+
+
+def test_be14_worker_rejects_missing_clearance(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, _ = worker_setup
+
+    run.safety_conditions = None
+
+    compiler = Mock()
+
+    monkeypatch.setattr(
+        worker,
+        "COMPILERS",
+        {
+            "claude_code": (
+                compiler,
+                SimpleNamespace(instruction_file="CLAUDE.md"),
+            )
+        },
+    )
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    compiler.assert_not_called()

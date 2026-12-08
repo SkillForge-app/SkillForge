@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from typing import Literal, cast
 from uuid import UUID
 
+from backend.app.pipeline.spec_safety_adapter import ensure_manual_spec_safe
+
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
@@ -19,11 +21,6 @@ from datetime import timedelta
 
 from backend.app.schemas.packages import PackageDownloadResponse
 from backend.app.services.package_service import get_package
-from backend.app.services.moderation_blocklist import (
-    ensure_spec_not_blocked,
-    ensure_package_not_blocked,
-    lock_moderation_transaction,
-)
 from backend.app.services.moderation_blocklist import (
     ensure_spec_not_blocked,
     ensure_package_not_blocked,
@@ -98,6 +95,13 @@ def create_run(
     if spec_version is None:
         raise HTTPException(status_code=404, detail="Agent version not found")
 
+    ensure_spec_not_blocked(db, spec_version.spec_data)
+
+    screening = ensure_manual_spec_safe(spec_version.spec_data)
+
+    lock_moderation_transaction(db)
+    ensure_spec_not_blocked(db, spec_version.spec_data)
+
     compilation = Compilation(
         project_id=payload.project_id,
         spec_version_id=payload.spec_version_id,
@@ -110,6 +114,8 @@ def create_run(
         db.flush()
 
         job = Job(
+            safety_conditions=screening["conditions"],
+            screening_usage=screening["usage"],
             compilation_id=compilation.id,
             job_type="compiler_run",
             status="queued",

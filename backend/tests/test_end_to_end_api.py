@@ -116,6 +116,23 @@ def test_design_spec_compile_end_to_end(
 
     assert version["version_number"] == 1
 
+    from backend.app.api.routes import runs
+
+    monkeypatch.setattr(
+        runs,
+        "ensure_manual_spec_safe",
+        lambda spec: {
+            "conditions": [],
+            "usage": {
+                "cost_usd": 0.02,
+                "calls": 1,
+                "errors": 0,
+                "input_tokens": 100,
+                "output_tokens": 20,
+            },
+        },
+    )
+
     # 4. Request a Claude Code compilation.
     run_response = client.post(
         "/api/v1/runs",
@@ -222,6 +239,8 @@ def test_design_spec_compile_end_to_end(
 
     assert job.id == executor_calls[0]
     assert job.status == "completed"
+    assert job.safety_conditions == []
+    assert job.screening_usage["cost_usd"] == 0.02
     assert job.attempts == 1
     assert job.error_message is None
     assert job.next_attempt_at is None

@@ -148,6 +148,18 @@ class Compilation(Base):
 class Job(Base):
     __tablename__ = "jobs"
 
+    safety_conditions: Mapped[list[str] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+
+    screening_usage: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+
+
+
     id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), primary_key=True,
         server_default=text("gen_random_uuid()"),
@@ -359,6 +371,18 @@ class EvaluationRun(Base):
     """A single execution of an evaluation task."""
 
     __tablename__ = "evaluation_runs"
+
+    safety_conditions: Mapped[list[str] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+
+    screening_usage: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+
+
 
     id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), primary_key=True,

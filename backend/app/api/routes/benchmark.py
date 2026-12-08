@@ -1,5 +1,11 @@
 from uuid import UUID
 
+from backend.app.pipeline.spec_safety_adapter import ensure_manual_spec_safe
+from backend.app.services.moderation_blocklist import (
+    ensure_spec_not_blocked,
+    lock_moderation_transaction,
+)
+
 from datetime import datetime, timezone
 
 from backend.app.core.config import settings
@@ -172,7 +178,16 @@ def create_benchmark_run(
 
     enforce_user_quota(user.id)
 
+    ensure_spec_not_blocked(db, spec_version.spec_data)
+
+    screening = ensure_manual_spec_safe(spec_version.spec_data)
+
+    lock_moderation_transaction(db)
+    ensure_spec_not_blocked(db, spec_version.spec_data)
+
     run = EvaluationRun(
+        safety_conditions=screening["conditions"],
+        screening_usage=screening["usage"],
         task_id=payload.task_id,
         experiment_id=payload.experiment_id,
         spec_version_id=payload.spec_version_id,
