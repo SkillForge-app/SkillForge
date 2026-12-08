@@ -36,7 +36,7 @@ DEVOPS_SECTIONS = ("What it means", "How to check", "How to fix", "When to escal
 # "Check" and "Escalate" in every section (the AI-branch PR) and that reaches DevOps, add them here.
 AI_SECTION_LABELS = ("Means", "Do")
 ONCALL_DOCS = ("devops/runbooks/**/*.md", "devops/oncall.md", "devops/incidents/*.md")
-SECRET_LIKE = {
+NEVER_IN_REPO = {
     "an email address": re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
     "a phone number": re.compile(r"\+\d{1,3}[\s-]?\(?\d{2,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}\b"),
     "a Telegram chat id": re.compile(r"(?<![\w.])-100\d{6,}\b"),
@@ -160,15 +160,15 @@ def check(root: Path) -> list[str]:
                 errors.append(f"{INDEX}: no row for the alert {name}")
                 continue
             labels = rule.get("labels") or {}
-            for key in ("severity", "team"):
-                if m[key] != str(labels.get(key)):
-                    errors.append(f"{INDEX}: {name}'s {key} is {m[key]}, the rule says {labels.get(key)}")
+            for field in ("severity", "team"):
+                if m[field] != str(labels.get(field)):
+                    errors.append(f"{INDEX}: {name}'s {field} is {m[field]}, the rule says {labels.get(field)}")
             link = (index.parent / m["link"].split("#")[0]).resolve()
             target = (root / str((rule.get("annotations") or {}).get("runbook_url", "")).split("#")[0]).resolve()
             same_anchor = m["link"].partition("#")[2] == str((rule.get("annotations") or {}).get("runbook_url", "")).partition("#")[2]
             if link != target or not same_anchor:
                 errors.append(f"{INDEX}: {name}'s link {m['link']} is not its runbook_url")
-        for name in listed.keys() - by_name.keys():
+        for name in set(listed) - set(by_name):
             errors.append(f"{INDEX}: lists {name}, but no rule has that name")
 
     urls = {str((r.get("annotations") or {}).get("runbook_url", "")).split("#")[0] for r in rules}
@@ -182,9 +182,9 @@ def check(root: Path) -> list[str]:
             rel = file.relative_to(root).as_posix()
             text = file.read_text(encoding="utf-8")
             for n, line in enumerate(text.splitlines(), 1):
-                for what, regex in SECRET_LIKE.items():
+                for label, regex in NEVER_IN_REPO.items():
                     if regex.search(line):
-                        errors.append(f"{rel}:{n}: looks like {what}; contact details and tokens never go in the repo")
+                        errors.append(f"{rel}:{n}: looks like {label}; contact details and tokens never go in the repo")
                 for target in LINK.findall(line):
                     if re.match(r"^[a-z]+:", target):
                         continue
