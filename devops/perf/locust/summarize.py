@@ -1,0 +1,197 @@
+"""After a run (OPS-13): Prometheus query results for the run window, the container resource samples,
+and one summary with a verdict. Runs in the Locust container (it shares the api's network, where
+Prometheus is reachable), called by devops/perf/run.sh:
+
+    python /app/perf/summarize.py /results <locust exit code> <minimum HTTP requests>
+
+Writes /results/prometheus/*.json (raw query results), /results/summary.json and /results/summary.md.
+Exits 0 only when the target load passed: Locust exited 0, at least <minimum> HTTP requests, no HTTP
+or flow failures, no exceptions, and every SSE completion verified its reconnect.
+"""
+
+import csv
+import json
+import math
+import os
+import re
+import sys
+import urllib.parse
+import urllib.request
+
+PROM = "http://prometheus:9090/api/v1"
+# Prometheus' own scrapes and the health checks are not load.
+NOT_LOAD = 'handler!~"/metrics|/health|/ready"'
+
+
+def query(path: str, **params) -> dict:
+    url = f"{PROM}/{path}?{urllib.parse.urlencode(params)}"
+    with urllib.request.urlopen(url, timeout=30) as response:
+        return json.load(response)
+
+
+def scalar(result: dict) -> float | None:
+    data = result.get("data", {}).get("result", [])
+    if not data:
+        return None
+    value = float(data[0]["value"][1])
+    return None if math.isnan(value) else value
+
+
+def fmt_ms(value) -> str:
+    return "n/a" if value is None else f"{value / 1000:.2f} s" if value >= 1000 else f"{value:.0f} ms"
+
+
+def fmt_s(value) -> str:
+    return "n/a" if value is None else fmt_ms(value * 1000)
+
+
+def mem_mib(text: str) -> float:
+    match = re.match(r"([\d.]+)\s*([KMG]i?B|B)", text.strip())
+    if not match:
+        return 0.0
+    number, unit = float(match.group(1)), match.group(2)
+    return number * {"B": 1 / 2**20, "KiB": 1 / 1024, "KB": 1 / 1024, "MiB": 1, "MB": 1,
+                     "GiB": 1024, "GB": 1024}[unit]
+
+
+def main() -> int:
+    out, locust_exit, minimum = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    with open(os.path.join(out, "run.json"), encoding="utf-8") as f:
+        run = json.load(f)
+    start, end = run["started_at"], run["ended_at"]
+    window = f"{math.ceil(end - start) + 10}s"
+
+    # ---------------------------------------------------------------- Prometheus, the server's view
+    os.makedirs(os.path.join(out, "prometheus"), exist_ok=True)
+    instant = {
+        "requests_by_status": f"sum by (status) (increase(http_requests_total{{{NOT_LOAD}}}[{window}]))",
+        "server_p50_s": f"histogram_quantile(0.5, sum by (le) (increase(http_request_duration_seconds_bucket{{{NOT_LOAD}}}[{window}])))",
+        "server_p95_s": f"histogram_quantile(0.95, sum by (le) (increase(http_request_duration_seconds_bucket{{{NOT_LOAD}}}[{window}])))",
+        "server_p95_by_route_s": f"histogram_quantile(0.95, sum by (le, handler) (increase(http_request_duration_seconds_bucket{{{NOT_LOAD}}}[{window}])))",
+        "queue_depth_max": f'max_over_time(redis_key_size{{key="rq:queue:skills"}}[{window}])',
+    }
+    ranged = {
+        "rps_by_status": f"sum by (status) (rate(http_requests_total{{{NOT_LOAD}}}[30s]))",
+        "p95_by_route_s": f"histogram_quantile(0.95, sum by (le, handler) (rate(http_request_duration_seconds_bucket{{{NOT_LOAD}}}[30s])))",
+        "queue_depth": 'max by (key) (redis_key_size{key=~"rq:queue:.*"})',
+    }
+    prom: dict = {}
+    try:
+        for name, expr in instant.items():
+            result = query("query", query=expr, time=f"{end:.3f}")
+            prom[name] = result
+            with open(os.path.join(out, "prometheus", f"{name}.json"), "w", encoding="utf-8") as f:
+                json.dump({"query": expr, "time": end, **result}, f, indent=2)
+        for name, expr in ranged.items():
+            result = query("query_range", query=expr, start=f"{start:.3f}", end=f"{end:.3f}", step="5")
+            with open(os.path.join(out, "prometheus", f"{name}.range.json"), "w", encoding="utf-8") as f:
+                json.dump({"query": expr, "start": start, "end": end, "step": 5, **result}, f, indent=2)
+    except OSError as exc:
+        print(f"summarize: WARNING Prometheus queries failed ({exc}); Locust's numbers stand", flush=True)
+
+    server = {
+        "requests_by_status": {
+            r["metric"].get("status", "?"): round(float(r["value"][1]))
+            for r in prom.get("requests_by_status", {}).get("data", {}).get("result", [])
+        },
+        "p50_s": scalar(prom.get("server_p50_s", {})),
+        "p95_s": scalar(prom.get("server_p95_s", {})),
+        "queue_depth_max": scalar(prom.get("queue_depth_max", {})),
+    }
+
+    # ---------------------------------------------------------------- docker stats samples
+    resources: dict = {}
+    stats_file = os.path.join(out, "docker-stats.csv")
+    if os.path.exists(stats_file):
+        with open(stats_file, encoding="utf-8") as f:
+            for row in csv.reader(f):
+                if len(row) != 4 or row[0] == "time":
+                    continue
+                _, name, cpu, mem = row
+                service = re.sub(r"^skillforge-perf-|-run-[0-9a-f]+$|-\d+$", "", name)
+                entry = resources.setdefault(service, {"cpu": [], "mem": []})
+                try:
+                    entry["cpu"].append(float(cpu.rstrip("%")))
+                except ValueError:
+                    pass
+                entry["mem"].append(mem_mib(mem.split("/")[0]))
+    resources = {
+        service: {
+            "cpu_mean_pct": round(sum(v["cpu"]) / len(v["cpu"]), 1) if v["cpu"] else None,
+            "cpu_max_pct": round(max(v["cpu"]), 1) if v["cpu"] else None,
+            "mem_max_mib": round(max(v["mem"]), 1) if v["mem"] else None,
+            "samples": len(v["cpu"]),
+        }
+        for service, v in sorted(resources.items())
+    }
+
+    # ---------------------------------------------------------------- verdict
+    http, sse = run["http"], run["sse"]
+    flow_failures = sum(v["failures"] for v in run["flows"].values())
+    e2e = run["flows"].get("Generation / End-to-End", {})
+    checks = {
+        "locust exited 0": locust_exit == 0,
+        f"at least {minimum} HTTP requests": http["count"] >= minimum,
+        "no HTTP failures": http["failures"] == 0,
+        "no failed flows": flow_failures == 0,
+        "no exceptions": run["exceptions"] == 0,
+        "at least one generation completed": (e2e.get("count", 0) - e2e.get("failures", 0)) > 0,
+    }
+    if run["mode"] == "sse":
+        checks["SSE: no stream failures"] = sse["stream_failures"] == 0
+        checks["SSE: every completion verified its reconnect"] = (
+            sse["completions"] > 0 and sse["reconnects_verified"] == sse["completions"]
+        )
+    passed = all(checks.values())
+    summary = {"passed": passed, "checks": checks, "locust_exit": locust_exit, "run": run,
+               "server": server, "resources": resources}
+    with open(os.path.join(out, "summary.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2)
+
+    lines = [
+        f"# Perf run: {'PASSED' if passed else 'FAILED'}",
+        "",
+        f"Mode {run['mode']}, {run['users']} users, spawn rate {run['spawn_rate']}/s, "
+        f"{run['duration_s']:.0f} s from first spawn to the last user's stop.",
+        "",
+        "| Measure | Value |",
+        "|---|---:|",
+        f"| HTTP requests | {http['count']} |",
+        f"| HTTP failures (error rate) | {http['failures']} ({(run['http_error_rate'] or 0) * 100:.2f}%) |",
+        f"| HTTP throughput | {http['rps']:.2f} req/s |",
+        f"| HTTP p50 / p95 / p99 (client) | {fmt_ms(http['p50_ms'])} / {fmt_ms(http['p95_ms'])} / {fmt_ms(http['p99_ms'])} |",
+        f"| Generations completed (failed) | {e2e.get('count', 0) - e2e.get('failures', 0)} ({e2e.get('failures', 0)}) |",
+        f"| End-to-end p50 / p95 | {fmt_ms(e2e.get('p50_ms'))} / {fmt_ms(e2e.get('p95_ms'))} |",
+        f"| SSE streams (failed) | {sse['streams']} ({sse['stream_failures']}) |",
+        f"| SSE completions (failed), reconnects verified | {sse['completions']} ({sse['completion_failures']}), {sse['reconnects_verified']} |",
+        f"| Exceptions | {run['exceptions']} |",
+        f"| Server p50 / p95 (Prometheus, until headers) | {fmt_s(server['p50_s'])} / {fmt_s(server['p95_s'])} |",
+        f"| Server requests by status (Prometheus) | {server['requests_by_status'] or 'n/a'} |",
+        f"| Max RQ queue depth | {server['queue_depth_max'] if server['queue_depth_max'] is not None else 'n/a'} |",
+        "",
+        "| Flow | count | failed | p50 | p95 |",
+        "|---|---:|---:|---:|---:|",
+        *[f"| {name} | {v['count']} | {v['failures']} | {fmt_ms(v['p50_ms'])} | {fmt_ms(v['p95_ms'])} |"
+          for name, v in run["flows"].items()],
+        "",
+        "| Request | count | failed | p50 | p95 | max |",
+        "|---|---:|---:|---:|---:|---:|",
+        *[f"| {name} | {v['count']} | {v['failures']} | {fmt_ms(v['p50_ms'])} | {fmt_ms(v['p95_ms'])} | {fmt_ms(v['max_ms'])} |"
+          for name, v in run["by_name"].items()],
+        "",
+        "| Container | CPU mean | CPU max | Memory max |",
+        "|---|---:|---:|---:|",
+        *[f"| {name} | {v['cpu_mean_pct']}% | {v['cpu_max_pct']}% | {v['mem_max_mib']} MiB |"
+          for name, v in resources.items()],
+        "",
+        "Checks:",
+        *[f"- [{'x' if ok else ' '}] {name}" for name, ok in checks.items()],
+    ]
+    with open(os.path.join(out, "summary.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines), flush=True)
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
