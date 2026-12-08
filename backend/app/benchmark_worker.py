@@ -127,7 +127,13 @@ def _execute_benchmark_job(
             / str(run.id)
         )
         output_dir.mkdir(parents=True, exist_ok=False)
-        budget_usd = config.get("budget_usd", 1.0)
+        from core.llm import get_limits
+        from backend.app.services.usage_limits import resolve_skill_budget
+
+        budget_usd = resolve_skill_budget(
+            config.get("budget_usd"),
+            get_limits().skill_budget_usd,
+        )
         concurrency = int(config.get("concurrency", 2))
         backend_env = backend_env_name()
         previous_backend = os.environ.get(backend_env)

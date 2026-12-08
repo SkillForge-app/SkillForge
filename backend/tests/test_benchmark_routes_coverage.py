@@ -74,7 +74,12 @@ def test_missing_benchmark_reference(
     configure_database(database, records)
 
     with pytest.raises(HTTPException) as error:
-        benchmark.create_benchmark_run(payload, database)
+        benchmark.create_benchmark_run(
+        payload,
+        database,
+        user=be13_test_admin(),
+        _admin=be13_test_admin(),
+    )
 
     assert error.value.status_code == 404
     assert error.value.detail == expected_detail
@@ -96,7 +101,12 @@ def test_repository_project_mismatch(payload, database):
     )
 
     with pytest.raises(HTTPException) as error:
-        benchmark.create_benchmark_run(payload, database)
+        benchmark.create_benchmark_run(
+        payload,
+        database,
+        user=be13_test_admin(),
+        _admin=be13_test_admin(),
+    )
 
     assert error.value.status_code == 422
     assert error.value.detail == (
@@ -136,7 +146,12 @@ def test_benchmark_queue_failure(
     )
 
     with pytest.raises(HTTPException) as error:
-        benchmark.create_benchmark_run(payload, database)
+        benchmark.create_benchmark_run(
+        payload,
+        database,
+        user=be13_test_admin(),
+        _admin=be13_test_admin(),
+    )
 
     assert error.value.status_code == 503
     assert error.value.detail == (
@@ -194,4 +209,24 @@ def test_existing_benchmark_run(database):
     database.get.assert_called_once_with(
         EvaluationRun,
         run_id,
+    )
+
+
+import pytest  # noqa: E402 - Import after database safety guard
+
+
+@pytest.fixture(autouse=True)
+def be13_mock_quota(monkeypatch):
+    monkeypatch.setattr(
+        benchmark,
+        "enforce_user_quota",
+        lambda user_id: None,
+    )
+
+
+def be13_test_admin():
+    return SimpleNamespace(
+        id=uuid4(),
+        role="admin",
+        is_active=True,
     )

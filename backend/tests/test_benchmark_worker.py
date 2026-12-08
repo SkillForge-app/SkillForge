@@ -442,9 +442,9 @@ def test_worker_rejects_unsafe_stored_dataset_version(
 @pytest.mark.parametrize(
     "config, expected_budget, expected_concurrency",
     [
-        ({}, 1.0, 2),
+        ({}, 0.5, 2),
         ({"budget_usd": 0.5}, 0.5, 2),
-        ({"budget_usd": 5, "concurrency": 8}, 5, 8),
+        ({"budget_usd": 5, "concurrency": 8}, 0.5, 8),
     ],
 )
 def test_worker_passes_bounded_execution_settings(
@@ -457,6 +457,11 @@ def test_worker_passes_bounded_execution_settings(
     from unittest.mock import Mock
 
     worker, db, run, run_id, gateway_resets = worker_setup
+
+    monkeypatch.setattr(
+        worker.settings,
+        "USER_SKILL_BUDGET_USD", 0.5,
+    )
 
     run.config = config
 

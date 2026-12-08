@@ -15,13 +15,15 @@ from backend.app.db.models import (
     Repository,
     SpecVersion,
 )
-from backend.app.core.auth_dependencies import require_admin
 from backend.app.core.trace_context import capture_trace_context
 from backend.app.core.benchmark_security import (
     validate_benchmark_config,
     validate_dataset_version,
 )
 from backend.app.db.session import get_db
+from backend.app.db.models import User
+from backend.app.core.auth_dependencies import get_current_user, require_admin
+from backend.app.services.usage_limits import enforce_user_quota
 from backend.app.queues import skills_queue
 from backend.app.services.queue_failure import handle_queue_failure
 from backend.app.schemas.benchmark import (
@@ -92,12 +94,23 @@ def list_benchmark_tasks(db: Session = Depends(get_db)):
     responses={
         404: {"model": ErrorResponse, "description": 'Referenced resource not found'},
         422: {"model": ValidationErrorResponse, "description": 'Repository project mismatch'},
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        403: {"model": ErrorResponse, "description": "Admin access required"},
+        429: {
+            "model": ErrorResponse,
+            "description": "User usage quota exceeded",
+            "headers": {
+                "Retry-After": {"schema": {"type": "integer"}}
+            },
+        },
         503: {"model": ErrorResponse, "description": 'Worker queue unavailable'},
     },
 )
 def create_benchmark_run(
     payload: BenchmarkRunCreate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    _admin: User = Depends(require_admin),
 ):
     task = db.get(EvaluationTask, payload.task_id)
     if task is None:
@@ -156,6 +169,8 @@ def create_benchmark_run(
             status_code=422,
             detail="Invalid benchmark configuration.",
         ) from None
+
+    enforce_user_quota(user.id)
 
     run = EvaluationRun(
         task_id=payload.task_id,

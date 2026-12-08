@@ -2,6 +2,8 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse, Response
+from backend.app.api.routes.ratings import router as ratings_router
+from backend.app.api.routes.registry import router as registry_router
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -163,3 +165,7 @@ def prometheus_metrics() -> Response:
 
 
 app.middleware("http")(observe_request)
+
+app.include_router(registry_router)
+
+app.include_router(ratings_router)

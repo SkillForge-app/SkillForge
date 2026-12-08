@@ -21,6 +21,7 @@ from backend.app.core.authorization import (
     require_project_access,
 )
 from backend.app.db.models import DesignRun, Project, SpecVersion, User
+from backend.app.services.usage_limits import enforce_user_quota
 from backend.app.db.session import get_db
 from backend.app.pipeline.core_adapter import PipelineUnavailable, get_pipeline
 from backend.app.pipeline.outcome import DesignPipeline
@@ -129,6 +130,14 @@ def _get_run(
     status_code=status.HTTP_202_ACCEPTED,
     responses={
         404: {"model": ErrorResponse, "description": 'Project not found'},
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        429: {
+            "model": ErrorResponse,
+            "description": "User usage quota exceeded",
+            "headers": {
+                "Retry-After": {"schema": {"type": "integer"}}
+            },
+        },
         503: {"model": ErrorResponse, "description": 'Design service unavailable'},
     },
 )
@@ -140,6 +149,8 @@ def create_design_run(
 ):
     """Create a design run and enqueue its execution in RQ."""
     require_project_access(db, payload.project_id, user)
+
+    enforce_user_quota(user.id)
 
     run = create_run(
         db,
@@ -232,6 +243,14 @@ def list_design_runs(
         404: {"model": ErrorResponse, "description": 'Design run not found'},
         409: {"model": ErrorResponse, "description": 'Run is not waiting for answers or already continuing'},
         422: {"model": ValidationErrorResponse, "description": 'Unknown question or invalid request'},
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        429: {
+            "model": ErrorResponse,
+            "description": "User usage quota exceeded",
+            "headers": {
+                "Retry-After": {"schema": {"type": "integer"}}
+            },
+        },
         503: {"model": ErrorResponse, "description": 'Design service unavailable'},
     },
 )
@@ -265,6 +284,8 @@ def answer_design_run(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Answers to questions that were not asked: {', '.join(unknown)}",
         )
+
+    enforce_user_quota(user.id)
 
     queue_job_id = str(uuid4())
 
