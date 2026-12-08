@@ -45,6 +45,8 @@ class RunState:
     issues: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, float] = field(default_factory=lambda: {key: 0 for key in USAGE_KEYS})
 
+    descriptions: dict[str, str] = field(default_factory=dict)
+
     @property
     def questions(self) -> list[dict[str, Any]]:
         if self.status != "needs_input" or not self.analyzed:
@@ -362,6 +364,7 @@ def _finish_design(state: RunState, outcome: StepOutcome) -> None:
         return
 
     state.spec = result.spec.model_dump(mode="json")
+    state.descriptions = dict(outcome.descriptions)
     state.status = "completed"
     state.user_message = None
     state.error_code = None

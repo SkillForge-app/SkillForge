@@ -22,6 +22,7 @@ class StepOutcome:
     error_code: str | None = None
     issues: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, Any] = field(default_factory=dict)
+    descriptions: dict[str, str] = field(default_factory=dict)
 
 
 class DesignPipeline(Protocol):

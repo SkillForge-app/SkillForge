@@ -21,37 +21,62 @@ PLATFORM_NAMES = {
 
 def build_skill_description(
     spec: dict[str, Any],
+    description: str | None = None,
 ) -> str:
+    if description is None:
+        description = spec["skill"]["summary"]
 
-    summary = spec["skill"]["summary"]
-    triggers = spec.get("triggers", {})
-
-    parts = [summary]
-
-    use_when = triggers.get("use_when", [])
-    avoid_when = triggers.get("avoid_when", [])
-
-    if use_when:
-        parts.append(
-            "Use when: " + "; ".join(use_when) + "."
-        )
-
-    if avoid_when:
-        parts.append(
-            "Not for: " + "; ".join(avoid_when) + "."
-        )
-
-    description = " ".join(" ".join(parts).split())
-
-    if not description or len(description) > 1024:
+    if not description.strip() or len(description) > 1024:
         raise ValueError("Invalid skill description length.")
 
+    if re.search(r"<[^<>]+>", description):
+        raise ValueError("Invalid skill description markup.")
+
     return description
+
+
+def render_output_templates(
+    spec: dict[str, Any],
+    directory: str,
+) -> dict[str, str]:
+    files: dict[str, str] = {}
+
+    for output in spec.get("outputs", []):
+        template = output.get("template")
+
+        if not template:
+            continue
+
+        if re.fullmatch(
+            r"templates/[a-z0-9]+(?:-[a-z0-9]+)*[.]md",
+            template,
+        ) is None:
+            raise ValueError("Invalid output template path.")
+
+        title = output.get("title") or output["id"]
+        lines = ["# " + " ".join(title.split())]
+
+        for section in output.get("sections", []):
+            lines.extend([
+                "",
+                "## " + " ".join(section.split()),
+            ])
+
+        filename = f"{directory}/{template}"
+
+        if filename in files:
+            raise ValueError("Duplicate output template path.")
+
+        files[filename] = "\n".join(lines) + "\n"
+
+    return files
 
 
 def render_native_skill(
     spec: dict[str, Any],
     platform: str,
+    *,
+    description: str | None = None,
 ) -> dict[str, str]:
 
     directory = SKILL_DIRECTORIES.get(platform)
@@ -69,16 +94,21 @@ def render_native_skill(
     ):
         raise ValueError(f"Invalid skill name: {name}")
 
-    description = build_skill_description(spec)
+    description = build_skill_description(spec, description)
 
     content = render_template(
         "shared/native_skill.md.j2",
         spec=spec,
         description=description,
         platform=PLATFORM_NAMES[platform],
+        include_output_templates=True,
     )
 
-    return {
-        f"{directory}/{name}/SKILL.md":
+    skill_directory = f"{directory}/{name}"
+
+    files = {
+        f"{skill_directory}/SKILL.md":
             content.rstrip("\n") + "\n"
     }
+    files.update(render_output_templates(spec, skill_directory))
+    return files

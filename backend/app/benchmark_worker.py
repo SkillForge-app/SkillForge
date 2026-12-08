@@ -131,7 +131,10 @@ def _execute_benchmark_job(
         if compiler_entry is None:
             raise ValueError(f"Unsupported platform: {run.platform}")
         compiler_class, platform_schema = compiler_entry
-        generated_files = compiler_class().compile(spec_version.spec_data)
+        generated_files = compiler_class().compile(
+            spec_version.spec_data,
+            descriptions=spec_version.descriptions,
+        )
         instruction_file = platform_schema.instruction_file
         if instruction_file not in generated_files:
             raise ValueError(

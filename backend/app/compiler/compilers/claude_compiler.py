@@ -1,4 +1,4 @@
-﻿import json
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -27,6 +27,7 @@ class ClaudeCompiler(BaseCompiler):
         skill_spec: Mapping[str, Any],
         *,
         autonomy_level: AutonomyLevel = "medium",
+        descriptions: Mapping[str, str] | None = None,
     ) -> dict[str, str]:
         spec = get_validated_spec(skill_spec)
 
@@ -72,7 +73,10 @@ class ClaudeCompiler(BaseCompiler):
         files.update(render_claude_artifacts(spec))
 
         files.update(
-            render_native_skill(spec, "claude_code")
+            render_native_skill(
+                spec, "claude_code",
+                description=(descriptions or {}).get("claude"),
+            )
         )
 
         validate_package(files, "claude_code")

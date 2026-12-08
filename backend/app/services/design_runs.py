@@ -156,7 +156,13 @@ def apply_state(run: DesignRun, state: RunState) -> None:
         run.completed_at = run.updated_at
 
 
-def add_spec_version(db: Session, project_id: UUID, spec: dict[str, Any]) -> SpecVersion:
+def add_spec_version(
+    db: Session,
+    project_id: UUID,
+    spec: dict[str, Any],
+    *,
+    descriptions: dict[str, str] | None = None,
+) -> SpecVersion:
     # Serialize version allocation for the same project.
     db.query(Project).filter(
         Project.id == project_id
@@ -171,6 +177,7 @@ def add_spec_version(db: Session, project_id: UUID, spec: dict[str, Any]) -> Spe
         project_id=project_id,
         version_number=(latest or 0) + 1,
         spec_data=spec,
+        descriptions=dict(descriptions or {}),
     )
     db.add(version)
     db.flush()
@@ -183,7 +190,12 @@ def _saver(db: Session, run: DesignRun) -> Callable[[RunState], None]:
         # The spec version and the "completed" status are committed together, so a client that
         # sees "completed" always finds the version.
         if state.status == "completed" and state.spec is not None and run.spec_version_id is None:
-            run.spec_version_id = add_spec_version(db, run.project_id, state.spec).id
+            run.spec_version_id = add_spec_version(
+                db,
+                run.project_id,
+                state.spec,
+                descriptions=state.descriptions,
+            ).id
         db.commit()
 
     return save

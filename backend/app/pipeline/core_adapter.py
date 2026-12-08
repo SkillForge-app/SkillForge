@@ -10,6 +10,7 @@ Choose the implementation with SKILLFORGE_PIPELINE:
 """
 
 import os
+from dataclasses import asdict, replace
 from importlib import import_module
 from collections.abc import Sequence
 from typing import Any
@@ -78,6 +79,10 @@ class CorePipeline:
             )
 
         self._inner = inner
+        self._write_descriptions = (
+            not fake and isinstance(inner, pipeline.RealPipeline)
+        )
+
 
     def budget_context(self, skill_id: str | None, spent_usd: float):
         from core.llm import get_limits, skill_run
@@ -152,7 +157,72 @@ class CorePipeline:
             on_progress=forward,
         )
 
-        return _outcome(result)
+        outcome = _outcome(result)
+
+        if (
+            outcome.status != "ok"
+            or result.value is None
+            or not self._write_descriptions
+        ):
+            return outcome
+
+        return await self._attach_descriptions(outcome, result.value)
+
+    async def _attach_descriptions(
+        self,
+        outcome: StepOutcome,
+        spec: Any,
+    ) -> StepOutcome:
+        writers = import_module("core.agents.writers.triggers")
+        llm = import_module("core.llm")
+
+        descriptions: dict[str, str] = {}
+        status = outcome.status
+        error_code = outcome.error_code
+        user_message = outcome.user_message
+
+        with llm.track_usage() as usage:
+            try:
+                async with llm.step_deadline("design"):
+                    descriptions = await writers.write_descriptions(spec)
+
+            except writers.WriterRefused:
+                status = "blocked"
+                error_code = "description_refused"
+                user_message = "The skill description could not be generated."
+
+            except writers.WriterUnavailable:
+                status = "retry_later"
+                error_code = "provider_unavailable"
+                user_message = "Please try again later."
+
+            except llm.BudgetExceeded:
+                status = "failed"
+                error_code = "budget_exceeded"
+                user_message = "The skill budget has been exceeded."
+
+            except (llm.DeadlineExceeded, TimeoutError):
+                status = "retry_later"
+                error_code = "deadline_exceeded"
+                user_message = "Please try again later."
+
+        combined_usage = dict(outcome.usage)
+
+        for key, value in asdict(usage).items():
+            if isinstance(value, (int, float)):
+                previous = combined_usage.get(key, 0)
+                if isinstance(previous, (int, float)):
+                    combined_usage[key] = previous + value
+
+        return replace(
+            outcome,
+            status=status,
+            value=outcome.value if status == "ok" else None,
+            descriptions=descriptions if status == "ok" else {},
+            usage=combined_usage,
+            error_code=error_code,
+            user_message=user_message,
+        )
 
 
 def get_pipeline() -> DesignPipeline:

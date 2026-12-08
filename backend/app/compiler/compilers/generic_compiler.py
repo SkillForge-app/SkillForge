@@ -16,6 +16,7 @@ class GenericMarkdownCompiler(BaseCompiler):
         skill_spec: Mapping[str, Any],
         *,
         autonomy_level: AutonomyLevel = "medium",
+        descriptions: Mapping[str, str] | None = None,
     ) -> dict[str, str]:
         spec = get_validated_spec(skill_spec)
 

@@ -1,4 +1,4 @@
-﻿from collections.abc import Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from backend.app.compiler.base_compiler import (
@@ -65,6 +65,7 @@ class CodexCompiler(BaseCompiler):
         skill_spec: Mapping[str, Any],
         *,
         autonomy_level: AutonomyLevel = "medium",
+        descriptions: Mapping[str, str] | None = None,
     ) -> dict[str, str]:
         spec = get_validated_spec(skill_spec)
 
@@ -81,7 +82,10 @@ class CodexCompiler(BaseCompiler):
         }
 
         files.update(
-            render_native_skill(spec, "codex")
+            render_native_skill(
+                spec, "codex",
+                description=(descriptions or {}).get("codex"),
+            )
         )
 
         validate_package(files, "codex")

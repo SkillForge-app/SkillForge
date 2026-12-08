@@ -93,6 +93,11 @@ class SpecVersion(Base):
     )
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     spec_data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    descriptions: Mapped[dict[str, str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False,
         server_default=text("CURRENT_TIMESTAMP"),
