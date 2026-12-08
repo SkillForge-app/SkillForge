@@ -133,11 +133,15 @@ def _get_run(
     response_model=DesignRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
     responses={
+        422: {
+            "model": ErrorResponse | ValidationErrorResponse,
+            "description": "Invalid request or safety rejection",
+        },
         404: {"model": ErrorResponse, "description": 'Project not found'},
         401: {"model": ErrorResponse, "description": "Authentication required"},
         429: {
             "model": ErrorResponse,
-            "description": "User usage quota exceeded",
+            "description": "User quota or skill budget exceeded",
             "headers": {
                 "Retry-After": {"schema": {"type": "integer"}}
             },
@@ -252,11 +256,11 @@ def list_design_runs(
     responses={
         404: {"model": ErrorResponse, "description": 'Design run not found'},
         409: {"model": ErrorResponse, "description": 'Run is not waiting for answers or already continuing'},
-        422: {"model": ValidationErrorResponse, "description": 'Unknown question or invalid request'},
+        422: {"model": ErrorResponse | ValidationErrorResponse, "description": "Invalid answers or safety rejection"},
         401: {"model": ErrorResponse, "description": "Authentication required"},
         429: {
             "model": ErrorResponse,
-            "description": "User usage quota exceeded",
+            "description": "User quota or skill budget exceeded",
             "headers": {
                 "Retry-After": {"schema": {"type": "integer"}}
             },

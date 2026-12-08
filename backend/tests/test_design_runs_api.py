@@ -438,7 +438,17 @@ def test_list_design_runs_of_a_project(make_client):
     assert {item["id"] for item in listing.json()} == {first, second}
 
 
-def test_a_completed_run_can_be_queued_for_compilation(make_client):
+def test_a_completed_run_can_be_queued_for_compilation(
+    make_client, monkeypatch
+):
+    monkeypatch.setattr(
+        "backend.app.api.routes.runs.ensure_manual_spec_safe",
+        lambda *args, **kwargs: {
+            "conditions": [],
+            "usage": {"cost_usd": 0.0, "calls": 0},
+        },
+    )
+
     client = make_client(happy_pipeline())
     project_id = create_project(client)
 

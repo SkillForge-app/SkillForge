@@ -91,6 +91,14 @@ def test_real_compilation_executor(tmp_path):
         db.flush()
 
         job = Job(
+            safety_conditions=[],
+            screening_usage={
+                "cost_usd": 0.02,
+                "calls": 1,
+                "errors": 0,
+                "input_tokens": 100,
+                "output_tokens": 20,
+            },
             id=job_id,
             compilation_id=compilation_id,
             job_type="compiler_run",

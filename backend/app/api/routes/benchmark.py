@@ -1,3 +1,4 @@
+from backend.app.schemas.safety import SafetyErrorResponse
 from uuid import UUID
 
 from backend.app.pipeline.spec_safety_adapter import ensure_manual_spec_safe
@@ -98,18 +99,38 @@ def list_benchmark_tasks(db: Session = Depends(get_db)):
     response_model=BenchmarkRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
     responses={
-        404: {"model": ErrorResponse, "description": 'Referenced resource not found'},
-        422: {"model": ValidationErrorResponse, "description": 'Repository project mismatch'},
-        401: {"model": ErrorResponse, "description": "Authentication required"},
-        403: {"model": ErrorResponse, "description": "Admin access required"},
-        429: {
+
+        401: {
             "model": ErrorResponse,
-            "description": "User usage quota exceeded",
+            "description": "Authentication required",
+        },
+        403: {
+            "model": ErrorResponse,
+            "description": "Admin access required",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "Referenced resource not found",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "Skill content is under moderation",
+        },
+        422: {
+            "model": SafetyErrorResponse | ErrorResponse | ValidationErrorResponse,
+            "description": "Invalid request, configuration or safety rejection",
+        },
+        429: {
+            "model": SafetyErrorResponse | ErrorResponse,
+            "description": "Skill budget or user quota exceeded",
             "headers": {
-                "Retry-After": {"schema": {"type": "integer"}}
+                "Retry-After": {"schema": {"type": "integer"}},
             },
         },
-        503: {"model": ErrorResponse, "description": 'Worker queue unavailable'},
+        503: {
+            "model": SafetyErrorResponse | ErrorResponse,
+            "description": "Safety provider or worker queue unavailable",
+        },
     },
 )
 def create_benchmark_run(

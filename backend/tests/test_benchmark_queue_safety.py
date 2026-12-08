@@ -29,7 +29,7 @@ def benchmark_setup(monkeypatch):
             config={},
             dataset_version="1.0.0",
         ),
-        SimpleNamespace(id=spec_id),
+        SimpleNamespace(id=spec_id, spec_data={"skill": {"name": "test-skill"}}),
     ]
 
     def refresh(run):
@@ -129,4 +129,26 @@ def be13_test_admin():
         id=uuid4(),
         role="admin",
         is_active=True,
+    )
+
+
+@pytest.fixture(autouse=True)
+def be14_mock_benchmark_safety(monkeypatch):
+    monkeypatch.setattr(
+        benchmark,
+        "ensure_spec_not_blocked",
+        MagicMock(),
+    )
+    monkeypatch.setattr(
+        benchmark,
+        "lock_moderation_transaction",
+        MagicMock(),
+    )
+    monkeypatch.setattr(
+        benchmark,
+        "ensure_manual_spec_safe",
+        MagicMock(return_value={
+            "conditions": [],
+            "usage": {"cost_usd": 0.0, "calls": 0},
+        }),
     )

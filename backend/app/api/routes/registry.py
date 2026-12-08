@@ -9,6 +9,7 @@ from backend.app.core.auth_dependencies import get_current_user, require_admin
 from backend.app.services.moderation import takedown_skill
 from backend.app.db.models import Skill, SkillVersion, User
 from backend.app.db.session import get_db
+from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
 from backend.app.schemas.registry import (
     SkillCreate,
     SkillTakedownRequest,
@@ -231,10 +232,10 @@ def read_skill_version(
     "/skills/{skill_id}/takedown",
     response_model=SkillModerationResponse,
     responses={
-        401: {"description": "Authentication required"},
-        403: {"description": "Admin access required"},
-        404: {"description": "Skill not found"},
-        422: {"description": "Invalid takedown reason"},
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        403: {"model": ErrorResponse, "description": "Admin access required"},
+        404: {"model": ErrorResponse, "description": "Skill not found"},
+        422: {"model": ErrorResponse | ValidationErrorResponse, "description": "Invalid takedown reason"},
     },
 )
 def takedown(
