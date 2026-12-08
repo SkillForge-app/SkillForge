@@ -28,10 +28,16 @@ Where a row, a reading or a question further down says otherwise, these rules co
    `robots.txt` is temporary. Pages that `robots.txt` removes are **left out of the counts of rule 6**. A case the rules do not cover is not guessed: it is
    listed as open in the report.
 
-`skillforge_data/refetch.py` applies rules 1 and 3 to 7. **How the code reads what is not spelled out (to confirm):**
-- the 5% base is also without the pages `robots.txt` removes; when this alone makes the switch stop, the report says so in `open_cases`;
-- pages that the `robots.txt` rules disallow are treated like a refused `robots.txt`: removed first and left out of the counts;
-- after a redirect, a refusal is reported under the host that refused.
+**Zaid's answer on `robots.txt` rules (recorded 8 December):**
+
+8. **A rule that disallows a page** counts like 401 or 403 on the page: removed for good, with the reason. **A rule that disallows the whole site:** the whole
+   site is removed and recorded. Pages that `robots.txt` removes are not in the base of the 5%.
+
+`skillforge_data/refetch.py` applies rules 1 and 3 to 8. **How the code reads what is not spelled out (to confirm):**
+- the "whole site" is disallowed when our group has `Disallow: /` (or `*`, `/*`) and **no `Allow` rule**. With any `Allow`, each page is judged alone;
+- `removed_sites` records the host, but the job lists only the pages that needed a re-fetch: the rebuild has to drop the host's other pages itself;
+- a disallowed page never stops the switch and is not part of the counts of rule 6;
+- after a redirect, a closed site is reported under the host that closed it.
 
 **Open, listed in `report.open_cases` and left to a person:** a host whose 3 or more pages all failed in a way no rule covers (451, `too_large`, redirect
 problems of the page, a deny-listed host): the switch is not stopped for it and nothing is removed; a host that refuses its `robots.txt` after some of its
@@ -113,7 +119,7 @@ A redirect to another page (for example the home page for a removed article) end
 
 | `robots.txt` answer | `cause` | `cause_detail` | `robots_allowed` | Remembered for |
 |---|---|---|---|---|
-| 200, a rule forbids the URL | `robots_disallowed` | - | `False` | 24 h |
+| 200, a rule forbids the URL | `robots_disallowed` | `site` when the rules close the whole site, else - | `False` | 24 h |
 | 401 or 403 | `robots_refused` | `401`, `403` | `False` | 24 h |
 | another status, for example 503 or 429 | `robots_unreachable` | the status | `None` | 10 min |
 | timeout, network error | `robots_unreachable` | `timeout`, `network error` | `None` | 10 min |

@@ -1,6 +1,6 @@
 # Design: rebuild stored pages after an extraction change
 
-Status: **draft, version 4, 29 November 2026. Design only: no code, nothing applied, none of it tried.** It includes AI's decisions (Zaid, relayed on 25, 26, 29 and 30 November) and rules recorded on 5 December (D9 to D12) and 7 December (D13). Where it says **DE's proposal**, nobody else has agreed. Points that still depend on someone are marked **open**.
+Status: **draft, version 4, 29 November 2026. Design only: no code, nothing applied, none of it tried.** It includes AI's decisions (Zaid, relayed on 25, 26, 29 and 30 November) and rules recorded on 5 December (D9 to D12) 7 December (D13) and 8 December (D14). Where it says **DE's proposal**, nobody else has agreed. Points that still depend on someone are marked **open**.
 Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, **merged into `AI` on 29 November, not into `main`**), which changes `ExtractConfig.fingerprint()` and therefore `chunk_config_hash`. The same procedure serves any new `chunk_config` (a changed setting, a new `pipeline_version`) or `embedding_version`.
 
 ## Decisions (AI, Zaid)
@@ -20,8 +20,9 @@ Trigger: AI's PR #40 (`EXTRACTION_VERSION` 2, **merged into `AI` on 29 November,
 | D11 | The **5%** is of the pages that needed a re-fetch **in this rebuild**. The numerator is **only the temporary failures left after the 3 attempts**: permanent failures are not counted (Zaid, 5 December, his answer on the decisions). | step 2, `de-refetch-job.md` |
 | D12 | A **host with 3 or more pages that needed a re-fetch**: when the site fails **temporarily**, or **all of those pages answer 404 or 410**, **stop, report, and delete nothing** (an exception to "404 and 410 mean the page is removed"). When **`robots.txt` forbids the whole site**: remove, and write it in the report. A host with fewer than 3 follows the rules of a single page (Zaid, 5 December, his answer on the decisions; the 3-page limit was already in his review of PR #52, 30 November). | step 2, `de-refetch-job.md` |
 | D13 | 401 or 403 **on a page** is permanent for that page. For a host with 3 or more such pages, **all 401 or 403** also stops the switch, with nothing removed. **A mixed host does not stop it.** `robots.txt` is decided first (401 or 403 on it forbids the whole site: removed, with the reason), and what it removes is left out of the counts (Zaid, review of PR #82, 7 December). | step 2, `de-refetch-job.md` |
+| D14 | A `robots.txt` rule that disallows **a page**: the page is removed for good, with the reason. A rule that disallows **the whole site**: the whole site is removed and recorded. Removed pages are not in the base of the 5% (Zaid, recorded 8 December). | step 2, `de-refetch-job.md` |
 
-**D13 completes D12** (what D12 did not say). The re-fetch job applies D9 to D13; what it still reads on its own is in `de-refetch-job.md`.
+**D13 completes D12** (what D12 did not say). The re-fetch job applies D9 to D14; what it still reads on its own is in `de-refetch-job.md`.
 
 D1 agrees with `ai/docs/ai/extraction.md`, line 77 on `AI` (expired pages "are re-fetched first").
 
