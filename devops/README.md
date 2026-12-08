@@ -65,14 +65,15 @@ Grafana gets its HTTPS settings from `monitoring/compose.monitoring.https.yaml`.
 (`ci-ok` is required only on `main`). `data.yml` and `backend.yml` test against a throwaway pgvector database
 (`backend.yml` runs Backend's Alembic migrations first) and fail if any test is skipped. `data.yml`'s `ai-real` job
 also runs Data Engineering's `ai_real` tests (deselected in its default run) against `ai/` installed as a package, as
-`python.Dockerfile` installs it, with no network, and fails unless at least 7 of them pass:
+`python.Dockerfile` installs it, with no network, and fails unless at least 7 of them pass. It runs when `data/` or
+`ai/` changed; when only `ai/` changed, `data.yml` runs `ai-real` alone:
 
 | Job | What it does |
 |---|---|
 | `changes` | Finds which department folders changed. A change to the CI itself runs everything |
 | `repo-checks` | actionlint, shellcheck on `devops/`, JSON files parse, CODEOWNERS has no errors |
 | `secret-scan` | gitleaks over the full history |
-| `ai`, `backend`, `frontend`, `data` | That department's workflow, only when its folder changed |
+| `ai`, `backend`, `frontend`, `data` | That department's workflow, only when its folder changed (`data` also when `ai/` changed, then `ai-real` only) |
 | `ci-ok` | Passes when every job above passed or was skipped. **The only required check** |
 
 Each department owns its workflow file together with DevOps (`.github/workflows/<department>.yml`). Every

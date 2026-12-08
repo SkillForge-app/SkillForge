@@ -1,13 +1,21 @@
-# Data Engineering CI (OPS-02), called by ci.yml when data/ changed.
+# Data Engineering CI (OPS-02), called by ci.yml when data/ or ai/ changed.
 # Skeleton: devops/ci/run-project.sh finds the project type and runs install, lint and tests if they
 # exist. Data Engineering replaces or extends these steps when it needs more.
 # build: tests run against a real PostgreSQL + pgvector, and the job fails if any test is skipped.
+#   Only when the `build` input is true (ci.yml: data/ changed).
 # ai-real: the `ai_real` tests that build deselects (data/pyproject.toml addopts), against AI's real
-# code installed as a package, on a closed network (data/docs/ai-install.md).
+# code installed as a package, on a closed network (data/docs/ai-install.md). Every time this
+# workflow runs, so also when only ai/ changed: those tests are there to catch an AI change that
+# breaks DE's adapter.
 name: data
 
 on:
   workflow_call:
+    inputs:
+      build:
+        description: Run the build job (install, lint, the default tests). ci.yml passes false when only ai/ changed.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -15,6 +23,7 @@ permissions:
 jobs:
   build:
     name: build
+    if: inputs.build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
