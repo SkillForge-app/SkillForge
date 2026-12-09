@@ -39,11 +39,7 @@ def validate_candidate(original: SkillSpec, candidate_data: Mapping[str, Any]) -
         if before != after
     ]
 
-    required_guardrails = {
-        item.id: item
-        for item in original.guardrails
-        if item.severity == "must"
-    }
+    required_guardrails = {item.id: item for item in original.guardrails if item.severity == "must"}
     candidate_guardrails = {item.id: item for item in candidate.guardrails}
     for guardrail_id, guardrail in sorted(required_guardrails.items()):
         if candidate_guardrails.get(guardrail_id) == guardrail:

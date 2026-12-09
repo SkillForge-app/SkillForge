@@ -49,9 +49,7 @@ def test_compare_reports_returns_deltas_for_matching_experiments() -> None:
     candidate["metrics"]["with_skill"]["pass_rate"] = 0.875
     candidate["metrics"]["with_skill"]["critical_pass_rate"] = 1.0
 
-    comparison = compare_reports(
-        baseline, candidate, calibration=calibration_report()
-    )
+    comparison = compare_reports(baseline, candidate, calibration=calibration_report())
 
     assert comparison["status"] == "evidence_ready"
     assert comparison["rates"]["with_skill_pass_rate"] == {
@@ -74,9 +72,7 @@ def test_compare_reports_returns_deltas_for_matching_experiments() -> None:
         ("live", False),
     ],
 )
-def test_compare_reports_rejects_mismatched_experiment_identity(
-    field: str, value: Any
-) -> None:
+def test_compare_reports_rejects_mismatched_experiment_identity(field: str, value: Any) -> None:
     baseline = report(instructions_hash="b" * 64)
     candidate = report(instructions_hash="c" * 64)
     candidate[field] = value

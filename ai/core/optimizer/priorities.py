@@ -61,9 +61,7 @@ def load_priorities(path: Path) -> PrioritiesFile:
         raise OptimizerInputError(f"invalid priorities file {path}: {detail}") from exc
 
 
-def plan_optimization(
-    priorities: PrioritiesFile, *, skill: str, version: str
-) -> OptimizationPlan:
+def plan_optimization(priorities: PrioritiesFile, *, skill: str, version: str) -> OptimizationPlan:
     """Select eligible rows for one skill version without changing contract order.
 
     Rows with insufficient evidence are skipped. Field paths are checked against SkillSpec
@@ -71,9 +69,7 @@ def plan_optimization(
     benchmark failure analysis as their source of direction.
     """
     matching_skills = [
-        item
-        for item in priorities.skills
-        if item.skill == skill and item.version == version
+        item for item in priorities.skills if item.skill == skill and item.version == version
     ]
     if len(matching_skills) != 1:
         raise OptimizerInputError(f"expected one skill summary for {skill}@{version}")
@@ -97,9 +93,7 @@ def plan_optimization(
                 f"unknown SkillSpec field path in {skill}@{version} priority rank {row.rank}"
             )
         needs_analysis = not row.fields or row.area in {"examples", "granularity", "unspecified"}
-        eligible.append(
-            OptimizationWorkItem(priority=row, needs_benchmark_analysis=needs_analysis)
-        )
+        eligible.append(OptimizationWorkItem(priority=row, needs_benchmark_analysis=needs_analysis))
 
     return OptimizationPlan(
         skill=skill,

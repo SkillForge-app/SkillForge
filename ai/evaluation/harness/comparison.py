@@ -114,8 +114,7 @@ def compare_reports(
         and calibration.get("skill") == baseline.get("skill")
         and isinstance(judge_model, str)
         and calibration.get("judge_model") == judge_model
-        and calibration.get("judge_prompt_version")
-        == baseline["prompts"].get("evaluation/judge")
+        and calibration.get("judge_prompt_version") == baseline["prompts"].get("evaluation/judge")
     )
     return {
         "report_type": "optimizer_comparison",

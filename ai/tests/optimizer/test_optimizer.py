@@ -48,9 +48,7 @@ def test_plan_keeps_global_rank_order_and_marks_analysis_rows() -> None:
 
 
 def test_plan_skips_a_skill_version_with_insufficient_evidence() -> None:
-    plan = plan_optimization(
-        priorities_fixture(), skill="marketing-strategist", version="1.0"
-    )
+    plan = plan_optimization(priorities_fixture(), skill="marketing-strategist", version="1.0")
 
     assert plan.work_items == ()
 
@@ -64,9 +62,7 @@ def test_plan_rejects_unknown_skill_versions(skill: str, version: str) -> None:
 def test_plan_rejects_fields_outside_the_skillspec() -> None:
     priorities = priorities_fixture()
     bad_row = priorities.priorities[0].model_copy(update={"fields": ["skill.not_a_field"]})
-    invalid = priorities.model_copy(
-        update={"priorities": [bad_row, *priorities.priorities[1:]]}
-    )
+    invalid = priorities.model_copy(update={"priorities": [bad_row, *priorities.priorities[1:]]})
 
     with pytest.raises(OptimizerInputError, match="unknown SkillSpec field path"):
         plan_optimization(invalid, skill="ai-engineer", version="1.0")
@@ -75,9 +71,7 @@ def test_plan_rejects_fields_outside_the_skillspec() -> None:
 def test_plan_rejects_evidence_status_inconsistent_with_skill_summary() -> None:
     priorities = priorities_fixture()
     bad_row = priorities.priorities[0].model_copy(update={"insufficient_evidence": True})
-    invalid = priorities.model_copy(
-        update={"priorities": [bad_row, *priorities.priorities[1:]]}
-    )
+    invalid = priorities.model_copy(update={"priorities": [bad_row, *priorities.priorities[1:]]})
 
     with pytest.raises(OptimizerInputError, match="inconsistent evidence status"):
         plan_optimization(invalid, skill="ai-engineer", version="1.0")
@@ -122,8 +116,9 @@ async def test_generate_requires_analysis_before_any_model_call() -> None:
     item = work_item("unspecified")
     gateway = FakeGateway()
 
-    with use_fake(gateway), pytest.raises(
-        CandidateGenerationError, match="requires AI-16 benchmark failure analysis"
+    with (
+        use_fake(gateway),
+        pytest.raises(CandidateGenerationError, match="requires AI-16 benchmark failure analysis"),
     ):
         await generate_candidate(original, item)
 
@@ -139,8 +134,9 @@ async def test_generate_rejects_priority_for_another_skill_without_call() -> Non
     )
     gateway = FakeGateway()
 
-    with use_fake(gateway), pytest.raises(
-        CandidateGenerationError, match="does not match the supplied SkillSpec"
+    with (
+        use_fake(gateway),
+        pytest.raises(CandidateGenerationError, match="does not match the supplied SkillSpec"),
     ):
         await generate_candidate(original, mismatched)
 
@@ -158,9 +154,7 @@ def test_candidate_rejects_changes_to_identity_and_targets() -> None:
         validate_candidate(original, candidate_data)
 
     assert {
-        issue.path
-        for issue in error.value.issues
-        if issue.code == "optimizer_identity_changed"
+        issue.path for issue in error.value.issues if issue.code == "optimizer_identity_changed"
     } == {
         "/skill/name",
         "/skill/version",
