@@ -35,10 +35,12 @@ from urllib.parse import urlsplit
 import psycopg
 
 from .crawler.fetcher import FetchConfig, FetchResult, PageFetcher
+from .interfaces import NormaliseUrl
 from .pipeline.process import RawPage
 from .storage.base import BUCKET_RAW, ObjectStorage
 from .storage.keys import raw_key
 from .store import bump_crawl_run, finish_crawl_run, start_crawl_run
+from .takedown import give_to_fetcher, load_removed_urls
 
 logger = logging.getLogger("skillforge_data.refetch")
 
@@ -187,13 +189,18 @@ def run_refetch(
     on_changed: Callable[[RawPage], object] | None = None,
     original_urls: Mapping[str, str] | None = None,
     min_gap: timedelta = MIN_GAP,
+    normalise_url: NormaliseUrl | None = None,
 ) -> tuple[RefetchState, RefetchReport]:
     """One round. `on_changed` is the normal pipeline with the **old** AI code, for a page whose content is not what was stored.
 
     `original_urls` maps a canonical URL to the URL that was crawled (AI's crawl_list()); without it the canonical URL is asked.
+    The list of removed URLs is read once, here (`config.deny_list_file` or `SKILLFORGE_DENY_LIST`); `normalise_url` compares with it
+    (default: AI's). Without the list nothing is fetched (`takedown.DenyListError`).
     """
     if not dry_run and (storage is None or on_changed is None):
         raise ValueError("applying needs storage and on_changed (the pipeline for pages whose content changed)")
+    removed = load_removed_urls(normalise_url, config.deny_list_file)
+    give_to_fetcher(fetcher, removed)
     if state is None:
         state = RefetchState(dry_run, [PageState(page) for page in pages_needing_refetch(conn, storage)])
     elif state.dry_run != dry_run:
@@ -209,7 +216,7 @@ def run_refetch(
                                  config={**config.as_dict(), "job": "refetch"})
     failures = 0
     for item in due:
-        counter = _attempt(conn, storage, fetcher, item, now, originals, pipeline_version, run_id, on_changed)
+        counter = _attempt(conn, storage, fetcher, item, now, originals, pipeline_version, run_id, on_changed, removed)
         failures += counter == "pages_failed"
         if run_id is not None and counter is not None:
             bump_crawl_run(conn, run_id, counter, f"{item.url}: {item.reason}" if item.reason else None)
@@ -219,7 +226,7 @@ def run_refetch(
     return state, _report(state)
 
 
-def _attempt(conn, storage, fetcher, item, now, originals, pipeline_version, run_id, on_changed) -> str | None:
+def _attempt(conn, storage, fetcher, item, now, originals, pipeline_version, run_id, on_changed, removed) -> str | None:
     """Fetch one page, settle it if possible, and return the crawl_runs counter to add to (None: nothing to count)."""
     item.asked_original = item.url in originals
     item.asked_url = originals.get(item.url, item.url)
@@ -228,7 +235,11 @@ def _attempt(conn, storage, fetcher, item, now, originals, pipeline_version, run
     item.last_attempt = now.isoformat()
     item.late = now - datetime.fromisoformat(item.first_attempt) > ATTEMPT_WINDOW
     try:
-        fetched = fetcher.fetch(item.asked_url)                     # no validators: a 304 would bring no content
+        if item.url in removed or item.asked_url in removed:        # removed: not even handed to the fetcher
+            fetched = FetchResult(url=item.asked_url, outcome="blocked", cause="denylist", cause_detail="url",
+                                  error="the URL is on the deny-list")
+        else:
+            fetched = fetcher.fetch(item.asked_url)                 # no validators: a 304 would bring no content
     except Exception as exc:
         logger.exception("re-fetch of %s failed", item.url)
         item.result, item.reason = "undecided", f"{type(exc).__name__}: {exc}"

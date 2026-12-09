@@ -250,3 +250,9 @@ Exit code: 0 done, 1 no connection or no `DATABASE_URL`, 2 refused (nothing writ
   `SKILLFORGE_PGVECTOR_DSN=<the reader's connection string>`, `SKILLFORGE_PGVECTOR_TABLE=knowledge.knowledge_chunks`.
 - **Not tried:** a Codespace, and a database that other services are using at the same time.
 
+## The list of removed URLs (needed by every crawl and re-fetch)
+
+`SKILLFORGE_DENY_LIST` is the path of the file `remove-url` writes (`remove-url.md`). A crawl or a re-fetch **stops with `DenyListError` when it is not set or
+the file cannot be read**. Before the first crawl, where nothing was removed yet, create an empty file. **The file must be the same on every machine that
+crawls, and be backed up: where it lives is open (DevOps).**
+

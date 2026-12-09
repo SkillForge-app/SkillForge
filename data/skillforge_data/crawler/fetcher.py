@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Container
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Literal, Protocol
@@ -52,6 +52,9 @@ class FetchConfig:
     max_wait: float = 60.0                # longest pause we accept; a Retry-After above it fails the page
     min_interval: float = 1.0             # seconds between two requests to one host
     denylist: frozenset[str] = frozenset()   # hosts we must not fetch (terms of service review: manual decision)
+
+    deny_list_file: str | None = None        # the file remove-url writes; None: takedown.DENY_LIST_ENV
+    removed_urls: Container[str] | None = None   # what that file said when the run started: set by the crawler and the re-fetch job
 
     def __post_init__(self) -> None:
         # Host names do not depend on case, and the requested host is compared in lower case.
@@ -118,6 +121,10 @@ class HttpFetcher:
 
     def close(self) -> None:
         self._client.close()
+
+    def use_removed_urls(self, removed: Container[str]) -> None:
+        """The removed URLs of this run: neither asked for nor reached by a redirect."""
+        self.config = replace(self.config, removed_urls=removed)
 
     # --- robots.txt -----------------------------------------------------------------------------------------
     def _fetch_robots(self, origin: str) -> RobotsResponse:
@@ -198,7 +205,9 @@ class HttpFetcher:
                 result.cause = "denylist"
                 result.robots_allowed = result.robots_checked_at = None
                 return result
-            if self._url_denied is not None and self._url_denied(current):      # before robots.txt: no request at all
+            removed = self.config.removed_urls
+            if (removed is not None and current in removed) or (self._url_denied is not None and self._url_denied(current)):
+                # before robots.txt: no request at all
                 result.outcome, result.error = "blocked", "the URL is on the deny-list"      # never the URL itself
                 result.cause, result.cause_detail = "denylist", "url"
                 result.robots_allowed = result.robots_checked_at = None

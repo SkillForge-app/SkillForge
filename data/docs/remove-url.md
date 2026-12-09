@@ -3,10 +3,13 @@
 Status: **written on 1 December 2026, tested locally with fakes of AI's functions. Never used on real data.** DE-13, question 9 of
 [proposals/de-13-user-data.md](proposals/de-13-user-data.md). Decided on 8 December 2026 (Zaid): content removal requests are **in
 scope**, come through the GitHub issue template "Content removal request" and are answered within 7 days (`privacy.md`).
+**10 December 2026:** the crawler and the re-fetch job now read the deny-list by themselves.
 
 ## Use
 
 From `data/`, with `DATABASE_URL` set and AI's package installed ([ai-install.md](ai-install.md)):
+
+Set `SKILLFORGE_DENY_LIST` to the deny-list file, the same for this command and for every crawl; `--deny-list` is then not needed.
 
 ```
 python -m skillforge_data.takedown "https://site.example/page" --deny-list <file> --audit <file>            # dry run
@@ -32,18 +35,22 @@ the daily storage job) deletes them **when they are 24 hours old and the job run
 `python -m skillforge_data.daily --storage` (a dry run), then the same with `--apply` ([runbook.md](runbook.md), "Run the jobs").
 A raw object that another source also uses (same host, same bytes) stays; it is counted as `raw_shared`.
 
-## The crawler must be given the deny-list, or the page comes back
+## The crawler reads the deny-list by itself (10 December 2026)
 
-There is no command or scheduler that builds a crawler, so **nothing passes the list by itself**. Whoever builds one has to:
+`Crawler.run()` and the re-fetch job (`run_refetch()`) read the file **once, when they start**: the path is `FetchConfig.deny_list_file`, else
+`SKILLFORGE_DENY_LIST`. **Without a readable file they stop with `DenyListError` before anything is written or requested**: no path, no such file, a
+line that is not a hash. Where nothing was ever removed, create an empty file. Nothing has to be passed by hand:
 
 ```python
-denied = UrlDenyList(path, normalise_url)                      # a missing file is an error
-fetcher = HttpFetcher(config, url_denied=denied.__contains__)  # also stops a redirect that leads to a removed URL
-crawler = Crawler(conn, fetcher, normalise_url, config=config, pipeline_version=version, denied=denied)
+config = FetchConfig()                                         # or FetchConfig(deny_list_file=path)
+fetcher = HttpFetcher(config)
+crawler = Crawler(conn, fetcher, normalise_url, config=config, pipeline_version=version)
 ```
 
 A denied URL is not requested, gets no source row and counts as `pages_blocked`. The list is a text file, one sha256 per line, read at each
-check. It needs no schema. **Where it lives when more than one machine crawls, and its backup, are open (DevOps).** A hash of a URL is not
+run (a `UrlDenyList` still passed by hand as `denied=` or `url_denied=` is read at each check). It needs no schema.
+A fetcher that is not `HttpFetcher` has to offer `use_removed_urls()`, or a redirect to a removed URL is not stopped. There is still no command or
+scheduler that builds a crawler. **Where it lives when more than one machine crawls, and its backup, are open (DevOps).** A hash of a URL is not
 anonymous: whoever guesses the URL can check it. `FetchConfig.denylist` is a different thing: whole hosts, in the configuration.
 
 ## What stays after a removal
@@ -59,8 +66,8 @@ anonymous: whoever guesses the URL can check it. `FetchConfig.denylist` is a dif
 ## Not tried
 
 - On real data, with S3 storage, or with AI's real `normalise_url` (tests use a fake with the same rules for the cases they cover).
-- While a crawl is running: a page already fetched when the command runs can still be stored afterwards. Stop the crawler, or run the
-  command again.
+- While a crawl is running: the run read the list when it started, so a URL removed after that **can still be fetched and stored by that run**. Stop
+  the crawler first, or run the command again when it has ended.
 - `process_document` does **not** check the deny-list: a caller that hands it a page from somewhere else than the crawler can store a
   removed URL again. The GitHub collector does not check it either.
 - Database roles: which role may delete is not set up.

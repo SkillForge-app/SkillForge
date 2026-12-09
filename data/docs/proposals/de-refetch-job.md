@@ -161,8 +161,9 @@ failures are only listed. There is no command line and no scheduler.
 - Same content: the raw page is stored and recorded. Other content: handed to the pipeline the caller gives (it must be the old AI code).
 - Permanent (404, 410, 401, 403, and what `robots.txt` forbids), temporary (3 attempts, at least 10 minutes apart), and **undecided** for the rest (451,
   `too_large`, redirect problems of the page, the deny-list: listed, not removed, not retried).
-- **A URL on the deny-list of removed URLs:** the state, the report and `crawl_runs.error` keep `(removed URL)` and the host, never the URL. The job learns
-  this from the fetcher, so **the caller must build the fetcher with `url_denied`**.
+- **A URL on the deny-list of removed URLs:** the state, the report and `crawl_runs.error` keep `(removed URL)` and the host, never the URL. Since 10
+  December the job reads the list itself, once at its start (`SKILLFORGE_DENY_LIST` or `config.deny_list_file`), asks no removed URL, and **does not run
+  without the list**.
 - The report: counts and URLs per result, the temporary percentage, `failed_sites` with the reason, `held` (answered as gone or refused, but not to be
   removed), `removed_sites` with the reason, `open_cases`, `stop_rule`, redirected pages, and warnings (for example a 404 on a canonical URL with no
   original, or attempts spread over more than 24 hours).
