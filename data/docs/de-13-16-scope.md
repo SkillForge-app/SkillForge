@@ -4,6 +4,8 @@ Status: **a reading of the repository on 30 November 2026. No code, no schema.**
 `data/`, [data-architecture.md](data-architecture.md), [p5-plan.md](p5-plan.md), and the branches `origin/main` (`1295db5`), `origin/AI` (`c451045`),
 `origin/Backend` (`c6abe7d`) and `origin/DevOps` (`cd62e24`). What another department plans but has not committed is **not known** to me.
 
+**Checked again on 10 December 2026, after pull requests #52 to #98:** notes marked **[10 Dec]** say what is no longer true. Nothing else was re-checked.
+
 ## DE-13: privacy
 
 ### What the plan asks (quoted)
@@ -28,8 +30,8 @@ The three parts are different work: **(1)** personal data in requests, **(2)** u
 - AI's tracked evaluation runs keep ids and labels only, never request text (`ai/docs/ai/experiments.md`). That covers evaluation, not production requests.
 
 **(2) User data deletion**
-- Nothing in `data/`. [proposals/de-13-user-data.md](proposals/de-13-user-data.md) holds ten questions for Backend; I know of no answer.
-- On `origin/Backend` I found **no users table, no authentication and no owner column** on `projects`. So BE-04 is not there yet, as far as that branch shows.
+- Nothing in `data/`. [proposals/de-13-user-data.md](proposals/de-13-user-data.md) holds ten questions for Backend; I know of no answer. **[10 Dec: old. Backend answered on 2 December: only domain names should reach DE; their own deletion is not complete; no agreed time is written.]**
+- On `origin/Backend` I found **no users table, no authentication and no owner column** on `projects`. So BE-04 is not there yet, as far as that branch shows. **[10 Dec: old. `origin/Backend` now has a `users` table and `owner_id` on projects; it is not on `main`. Whether BE-04 is finished was not checked.]**
 
 **(3) Retention enforcement**, row by row of the retention table in `data-architecture.md`:
 
@@ -44,16 +46,18 @@ The three parts are different work: **(1)** personal data in requests, **(2)** u
 | Sources never fetched, or not fetched for 12 months | 12 months (**PROPOSED**) | **none** | - |
 | Crawl and pipeline logs | 90 days | **none** in `data/` | - |
 
-`storage/daily.py` (`run_daily_jobs`) chains the storage and retention jobs, but **nothing schedules it** (only tests call it). So no retention rule runs by itself today.
+`storage/daily.py` (`run_daily_jobs`) chains the storage and retention jobs, but **nothing schedules it** (only tests call it). So no retention rule runs by itself today. **[10 Dec: the command `python -m skillforge_data.daily` now calls it too; still nothing schedules the command.]**
 
 ### What is missing
 
-1. A written, agreed **deletion time**. It is in no file I found.
-2. A list of **which user data can reach Data Engineering** (the answer may be "none").
-3. A **deletion request path**: who sends it, with what identifier.
+1. A written, agreed **deletion time**. It is in no file I found. **[10 Dec: still true for user data. Content removal requests are answered within 7 days (8 December).]**
+2. A list of **which user data can reach Data Engineering** (the answer may be "none"). **[10 Dec: answered by Backend: domain names only. Whether anything checks that is open.]**
+3. A **deletion request path**: who sends it, with what identifier. **[10 Dec: for content removal: a GitHub issue template (not in the repository yet) and `remove-url`. For user data: still open.]**
 4. The three retention rows with no code, and a **scheduler** for the ones with code.
 5. A check of our **logs** for personal data: the code logs URLs (for example `crawler/run.py`, `pipeline/process.py`), and a URL can carry a name or a token in its path or query. Not checked.
 6. **Backups**: whether a deleted user's data may stay until the backup expires. `devops/backup/` on `origin/DevOps` has backup, restore and drill scripts; I did not read a deletion rule for them.
+
+**[10 Dec]** Steps below: 13.1 is done (`privacy.md`, on `main`); 13.3 got answers on 2 December; 13.5 is built (`remove-url`, on `main`) and in scope since 8 December, but not connected to the crawler by itself; 13.4 is not done for user data; 13.2 was not re-checked.
 
 ### Depends on
 
