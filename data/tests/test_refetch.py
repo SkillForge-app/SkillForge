@@ -117,10 +117,10 @@ def urls(items):
         (failed("robots_unreachable", outcome="blocked"), "temporary"),
         (failed("robots_refused", 401, outcome="blocked"), "permanent"),     # robots.txt 401/403 (AI, 5 December)
         (failed("robots_refused", 403, outcome="blocked"), "permanent"),
+        (failed("http_status", 401), "permanent"),                            # on the page itself (AI, 7 December)
+        (failed("http_status", 403), "permanent"),
         # not decided by AI (questions 1 to 3 of the proposal): neither removed nor retried
         (failed("denylist", outcome="blocked"), "undecided"),
-        (failed("http_status", 401), "undecided"),
-        (failed("http_status", 403), "undecided"),
         (failed("http_status", 451), "undecided"),
         (failed("redirect_loop", 301), "undecided"),
         (failed("too_many_redirects", 301), "undecided"),
@@ -273,16 +273,17 @@ def test_the_warning_is_for_more_than_five_percent(world, pages, percent, stops)
     assert report.needed == pages and report.temporary_percent == pytest.approx(percent)
     assert report.stop_rule is stops
     assert any("5%" in warning for warning in report.warnings) is stops
-    assert report.failed_sites == []
+    assert report.failed_sites == {}
 
 
 def test_a_whole_site_that_failed_stops_even_under_five_percent(world):
-    for number in range(30):
+    for number in range(60):
         world.add(f"https://a.example/{number:02d}", content=page_bytes((f"text {number}",), title=f"T{number}"))
-    world.add("https://b.example/x", content=NEW)
-    report = _give_up(world, FakeFetcher({"https://b.example/x": [DOWN]}))
+    for number in range(3):
+        world.add(f"https://b.example/{number}", content=page_bytes((f"other {number}",), title=f"B{number}"))
+    report = _give_up(world, FakeFetcher({f"https://b.example/{n}": [DOWN] for n in range(3)}))
     assert report.temporary_percent < 5 and report.stop_rule
-    assert report.failed_sites == ["b.example"]
+    assert list(report.failed_sites) == ["b.example"]
     assert any("b.example" in warning for warning in report.warnings)
 
 
@@ -397,3 +398,152 @@ def test_a_removed_url_is_not_stored_in_crawl_runs(world):
     assert len(report.undecided) == 1 and "someone" not in repr(report)
     assert world.db.execute("SELECT pages_blocked, error FROM knowledge.crawl_runs").fetchall() == [
         (1, "(removed URL): the URL is on the deny-list")]
+
+
+# ------------------------------------------------------- the rules for a site (AI, 5 and 7 December), no database
+def refused(status):
+    """The site answered 401 or 403 for its robots.txt."""
+    return lambda url: FetchResult(url=url, outcome="blocked", cause="robots_refused", cause_detail=str(status),
+                                   error=f"robots.txt refused (401/403): {url}")
+
+
+FORBIDDEN = failed("robots_disallowed", outcome="blocked")      # a rule forbids this page, not the whole site
+MANY_OK = {"fill.example": [ok()] * 60}                      # keeps the temporary failures of a small site under 5%
+
+
+def run_sites(layout, rounds=3):
+    """`layout` maps a host to the answer of each of its pages. Three rounds, one hour apart, from a state: no database."""
+    pages, answers = [], {}
+    for host, items in layout.items():
+        for number, answer in enumerate(items):
+            url = f"https://{host}/{number}"
+            pages.append(PageState(Page(url, host, "0" * 64, "unknown", "unknown", "visible", f"d-{url}", f"s-{url}", ("technology/ai",))))
+            answers[url] = [answer]
+    state = RefetchState(True, pages)
+    for round_ in range(rounds):
+        state, report = run_refetch(None, None, FakeFetcher(answers), now=NOW + round_ * HOUR, state=state,
+                                    config=FetchConfig(), pipeline_version="p1")
+    return report
+
+
+@pytest.mark.parametrize(("robots", "kind"), [(401, "permanent"), (403, "permanent"), (429, "temporary"), (503, "temporary"),
+                                              (httpx.ReadTimeout, "temporary")], ids=["401", "403", "429", "503", "timeout"])
+def test_the_answer_for_robots_txt_with_the_real_fetcher(robots, kind):
+    def handler(request):
+        if request.url.path != "/robots.txt":
+            raise AssertionError("the page is never requested")
+        if robots is httpx.ReadTimeout:
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(robots)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
+    fetcher = HttpFetcher(FetchConfig(min_interval=0.0, retries=0), client=client)
+    assert classify(fetcher.fetch("https://a.example/p")) == kind
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_site_that_refuses_its_robots_txt_is_removed_with_the_reason_and_does_not_stop(status):
+    report = run_sites({"no.example": [refused(status)] * 3, **MANY_OK})
+    assert len(report.permanent) == 3 and report.held == []
+    assert list(report.removed_sites) == ["no.example"] and str(status) in report.removed_sites["no.example"]
+    assert not report.stop_rule and report.failed_sites == {}
+    assert any("no.example" in warning and "robots.txt" in warning for warning in report.warnings)
+
+
+def test_three_pages_that_all_fail_temporarily_stop_the_swap():
+    report = run_sites({"down.example": [DOWN] * 3, **MANY_OK})
+    assert report.temporary_percent < 5 and report.stop_rule
+    assert list(report.failed_sites) == ["down.example"] and "temporar" in report.failed_sites["down.example"]
+
+
+@pytest.mark.parametrize(
+    ("answers", "says"),
+    [([GONE, GONE, failed("http_status", 410)], "404/410"),
+     ([failed("http_status", 401), failed("http_status", 403), failed("http_status", 403)], "401/403")],
+    ids=["all gone", "all refused"],
+)
+def test_three_pages_all_gone_or_all_refused_stop_the_swap_and_nothing_is_removed(answers, says):
+    report = run_sites({"moved.example": answers, "other.example": [GONE, ok()]})
+    assert report.stop_rule and says in report.failed_sites["moved.example"]
+    assert sorted(p.page.host for p in report.held) == ["moved.example"] * 3
+    assert [p.page.host for p in report.permanent] == ["other.example"], "only the held site is kept back"
+
+
+def test_a_host_with_fewer_than_three_pages_follows_the_page_rules():
+    report = run_sites({"two.example": [GONE, GONE], "one.example": [failed("http_status", 403)], "slow.example": [DOWN], **MANY_OK})
+    assert not report.stop_rule and report.failed_sites == {} and report.held == []
+    assert len(report.permanent) == 3 and len(report.temporary) == 1
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [[GONE, GONE, DOWN], [GONE, failed("http_status", 403), GONE], [GONE, GONE, ok()], [DOWN, DOWN, failed("http_status", 451)]],
+    ids=["gone and temporary", "gone and refused", "one works", "temporary and undecided"],
+)
+def test_a_mixed_host_does_not_stop_the_swap(answers):
+    report = run_sites({"mixed.example": answers, **MANY_OK})
+    assert not report.stop_rule and report.failed_sites == {} and report.held == []
+
+
+def test_pages_removed_for_robots_leave_the_count_of_a_site():
+    report = run_sites({"part.example": [FORBIDDEN, FORBIDDEN, GONE, GONE], **MANY_OK})
+    assert not report.stop_rule, "two pages are left, under the limit of three"
+    assert len(report.permanent) == 4
+
+    report = run_sites({"part.example": [FORBIDDEN, GONE, GONE, GONE], **MANY_OK})
+    assert report.stop_rule and len(report.held) == 3 and [p.reason for p in report.permanent] == ["robots_disallowed None"]
+
+
+def test_pages_removed_for_robots_leave_the_base_of_the_percentage():
+    report = run_sites({"a.example": [DOWN] + [ok()] * 18, "no.example": [refused(403)]})
+    assert report.needed == 20 and report.temporary_percent == pytest.approx(100 / 19) and report.stop_rule
+    assert report.open_cases == [], "decided: they are not in the base (AI)"
+
+
+def test_a_site_the_rules_do_not_cover_is_listed_open_and_not_guessed():
+    report = run_sites({"legal.example": [failed("http_status", 451)] * 3, **MANY_OK})
+    assert not report.stop_rule and report.held == [] and report.permanent == []
+    assert any("legal.example" in case for case in report.open_cases)
+    assert any(warning.startswith("open:") for warning in report.warnings)
+
+
+def test_a_site_that_refused_after_some_pages_worked_is_listed_open():
+    report = run_sites({"late.example": [ok(), refused(401)], **MANY_OK})
+    assert any("late.example" in case and "worked" in case for case in report.open_cases)
+
+
+def test_a_refusal_after_a_redirect_names_the_site_that_refused():
+    def moved(url):
+        return FetchResult(url=url, outcome="blocked", cause="robots_refused", cause_detail="403",
+                           redirects=["https://new.example/p"], error="robots.txt refused (401/403)")
+
+    report = run_sites({"old.example": [moved], **MANY_OK})
+    assert list(report.removed_sites) == ["new.example"] and len(report.permanent) == 1
+
+
+def run_with_rules(rules, *paths):
+    """One round with the real fetcher: no.example serves `rules` as its robots.txt, and no page may be requested."""
+    def handler(request):
+        if request.url.path != "/robots.txt":
+            raise AssertionError("a disallowed page was requested")
+        return httpx.Response(200, text=rules)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
+    pages = [PageState(Page(f"https://no.example{path}", "no.example", "0" * 64, "unknown", "unknown", "visible", f"d-{path}",
+                            f"s-{path}", ("technology/ai",))) for path in paths]
+    _, report = run_refetch(None, None, HttpFetcher(FetchConfig(min_interval=0.0), client=client), now=NOW,
+                            state=RefetchState(True, pages), config=FetchConfig(), pipeline_version="p1")
+    return report
+
+
+def test_a_disallowed_page_is_removed_with_the_reason_and_says_nothing_about_the_site():
+    report = run_with_rules("User-agent: *\nDisallow: /private\n", "/private/1", "/private/2", "/private/3")
+    assert len(report.permanent) == 3 and all("disallowed by robots.txt" in p.reason for p in report.permanent)
+    assert report.removed_sites == {}, "only these paths are disallowed, not the site"
+    assert not report.stop_rule and report.held == []
+
+
+def test_a_site_that_disallows_everything_is_removed_and_recorded_even_with_one_page():
+    report = run_with_rules("User-agent: *\nDisallow: /\n", "/guide")
+    assert len(report.permanent) == 1 and not report.stop_rule
+    assert list(report.removed_sites) == ["no.example"] and "whole site" in report.removed_sites["no.example"]
