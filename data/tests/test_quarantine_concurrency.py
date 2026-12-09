@@ -85,6 +85,7 @@ class Call(threading.Thread):
     def __init__(self, conn: psycopg.Connection, sql: str) -> None:
         super().__init__(daemon=True)
         self.conn, self.sql, self.value, self.error = conn, sql, None, None
+        self.sqlstate = None
         self.start()
 
     def run(self) -> None:
@@ -92,7 +93,7 @@ class Call(threading.Thread):
             self.value = self.conn.execute(self.sql).fetchone()[0]
             self.conn.commit()
         except psycopg.Error as exc:
-            self.error = str(exc)
+            self.error, self.sqlstate = str(exc), exc.sqlstate
             self.conn.rollback()
 
     def result(self):
@@ -128,14 +129,19 @@ def state(conn) -> dict:
     }
 
 
-QUARANTINE = f"SELECT knowledge.quarantine_content('{HASH}', '{{rule}}')"
-CONFIRM = f"SELECT knowledge.confirm_quarantined('{HASH}', 'reviewer-1', 'an attack')"
 FINGERPRINT = "5df4a4ccba21809d"                      # the form of rules_fingerprint(): 16 hex digits
+# two findings in one text, as screen_block would report them
+QUARANTINE = (
+    f"SELECT knowledge.quarantine_content('{HASH}', jsonb_build_array("
+    "jsonb_build_object('rule', '{rule}', 'sentence', 0, 'sha256', repeat('1', 64), 'severity', 'high'), "
+    "jsonb_build_object('rule', 'second-rule', 'sentence', 2, 'sha256', repeat('2', 64), 'severity', 'low')), "
+    f"'{FINGERPRINT}')"
+)
+CONFIRM = f"SELECT knowledge.confirm_quarantined('{HASH}', 'reviewer-1', 'an attack')"
 
-
-def release(opened_as: str, fingerprint: str = FINGERPRINT) -> str:
+def release(opened_as: str, fingerprint: str = FINGERPRINT, by: str = "reviewer-2") -> str:
     """The reviewer's call. `opened_as` is the status the reviewer saw when the case was opened."""
-    return f"SELECT knowledge.release_quarantined('{HASH}', 'reviewer-2', 'a false positive', '{opened_as}', '{fingerprint}')"
+    return f"SELECT knowledge.release_quarantined('{HASH}', '{by}', 'a false positive', '{opened_as}', '{fingerprint}')"
 
 
 PURGE = "SELECT knowledge.purge_quarantine()"
@@ -291,3 +297,103 @@ def test_a_purge_during_a_release_waits_and_the_chunks_come_back_with_their_embe
     assert purge.result() == (0, None), "the evidence was already deleted by the release"
     assert state(observer) == {"status": ["false_positive"], "decisions": ["attack", "false_positive"], "evidence": 0,
                                "chunks": 2, "embeddings": 2}
+
+
+# ---------------------------------------------------------------------------- (d) two releases of the same text
+def findings(conn) -> list:
+    return conn.execute("SELECT id, content_hash, chunk_uuid, rule_id, sentence, sentence_sha256, severity, rules_fingerprint, found_at "
+                        "FROM knowledge.quarantine_findings ORDER BY id").fetchall()
+
+
+@pytest.mark.parametrize("confirmed", [False, True], ids=["both opened it as pending", "both opened it as attack"])
+def test_two_reviewers_releasing_the_same_text_at_once_only_one_succeeds(connect, confirmed):
+    observer = quarantined(connect, confirmed=confirmed)
+    opened_as = "attack" if confirmed else "pending"
+    found_before = findings(observer)
+    first, second = connect(), connect()
+    assert one(first, release(opened_as, by="reviewer-2")) == 2
+
+    other = Call(second, release(opened_as, by="reviewer-3"))
+    wait_until_blocked(observer, other)
+    first.commit()
+
+    value, error = other.result()
+    assert value is None and other.sqlstate == "P0001", "refused on purpose: not a deadlock, not a broken constraint"
+    assert "changed" in error and "is false_positive now" in error and "reviewer-2" in error
+    decisions = (["attack"] if confirmed else []) + ["false_positive"]
+    assert state(observer) == {"status": ["false_positive"], "decisions": decisions, "evidence": 0, "chunks": 2, "embeddings": 2}
+    assert one(observer, "SELECT count(*) FROM knowledge.quarantine_reviews WHERE decided_by = 'reviewer-3'") == 0
+    assert findings(observer) == found_before and len(found_before) == 4, "no finding is added, changed or lost"
+
+
+# ------------------------------------------------------------------------------------------- (e) the findings
+def test_a_finding_is_recorded_for_every_rule_and_every_chunk_that_is_moved(connect):
+    observer = quarantined(connect)
+    moved = {r[0] for r in observer.execute("SELECT (chunk ->> 'id')::uuid FROM knowledge.chunk_quarantine").fetchall()}
+    rows = findings(observer)
+    assert {(r[2], r[3], r[4], r[6]) for r in rows} == {(c, "rule-1", 0, "high") for c in moved} | {(c, "second-rule", 2, "low") for c in moved}
+    assert len(rows) == 4 and {r[1] for r in rows} == {HASH} and {r[7] for r in rows} == {FINGERPRINT}
+    assert one(observer, "SELECT rule FROM knowledge.quarantine_blocks") == "rule-1", "the block keeps the first rule"
+
+
+def test_the_findings_table_has_no_column_for_text(connect):
+    observer = connect(autocommit=True)
+    columns = {r[0] for r in observer.execute("SELECT column_name FROM information_schema.columns "
+                                              "WHERE table_schema = 'knowledge' AND table_name = 'quarantine_findings'").fetchall()}
+    assert columns == {"id", "content_hash", "chunk_uuid", "rule_id", "sentence", "sentence_sha256", "severity", "rules_fingerprint",
+                       "found_at"}
+
+
+GOOD = "jsonb_build_object('rule', 'r', 'sentence', 0, 'sha256', repeat('1', 64), 'severity', 'high')"
+
+
+@pytest.mark.parametrize(
+    ("found", "fingerprint"),
+    [("NULL", FINGERPRINT), ("'[]'::jsonb", FINGERPRINT), (GOOD, FINGERPRINT), (f"jsonb_build_array({GOOD})", "not-a-fingerprint"),
+     (f"jsonb_build_array({GOOD} - 'rule')", FINGERPRINT), (f"jsonb_build_array({GOOD} - 'sentence')", FINGERPRINT),
+     (f"jsonb_build_array({GOOD} - 'sha256')", FINGERPRINT), (f"jsonb_build_array({GOOD} - 'severity')", FINGERPRINT),
+     (f"jsonb_build_array({GOOD}, {GOOD} || jsonb_build_object('rule', ' '))", FINGERPRINT)],
+    ids=["no findings", "an empty list", "not a list", "a bad fingerprint", "no rule", "no sentence", "no sha256", "no severity",
+         "a blank second rule"],
+)
+def test_a_quarantine_without_complete_findings_moves_nothing(connect, found, fingerprint):
+    observer = connect(autocommit=True)
+    with pytest.raises(psycopg.Error) as refused:
+        observer.execute(f"SELECT knowledge.quarantine_content('{HASH}', {found}, '{fingerprint}')")
+    assert refused.value.sqlstate != "42883", "the function must exist with this signature"
+    assert state(observer) == {"status": [], "decisions": [], "evidence": 0, "chunks": 2, "embeddings": 2}
+    assert findings(observer) == []
+
+
+def test_findings_cannot_be_changed_or_deleted_and_survive_the_purge(connect):
+    observer = quarantined(connect, confirmed=True, age_days=31)
+    found = findings(observer)
+    for statement in ("UPDATE knowledge.quarantine_findings SET rule_id = 'x'", "DELETE FROM knowledge.quarantine_findings"):
+        with pytest.raises(psycopg.Error, match="append only"):
+            observer.execute(statement)
+    assert one(observer, PURGE) == 2
+    assert one(observer, QUARANTINE.format(rule="rule-9")) == 0
+    assert findings(observer) == found
+
+
+@pytest.mark.parametrize("call", [
+    "SELECT knowledge.confirm_quarantined('{h}', 'someone', 'why')",
+    "SELECT knowledge.release_quarantined('{h}', 'someone', 'why', 'pending', '{f}')",
+    "SELECT knowledge.purge_quarantine()",
+    "SELECT knowledge.quarantine_content('{h}', '[]'::jsonb, '{f}')",
+    "SELECT * FROM knowledge.quarantine_findings",
+    ("INSERT INTO knowledge.quarantine_findings (content_hash, chunk_uuid, rule_id, sentence, sentence_sha256, severity, rules_fingerprint) "
+     "VALUES ('{h}', gen_random_uuid(), 'r', 0, '{h}', 'low', '{f}')"),
+], ids=["confirm", "release", "purge", "quarantine", "read findings", "write findings"])
+def test_a_role_without_a_grant_can_do_none_of_it(connect, call):
+    observer = quarantined(connect)
+    session = connect()
+    session.execute(f"CREATE ROLE q_nobody_{uuid.uuid4().hex[:8]} NOLOGIN")
+    role = session.execute("SELECT rolname FROM pg_roles WHERE rolname LIKE 'q_nobody_%'").fetchone()[0]
+    session.execute(f"GRANT USAGE ON SCHEMA knowledge TO {role}")
+    session.execute(f"SET LOCAL ROLE {role}")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        session.execute(call.format(h=HASH, f=FINGERPRINT))
+    session.rollback()                                       # the role is gone with the transaction
+    assert state(observer)["status"] == ["pending"] and len(findings(observer)) == 4
+
