@@ -1,47 +1,87 @@
-# Design runs (API) and downloading compiled files
+# Frontend skill creation flow
 
-All paths start with `/api/v1`. `docs/openapi.json` is not regenerated yet; run the app and use
-`/openapi.json` for the exact schemas.
+All endpoints use the /api/v1 prefix.
 
-## Flow
+## Recommended workflow
 
-```
-POST /design-runs {project_id, request, targets}      -> 202, status "queued"
-  poll GET /design-runs/{id}                           -> running -> ...
-    needs_input   questions[] -> POST /design-runs/{id}/answers {answers}   -> 202, continues
-    completed     spec_version_id -> POST /runs {project_id, spec_version_id, target_platform}
-    blocked | retry_later | failed   user_message (safe to show), error_code, issues
-```
+1. Select or create a project.
+2. POST /design-runs with project_id, request and targets.
+3. Store the returned design run ID.
+4. If needs_input, submit answers to the same run.
+5. Track progress using SSE or polling.
+6. When completed, read spec_version_id.
+7. POST /runs to compile the selected specification.
 
-## Design runs
+## Identifier mapping
 
-| Method and path | Purpose |
-|---|---|
-| `POST /design-runs` | Start a run. Returns at once; the pipeline runs in the background. 404 unknown project, 422 invalid body, 503 AI package not installed |
-| `GET /design-runs/{run_id}` | Status, `questions`, `progress` events, `usage`, `spec_version_id`, `version_number` |
-| `GET /projects/{project_id}/design-runs` | The project's runs, newest first |
-| `POST /design-runs/{run_id}/answers` | Answer the questions (any may be skipped: omit it or send `text: null`). 409 if the run is not waiting or already continuing, 422 for a question that was not asked |
+- project_id: project identifier.
+- DesignRunResponse.id: design run identifier.
+- spec_version_id: generated specification identifier.
+- Compilation run ID: separate compilation identifier.
+- request_id: standalone skill request identifier.
 
-Statuses: `queued`, `running`, `needs_input`, `completed`, `blocked`, `retry_later`, `failed`.
+Skill Requests and Design Runs are independent workflows.
+There is no supported request_id handoff.
+Do not call both creation endpoints for the same request.
 
-- `completed` means a SkillSpec passed the backend validator and was stored as the project's
-  next version. The status and the version are committed together.
-- `blocked` stores nothing: the analyzed request is cleared and no version is created (BE-14).
-- `retry_later` and `failed` store no version. To try again, start a new run.
-- `progress` is a list of `{step, stage, attempt, message}`; poll the run to read it while the
-  design is running. A streaming (SSE) endpoint is not built yet.
+## Design endpoints
 
-`SKILLFORGE_PIPELINE=fake` uses the AI package's `FakePipeline` (example data, no model calls).
-The default is `real`. Both need the `ai/` package (`core`) installed next to the backend.
+- POST /design-runs
+- GET /design-runs/{run_id}
+- POST /design-runs/{run_id}/answers
+- GET /design-runs/{run_id}/events
+- GET /projects/{project_id}/design-runs (newest first)
 
-## Compiling and downloading (runs API)
+Creation performs analysis and safety screening before queueing.
+HTTP 202 returns queued or needs_input.
 
-Compiling is the existing `POST /runs` (queues a compiler job, the worker writes the files to
-`ARTIFACTS_DIR/<run_id>/`) and `GET /runs/{id}` for the status. This adds:
+Submit clarification answers to the same design run.
+Questions may be omitted or answered with null.
+Duplicate or unknown question IDs return HTTP 422.
+A run not waiting for answers returns HTTP 409.
 
-| Method and path | Purpose |
-|---|---|
-| `GET /runs/{run_id}/download` | A zip of the compiled files. 404 unknown run, or a run with no files of ours; 409 if the run is not `completed`, or a file is missing or its SHA-256 no longer matches the one recorded |
+## Status handling
 
-Artifacts sent by an external runner through `POST /runs/{id}/result` are not files of ours
-(`storage_url` is whatever the runner sent), so they are not in the zip.
+- queued: wait for execution.
+- running: display progress.
+- needs_input: display questions.
+- completed: read spec_version_id. The validated SkillSpec
+  and completed status are committed atomically.
+- blocked: display the safe user message.
+- retry_later: offer a new attempt.
+- failed: display user_message and relevant issues.
+
+Safety rejection can return HTTP 422 before run creation.
+A run blocked at a later stage may retain its original request text.
+Blocked, failed and retry_later runs do not produce a new spec version.
+HTTP 429 indicates quota or budget limits.
+HTTP 503 indicates temporary service unavailability.
+
+## SSE progress
+
+GET /design-runs/{run_id}/events
+
+Bearer authentication is required.
+Use streaming fetch with authorization headers.
+Last-Event-ID supports resuming the stream.
+Invalid or negative cursors return HTTP 400.
+Polling remains available as a fallback.
+Progress events contain step, stage, attempt and message.
+The run response also exposes usage, issues and version_number.
+
+## Compilation and download
+
+POST /runs starts a separate compilation run.
+Provide project_id, spec_version_id and target_platform.
+
+Track compilation using GET /runs/{run_id}.
+
+Download endpoints:
+
+- GET /runs/{run_id}/download
+- POST /runs/{run_id}/download-link
+
+## API contract
+
+Use backend/contracts/openapi.v1.json for exact schemas.
+The public documentation copy is backend/docs/api/openapi.json.
