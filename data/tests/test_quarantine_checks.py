@@ -5,7 +5,7 @@ of the calls, as the signatures of the proposed functions changed, and a "refuse
 script runs in one transaction that is rolled back, on the session's throwaway database; the proposal is not applied anywhere else.
 """
 import psycopg
-from test_quarantine_concurrency import proposed_sql
+from test_quarantine_concurrency import ROLES_SQL, proposed_sql
 
 CHECKS = 60
 
@@ -200,7 +200,7 @@ def test_the_checks_of_the_quarantine_proposal(scratch_db_url):
     notices = []
     with psycopg.connect(scratch_db_url, autocommit=True) as conn:
         conn.add_notice_handler(lambda diagnostic: notices.append(diagnostic.message_primary))
-        conn.execute(build_script(proposed_sql()))            # a failed check raises and names itself
+        conn.execute(build_script(ROLES_SQL + proposed_sql()))   # a failed check raises and names itself; the role is rolled back too
         assert conn.execute("SELECT to_regclass('knowledge.quarantine_blocks') IS NULL").fetchone()[0], "rolled back"
     passed = [n for n in notices if n.startswith("PASS")]
     assert len(passed) == CHECKS, passed

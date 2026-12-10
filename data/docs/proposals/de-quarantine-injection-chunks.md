@@ -110,6 +110,15 @@ Both views stop showing the page at once and its chunks stay in the table. But i
 - **Late review:** a chunk with no decision after two business days **stays out of search** and appears in `quarantine_overdue()`. DE decides nothing by itself.
 - **Restore:** the chunk and its embeddings go back with the same ids, only into a document that is **still current**, and never over a chunk that took its place. If the function returns 0 (the page changed, or the text was purged), the block is still lifted and the page must be **fetched again**.
 
+## The reviewer's role (Backend, 10 December 2026)
+
+- `confirm_quarantined()` and `release_quarantined()` are **`SECURITY DEFINER`**, with a fixed `search_path`: `pg_catalog`, `knowledge`, and `pg_temp`
+  **last** (PostgreSQL's advice: when it is not named, temporary objects are searched first). `public` is not in it.
+- `PUBLIC` cannot execute them; **`skillforge_quarantine_reviewer`** can (a name proposed by DE), and has **no right on any table**.
+- Every decision is written to `quarantine_reviews` inside the function, as before.
+- **For Backend to know:** the functions run with the rights of whoever **owns** them, so the migration should give them an owner that is **not a
+  superuser** and can only write these tables. `decided_by` is text the caller writes: the audit does not record which database login made the call.
+
 ## Proposed SQL
 
 ```sql
@@ -252,7 +261,8 @@ $$;
 
 -- The reviewer: it is an attack. It stays blocked.
 CREATE FUNCTION knowledge.confirm_quarantined(p_content_hash text, p_decided_by text, p_reason text)
-RETURNS void LANGUAGE plpgsql AS $$
+RETURNS void LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, knowledge, pg_temp AS $$
 BEGIN
     PERFORM 1 FROM knowledge.quarantine_blocks WHERE content_hash = p_content_hash AND status = 'pending' FOR UPDATE;
     IF NOT FOUND THEN
@@ -269,7 +279,8 @@ $$;
 -- p_rules_fingerprint is rules_fingerprint() of AI at the time of the release. Chunk and embeddings come back together, or nothing does.
 CREATE FUNCTION knowledge.release_quarantined(p_content_hash text, p_decided_by text, p_reason text,
                                               p_opened_as text, p_rules_fingerprint text)
-RETURNS integer LANGUAGE plpgsql AS $$
+RETURNS integer LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, knowledge, pg_temp AS $$
 DECLARE
     v_ids    uuid[];
     v_status text;
@@ -374,6 +385,12 @@ CREATE TRIGGER chunks_refuse_quarantined BEFORE INSERT OR UPDATE OF content_hash
 REVOKE ALL ON knowledge.quarantine_findings FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION knowledge.quarantine_content(text, jsonb, text), knowledge.confirm_quarantined(text, text, text),
     knowledge.release_quarantined(text, text, text, text, text), knowledge.purge_quarantine(timestamptz) FROM PUBLIC;
+
+-- The AI reviewer (Backend, 10 December): the two decisions and nothing else. No grant on any table: the two functions above run with their
+-- owner's rights. Backend creates the role before this; USAGE on the schema is needed to name a function in it.
+GRANT USAGE ON SCHEMA knowledge TO skillforge_quarantine_reviewer;
+GRANT EXECUTE ON FUNCTION knowledge.confirm_quarantined(text, text, text),
+    knowledge.release_quarantined(text, text, text, text, text) TO skillforge_quarantine_reviewer;
 ```
 
 ## The jobs (proposed, not written)
@@ -398,9 +415,18 @@ The reviewer's answer: `SELECT knowledge.confirm_quarantined('<hash>', '<role>',
 - If a new column is added to `chunks` or `embeddings`, evidence stored before it restores with that column empty.
 - The clean text and raw HTML in object storage still hold the sentence until their own retention. No search reads them.
 - The backup, the restore drill and a rebuild must include **all four** tables, or the text comes back.
-- **Roles are not part of the SQL.** It only takes the rights away from `PUBLIC`. The functions run with the caller's rights, so a reviewer role would also need rights on the tables, or the functions `SECURITY DEFINER`: **open (Backend)**. A role that is allowed was not tried.
+- **The roles are Backend's to create.** The SQL grants the reviewer's role the two decisions (below). `purge_quarantine()` and `quarantine_content()` run with
+  the caller's rights and are granted to nobody: today only the owner of the tables can run them. How the job's role gets the purge: **open (Backend)**.
 
 ## Tested
+
+### Version 6, the reviewer's role (10 December 2026)
+
+Tests in `data/tests/test_quarantine_concurrency.py`, on temporary databases; the role is created for the test and dropped after it. Reached with `SET ROLE`,
+not with a login of its own. The role confirms and releases, with both decisions in the audit; it is refused `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the
+quarantine tables, `chunks` and `embeddings`; it can call neither the purge nor the automatic removal; another role can call neither decision; only the two
+functions are `SECURITY DEFINER`; two sessions of the role releasing at once: one succeeds. The 60 checks still pass. **Not tried:** an owner that is not a
+superuser (the tests apply the SQL as a superuser), and a real login of the role.
 
 ### Version 6 (10 December 2026)
 
@@ -470,5 +496,5 @@ Checked (47 checks): the emergency step; automatic removal of both pages' rows, 
 Answered on 29 November: the reviewer is Zaid, backup Youssef; unreviewed text is deleted at 30 days and is not put back; the rebuild job runs the screen; two business days are Cairo days with Friday and Saturday off. Answered on 30 November: `screen_block` per sentence, any finding takes the whole chunk, and what is recorded.
 
 **AI reviewer:** may a block that expired without a decision ever be lifted (here: no); whether an attack's 30 days count from the removal (here) or from the decision; when the backup takes over; whether the whole page should leave too; `whole=False` for table rows; a text flagged on one page and not on another; when the newer `injection_guard.py` reaches `main`.
-**Backend:** the tables and their migration, `quarantine_findings` included; a database role for the AI reviewer, the only one that may call `confirm_quarantined` and `release_quarantined` (the functions may then need `SECURITY DEFINER`); a role for the purge job, the only one that may call `purge_quarantine`.
+**Backend:** the tables and their migration, `quarantine_findings` included; the owner of the two `SECURITY DEFINER` functions; the purge for the job's role; a database role for the AI reviewer, the only one that may call `confirm_quarantined` and `release_quarantined` (the functions may then need `SECURITY DEFINER`); a role for the purge job, the only one that may call `purge_quarantine`.
 **DevOps:** how the reviewer is told; scheduling the purge.
