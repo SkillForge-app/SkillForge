@@ -495,5 +495,3 @@ async def process_optimization_candidates(
         )
 
     return results
-
-
