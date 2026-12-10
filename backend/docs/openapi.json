@@ -834,6 +834,56 @@
         "title": "HomeResponse",
         "type": "object"
       },
+      "InstallationResponse": {
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "compilation_id": {
+            "format": "uuid",
+            "title": "Compilation Id",
+            "type": "string"
+          },
+          "destination_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Path"
+          },
+          "steps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "target_platform": {
+            "title": "Target Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compilation_id",
+          "target_platform",
+          "destination_path",
+          "steps"
+        ],
+        "title": "InstallationResponse",
+        "type": "object"
+      },
       "IssueRecord": {
         "properties": {
           "code": {
@@ -978,6 +1028,90 @@
           "expires_at"
         ],
         "title": "PackageDownloadResponse",
+        "type": "object"
+      },
+      "PackagePreviewFile": {
+        "properties": {
+          "checksum": {
+            "title": "Checksum",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "encoding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoding"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size_bytes",
+          "checksum",
+          "content",
+          "encoding"
+        ],
+        "title": "PackagePreviewFile",
+        "type": "object"
+      },
+      "PackagePreviewResponse": {
+        "properties": {
+          "checksum": {
+            "title": "Checksum",
+            "type": "string"
+          },
+          "compilation_id": {
+            "format": "uuid",
+            "title": "Compilation Id",
+            "type": "string"
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/PackagePreviewFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "target_platform": {
+            "title": "Target Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compilation_id",
+          "target_platform",
+          "checksum",
+          "file_count",
+          "files"
+        ],
+        "title": "PackagePreviewResponse",
         "type": "object"
       },
       "Procedure": {
@@ -6312,7 +6446,6 @@
     },
     "/api/v1/runs/{run_id}/download": {
       "get": {
-        "description": "The compiled files of a completed run, as a zip.",
         "operationId": "download_run_files_api_v1_runs__run_id__download_get",
         "parameters": [
           {
@@ -6453,6 +6586,134 @@
           }
         ],
         "summary": "Create Package Download Link",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/files": {
+      "get": {
+        "operationId": "get_run_preview_api_v1_runs__run_id__files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackagePreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Run or files not found"
+          },
+          "409": {
+            "description": "Package unavailable or blocked"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Run Preview",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/installation": {
+      "get": {
+        "operationId": "get_run_installation_api_v1_runs__run_id__installation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Run or files not found"
+          },
+          "409": {
+            "description": "Installation guidance unavailable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Run Installation",
         "tags": [
           "Runs"
         ]

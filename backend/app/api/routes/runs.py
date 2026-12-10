@@ -45,6 +45,17 @@ from backend.app.services.package_builder import (
 )
 
 
+
+from backend.app.schemas.package_preview import (
+    InstallationResponse,
+    PackagePreviewResponse,
+)
+from backend.app.services.package_preview import (
+    build_installation,
+    build_preview,
+)
+from backend.app.services.package_builder import BuiltPackage
+
 router = APIRouter(
     prefix="/api/v1/runs",
     tags=["Runs"],
@@ -275,46 +286,12 @@ def submit_run_result(
         raise
 
 
-@router.get(
-    "/{run_id}/download",
-    response_class=Response,
-    responses={
-        200: {
-            "description": "Compiled skill ZIP archive",
-            "content": {
-                "application/zip": {
-                    "schema": {
-                        "type": "string",
-                        "format": "binary",
-                    },
-                },
-            },
-            "headers": {
-                "Content-Disposition": {
-                    "description": "Attachment filename",
-                    "schema": {
-                        "type": "string",
-                    },
-                },
-            },
-        },
-        404: {
-            "model": ErrorResponse,
-            "description": "Run or downloadable files not found",
-        },
-        409: {
-            "model": ErrorResponse,
-            "description": "Run not completed or artifact files unavailable",
-        },
-    },
-)
-def download_run_files(
-    run_id: UUID,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-) -> Response:
-    """The compiled files of a completed run, as a zip."""
 
+def _load_run_package(
+    run_id: UUID,
+    db: Session,
+    user: User,
+) -> tuple[Compilation, dict[str, bytes], BuiltPackage]:
     compilation = db.query(Compilation).filter(
         Compilation.id == run_id
     ).first()
@@ -369,6 +346,69 @@ def download_run_files(
             detail="This run has no downloadable files",
         )
 
+
+    try:
+        package = build_package(files)
+    except PackageBuildError:
+        raise HTTPException(
+            status_code=409,
+            detail="Artifact files are unavailable",
+        ) from None
+
+    ensure_package_not_blocked(db, package.checksum)
+
+    stored_package = get_package(db, compilation.id)
+    if stored_package is not None:
+        if stored_package.checksum != package.checksum:
+            raise HTTPException(
+                status_code=409,
+                detail="Package checksum mismatch",
+            )
+
+    return compilation, files, package
+
+
+@router.get(
+    "/{run_id}/download",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Compiled skill ZIP archive",
+            "content": {
+                "application/zip": {
+                    "schema": {
+                        "type": "string",
+                        "format": "binary",
+                    },
+                },
+            },
+            "headers": {
+                "Content-Disposition": {
+                    "description": "Attachment filename",
+                    "schema": {
+                        "type": "string",
+                    },
+                },
+            },
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "Run or downloadable files not found",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "Run not completed or artifact files unavailable",
+        },
+    },
+)
+def download_run_files(
+    run_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+
+    compilation, _, package = _load_run_package(run_id, db, user)
+
     spec_version = db.get(
         SpecVersion,
         compilation.spec_version_id,
@@ -384,16 +424,6 @@ def download_run_files(
         skill_name = "skill"
 
     filename = f"{skill_name}-{compilation.target_platform}.zip"
-
-    try:
-        package = build_package(files)
-    except PackageBuildError:
-        raise HTTPException(
-            status_code=409,
-            detail="Artifact files are unavailable",
-        ) from None
-
-    ensure_package_not_blocked(db, package.checksum)
 
     return Response(
         content=package.data,
@@ -488,3 +518,62 @@ def create_package_download_link(
             seconds=DOWNLOAD_TTL_SECONDS
         ),
     )
+
+
+@router.get(
+    "/{run_id}/files",
+    response_model=PackagePreviewResponse,
+    responses={
+        404: {"description": "Run or files not found"},
+        409: {"description": "Package unavailable or blocked"},
+    },
+)
+def get_run_preview(
+    run_id: UUID,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> PackagePreviewResponse:
+    compilation, files, package = _load_run_package(
+        run_id, db, user
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return build_preview(
+        compilation.id,
+        compilation.target_platform,
+        package.checksum,
+        files,
+    )
+
+
+@router.get(
+    "/{run_id}/installation",
+    response_model=InstallationResponse,
+    responses={
+        404: {"description": "Run or files not found"},
+        409: {"description": "Installation guidance unavailable"},
+    },
+)
+def get_run_installation(
+    run_id: UUID,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> InstallationResponse:
+    compilation, files, _ = _load_run_package(
+        run_id, db, user
+    )
+    try:
+        result = build_installation(
+            compilation.id,
+            compilation.target_platform,
+            files,
+        )
+    except ValueError:
+        raise HTTPException(
+            status_code=409,
+            detail="Installation guidance unavailable",
+        ) from None
+
+    response.headers["Cache-Control"] = "no-store"
+    return result
