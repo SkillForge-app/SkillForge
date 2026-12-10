@@ -138,7 +138,7 @@ def create_benchmark_run(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     _admin: User = Depends(require_admin),
-):
+) -> EvaluationRun:
     task = db.get(EvaluationTask, payload.task_id)
     if task is None:
         raise HTTPException(

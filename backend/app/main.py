@@ -1,27 +1,27 @@
 from collections.abc import Awaitable, Callable
 
-from fastapi import FastAPI, Request
-from starlette.responses import JSONResponse, Response
+from backend.app.api.routes.auth import router as auth_router
+from backend.app.api.routes.benchmark import router as benchmark_router
+from backend.app.api.routes.design_runs import router as design_runs_router
+from backend.app.api.routes.evaluations import router as evaluations_router
+from backend.app.api.routes.optimizations import router as optimizations_router
+from backend.app.api.routes.projects import router as projects_router
 from backend.app.api.routes.ratings import router as ratings_router
 from backend.app.api.routes.registry import router as registry_router
-from pydantic import BaseModel
-from starlette.middleware.sessions import SessionMiddleware
-
 from backend.app.api.routes.repositories import router as repositories_router
-from backend.app.api.routes.projects import router as projects_router
-from backend.app.api.routes.spec_versions import router as spec_versions_router
 from backend.app.api.routes.runs import router as runs_router
-from backend.app.api.routes.design_runs import router as design_runs_router
-from backend.app.api.routes.benchmark import router as benchmark_router
 from backend.app.api.routes.scorecards import router as scorecards_router
-from backend.app.api.routes.auth import router as auth_router
-
 from backend.app.api.routes.skill_requests import router as skill_requests_router
+from backend.app.api.routes.spec_versions import router as spec_versions_router
 from backend.app.core.api_metrics import metrics_response
 from backend.app.core.config import settings
-from backend.app.core.readiness import check_readiness
-from backend.app.core.observability_middleware import observe_request
 from backend.app.core.logging_config import setup_logging
+from backend.app.core.observability_middleware import observe_request
+from backend.app.core.readiness import check_readiness
+from fastapi import FastAPI, Request
+from pydantic import BaseModel
+from starlette.middleware.sessions import SessionMiddleware
+from starlette.responses import JSONResponse, Response
 
 
 class HomeResponse(BaseModel):
@@ -169,3 +169,7 @@ app.middleware("http")(observe_request)
 app.include_router(registry_router)
 
 app.include_router(ratings_router)
+
+app.include_router(evaluations_router)
+
+app.include_router(optimizations_router)

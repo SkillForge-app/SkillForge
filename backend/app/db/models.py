@@ -857,3 +857,105 @@ class CompilationPackage(Base):
             name="chk_packages_checksum",
         ),
     )
+
+
+class OptimizationRun(Base):
+    """Track a skill optimization job and its results."""
+
+    __tablename__ = "optimization_runs"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+
+    spec_version_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "spec_versions.id",
+            name="fk_optimization_runs_spec_version",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+
+    evaluation_run_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "evaluation_runs.id",
+            name="fk_optimization_runs_evaluation",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+
+    best_spec_version_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "spec_versions.id",
+            name="fk_optimization_runs_best_spec",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False,
+        server_default=text("'queued'"),
+    )
+
+    config: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+
+    result_data: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+    )
+
+    summary: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+
+    usage: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+
+    error_message: Mapped[str | None] = mapped_column(Text)
+
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+    )
+
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'completed', 'failed', 'cancelled')",
+            name="chk_optimization_run_status",
+        ),
+        Index(
+            "idx_optimization_runs_spec_version_id",
+            "spec_version_id",
+        ),
+        Index(
+            "idx_optimization_runs_evaluation_run_id",
+            "evaluation_run_id",
+        ),
+        Index("idx_optimization_runs_status", "status"),
+        Index("idx_optimization_runs_created_at", "created_at"),
+    )
