@@ -376,3 +376,116 @@ def test_be14_rejected_compile_creates_no_job(
 
     assert db.query(Compilation).count() == compilations_before
     assert db.query(Job).count() == jobs_before
+
+
+def test_be10_preview_owner_and_archive_parity(
+    client, tmp_path, monkeypatch, auth_headers_factory,
+):
+    import hashlib
+    import io
+    import zipfile
+
+    from backend.app.core.config import settings
+    from backend.app.services.compilation_service import compile_job
+    from backend.app.services.job_service import claim_next_job
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "PACKAGE_STORAGE_ENABLED", False)
+
+    db = next(app.dependency_overrides[get_db]())
+    owner = auth_headers_factory(db, role="user")
+    other = auth_headers_factory(db, role="user")
+
+    client.headers.update(owner)
+    run = create_run(client)
+    base = f"/api/v1/runs/{run['id']}"
+
+    for endpoint in ("files", "installation"):
+        assert client.get(f"{base}/{endpoint}").status_code == 409
+        assert client.get(
+            f"{base}/{endpoint}", headers=other
+        ).status_code == 404
+
+    job = claim_next_job(db)
+    assert job is not None
+    compile_job(db, job.id)
+
+    download = client.get(f"{base}/download")
+    preview = client.get(f"{base}/files")
+    install = client.get(f"{base}/installation")
+
+    assert download.status_code == 200, download.text
+    assert preview.status_code == 200, preview.text
+    assert install.status_code == 200, install.text
+
+    assert preview.headers["Cache-Control"] == "no-store"
+    assert install.headers["Cache-Control"] == "no-store"
+
+    payload = preview.json()
+
+    assert payload["checksum"] == hashlib.sha256(
+        download.content
+    ).hexdigest()
+
+    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+        assert payload["file_count"] == len(archive.namelist())
+        assert {f["path"] for f in payload["files"]} == set(
+            archive.namelist()
+        )
+
+        for entry in payload["files"]:
+            data = archive.read(entry["path"])
+            assert entry["content"].encode("utf-8") == data
+            assert entry["size_bytes"] == len(data)
+            assert entry["checksum"] == hashlib.sha256(data).hexdigest()
+
+    assert install.json()["destination_path"].startswith(
+        ".claude/skills/"
+    )
+
+    for endpoint in ("files", "installation"):
+        assert client.get(
+            f"{base}/{endpoint}", headers=other
+        ).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "guard",
+    ["ensure_spec_not_blocked", "ensure_package_not_blocked"],
+)
+def test_be10_preview_respects_moderation(
+    client, tmp_path, monkeypatch, guard,
+):
+    from unittest.mock import Mock
+
+    from fastapi import HTTPException
+
+    from backend.app.api.routes import runs
+    from backend.app.core.config import settings
+    from backend.app.services.compilation_service import compile_job
+    from backend.app.services.job_service import claim_next_job
+
+    monkeypatch.setattr(settings, "ARTIFACTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "PACKAGE_STORAGE_ENABLED", False)
+
+    run = create_run(client)
+    db = next(app.dependency_overrides[get_db]())
+    job = claim_next_job(db)
+    assert job is not None
+    compile_job(db, job.id)
+
+    blocked = Mock(
+        side_effect=HTTPException(
+            status_code=409,
+            detail="Package blocked by moderation",
+        )
+    )
+    monkeypatch.setattr(runs, guard, blocked)
+
+    for endpoint in ("files", "installation"):
+        response = client.get(
+            f"/api/v1/runs/{run['id']}/{endpoint}"
+        )
+        assert response.status_code == 409, response.text
+
+    assert blocked.call_count == 2

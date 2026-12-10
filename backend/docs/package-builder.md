@@ -9,7 +9,7 @@
 - PostgreSQL compilation package metadata.
 - Automatic package generation by compilation workers.
 - Presigned download URLs with a 900-second expiration.
-- Claude Code and Codex package support.
+- Claude Code, Codex, ChatGPT and Generic Markdown package support.
 - Temporary storage failure retry handling.
 
 ## Configuration
@@ -44,7 +44,7 @@ DE-03 agreement and BE-11 registry integration.
 
 POST /api/v1/runs/{run_id}/download-link
 
-The endpoint requires an authenticated administrator.
+The endpoint requires an authenticated user with project access.
 
 Response fields:
 
@@ -93,7 +93,6 @@ with a fake model gateway, not paid provider calls.
 ## Pending Integration
 
 - Live SeaweedFS upload and signed download validation.
-- Final project ownership authorization.
 - Final DE-03 object key and size agreement.
 - Storage endpoint configuration in deployment.
 - Orphan object cleanup and retention with DevOps.
@@ -101,3 +100,31 @@ with a fake model gateway, not paid provider calls.
 - Claude Code live acceptance.
 - Linux-specific worker timeout validation.
 - Final CI and pull request approval.
+
+
+## Frontend Integration (FE-06, FE-12, FE-13)
+
+All endpoints use the compilation run ID, not the Design Run ID.
+
+- GET /api/v1/runs/{run_id}/files
+- GET /api/v1/runs/{run_id}/installation
+- GET /api/v1/runs/{run_id}/download
+- POST /api/v1/runs/{run_id}/download-link
+
+Preview returns original file paths, UTF-8 text, sizes,
+SHA-256 checksums and package metadata.
+
+Non-UTF-8 files return metadata without text content.
+
+Installation guidance is platform-specific.
+
+Preview and installation require a completed compilation,
+project access, available local artifacts and moderation clearance.
+
+Responses use Cache-Control: no-store.
+
+When stored package metadata exists, the rebuilt ZIP checksum
+must match the recorded checksum.
+
+Live object storage and shared artifact availability still
+require deployment verification.
