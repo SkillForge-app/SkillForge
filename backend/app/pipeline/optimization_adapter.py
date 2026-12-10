@@ -94,11 +94,18 @@ def build_optimization_plan(
 
 
 def validate_original_spec(spec_data: dict):
-    """Validate the original SkillSpec."""
+    """Validate and return the original SkillSpec."""
 
     spec_module = import_module("core.spec")
 
-    return spec_module.validate_spec(spec_data)
+    result = spec_module.validate_spec(spec_data)
+
+    if not result.ok or result.spec is None:
+        raise ValueError(
+            "Original SkillSpec validation failed."
+        )
+
+    return result.spec
 
 
 def load_configured_priorities() -> dict:

@@ -57,10 +57,15 @@ COMPILERS = {
     "claude_code": (ClaudeCompiler, CLAUDE_CODE_SCHEMA),
     "codex": (CodexCompiler, CODEX_SCHEMA),
 }
-def get_ai_budget_limit() -> float:
+def get_ai_budget_limit() -> float | None:
     from core.llm import get_limits
 
-    return float(get_limits().skill_budget_usd)
+    limit = get_limits().skill_budget_usd
+
+    if limit is None:
+        return None
+
+    return float(limit)
 
 
 def _flatten_metrics(value, prefix=""):
