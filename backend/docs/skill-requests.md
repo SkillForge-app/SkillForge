@@ -45,3 +45,14 @@ and a scripted AI pipeline.
 
 Live AI integration and downstream job execution
 require separate verification.
+
+## Relationship to Design Runs
+
+Skill Requests provide standalone analysis and clarification.
+
+For end-to-end frontend creation, use POST /api/v1/design-runs.
+
+Do not create a Skill Request before a Design Run for the
+same request. There is no supported request_id handoff.
+
+See [Frontend creation flow](api/design-runs.md).
