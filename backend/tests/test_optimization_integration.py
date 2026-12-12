@@ -338,6 +338,26 @@ def test_optimization_real_queue_success(monkeypatch, tmp_path):
 
         evaluation_id = evaluation.id
 
+        from backend.app.db.models import User
+        from backend.app.schemas.optimization import OptimizationRunCreate
+        from backend.app.services.optimization_service import (
+            validate_optimization_request,
+        )
+
+        admin = User(role="admin")
+
+        validated = validate_optimization_request(
+            db,
+            OptimizationRunCreate(
+                spec_version_id=spec_id,
+                evaluation_run_id=evaluation_id,
+            ),
+            admin,
+        )
+
+        assert validated.id == evaluation_id
+        print("BE22 BASELINE VALIDATION PASSED")
+
         run = OptimizationRun(
             spec_version_id=spec_id,
             evaluation_run_id=evaluation_id,
