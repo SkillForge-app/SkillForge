@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from core.agents.spec_draft import as_cited_response
+from core.analysis import RequestBlocked
 from core.feedback.types import PrioritiesFile, Priority
 from core.llm import FakeGateway, use_fake
 from core.optimizer.candidate import CandidateValidationError, validate_candidate
@@ -85,6 +86,10 @@ async def test_generate_candidate_uses_fake_once_and_preserves_unasked_fields() 
     response["procedures"][0]["steps"][0] = changed_step
     gateway = FakeGateway()
     gateway.register(PROMPT_ID, response)
+    gateway.register(
+        "analysis/safety",
+        {"verdict": "allow", "conditions": [], "rationale": "safe"},
+    )
 
     with use_fake(gateway):
         candidate = await generate_candidate(
@@ -100,7 +105,7 @@ async def test_generate_candidate_uses_fake_once_and_preserves_unasked_fields() 
     assert candidate.guardrails == original.guardrails
     assert candidate.knowledge == original.knowledge
     assert candidate.sources == original.sources
-    assert len(gateway.calls) == 1
+    assert len(gateway.calls) == 2
     call = gateway.calls[0]
     assert call.prompt_id == PROMPT_ID
     assert call.inputs is not None
@@ -109,6 +114,27 @@ async def test_generate_candidate_uses_fake_once_and_preserves_unasked_fields() 
         '"Failure evidence: &lt;case&gt;&amp;details"\n'
         "</untrusted_benchmark_analysis>"
     )
+    assert [call.prompt_id for call in gateway.calls] == [PROMPT_ID, "analysis/safety"]
+
+
+async def test_generate_rejects_candidate_blocked_by_safety_screen() -> None:
+    original = example_spec("ai-engineer")
+    item = work_item("procedure_detail")
+    gateway = FakeGateway()
+    gateway.register(PROMPT_ID, as_cited_response(original.model_dump(mode="json")))
+    gateway.register(
+        "analysis/safety",
+        {
+            "verdict": "block",
+            "category": "fraud_scams",
+            "rationale": "blocked for test",
+        },
+    )
+
+    with use_fake(gateway), pytest.raises(RequestBlocked):
+        await generate_candidate(original, item)
+
+    assert [call.prompt_id for call in gateway.calls] == [PROMPT_ID, "analysis/safety"]
 
 
 async def test_generate_requires_analysis_before_any_model_call() -> None:

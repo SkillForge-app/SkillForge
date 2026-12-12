@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from core.agents.spec_draft import SkillSpecCitedResponse, nest_references
+from core.analysis import screen_spec
 from core.knowledge import UNTRUSTED_DATA_RULE
 from core.llm import complete
 from core.optimizer.candidate import validate_candidate
@@ -43,7 +44,8 @@ async def generate_candidate(
 ) -> SkillSpec:
     """Generate and validate one candidate; it remains the original version until it wins.
 
-    This makes exactly one model call. It never writes a release or changes the source spec.
+    This makes one generation model call and safety-screens the result. It never writes a release
+    or changes the source spec.
     """
     priority = item.priority
     if priority.skill != original.skill.name or priority.version != original.skill.version:
@@ -65,4 +67,6 @@ async def generate_candidate(
         SkillSpecCitedResponse,
     )
     candidate_data = _merge_response(original, response.model_dump(mode="json"))
-    return validate_candidate(original, candidate_data)
+    candidate = validate_candidate(original, candidate_data)
+    await screen_spec(candidate)
+    return candidate
