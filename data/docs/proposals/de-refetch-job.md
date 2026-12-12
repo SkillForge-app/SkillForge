@@ -129,7 +129,7 @@ A redirect to another page (for example the home page for a removed article) end
 A `404` or `410` on `robots.txt` means "no rules": the page is fetched.
 
 For the page itself `cause` is one of `timeout`, `network`, `http_status` (read `http_status`), `redirect_loop`, `too_many_redirects`,
-`bad_redirect`, `too_large`, `denylist`, `bad_url`. `robots_allowed` is about the last hop that was checked, and `http_status` is never left over
+`bad_redirect`, `too_large`, `denylist`, `proxy_denied` (12 December: the egress proxy refused; the job reads it as **undecided**, nobody decided), `bad_url`. `robots_allowed` is about the last hop that was checked, and `http_status` is never left over
 from an earlier hop.
 
 ## Politeness: rate and robots

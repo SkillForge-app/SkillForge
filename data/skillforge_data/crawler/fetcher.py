@@ -28,12 +28,14 @@ MAX_BYTES = 20 * 1024 * 1024            # 20 MB, the limit proposed in docs/obje
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 ROBOTS_MAX_REDIRECTS = 5                 # RFC 9309: follow at least five consecutive redirects
+PROXY_DENIED_HEADER = "x-skillforge-proxy"   # egress_proxy.py answers every policy refusal with 403 and `X-SkillForge-Proxy: denied`
 ROBOTS_MAX_BYTES = 512 * 1024            # a bigger robots.txt is "unavailable": the origin is not crawled (RFC 9309 asks for 500 KiB at least)
 
 Outcome = Literal["ok", "not_modified", "blocked", "too_large", "failed"]
 # Why a result is not "ok" or "not_modified", for code. The text in `error` is for people and may change.
 Cause = Literal[
     "bad_url", "denylist",                                         # nothing was requested
+    "proxy_denied",                                                # the egress proxy (OPS-09) refused: 403 + X-SkillForge-Proxy: denied
     "robots_disallowed", "robots_refused", "robots_unreachable",   # robots.txt: forbidden, 401/403, rules unknown
     "timeout", "network", "http_status",                           # the page request (the status is in `http_status`)
     "redirect_loop", "too_many_redirects", "bad_redirect",
@@ -145,6 +147,9 @@ class HttpFetcher:
             except httpx.HTTPError as exc:
                 logger.warning("robots.txt of %s not reachable (%s): %s", origin, current, exc)
                 return RobotsResponse(None, redirects=tuple(followed), note=_robots_note(exc))
+            if _proxy_denied(response):
+                response.close()
+                return RobotsResponse(None, redirects=tuple(followed), note=PROXY_DENIED_NOTE)
             if response.status_code not in REDIRECT_STATUSES:
                 break
             location = response.headers.get("location")
@@ -221,6 +226,8 @@ class HttpFetcher:
             if not verdict.allowed:
                 result.outcome, result.error = "blocked", f"{verdict.reason}: {current}"
                 result.cause, result.cause_detail = verdict.cause, verdict.detail
+                if verdict.cause == "robots_unreachable" and verdict.detail == PROXY_DENIED_NOTE:
+                    result.cause, result.cause_detail = "proxy_denied", _proxy_kind(current)
                 return result      # the page itself is never requested
             response = self._get_with_retries(current, validators if hop == 0 else None, result)
             if response is None:
@@ -257,12 +264,19 @@ class HttpFetcher:
                 request = self._client.build_request("GET", url, headers=headers)
                 response = self._client.send(request, stream=True)
             except httpx.HTTPError as exc:
+                if _proxy_refused_connect(exc):               # https: the proxy refused CONNECT. Policy, so never tried again
+                    _proxy_denied_result(result, url)
+                    return None
                 _request_failed(result, exc)
                 if attempt == self.config.retries:
                     return None
                 self._sleep(self._backoff(attempt, None))
                 continue
             result.error = result.cause = result.cause_detail = None      # an answer arrived: forget the earlier attempt
+            if _proxy_denied(response):                               # http: the proxy's 403, not the site's
+                response.close()
+                _proxy_denied_result(result, url)
+                return None
             if response.status_code in RETRY_STATUSES and attempt < self.config.retries:
                 retry_after = _retry_after_seconds(response.headers.get("retry-after"), self._now())
                 response.close()
@@ -319,6 +333,30 @@ class HttpFetcher:
             response.close()
 
 
+PROXY_DENIED_NOTE = "proxy denied"
+
+
+def _proxy_denied(response: httpx.Response) -> bool:
+    """The egress proxy's own refusal (a plain request): 403 with its header. A site's 403 does not carry it."""
+    return response.status_code == 403 and response.headers.get(PROXY_DENIED_HEADER, "").lower() == "denied"
+
+
+def _proxy_refused_connect(exc: httpx.HTTPError) -> bool:
+    """A refused CONNECT: httpx raises ProxyError with the proxy's status first in the message ("403 Forbidden").
+    The proxy answers 403 for a refusal and 502 when it could not reach the host: only 403 is a refusal."""
+    return isinstance(exc, httpx.ProxyError) and str(exc).startswith("403")
+
+
+def _proxy_kind(url: str) -> str:
+    return "connect" if urlsplit(url).scheme == "https" else "http"
+
+
+def _proxy_denied_result(result: FetchResult, url: str) -> None:
+    result.http_status = None                                     # the 403 is the proxy's, not the page's
+    result.error = f"the egress proxy refused the request for {url}"
+    result.cause, result.cause_detail = "proxy_denied", _proxy_kind(url)
+
+
 def _request_failed(result: FetchResult, exc: httpx.HTTPError) -> None:
     result.error = f"{type(exc).__name__}: {exc}"
     result.cause = "timeout" if isinstance(exc, httpx.TimeoutException) else "network"
@@ -326,6 +364,8 @@ def _request_failed(result: FetchResult, exc: httpx.HTTPError) -> None:
 
 
 def _robots_note(exc: httpx.HTTPError) -> str:
+    if _proxy_refused_connect(exc):
+        return PROXY_DENIED_NOTE
     return "timeout" if isinstance(exc, httpx.TimeoutException) else "network error"
 
 
