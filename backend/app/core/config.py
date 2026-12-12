@@ -118,6 +118,24 @@ class Settings:
                 )
 
 
+    # BE-22: Optimization configuration
+    OPTIMIZATION_ENABLED = os.getenv(
+        "OPTIMIZATION_ENABLED", "false"
+    ).strip().lower() == "true"
+
+    OPTIMIZATION_PRIORITIES_FILE = os.getenv(
+        "OPTIMIZATION_PRIORITIES_FILE", ""
+    )
+
+    OPTIMIZATION_JOB_TIMEOUT_SECONDS = int(
+        os.getenv("OPTIMIZATION_JOB_TIMEOUT_SECONDS", "3600")
+    )
+
+    if OPTIMIZATION_JOB_TIMEOUT_SECONDS <= 0:
+        raise ValueError(
+            "OPTIMIZATION_JOB_TIMEOUT_SECONDS must be positive."
+        )
+
     # BE-13: Usage limits
     USER_REQUESTS_PER_MINUTE = int(
         os.getenv("USER_REQUESTS_PER_MINUTE", "5")

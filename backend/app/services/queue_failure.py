@@ -1,8 +1,8 @@
-import logging
+﻿import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
-from backend.app.db.models import DesignRun, EvaluationRun
+from backend.app.db.models import DesignRun, EvaluationRun, OptimizationRun
 from backend.app.db.session import SessionLocal
 
 
@@ -122,6 +122,32 @@ def handle_queue_failure(
             )
 
             benchmark_run.completed_at = now
+
+        elif function_name == (
+            "backend.app.optimization_worker.run_optimization_job"
+        ):
+            optimization_run = (
+                db.query(OptimizationRun)
+                .filter(OptimizationRun.id == run_id)
+                .with_for_update()
+                .first()
+            )
+
+            if optimization_run is None:
+                return
+
+            if optimization_run.status not in ("queued", "running"):
+                return
+
+            optimization_run.status = "failed"
+
+            optimization_run.error_message = (
+                "job_timeout: Optimization exceeded its time limit."
+                if is_timeout
+                else "worker_failure: Optimization execution failed."
+            )
+
+            optimization_run.completed_at = now
 
         else:
             return
