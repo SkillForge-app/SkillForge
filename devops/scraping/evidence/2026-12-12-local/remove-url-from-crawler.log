@@ -1,0 +1,19 @@
+ Container skillforge-ops09-crawler-run-18d591d232fc Creating 
+ Container skillforge-ops09-crawler-run-18d591d232fc Created 
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/app/data/skillforge_data/takedown.py", line 223, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/app/data/skillforge_data/takedown.py", line 203, in main
+    report = remove_url(
+             ^^^^^^^^^^^
+  File "/app/data/skillforge_data/takedown.py", line 141, in remove_url
+    Path(audit_path).open("a", encoding="utf-8").close()       # fail before deleting if the audit cannot be written
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.11/pathlib.py", line 1044, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+OSError: [Errno 30] Read-only file system: '/var/lib/skillforge/deny/ops09-audit.jsonl'
+

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Back up the local stack (OPS-12): PostgreSQL (with pgvector) and, when the objectstore profile is running,
-# every bucket. Read-only on the source: pg_dump, pg_dumpall --globals-only, a READ ONLY fingerprint, S3 GETs.
+# Back up the local stack (OPS-12): PostgreSQL (with pgvector), every bucket when the objectstore profile is
+# running, and the deny-list of removed URLs when the scraping overlay's volume exists (OPS-09). Read-only on the
+# source: pg_dump, pg_dumpall --globals-only, a READ ONLY fingerprint, S3 GETs, a read-only mount of the volume.
 # It never starts, stops or changes the project. Runbook: devops/runbooks/backup-restore.md
 #
 #   bash devops/backup/backup.sh                      # the main project (skillforge); it must be running
@@ -13,6 +14,10 @@
 #   postgres/versions.txt       server, pg_dump and extension versions; other databases NOT in this backup
 #   objects/objects.tar         every bucket: objects, content types, metadata, lifecycle (s3tool.py backup)
 #   objects/fingerprint.tsv     the same for the buckets
+#   scraping/deny-list.tar      the volume <project>_scraping-deny-list: deny-list.txt (DE-13, one sha256 per removed
+#                               URL) and remove-url-audit.jsonl. Outside the database: without it a restore would let
+#                               the crawler fetch removed pages again
+#   scraping/fingerprint.tsv    its key count, the sha256 of its sorted keys, its audit line count
 #   timings.tsv, SHA256SUMS
 set -euo pipefail
 BK_NAME=backup
@@ -27,7 +32,7 @@ while [ $# -gt 0 ]; do
     -p) project="${2:?-p needs a project}"; shift 2 ;;
     -o) out="${2:?-o needs a directory}"; shift 2 ;;
     --no-objects) objects=no; shift ;;
-    -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,25p' "$0"; exit 0 ;;
     *) bk_die "unknown argument: $1 (see --help)" ;;
   esac
 done
@@ -82,6 +87,19 @@ if [ "$objects" = yes ]; then
   printf 'fingerprint (objects)\t%s\n' "$(bk_since "$t")" >> "$timings"
 else
   bk_say "no objectstore running in $project: buckets not backed up"
+fi
+
+deny_volume="$(bk_deny_volume "$project")"
+if docker volume inspect "$deny_volume" > /dev/null 2>&1; then
+  mkdir -p "$out/scraping"
+  t=$(bk_now)
+  docker run --rm --network none -v "$deny_volume:/deny:ro" --entrypoint tar "$(bk_tool_image "$project" "$mode")" \
+    -C /deny -cf - . > "$out/scraping/deny-list.tar"
+  bk_deny_fingerprint "$project" "$mode" > "$out/scraping/fingerprint.tsv"
+  printf 'deny-list (scraping volume)\t%s\n' "$(bk_since "$t")" >> "$timings"
+  bk_say "deny-list: $(awk -F'\t' '$1 == "keys" { print $2 }' "$out/scraping/fingerprint.tsv") removed URL(s) backed up"
+else
+  bk_say "no volume $deny_volume (the scraping overlay was never started here): no deny-list to back up"
 fi
 
 sums="$(cd "$out" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)"

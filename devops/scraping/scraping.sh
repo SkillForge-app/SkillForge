@@ -6,6 +6,9 @@
 #   bash devops/scraping/scraping.sh check                the isolation checks -> devops/scraping/out/check/
 #   bash devops/scraping/scraping.sh down                 stop and remove the scraping services only
 #
+# Removing a URL (DE-13) is not a subcommand here: docker compose -f compose.yaml -f compose.scraping.yaml run --rm
+# remove-url '<url>' [--apply] (devops/scraping/README.md, "Removing a URL").
+#
 # Needs bash, Docker with compose v2, python3 (or python) on the host, and .env (cp .env.example .env).
 # On Windows, Git Bash. COMPOSE_PROJECT_NAME, if set, picks the compose project (default: compose.yaml's `name`).
 # What is isolated and why: devops/scraping/README.md.
@@ -108,13 +111,109 @@ cmd_up() {
 }
 
 cmd_down() {
-  compose --profile scraping --profile scraping-check rm -s -f \
-    crawler crawler-schedule scraping-proxy scraping-s3-relay scraping-db-init scraping-s3-init \
+  compose --profile scraping --profile scraping-check --profile scraping-remove-url rm -s -f \
+    crawler crawler-schedule remove-url scraping-proxy scraping-s3-relay scraping-db-init scraping-s3-init \
     scraping-peer-probe scraping-api-standin
   log "down: the scraping services are removed (postgres, objectstore and the networks stay; 'docker compose down' removes them)"
 }
 
 # ------------------------------------------------------------------ check
+PROBE_DB=skillforge_ops09_grants
+PROBE_DIR=/var/lib/skillforge/deny/ops09-check
+
+owner_psql() {
+  compose exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U skillforge "$@"
+}
+
+drop_probe_db() {
+  owner_psql -d postgres -c "DROP DATABASE IF EXISTS ${PROBE_DB} WITH (FORCE)" > /dev/null 2>&1 || true
+}
+
+# A throwaway database with DE's schema (data/db/, as on a first start), DE's four quarantine tables (stand-ins: only
+# the names matter) and one unlisted "future" table, each already granted to the crawler as an older db-init.sh (every
+# table in knowledge) or a person could have done; also CREATE on public. Then scraping-db-init runs on it, and the
+# crawler must have nothing on those five tables and only USAGE on public. The project database is not touched.
+check_grants() {
+  local n rc=0
+  drop_probe_db
+  owner_psql -d postgres -c "CREATE DATABASE ${PROBE_DB}" > /dev/null
+  cat data/db/init/*.sql data/db/schema-draft.sql data/db/knowledge_views.sql | owner_psql -d "${PROBE_DB}" -f - \
+    > "${OUT}/grants-schema.log" 2>&1 || { log "  loading DE's schema into ${PROBE_DB} failed"; drop_probe_db; return 1; }
+  owner_psql -d "${PROBE_DB}" > /dev/null <<'SQL'
+CREATE TABLE knowledge.quarantine_blocks (ops09 int);
+CREATE TABLE knowledge.quarantine_reviews (ops09 int);
+CREATE TABLE knowledge.chunk_quarantine (ops09 int);
+CREATE TABLE knowledge.quarantine_findings (ops09 int);
+CREATE TABLE knowledge.ops09_future_table (ops09 int);
+GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA knowledge TO skillforge_crawler;
+GRANT UPDATE (ops09) ON knowledge.quarantine_reviews TO skillforge_crawler;
+GRANT CREATE ON SCHEMA public TO skillforge_crawler;
+SQL
+  compose run --rm --no-deps -T -e PGDATABASE="${PROBE_DB}" scraping-db-init > "${OUT}/grants-db-init.log" 2>&1 || rc=1
+  compose run --rm --no-deps -T -e SCRAPING_DB_NAME="${PROBE_DB}" crawler python /opt/scraping/isolation_check.py --grants \
+    > "${OUT}/grants.jsonl" 2> "${OUT}/grants.stderr" || true
+  drop_probe_db
+  n="$(summary_of "${OUT}/grants.jsonl")"
+  log "  grants probe: scraping-db-init exit ${rc}, ${n:-no summary (crashed)} failed"
+  [ "${rc}" = 0 ] && [ "${n}" = 0 ]
+}
+
+# remove-url writes a probe deny-list (a folder of its own on the real volume, removed afterwards: the real deny-list
+# is never written by a check). The crawler then refuses that URL without requesting it, and a public URL goes through
+# DE's Crawler with AI's normalise_url. The crawler and crawler-schedule see the real deny-list read-only.
+check_deny() {
+  local n ok=0 removed=https://ops09-check.example/removed-page
+  compose exec -T crawler-schedule python /opt/scraping/isolation_check.py --deny \
+    > "${OUT}/deny-schedule.jsonl" 2> "${OUT}/deny-schedule.stderr" || true
+  n="$(summary_of "${OUT}/deny-schedule.jsonl")"
+  log "  inside crawler-schedule: ${n:-no summary (crashed)} failed"
+  [ "${n}" = 0 ] || ok=1
+
+  if ! compose run --rm --no-deps -T --entrypoint sh remove-url -c "rm -rf ${PROBE_DIR} && mkdir ${PROBE_DIR}" \
+       > "${OUT}/remove-url-setup.log" 2>&1; then
+    log "  making the probe folder on the deny-list volume (as remove-url): FAILED (${OUT}/remove-url-setup.log)"
+    return 1
+  fi
+  if compose run --rm --no-deps -T -e SKILLFORGE_DENY_LIST="${PROBE_DIR}/deny-list.txt" \
+       -e SKILLFORGE_REMOVE_URL_AUDIT="${PROBE_DIR}/audit.jsonl" remove-url "${removed}/?utm_source=ops09" --apply \
+       > "${OUT}/remove-url.log" 2>&1 \
+     && [ "$(compose run --rm --no-deps -T --entrypoint sh remove-url -c "wc -l < ${PROBE_DIR}/deny-list.txt" | tr -d '\r ')" = 1 ]; then
+    log "  remove-url --apply wrote 1 line to a deny-list on the volume: ok"
+  else
+    log "  remove-url --apply: FAILED (${OUT}/remove-url.log)"
+    ok=1
+  fi
+  # The crawler, with the same tool: its read-only mount stops it before anything is changed.
+  # shellcheck disable=SC2016 # $1 and $SKILLFORGE_DENY_LIST expand inside the container
+  if compose run --rm --no-deps -T crawler sh -c 'python -m skillforge_data.takedown "$1" --deny-list "$SKILLFORGE_DENY_LIST" --audit /var/lib/skillforge/deny/ops09-audit.jsonl --apply' \
+       sh "${removed}" > "${OUT}/remove-url-from-crawler.log" 2>&1; then
+    log "  the crawler could run remove-url --apply: FAILED"
+    ok=1
+  elif grep -q 'Read-only file system' "${OUT}/remove-url-from-crawler.log"; then
+    log "  the crawler cannot write the deny-list (read-only file system): ok"
+  else
+    log "  remove-url from the crawler failed, but not on the read-only mount: FAILED (${OUT}/remove-url-from-crawler.log)"
+    ok=1
+  fi
+  compose run --rm --no-deps -T -e SKILLFORGE_DENY_LIST="${PROBE_DIR}/deny-list.txt" crawler \
+    python /opt/scraping/isolation_check.py --crawl "${removed}" --expect-blocked \
+    > "${OUT}/crawl-blocked.jsonl" 2> "${OUT}/crawl-blocked.stderr" || true
+  n="$(summary_of "${OUT}/crawl-blocked.jsonl")"
+  log "  a removed URL is not requested: ${n:-no summary (crashed)} failed"
+  [ "${n}" = 0 ] || ok=1
+  if ! compose run --rm --no-deps -T --entrypoint sh remove-url -c "rm -rf ${PROBE_DIR}" > /dev/null 2>&1; then
+    log "  removing the probe folder ${PROBE_DIR} from the deny-list volume: FAILED"
+    ok=1
+  fi
+
+  compose run --rm --no-deps -T crawler python /opt/scraping/isolation_check.py --crawl https://example.com/ \
+    > "${OUT}/crawl.jsonl" 2> "${OUT}/crawl.stderr" || true
+  n="$(summary_of "${OUT}/crawl.jsonl")"
+  log "  a crawl of https://example.com/ (AI's normalise_url, rolled back): ${n:-no summary (crashed)} failed"
+  [ "${n}" = 0 ] || ok=1
+  return "${ok}"
+}
+
 summary_of() {
   # failed count from a JSON-lines file's summary line ("" if there is none)
   py -c 'import json, sys
@@ -132,7 +231,7 @@ cmd_check() {
   compose --profile scraping-check up -d --no-deps scraping-api-standin
   sleep 2
 
-  log "check 1/5: from inside the crawler"
+  log "check 1/7: from inside the crawler"
   targets="$(py "${HERE}/checks/inspect_check.py" targets --project "${PROJECT}" --side crawler)"
   printf '%s\n' "${targets}" > "${OUT}/targets-crawler.json"
   compose run --rm --no-deps -T crawler python /opt/scraping/isolation_check.py --crawler --targets "${targets}" \
@@ -141,7 +240,7 @@ cmd_check() {
   log "  crawler: ${n:-no summary (crashed)} failed"
   [ "${n}" = 0 ] || failures=$((failures + 1))
 
-  log "check 2/5: from compose.yaml's default network (the API's)"
+  log "check 2/7: from compose.yaml's default network (the API's)"
   targets="$(py "${HERE}/checks/inspect_check.py" targets --project "${PROJECT}" --side peer)"
   printf '%s\n' "${targets}" > "${OUT}/targets-peer.json"
   compose --profile scraping-check run --rm --no-deps -T scraping-peer-probe --targets "${targets}" \
@@ -161,7 +260,7 @@ cmd_check() {
     log "  the api service is not running: checked from the default network only (start it with --profile api to add it)"
   fi
 
-  log "check 3/5: DE-14's daily retention job, once, as scheduled (dry run)"
+  log "check 3/7: DE-14's daily jobs, once each, as scheduled (retention dry run; checks read-only)"
   if compose run --rm --no-deps -T crawler-schedule python /opt/scraping/schedule.py --once \
        > "${OUT}/schedule-once.log" 2>&1 \
      && grep -q '"step": "retention"' "${OUT}/schedule-once.log" \
@@ -185,13 +284,42 @@ cmd_check() {
     log "  SCRAPING_RETENTION_APPLY=yes is refused, nothing run: ok"
   fi
 
-  log "check 4/5: from the host (docker inspect, secrets in no config or log)"
-  py "${HERE}/checks/inspect_check.py" verify --project "${PROJECT}" --secrets "${SECRETS}" > "${OUT}/inspect.jsonl" || true
+  # The monitoring checks: once, read-only. SCRAPING_RETENTION_APPLY=true on purpose: the checks must not get --apply.
+  if compose run --rm --no-deps -T -e SCRAPING_RETENTION_APPLY=true crawler-schedule \
+       python /opt/scraping/schedule.py --once --job checks > "${OUT}/schedule-checks.log" 2>&1 \
+     && grep -q '"step": "checks"' "${OUT}/schedule-checks.log" \
+     && grep '"step": "checks"' "${OUT}/schedule-checks.log" | grep -q '"ok": true' \
+     && grep -q '"mode": "read-only"' "${OUT}/schedule-checks.log" \
+     && ! grep -q -- '--apply' "${OUT}/schedule-checks.log"; then
+    log "  monitoring checks (--checks, no --apply even with SCRAPING_RETENTION_APPLY=true): ok"
+  else
+    log "  monitoring checks: FAILED (${OUT}/schedule-checks.log)"
+    failures=$((failures + 1))
+  fi
+  if compose logs --no-color --no-log-prefix crawler-schedule 2>&1 | grep '"what": "waiting"' | grep -q '"job": "retention"'; then
+    log "  crawler-schedule is waiting for its next run: ok"
+  else
+    log "  crawler-schedule logged no 'waiting' line: FAILED"
+    failures=$((failures + 1))
+  fi
+
+  log "check 4/7: the crawler's database rights on a probe database (quarantine and unlisted tables)"
+  check_grants || failures=$((failures + 1))
+
+  log "check 5/7: the deny-list: remove-url writes it, the crawler reads it, a crawl gets past URL normalisation"
+  check_deny || failures=$((failures + 1))
+
+  log "check 6/7: from the host (docker inspect, compose config, secrets in no config or log)"
+  # The compose model, for the volume and remove-url checks. It holds .env's values, so it is deleted afterwards.
+  compose --profile scraping --profile scraping-remove-url config --format json > "${OUT}/.compose-config.json"
+  py "${HERE}/checks/inspect_check.py" verify --project "${PROJECT}" --secrets "${SECRETS}" \
+    --config "${OUT}/.compose-config.json" > "${OUT}/inspect.jsonl" || true
+  rm -f "${OUT}/.compose-config.json"
   n="$(summary_of "${OUT}/inspect.jsonl")"
   log "  inspect: ${n:-no summary (crashed)} failed"
   [ "${n}" = 0 ] || failures=$((failures + 1))
 
-  log "check 5/5: the proxy's log"
+  log "check 7/7: the proxy's log"
   compose logs --no-color --no-log-prefix scraping-proxy > "${OUT}/proxy.log" 2>&1 || true
   log "  $(grep -c '"decision": "deny"' "${OUT}/proxy.log" || true) denied, $(grep -c '"decision": "allow"' "${OUT}/proxy.log" || true) allowed"
 
@@ -200,7 +328,7 @@ cmd_check() {
 import json, sys
 from pathlib import Path
 out = Path(sys.argv[1])
-for name in ("crawler", "peer", "peer-api", "inspect"):
+for name in ("crawler", "peer", "peer-api", "grants", "deny-schedule", "crawl", "crawl-blocked", "inspect"):
     path = out / f"{name}.jsonl"
     if not path.exists():
         continue

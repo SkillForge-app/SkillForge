@@ -12,6 +12,7 @@ Staging and production backups are still open (see [Open for production](#open-f
 | Roles, memberships, password hashes (`skillforge`, `skillforge_ai_reader`) | `pg_dumpall --globals-only` | `postgres/globals.sql` |
 | What a correct restore must reproduce: row count and checksum of every table, and the definitions | `devops/backup/fingerprint.sql` | `postgres/fingerprint.tsv` |
 | Every bucket (only when the `objectstore` profile is running): objects, content types, user metadata, lifecycle rules, and each object's original `LastModified` | `devops/objectstore/s3tool.py backup` | `objects/objects.tar`, `objects/fingerprint.tsv` |
+| The scraping deny-list (only when the volume `<project>_scraping-deny-list` exists, OPS-09): DE-13's sha256 of every removed URL (`deny-list.txt`) and `remove-url`'s audit lines. Not in the database: without it, a restored stack could crawl removed pages again | `tar` of the volume, mounted read-only | `scraping/deny-list.tar`, `scraping/fingerprint.tsv` |
 | Versions, timings, and a sha256 of every file | | `postgres/versions.txt`, `timings.tsv`, `SHA256SUMS` |
 
 **Not in it:**
@@ -34,12 +35,15 @@ issue, and delete the old ones.
   `<project>_objectdata`), no published ports, and no first-start init (`compose.isolated.yaml` +
   `compose.scratch.yaml`). Before writing, the scripts check that every volume the target's containers mount
   is the project's own.
-- **A restore never merges or overwrites data.** It refuses a target database or bucket that already holds
+- **A restore never merges or overwrites data**, with one exception, the deny-list (below). It refuses a target database or bucket that already holds
   data, and it refuses a damaged backup (`SHA256SUMS`). Both the database and the buckets are checked **before
   anything is written**, so a refusal leaves both as they were.
 - **The database and the buckets go together.** A backup without `objects/objects.tar` is refused, because
   restoring it would leave the target's buckets as they are, beside a database from another time. Restoring
   the database alone needs `--db-only` (see [A backup without the buckets](#a-backup-without-the-buckets)).
+- **The deny-list is merged, never replaced**, in every mode (`--db-only` included): the union of the target's
+  keys and the backup's, and both audits. A removal made after the backup must survive the restore. It is written
+  first, before the database, and owned by uid 10001 (the crawler image's `remove-url`).
 - **Restoring into the main project** needs `--into-main` and typing `restore skillforge` at the prompt (see
   [Restore into the main stack](#restore-into-the-main-stack)).
 - Everything goes through `docker compose -p <project>` and service names, never container names.
@@ -73,7 +77,12 @@ What it does:
    index, the HNSW one included.
 7. Runs `ANALYZE` (statistics are not in a dump; without them the planner may skip the HNSW index).
 8. Restores the buckets.
-9. **Compares** the restored fingerprints with the backup's and exits 1 if they differ.
+9. **Compares** the restored fingerprints with the backup's and exits 1 if they differ. For the deny-list:
+   every key of the backup must be in the target's volume.
+
+If the backup has `scraping/deny-list.tar`, the deny-list is merged into `<project>_scraping-deny-list` (made, with
+compose's labels, if missing) between steps 4 and 5. A scratch project's volume is removed with the project
+(`bk_remove_project`), since `down --volumes` with compose.yaml alone does not know it.
 
 The report (fingerprints, diffs, logs, timings) goes to `backups/restore-<project>-<UTC time>/`.
 

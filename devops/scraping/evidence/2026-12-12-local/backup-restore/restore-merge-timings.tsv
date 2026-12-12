@@ -1,0 +1,8 @@
+step	seconds
+start the target	6.8
+deny-list (merged into skillforge-ops09rs_scraping-deny-list)	1.9
+roles (globals.sql)	0.8
+pg_restore (includes the index builds)	1.9
+ANALYZE	0.6
+objects (s3tool restore)	2.4
+verify (fingerprints)	6.8

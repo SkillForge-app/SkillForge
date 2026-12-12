@@ -1,6 +1,6 @@
 #!/bin/sh
 # The crawler image's entrypoint (OPS-09): builds the crawler's connection settings from its compose secrets,
-# then runs the command. Used by `crawler` and `crawler-schedule` (compose.scraping.yaml).
+# then runs the command. Used by `crawler`, `crawler-schedule` and `remove-url` (compose.scraping.yaml).
 #
 #   /run/secrets/scraping_db_password    the skillforge_crawler role's password -> DATABASE_URL
 #   /run/secrets/scraping_s3_access_key  the crawler's own S3 key (raw and clean buckets only) -> S3_ACCESS_KEY
@@ -30,9 +30,18 @@ case "${db_password}" in
     ;;
 esac
 DATABASE_URL="postgresql://skillforge_crawler:${db_password}@${SCRAPING_DB_HOST:-postgres}:${SCRAPING_DB_PORT:-5432}/${SCRAPING_DB_NAME:-skillforge}"
-S3_ACCESS_KEY="$(read_secret scraping_s3_access_key)"
-S3_SECRET_KEY="$(read_secret scraping_s3_secret_key)"
-export DATABASE_URL S3_ACCESS_KEY S3_SECRET_KEY
+export DATABASE_URL
 unset db_password
+# remove-url needs the database only, so compose gives it no S3 key and sets SCRAPING_S3=none. Anything else
+# needs both S3 secrets, and a missing one stops it here rather than at the first upload.
+case "${SCRAPING_S3:-required}" in
+  required)
+    S3_ACCESS_KEY="$(read_secret scraping_s3_access_key)"
+    S3_SECRET_KEY="$(read_secret scraping_s3_secret_key)"
+    export S3_ACCESS_KEY S3_SECRET_KEY
+    ;;
+  none) ;;
+  *) echo "crawler: SCRAPING_S3 must be required or none" >&2; exit 78 ;;
+esac
 
 exec "$@"
