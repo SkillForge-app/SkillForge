@@ -14,6 +14,8 @@
 #   - No way out: the api and both workers sit only on `perf-internal`, an internal network with no
 #     route to the internet, so even a wrong mode could not reach a model provider. run.sh checks all
 #     of this inside the running containers before any load starts, and refuses to run otherwise.
+#   - BE-19's server-side load-test guard switched on (APP_ENV=test, SKILLFORGE_LOAD_TEST=1) on the api
+#     and both workers, and tracing set explicitly (OTEL_ENABLED): x-load-test below.
 #   - The api listens on 8019 (BE-19's locustfile accepts only http://127.0.0.1:8019) and publishes no
 #     port; Locust shares its network namespace, so 127.0.0.1:8019 is the api itself, with no proxy.
 #   - Prometheus (scraping the api's /metrics and the RQ queue every 5 s) and Grafana, on ports of
@@ -24,6 +26,19 @@ x-fake-llm: &fake-llm
   SKILLFORGE_PIPELINE: fake
   SKILLFORGE_LLM_BACKEND: fake
   PACKAGE_STORAGE_ENABLED: "false"
+
+# The api and both workers only. BE-19's server-side load-test guard (Backend #105): the api answers
+# Locust's /internal/load-test-safety preflight, and accepts requests marked X-SkillForge-Load-Test,
+# only with APP_ENV=test, SKILLFORGE_LOAD_TEST=1 and fake mode; the design worker re-checks the same
+# before running a job queued in load-test mode. Literal values, like fake mode. A backend/ pinned
+# before #105 ignores both. APP_ENV=test changes nothing else in Backend (only "production" does).
+# OTEL_ENABLED: Backend #105 turned tracing off unless OTEL_ENABLED=true. Set explicitly so a perf run
+# never depends on the default; "false" matches compose.yaml today, which does not set it. Change it
+# here in the same PR that sets it in compose.yaml. A backend/ pinned before #105 ignores it.
+x-load-test: &load-test
+  APP_ENV: test
+  SKILLFORGE_LOAD_TEST: "1"
+  OTEL_ENABLED: "false"
 
 x-hardening: &hardening
   read_only: true
@@ -54,13 +69,12 @@ services:
 
   api:
     environment:
-      <<: *fake-llm
+      <<: [*fake-llm, *load-test]
       # Random per run (run.sh), at least 32 bytes and different: Backend's BE-20 rules. A disposable
       # stack, so they are plain environment here; after #94 the api also reads them as compose secrets
       # under the same names, which run.sh exports too.
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?run devops/perf/run.sh}
       SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:?run devops/perf/run.sh}
-      APP_ENV: development
     # The image's command (python.Dockerfile, api target) on port 8019 instead of 8000.
     command:
       - sh
@@ -87,7 +101,7 @@ services:
 
   worker:
     environment:
-      <<: *fake-llm
+      <<: [*fake-llm, *load-test]
     # No OpenRouter key: not even an empty secret file.
     secrets: !reset []
     networks: [perf-internal]
@@ -97,7 +111,7 @@ services:
 
   compile-worker:
     environment:
-      <<: *fake-llm
+      <<: [*fake-llm, *load-test]
     networks: [perf-internal]
     cpus: 1.0
     mem_limit: 1g
