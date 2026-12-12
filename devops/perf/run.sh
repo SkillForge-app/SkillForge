@@ -11,8 +11,9 @@
 # measured separately): run Locust while sampling `docker stats`, wait for the queues to drain, count
 # that mode's failed jobs, check fake mode again, save Prometheus query results and the mode's summary.
 # Then tear down. Results: devops/perf/results/<time>-<profile>/ (one folder per mode inside).
-# Exit 0 only when every mode met every BE-19 target (README.md, "Pass criteria"); only `full`,
-# unchanged, is BE-19 acceptance.
+# Exit 0 only when every mode met every BE-19 target (README.md, "Pass criteria"). Only `full`, unchanged,
+# at sources.env's commit, ON A GITHUB RUNNER (.github/workflows/perf.yml) with no other container on the
+# host, is the official BE-19 acceptance run. `full` anywhere else runs the same load but is not official.
 #
 # There is no live mode and no way to ask for one: any other argument is refused.
 #
@@ -93,6 +94,9 @@ label="${PROFILE}"
 # BE-19 acceptance: the full profile exactly as written here, at sources.env's commit.
 acceptance=0
 [ "${label}" != full ] || acceptance=1
+# The official acceptance run is perf.yml's: a fresh GitHub-hosted VM, nothing else on its Docker host.
+on_runner=0
+[ "${GITHUB_ACTIONS:-}" != true ] || on_runner=1
 
 # ---------------------------------------------------------------- no key reaches docker
 # Fake mode is fixed in compose.perf.yaml; dropping the shell's provider keys is the belt to those braces.
@@ -144,6 +148,7 @@ export PERF_UID PERF_GID
   echo "backend_ref=${ref}"
   echo "autoscaler=OPS-20, on: worker 1-6, compile-worker 1-5 (compose.perf-autoscale.yaml); each mode starts at 1 of each"
   echo "ai_tree=$(git rev-parse HEAD:ai)"
+  echo "runner=$([ "${on_runner}" = 1 ] && echo "GitHub Actions (${RUNNER_OS:-?}, run ${GITHUB_RUN_ID:-?})" || echo "not a GitHub runner: not official")"
   echo "host=$(docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes, {{.OperatingSystem}}, {{.KernelVersion}}')"
   echo "docker=$(docker version --format '{{.Server.Version}}'), $(docker compose version --short 2> /dev/null || true)"
 } > "${RESULTS}/environment.txt"
@@ -349,16 +354,25 @@ done
 [ "${after_fake}" = 1 ] || { verdict=FAILED; say "FAIL: fake mode not verified after the load"; }
 
 # ---------------------------------------------------------------- overall verdict
-kind="BE-19 acceptance"
-[ "${acceptance}" = 1 ] || kind="not BE-19 acceptance: profile ${label}"
 shared="no other containers on the Docker host"
 if [ "${others_max}" != 0 ]; then
   shared="${others_max} other containers on the Docker host (<mode>/contention.txt): not official, rerun alone"
   say "WARNING: ${shared}"
 fi
+official=0
+if [ "${acceptance}" != 1 ]; then
+  kind="not BE-19 acceptance: profile ${label}"
+elif [ "${on_runner}" != 1 ]; then
+  kind="BE-19's load, not official: only perf.yml on a GitHub runner is"
+elif [ "${others_max}" != 0 ]; then
+  kind="BE-19's load, not official: other containers on the host"
+else
+  official=1
+  kind="official BE-19 acceptance run (GitHub runner)"
+fi
 {
   echo "verdict=${verdict}"
-  echo "acceptance=${acceptance} (${kind})"
+  echo "acceptance=${acceptance} official=${official} (${kind})"
   printf '%s' "${verdicts}"
   echo "fake_after=${after_fake}"
   echo "other_containers_max=${others_max} (${shared})"

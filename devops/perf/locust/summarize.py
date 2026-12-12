@@ -235,8 +235,9 @@ def main() -> int:
         f"Mode {run['mode']}, {run['users']} users, spawn rate {run['spawn_rate']}/s, "
         f"{run['duration_s']:.0f} s from first spawn to the last user's stop. Fake AI only.",
         *([] if acceptance else ["", "**Not a BE-19 acceptance run**: only the `full` profile, "
-                                     "unchanged and at sources.env's commit, is. The targets are "
-                                     "checked against the load this run asked for."]),
+                                     "unchanged, at sources.env's commit and on a GitHub runner "
+                                     "(perf.yml), is. The targets are checked against the load this "
+                                     "run asked for."]),
         "",
         "| Target | Required | Measured | Met |",
         "|---|---|---|:---:|",
