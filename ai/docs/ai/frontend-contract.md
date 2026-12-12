@@ -299,24 +299,28 @@ Backend adds its own codes on top (for example `empty_result`, `runner.py:154`, 
 
 | Object | `report_type` / `record_type` | `status` | Meaning |
 |---|---|---|---|
-| Benchmark report (`report.json`) | `benchmark` | `completed` \| `completed_with_errors` \| `failed` | **Whether the run executed**, not whether the skill is good. `completed_with_errors`: some prompts failed. `failed`: none completed (`ai/evaluation/harness/evaluate.py:428-431`) |
+| Benchmark report (`report.json`) | `benchmark` | `completed` \| `completed_with_errors` \| `failed` | **Whether the run executed**, not whether the skill is good. `completed_with_errors`: some prompts failed. `failed`: none completed (`ai/evaluation/harness/evaluate.py:466-469`) |
 | Its `calibration` block | | `not_calibrated` on every benchmark report | Calibration is a separate run against human labels |
 | Calibration report (`calibration.json`) | `calibration` | `passed` \| `failed` | Judge–human agreement ≥ 80% (`passed`), or below it / judge errors (`failed`) |
-| Prediction line (`predictions.jsonl`) | `prediction` | `completed` \| `failed` | One prompt. `arms.with_skill` / `arms.without_skill`: the answer and one score per rubric item |
-| Calibration decision line (`comparisons.jsonl`) | `calibration_decision` | `completed` \| `failed` | One judge-vs-human decision |
+| Prediction line (`predictions.jsonl`) | `prediction` | `completed` \| `failed` | One prompt. `arms.with_skill` / `arms.without_skill`: the answer, one score per rubric item, and `answered_by` (the model that actually answered the answer and judge calls, and its `fallback` position: 0 is the configured model) |
+| Calibration decision line (`comparisons.jsonl`) | `calibration_decision` | `completed` \| `failed` | One judge-vs-human decision; `judge_model` / `judge_fallback` name the model that answered (null when the call failed) |
 
 - **Benchmark report fields:**
   - `report_type`, `status`, `created`, `live`;
   - `dataset`, `dataset_version`, `dataset_sha256`, `skill`, `skill_instructions_sha256`, `review_status`;
-  - `prompts` (prompt id → version), `models`;
+  - `prompts` (prompt id → version), `models` (the configured models);
   - `metrics` (`n`, `completed`, `errors` {code: count}, `with_skill` / `without_skill` {`rubric_items`, `passed`, `pass_rate`, `critical_items`, `critical_passed`, `critical_pass_rate`}, `uplift`);
-  - `calibration`, `usage`.
-- **Error codes:** `budget_exceeded`, `configuration_error`, `invalid_input`, `invalid_model_output`, `model_refused`, `prompt_format_error`, `prompt_not_found`, `provider_unavailable` and `unexpected_error` (`evaluate.py:107`).
+  - `calibration`, `usage`;
+  - `spend`: `max_cost_usd` (the `--max-cost` cap; required for live runs, null only in fake runs), `spent_usd`, `stopped_at_cap`, `stop_reason`;
+  - `models_answered`: successful calls per model that actually answered them, by `answer` / `judge`. It differs from `models` when a fallback (e.g. Opus) answered.
+  The calibration report has the same `spend` and `models_answered`.
+- **Error codes:** `budget_exceeded`, `configuration_error`, `invalid_input`, `invalid_model_output`, `model_refused`, `prompt_format_error`, `prompt_not_found`, `provider_unavailable` and `unexpected_error` (`evaluate.py:112`).
 
 **For FE-25**
 - **Headline:** `metrics.with_skill.pass_rate` against `metrics.without_skill.pass_rate`, and `uplift` (the difference).
 - **While `calibration.status` is `not_calibrated`, label the scores "not yet checked against human reviewers".** Today every report is uncalibrated: no human labels exist yet (`docs/ai/ai-16-human-labeling.md`, "Status and prerequisite"). Calibrated reports are **not available yet; owner Yousef. Date: to be confirmed by Yousef.**
 - **On `completed_with_errors`,** show the scores as partial (`metrics.completed` of `metrics.n`).
+- **On `spend.stopped_at_cap`,** say the run stopped at its spend cap: the prompts it did not run fail with `budget_exceeded`.
 
 **Examples** (fake answer and judge models over 2 prompts of the seed release `1.0.0`, skill `ai-engineer`; validated against the schema)
 
@@ -370,7 +374,7 @@ Backend adds its own codes on top (for example `empty_result`, `runner.py:154`, 
 Listed, not decided here. All lines are origin/Backend a1caf3b unless they start with `ai/`.
 
 1. **`retry_later` ends the run.** Backend's runner treats it as terminal (`backend/app/pipeline/runner.py:13`, `:24`, `:149-150`, `:183-184`). AI's worker guide re-enqueues the same step with delays (`ai/docs/ai/backend-integration.md:94`, `:129-131`). Decide which one FE should expect.
-2. **`completed_with_errors` is missing from the DB status check:** `chk_evaluation_run_status` (`backend/app/db/models.py:383`) against AI-16's benchmark status (`ai/evaluation/harness/evaluate.py:428-431`).
+2. **`completed_with_errors` is missing from the DB status check:** `chk_evaluation_run_status` (`backend/app/db/models.py:383`) against AI-16's benchmark status (`ai/evaluation/harness/evaluate.py:466-469`).
 3. **`targets`:** Backend defaults to `["claude"]` with at least one (`backend/app/schemas/design_runs.py:31-33`). A3 allows `[]`, meaning "not chosen yet" (`ai/core/analysis/types.py:122-126`). Both work today, but FE needs one rule for the platform picker.
 4. **The gap step isn't wired:** there's no `gap_check` step (`ai/core/pipeline/interface.py:71`), the proposal is open (`ai/docs/ai/gap-checker.md:99`), and there's no gap code in `backend/app`.
 5. **BE-08 Server-Sent Events: built** (#73, origin/Backend 6401120; section 3). FE-10's doc was waiting on it (`frontend/docs/frontend/FE-10-job-progress.md`, origin/Frontend) and can now use the stream.

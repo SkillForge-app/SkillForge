@@ -1,7 +1,7 @@
 {
   "report_type": "benchmark",
   "status": "completed_with_errors",
-  "created": "2026-11-26T20:31:37Z",
+  "created": "2026-12-12T21:50:40Z",
   "live": false,
   "dataset": "skillforge-seed-benchmark",
   "dataset_version": "1.0.0",
@@ -52,10 +52,24 @@
     "status": "not_calibrated"
   },
   "usage": {
-    "calls": 0,
+    "calls": 6,
     "errors": 0,
     "input_tokens": 0,
     "output_tokens": 0,
     "cost_usd": 0.0
+  },
+  "spend": {
+    "max_cost_usd": null,
+    "spent_usd": 0.0,
+    "stopped_at_cap": false,
+    "stop_reason": null
+  },
+  "models_answered": {
+    "answer": {
+      "openrouter/anthropic/claude-sonnet-5.5": 3
+    },
+    "judge": {
+      "openrouter/anthropic/claude-sonnet-5.5": 3
+    }
   }
 }

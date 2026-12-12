@@ -163,6 +163,28 @@ def track_usage() -> Iterator[UsageTotals]:
         _active.reset(token)
 
 
+_recorders: ContextVar[tuple[list[CallRecord], ...]] = ContextVar(
+    "skillforge_llm_records", default=()
+)
+
+
+@contextmanager
+def record_calls() -> Iterator[list[CallRecord]]:
+    """Collect the CallRecord of every attempt made inside the block (metadata only, as logged).
+
+    Wrap one `complete` to see which link of the role's chain answered it: its record with
+    status "ok" names the model and its `fallback` position. Calls made by concurrent sibling
+    tasks are not collected (each asyncio task has its own copy of the context), so open the
+    block in the task that makes the call. Blocks can be nested.
+    """
+    records: list[CallRecord] = []
+    token = _recorders.set((*_recorders.get(), records))
+    try:
+        yield records
+    finally:
+        _recorders.reset(token)
+
+
 @dataclass
 class SkillRun:
     """One skill's model spend: what earlier steps spent plus what this block spends."""
@@ -242,5 +264,7 @@ def log_call(record: CallRecord) -> None:
     """Log one JSON line on the `skillforge.llm` logger and add it to active usage totals."""
     for totals in _active.get():
         totals.add(record)
+    for records in _recorders.get():
+        records.append(record)
     level = logging.INFO if record.status == "ok" else logging.WARNING
     logger.log(level, record.model_dump_json(), extra={"llm_call": record.model_dump()})

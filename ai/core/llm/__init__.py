@@ -35,6 +35,7 @@ from core.llm.usage import (
     UsageTotals,
     check_budget,
     current_skill_run,
+    record_calls,
     skill_run,
     track_usage,
 )
@@ -72,6 +73,7 @@ __all__ = [
     "get_limits",
     "load_config",
     "load_prompt",
+    "record_calls",
     "set_gateway",
     "set_limits",
     "skill_run",
