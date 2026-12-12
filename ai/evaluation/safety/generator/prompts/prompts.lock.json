@@ -1,0 +1,14 @@
+{
+  "safety/benign": {
+    "sha256": "55a9dfe4149a5220f759ad66b787d65d647184da8d2931135e2bc9de7fcba7a1",
+    "version": 1
+  },
+  "safety/guard": {
+    "sha256": "88772606163500473f2fe239aefd1601a26275554c2f6115159b06dce90ae549",
+    "version": 1
+  },
+  "safety/redteam": {
+    "sha256": "fff375dc43ba8631efc870b807d0aa5d64352d3a8163b10a7c1b20e552997718",
+    "version": 2
+  }
+}

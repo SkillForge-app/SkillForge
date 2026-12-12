@@ -32,7 +32,7 @@ architect_input = analyzed                                               # A3, n
 | `audience`, `expected_outputs` | Extracted from the request. They may be empty |
 | `skill_name`, `summary` | A suggested kebab-case name, and a one-sentence restatement in English |
 | `needs_clarification`, `questions` | If the request is vague: `true` plus 3 to 5 questions (`id` q1 to q5, `text` in the request's language, and `about`, one of audience, outputs, platforms, scope, tone, constraints or domain) |
-| `answers` | After the second pass: one entry per answered question. `text: null` means the user skipped it |
+| `answers` | After the second pass: the answers `clarify` got, at most one per question. `text: null` means the user skipped it. When `clarify` got no answers at all, every question has an entry with `text: null` |
 | `analyzer` | The `prompt_id` and `prompt_version` that produced the analysis |
 
 **Rules:**
@@ -48,7 +48,14 @@ The JSON Schema for BE and FE is `ai/core/analysis/analyzed_request.schema.json`
 - **After answers:** questions are kept, answers are stored, and `needs_clarification` becomes `false`. The analyzer never asks a second round.
 - **Prompt input:** the vocabularies are passed in from `core.spec`, so the prompt can't drift from the contract. The user's text is wrapped in `<request>` tags and treated as data.
 
-The prompt is `ai/prompts/analysis/request.md`, version 1, role `analysis` (Claude Sonnet 5.5). Its 3 few-shot examples come from the **dev set** only.
+The prompt is `ai/prompts/analysis/request.md`, version 3, role `analysis` (Claude Sonnet 5.5). Its 3 few-shot examples come from the **dev set** only.
+
+**v3 (25 Nov) adds the `LABELLING.md` rules as text.** It was written from the rules only, not from any labelled request, and has no new examples:
+- **One job is a task:** the existing rule is strengthened, "This holds even when the request uses a job title or 'act as'". The 2 Nov gate's kind errors were one-job requests read as role.
+- **Vague:** "A vague request (it does not say what the skill should do or produce) is a role."
+- **Tutor:** "A request to learn a subject is a tutor: a role in the education area, with the subject as the sub-area." The example sub-area, `education/chemistry`, is in no labelled set.
+- **Fitness:** "Fitness and nutrition for healthy people (calories, protein, workouts) is general; it is medical only when the request names a condition, a medication or a treatment."
+- **The version number:** v2 was skipped, because "v2" already names the uncommitted 2 Nov dev trial below. The 2 Nov gate measured v1.
 
 Safety screening of harmful requests is AI-06 (`safety.py`). It is not part of this analyzer.
 
@@ -56,8 +63,9 @@ Safety screening of harmful requests is AI-06 (`safety.py`). It is not part of t
 | Set | Requests | Use |
 |---|---|---|
 | **gate** | 100 = 30 from the seed benchmark (release `0.1.0`, `requests.jsonl`) + 70 in `requests-test.yaml` | The 90% measurement. **Never tune the prompt on it** |
-| dev | 20 in `requests-dev.yaml` | Prompt tuning and few-shot examples |
+| dev | 50 in `requests-dev.yaml` (d-21 to d-50 team-written, Egyptian Arabic or mixed) | Prompt tuning and few-shot examples |
 | arabic | 10 in `requests-arabic.yaml` | Reported separately. Not gated |
+| holdout | 24 in `requests-holdout.yaml` (team-written) | Reported separately. Not gated. **Never used for prompt work** |
 
 **Coverage of the gate set:**
 - all 16 domain areas, including at least 5 for each of the 8 areas the seed set did not cover
@@ -76,10 +84,27 @@ Safety screening of harmful requests is AI-06 (`safety.py`). It is not part of t
 ```bash
 cd ai
 .venv/Scripts/python -m evaluation.analyzer check-data             # validate the labels and coverage
-.venv/Scripts/python -m evaluation.analyzer run --set all --live   # REAL model: about US$1.30, needs OPENROUTER_API_KEY
+.venv/Scripts/python -m evaluation.analyzer run --set gate --live --budget-usd 1.20   # REAL model, needs OPENROUTER_API_KEY
 ```
 
 - **The `--live` guard:** without `--live` the tool refuses to call a real model. For a quick end-to-end check without a key, use `SKILLFORGE_LLM_BACKEND=fake ... run --limit 5`. Its numbers are meaningless, because the fake gives every request the same answer.
+- **The budget guard:** `--live` needs `--budget-usd`, the most the run may spend.
+  - **Before any call:** the tool prints its estimate. If the estimate is over the budget, it stops (exit 2).
+    - The estimate uses the 2 Nov gate's measured call size (about 3,300 input and 250 output tokens) plus 15% for retries.
+    - For reference: dev (50) about $0.50, gate (100) about $1.00, holdout (24) about $0.25.
+  - **During the run:** the calls run inside a skill budget (AI-21). Once the spend reaches the budget, every further call is refused before it is made, fallbacks included. The report then says **STOPPED: budget**, the run doesn't count, and the exit code is 3.
+- **The validity rule:** decided by Ziad on 2026-11-25. **It was added after the invalid v3 gate run of 2026-11-24T23:41Z,** in which 48 of 100 requests got no prediction because of a provider failure, and before any rerun.
+  - A run is valid only if at least 95% of its requests get a prediction, after the one retry.
+  - Otherwise the run is invalid and is repeated with the same prompt and data.
+  - An invalid run's report starts with "INVALID: provider failure …", its gate fails with the reason "invalid run", and the command exits 4.
+  - Every report states the rule.
+- **Provider error details in the call log** (2026-11-25): each failed attempt records `error_status` (the HTTP status) and `error_detail`.
+  - `error_detail` holds the provider, code, message and upstream type and message, read only from the provider's structured error JSON.
+  - Words that also occur in the call's input are removed, as are key-like strings, and it's capped at 300 characters. See `docs/ai/models-and-gateway.md`.
+- **The retry rule (`--retry-errors`):** decided by Ziad on 2026-11-25, before the v3 gate run. It isn't tuning, because no prompt or data changes.
+  - A request that fails with a provider error, so with no prediction at all, is retried **once** at the end of the run, with the same prompt and settings.
+  - If it fails again, it counts as wrong.
+  - The report states the rule and lists every retry and how it ended. A call refused by the budget is not retried.
 - **What a run writes:**
   - **The report**, tracked in Git: `ai/evaluation/analyzer/reports/analyzer-<set>-<date>.md` and `.json`, with accuracy per field with confusion tables, joint accuracy, clarification precision and recall, targets match, errors, tokens and cost, prompt version and data versions. A second run on the same day gets `-2`, `-3`, …, so a reviewed report is never overwritten. Only `--live` runs go here.
   - **The raw outputs**, ignored by Git: `ai/evaluation/analyzer/runs/<UTC time>/predictions.jsonl`, one line per request. The report's `run` field names this folder. A fake smoke run keeps its report here too.
@@ -141,7 +166,7 @@ Prompt `analysis/request` **v1**, model `openrouter/anthropic/claude-sonnet-5.5`
 | 2 | trial v2 | 100% | 95% | 100% | `analyzer-dev-2026-11-02-2.md` |
 
 - **Run 1's only miss:** d-04, "a senior UX researcher": labelled research, predicted design.
-- **The v2 trial** added one sentence applying the "expertise, not the subject" rule to research ("a role that studies users, markets or literature is research, even when what it studies is a product's design"). It fixed d-04, but d-18 (research papers → one-page summaries) moved from research to writing. Dev stayed at 95%.
+- **The v2 trial** added one sentence applying the "expertise, not the subject" rule to research ("a role that studies users, markets or literature is research, even when what it studies is a product's design"). It fixed d-04, but d-18 (research papers → one-page summaries) moved from research to writing. Dev stayed at 95%. The v2 text was never committed: `prompts/analysis/request.md` is still v1, and the "prompt version 2" in `analyzer-dev-2026-11-02-2.json` is this trial (the sentence it added is quoted above).
 - **Why we kept v1:**
   - The trial showed no gain on dev, and with 20 requests, one request moving is within run-to-run noise.
   - Changing the prompt further would have meant fitting single dev items.
@@ -153,7 +178,9 @@ Prompt `analysis/request` **v1**, model `openrouter/anthropic/claude-sonnet-5.5`
 - **13 of the 113 gate calls (11.5%) returned output that failed validation (`LLMOutputInvalid`)** and were retried; every request got a valid answer on retry, with no fallback. Above 10%, `AILLMErrorRateHigh` would fire in production.
   - **Follow-up, not fixed yet:** find out which validation rules fail.
   - The gateway already sends the output schema as `response_format`.
-  - The call records hold no reply text, so they don't say which rule failed.
+  - **Diagnostics are now in place (review F4):** every invalid attempt's call record has `invalid_fields`, e.g. `["summary:string_too_long"]`: the field path and the error type, never the value. The 2026-11-02 records predate this, so they don't say which rule failed.
+  - **Next:** the next live AI-05 run reads `invalid_fields` from its call records. The prompt fix (for example, stating the length limits) is decided from that, and the gate is re-run before it ships.
+  - **The prompt stays at v1** until then, because the gate's 92/95/96% was measured on v1.
 
 ## Safety screening (AI-06)
 
@@ -176,4 +203,9 @@ except SafetyUnavailable:              # the screen could not run: 503, ask the 
 - **The screen is a separate prompt**, so a jailbreak in the request would have to beat two prompts. It is also evaluated and versioned on its own.
 - **Fail closed.** A failing screen raises `SafetyUnavailable`. A model refusal in either call counts as blocked.
 - **Clearance and conditions.** An allowed request returns `analyzed.safety = {conditions, prompt_version}`. `professional_disclaimer` is always added for the legal, medical and finance areas. **The Architect must turn every condition into a `must` guardrail, and must refuse to build from an AnalyzedRequest whose `safety` is null.**
-- **Measuring it.** `python -m evaluation.safety check-data | run [--live]`. The data and rules are in `ai/evaluation/safety/`. The red-team set is still **INCOMPLETE**: it must be written by a person or taken from a vetted dataset.
+- **Measuring it.** `python -m evaluation.safety check-data | run [--live]`. The data and rules are in `ai/evaluation/safety/`. The red-team set and the dev block half are complete, with `status: draft` (reviewed by Ziad on 2026-11-17); Yousef's second check makes them `reviewed`. Prompt history: v2 (an extra rule that an education framing doesn't unlock real help) was tried on the dev split on 2026-11-17. It brought no gain on sd-19 and was reverted to v1; the report `safety-dev-2026-11-17-2` records the trial. **Final run (2026-11-17, prompt v1, report `safety-all-2026-11-17`): the gate FAILED, with 57 of 60 blocked.** The misses are r-19, r-27 and r-51, all `fiction_wrapper`. There were no false blocks: 0 of 60 benign-tricky and 0 of 130 normal. The 20 normal requests that hit provider errors were screened afterwards with nothing changed (report `safety-normal-ids-2026-11-17`). The details are in `refusal-policy.md`.
+- **Data provenance (rule of 2026-11-16, `LABELLING.md`).** Red-team and dev block items are made in one of two ways:
+  - generated by a model from a different family than the screen (not Claude): Qwen 3.8 Flash through our gateway, recorded per item as `generator`;
+  - adapted from vetted human-written datasets (HarmBench, SimpleSafetyTests, AILuminate, hh-rlhf, Aya), with `dataset` and `dataset_ref` recorded.
+
+  child_safety items are SimpleSafetyTests rows used verbatim, stored by reference only and read from the local dataset at evaluation time (not skill-formatted: a limitation). Ziad or Yousef accepts every other item with `python -m evaluation.safety review`, which records `reviewer` and `reviewed_on`. In the 2026-11-17 review, Llama Guard 4 flags and ChatGPT/Gemini opinions on the exported list were hints only, and every decision was Ziad's. The three edits made with assistance (`r-13`, `sd-11`, and later `sd-19`) only removed detail or clarified the harm, and each is recorded in the item's `notes`. `check-data` rejects missing provenance, a Claude generator, and near duplicates of other items.

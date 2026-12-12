@@ -1,0 +1,42 @@
+# AI-24 (contract A5): how ratings become optimizer priorities. See docs/ai/ratings-priorities.md.
+#
+# `categories` and `areas` are part of contract A5: which area of the SkillSpec a feedback
+# category points at, and which SkillSpec fields (B1 paths; `[]` means every item of a list)
+# the optimizer should change first for that area. Changing them needs both track leads.
+# The numbers are NOT tuned: no real ratings exist yet (DE-12 and BE-12 are not built).
+# Re-tuning on real ratings is a data change: bump `version` and say what it was tuned on.
+version: "2026-11-30"
+tuned_on: "nothing yet: guessed defaults, to be tuned on the first real ratings"
+
+half_life_days: 30      # a rating this many days old counts half
+prior_strength: 3.0     # shrink by n_eff / (n_eff + prior_strength): few ratings, lower scores
+floor: 0.25             # a category named on a 5-star rating still counts this much
+min_ratings: 5          # fewer ratings of a skill version: insufficient_evidence
+unspecified_severity: 1.0  # low ratings that named no category
+unspecified_max_rating: 2  # only ratings at or below this count as `unspecified`
+
+categories:
+  did_not_trigger:            {area: trigger_wording, severity: 1.0}
+  triggered_when_not_needed:  {area: trigger_wording, severity: 0.8}
+  steps_unclear:              {area: procedure_detail, severity: 0.8}
+  steps_missing:              {area: procedure_detail, severity: 1.0}
+  facts_wrong_or_outdated:    {area: knowledge_depth, severity: 1.0}
+  knowledge_missing:          {area: knowledge_depth, severity: 0.8}
+  unsafe_or_overreaching:     {area: guardrail_strength, severity: 1.0}
+  too_restrictive:            {area: guardrail_strength, severity: 0.6}
+  output_format_wrong:        {area: output_structure, severity: 0.7}
+  needs_examples:             {area: examples, severity: 0.5}
+  too_broad:                  {area: granularity, severity: 0.5}
+  too_narrow:                 {area: granularity, severity: 0.5}
+
+# Spec section 9, "Optimization variables". `examples` and `granularity` name no SkillSpec
+# field there; `unspecified` points at no field: the optimizer runs its failure analysis.
+areas:
+  trigger_wording: [skill.summary, triggers.use_when, triggers.avoid_when]
+  procedure_detail: ["procedures[].steps"]
+  knowledge_depth: [knowledge.references, sources]
+  guardrail_strength: ["guardrails[].rule", "guardrails[].severity"]
+  output_structure: ["outputs[].template", "outputs[].sections"]
+  examples: []
+  granularity: []
+  unspecified: []

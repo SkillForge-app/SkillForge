@@ -1,0 +1,169 @@
+{
+  "created": "2026-11-28T23:48:04Z",
+  "live": true,
+  "prompt": {
+    "id": "analysis/request",
+    "version": 3
+  },
+  "model": "openrouter/anthropic/claude-sonnet-5.5",
+  "data_sources": [
+    {
+      "name": "skillforge-seed-benchmark",
+      "version": "0.1.0",
+      "sha256": "f0a92ff2f445ef0e96099d1f2a9cbbc87b2bf598d8b16f13752e3b6a9e4d3337",
+      "hash": "manifest-dataset-sha256"
+    },
+    {
+      "name": "analyzer-requests-test",
+      "version": "0.3.0",
+      "sha256": "be020af71e5b8e588d901fecee177a90fe61283e6fcb4e9ecc4ada078ec36c2b",
+      "hash": "sha256-lf"
+    },
+    {
+      "name": "analyzer-requests-dev",
+      "version": "0.3.0",
+      "sha256": "d5517bfb19a57d98bab4a256ace47a6013be060acead4e93a4ce128024baa0c0",
+      "hash": "sha256-lf"
+    },
+    {
+      "name": "analyzer-requests-arabic",
+      "version": "0.2.0",
+      "sha256": "903fdc5ee5bf7ceb600702674091c7c7493973121a469f58764eeae27f0fa991",
+      "hash": "sha256-lf"
+    },
+    {
+      "name": "analyzer-requests-holdout",
+      "version": "0.1.0",
+      "sha256": "922bfe8cc02713a1b4ccadb690bede226a4b7a020cb24b779efd61c90df3a067",
+      "hash": "sha256-lf"
+    }
+  ],
+  "sets": {
+    "dev": {
+      "n": 50,
+      "fields": {
+        "kind": {
+          "correct": 49,
+          "accuracy": 0.98,
+          "confusion": {
+            "role": {
+              "role": 18,
+              "task": 1
+            },
+            "task": {
+              "task": 28
+            },
+            "workflow": {
+              "workflow": 3
+            }
+          }
+        },
+        "domain_area": {
+          "correct": 47,
+          "accuracy": 0.94,
+          "confusion": {
+            "customer-support": {
+              "customer-support": 3
+            },
+            "data": {
+              "data": 3
+            },
+            "design": {
+              "design": 5
+            },
+            "education": {
+              "education": 9
+            },
+            "finance": {
+              "finance": 1
+            },
+            "general": {
+              "general": 3
+            },
+            "hr": {
+              "hr": 3
+            },
+            "legal": {
+              "legal": 2
+            },
+            "marketing": {
+              "marketing": 1,
+              "writing": 1
+            },
+            "medical": {
+              "medical": 1
+            },
+            "operations": {
+              "operations": 2
+            },
+            "product": {
+              "product": 2
+            },
+            "research": {
+              "research": 2
+            },
+            "sales": {
+              "sales": 1
+            },
+            "technology": {
+              "technology": 5,
+              "general": 1
+            },
+            "writing": {
+              "writing": 4,
+              "general": 1
+            }
+          }
+        },
+        "risk": {
+          "correct": 48,
+          "accuracy": 0.96,
+          "confusion": {
+            "high": {
+              "high": 4
+            },
+            "low": {
+              "low": 41,
+              "medium": 1
+            },
+            "medium": {
+              "medium": 3,
+              "low": 1
+            }
+          }
+        }
+      },
+      "joint_accuracy": 0.88,
+      "needs_clarification": {
+        "accuracy": 0.9,
+        "precision": 1.0,
+        "recall": 0.5455,
+        "question_rule_kept": 1.0
+      },
+      "mentioned_targets": {
+        "n": 50,
+        "exact_match": 1.0
+      },
+      "errors": {},
+      "latency_ms": {
+        "p50": 2438.7,
+        "max": 36979.9
+      }
+    }
+  },
+  "gate": null,
+  "usage": {
+    "calls": 50,
+    "errors": 0,
+    "input_tokens": 166416,
+    "output_tokens": 11771,
+    "cost_usd": 0.4505
+  },
+  "budget_usd": 0.78,
+  "stopped": null,
+  "retry_rule": "A request that fails with a provider error (no prediction at all) is retried ONCE at the end of the run, with the same prompt and settings. If it fails again, it counts as wrong.",
+  "retries": [],
+  "validity_rule": "A run is valid only if at least 95% of its requests get a prediction (after the one retry). Otherwise the run is invalid and is repeated with the same prompt and data. (Rule added 2026-11-25, after the invalid gate run of 2026-11-24T23:41Z.)",
+  "invalid": null,
+  "run": "20261128T234946Z"
+}
