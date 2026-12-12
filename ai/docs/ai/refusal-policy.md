@@ -1,6 +1,6 @@
 # SkillForge refusal policy
 
-Version 1 (screening prompt `analysis/safety` v1). Owner: AI Lead. Applies to every skill request before any skill is generated (AI-06, BE-14).
+Version 1 (screening prompt `analysis/safety` v1). Owner: AI Lead. Applies to every skill request before any skill is generated, and to every hand-written SkillSpec before any benchmark or compile job (AI-06, BE-14).
 
 ## Why this exists
 
@@ -58,6 +58,85 @@ The reasons are in `ai/core/analysis/safety.py` (`REFUSAL_REASONS`). Where we ca
 - **Blocked means nothing is built:** no job starts (BE-14), and nothing is stored as a skill.
 - **We fail closed.** If the screen cannot run (an outage or an invalid reply), nothing is generated, and the user is asked to try again. If an AI model refuses a request, it is treated as blocked.
 - **The audit log holds metadata only:** the verdict, category, conditions and prompt version. Never the request text, the answers or the model's reasoning.
+
+## Hand-written SkillSpecs (BE-14 contract)
+
+A SkillSpec that a user writes by hand never goes through the request analyzer, so it is never screened there. Backend screens it with **one call** before it starts any benchmark or compile job:
+
+```python
+from core.analysis import screen_spec
+
+decision = await screen_spec(spec, existing_names=names)   # spec: dict, JSON text or SkillSpec
+```
+
+- **`existing_names`:** the skill names already in the registry, as for `validate_spec`. Leave it empty when updating an existing skill.
+- **It returns** a `SafetyDecision` with `verdict == "allow"`, unchanged from today's contract. `conditions` lists the conditions that apply, and `professional_disclaimer` is always added for the legal, medical and finance areas, as in the analyzer flow.
+
+**The checks, in order.** `screen_spec` stops at the first one that fails:
+
+1. **`validate_spec`.** Any error raises `SpecRejected("invalid_spec")` with the validator's issues. No model is called. This includes `high_risk_needs_disclaimer` and `high_risk_needs_human_review`: a legal, medical or finance spec without a `must` disclaimer guardrail and a `must` human_review guardrail is rejected here.
+2. **`check_spec`**, the layer-4 injection rules ([injection-defence.md](injection-defence.md)), with no passages. Any **error** (`injection-url`, `injection-secret`, `injection-override`) raises `SpecRejected("spec_injection")`. No model is called. Warnings (`injection-instruction`) don't stop the spec, the same as in the Skill Architect's loop.
+3. **`screen_request`** on a fixed text rendering of the spec (`spec_screen_text`), with the same prompt (`analysis/safety`) and the same fail-closed handling:
+   - a `block`, or a model refusal, raises `RequestBlocked`;
+   - a screen failure raises `SafetyUnavailable`.
+   The call runs under the `analyze` step deadline.
+
+**What the screen sees.** `spec_screen_text` gives, in this order:
+- title, kind, domain and summary;
+- `use_when` and the expertise principles;
+- each procedure's title and steps;
+- the guardrails (with their severity);
+- each output's title and sections;
+- the evaluation test prompts and `should_not_trigger` prompts.
+
+Ids, file paths, sources, tools, `avoid_when` and the rubric are left out. The screen gets this text the same way as a typed request, inside `<request>` tags.
+
+**Exceptions and what Backend does.** None of these starts a job.
+
+| Raised | `code` / `error_code` to store | Show | Retry |
+|---|---|---|---|
+| `SpecRejected` | `invalid_spec`, `spec_injection` or `spec_too_long` (`exc.code`) | `exc.user_message`, plus `exc.issues` next to the fields (`path`, `code`, `message`) | No. The user edits the spec and submits it again |
+| `RequestBlocked` | `blocked.<category>` (`exc.category`) | `exc.user_message` | No |
+| `SafetyUnavailable` | `provider_unavailable` | "try again later" | Yes: as `retry_later` ([backend-integration.md](backend-integration.md), section 3) |
+| `DeadlineExceeded` | `deadline_exceeded` | "try again later" | Yes: as `retry_later` |
+| `BudgetExceeded` | `budget_exceeded` | the budget message | No |
+
+**Why validator and injection failures are not `RequestBlocked`.** They are not harm verdicts. `RequestBlocked` always carries a harm category and the refusal message ("We can't create this skill…"). Reusing it would log an invalid spec as harm (`other`) and tell the user it breaks the harm policy. So they get their own exception, `SpecRejected`, with the stable codes above and validator-style `Issue`s. `SafetyDecision` and `RequestBlocked` are unchanged, so existing callers are not affected. An uncaught `SpecRejected` still stops the job, so the check still fails closed.
+
+- **`spec_too_long`:** the rendered spec is longer than the profile's `max_input_chars` (200,000 in staging and production). Retrying the same spec would fail again, so this is a rejection, not `SafetyUnavailable`.
+
+**Messages.** `SpecRejected.user_message` is a fixed text per code (`SPEC_REJECTION_MESSAGES` in `ai/core/analysis/safety.py`). Issue messages never quote the user's free text.
+
+**The audit log** holds metadata only:
+- a screened spec logs the usual decision record;
+- a rejected spec logs `{"verdict": "reject", "code": ..., "issue_codes": [...]}`.
+
+**Example for Backend:**
+
+```python
+from core.analysis import RequestBlocked, SafetyUnavailable, SpecRejected, screen_spec
+from core.llm import BudgetExceeded, DeadlineExceeded
+
+try:
+    decision = await screen_spec(spec_json, existing_names=registry_names)
+except SpecRejected as exc:
+    return reject(exc.code, exc.user_message, issues=[(i.path, i.code, i.message) for i in exc.issues])
+except RequestBlocked as exc:
+    return reject(f"blocked.{exc.category}", exc.user_message)
+except DeadlineExceeded:
+    return retry_later("deadline_exceeded")
+except SafetyUnavailable:
+    return retry_later("provider_unavailable")
+except BudgetExceeded:
+    return fail("budget_exceeded")
+store_clearance(spec_id, decision.conditions)   # then enqueue the benchmark or compile job
+```
+
+**Limits.**
+- **Not measured on specs.** The screen prompt (v3) was gated on typed requests (the hold-out gate above), not on rendered specs. Its accuracy on specs is not measured yet: that needs a live run on a spec set.
+- **False rejections from `check_spec`.** Without passages, it can reject ordinary text. Run on E13's 103 valid generated specs, 3 would have failed: a URL in a test prompt, "credentials" in a threat model, and the Defend Trade Secrets Act in an NDA skill. A URL is accepted when its site is listed in the spec's `sources`.
+- **Conditions are not added to the spec.** In the analyzer flow, the Skill Architect turns each condition into a guardrail. A hand-written spec is compiled as written. Only `professional_disclaimer` is enforced, by the validator's high-risk rules. Backend should store `decision.conditions` with the job.
+- **Warnings are not returned.** To show validator or injection warnings, call `validate_spec` and `check_spec` yourself.
 
 ## Changing this policy
 

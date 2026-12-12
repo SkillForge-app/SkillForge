@@ -1,6 +1,7 @@
 """Request Analyzer (AI-05) and its output, AnalyzedRequest (contract A3).
 
     from core.analysis import screen_and_analyze, answer_questions_safely, AnalyzedRequest
+    from core.analysis import screen_spec       # a hand-written SkillSpec (BE-14)
     from core.analysis import check_gap        # Gap Checker (AI-08): does the skill exist?
 
 See docs/ai/request-analyzer.md and docs/ai/gap-checker.md.
@@ -25,10 +26,13 @@ from core.analysis.safety import (
     RequestBlocked,
     SafetyDecision,
     SafetyUnavailable,
+    SpecRejected,
     answer_questions_safely,
     refusal_message,
     screen_and_analyze,
     screen_request,
+    screen_spec,
+    spec_screen_text,
 )
 from core.analysis.types import (
     HARM_CATEGORIES,
@@ -70,10 +74,13 @@ __all__ = [
     "SafetyCondition",
     "SafetyDecision",
     "SafetyUnavailable",
+    "SpecRejected",
     "answer_questions_safely",
     "refusal_message",
     "screen_and_analyze",
     "screen_request",
+    "screen_spec",
+    "spec_screen_text",
     "MAX_QUESTIONS",
     "MIN_QUESTIONS",
     "PROMPT_ID",

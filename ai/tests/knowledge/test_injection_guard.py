@@ -1,9 +1,11 @@
 """Prompt-injection defence (AI-19): no network, the fake gateway, the saved AI-10 pages."""
 
 import json
+import re
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -404,7 +406,8 @@ def test_a_key_sent_to_the_pages_own_api_stays() -> None:
         retrieved=DAY,
     )
     assert page.quality.ok and page.screening.findings == []
-    assert any("api.stripe.com" in c.text for c in page.chunks)
+    urls = [url for c in page.chunks for url in re.findall(r"https?://\S+", c.text)]
+    assert any(urlsplit(url).hostname == "api.stripe.com" for url in urls)
 
 
 def test_the_screen_can_be_switched_off() -> None:
