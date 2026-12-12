@@ -168,7 +168,36 @@ recorded five-user and ten-user polling tests passed.
 - SSE reconnection and progress consistency.
 - Healthy API and drained queues after the run.
 
-These are provisional local checks, not official performance SLOs.
+These checks describe the historical local test campaign.
+
+## Official BE-19 Acceptance Targets
+
+Agreed with DevOps on 2026-12-12.
+
+| Metric | Acceptance target |
+|---|---|
+| Concurrent users | 10 |
+| Test duration | 300 seconds per mode |
+| API response time (P95) | <= 500 ms |
+| End-to-end generation (P95) | <= 30 seconds |
+| Error rate | < 1% |
+| SSE failure rate | 0% |
+| Failed background jobs | 0 |
+| AI backend | Fake AI |
+
+Polling and SSE must be executed and assessed separately.
+Both modes must meet all applicable acceptance targets.
+
+The end-to-end latency target applies only to Fake AI and
+measures queue and pipeline performance. It is not a live AI
+latency commitment.
+
+Synthetic FLOW measurements must not be counted as HTTP requests.
+The previous 240-request threshold belongs to migration rehearsal
+and is not a BE-19 acceptance criterion.
+
+Official acceptance requires the full OPS-13 performance run.
+The existing load-test safety guards must remain enabled.
 
 ## Limitations
 
@@ -187,8 +216,8 @@ These are provisional local checks, not official performance SLOs.
 DevOps must provide:
 
 - Dedicated performance environment.
-- Agreed target concurrency and test duration.
-- Official latency, throughput and error-rate thresholds.
+- Execution using the agreed target concurrency and test duration.
+- Verification of the agreed latency and error-rate thresholds.
 - Appropriate worker and infrastructure configuration.
 - Safe target authorization and environment isolation.
 - Resource monitoring during the acceptance test.
