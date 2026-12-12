@@ -1,13 +1,11 @@
 """Generate one SkillSpec candidate from an AI-24 priority row."""
 
-import html
 import json
 from collections.abc import Mapping
 from typing import Any
 
 from core.agents.spec_draft import SkillSpecCitedResponse, nest_references
 from core.analysis import screen_spec
-from core.knowledge import UNTRUSTED_DATA_RULE
 from core.llm import complete
 from core.optimizer.candidate import validate_candidate
 from core.optimizer.priorities import OptimizationWorkItem
@@ -21,7 +19,22 @@ class CandidateGenerationError(ValueError):
 
 
 def _untrusted_block(name: str, value: str) -> str:
-    return f"<untrusted_{name}>\n{html.escape(value, quote=False)}\n</untrusted_{name}>"
+    closing_tag = f"</untrusted_{name}>"
+    escaped_closing_tag = closing_tag.replace("</", "<\\/", 1)
+    return f"<untrusted_{name}>\n{value.replace(closing_tag, escaped_closing_tag)}\n{closing_tag}"
+
+
+def _restore_block_delimiters(value: Any) -> Any:
+    if isinstance(value, str):
+        for name in ("skill_spec", "priority", "benchmark_analysis"):
+            closing_tag = f"</untrusted_{name}>"
+            value = value.replace(closing_tag.replace("</", "<\\/", 1), closing_tag)
+        return value
+    if isinstance(value, list):
+        return [_restore_block_delimiters(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _restore_block_delimiters(item) for key, item in value.items()}
+    return value
 
 
 def _merge_response(original: SkillSpec, reply: Mapping[str, Any]) -> dict[str, Any]:
@@ -59,14 +72,14 @@ async def generate_candidate(
     response = await complete(
         PROMPT_ID,
         {
-            "untrusted_rule": UNTRUSTED_DATA_RULE,
             "spec_block": _untrusted_block("skill_spec", spec_json),
             "priority_block": _untrusted_block("priority", priority_json),
             "analysis_block": _untrusted_block("benchmark_analysis", analysis_json),
         },
         SkillSpecCitedResponse,
     )
-    candidate_data = _merge_response(original, response.model_dump(mode="json"))
+    reply = _restore_block_delimiters(response.model_dump(mode="json"))
+    candidate_data = _merge_response(original, reply)
     candidate = validate_candidate(original, candidate_data)
     await screen_spec(candidate)
     return candidate

@@ -2,7 +2,7 @@
 
 Owner: Track B (written by the AI Lead, who took it over from Yousef on 2026-12-07). This page is Track B's part of AI-22: "Model and prompt documentation: models used, limits, known failure cases". It covers the prompts that write a skill (`architect/*`, `writers/*`) and the evaluation prompts (`evaluation/*`). Track A's part is [models-and-gateway.md](models-and-gateway.md): the gateway, the prompt file format, the model roles, the limits every call shares and the failure cases of the gateway itself. Read that page first for anything a prompt inherits from its role.
 
-**What this page describes (2026-12-07).** `origin/AI` after #68 (AI-20) and #72 (AI-17, E18). Every fact cites a file and line, `path:line`, with paths relative to `ai/`, or an experiment of `evaluation/experiments.yaml` (E13, E15, ...; see [experiments.md](experiments.md)). Where nothing in the repository says, this page says so instead of guessing.
+**What this page describes (2026-12-12).** The AI-23 `optimizer/revise` entry documents work in progress on branch `ai-23-optimizer` and PR #107; AI-23 remains unmerged pending review. Other measured prompt facts retain their cited source lines and experiments in `evaluation/experiments.yaml` (E13, E15, ...; see [experiments.md](experiments.md)). Where nothing in the repository says, this page says so instead of guessing.
 
 ## The prompts at a glance
 
@@ -16,10 +16,11 @@ Owner: Track B (written by the AI Lead, who took it over from Yousef on 2026-12-
 | `writers/triggers` | Write the trigger description (AI-14) | `writer` (Haiku 5.5) | 2 | `DescriptionDraft` | E15 (v1), E17 (v2); accuracy of v1's output in E18 |
 | `evaluation/answer` | Answer a benchmark request with or without the skill (AI-16) | `default` (Sonnet 5.5) | 2 | `GeneratedAnswer` | no registered run |
 | `evaluation/judge` | Grade one answer against the rubric (AI-16) | `judge` (Sonnet 5.5) | 1 | `JudgeResult` | no registered run; calibration pending |
+| `optimizer/revise` | Revise one SkillSpec using an AI-24 priority (AI-23) | `architect` (Sonnet 5.5) | 2 | `SkillSpecCitedResponse` | not measured; live evaluation pending |
 | `evaluation/ai15_refine` | Refine the wording of a compiled skill file (AI-15) | `architect` (Sonnet 5.5) | 2 | `RefinedMarkdown` | no registered run |
 | `evaluation/trigger` | Decide whether a description should load a skill for a request (AI-17) | `judge` (Sonnet 5.5) | 2 | `TriggerDecision` | E18 |
 
-Sources for the table: each prompt's `model_role` is line 4 of its file (`prompts/<id>.md:4`); the roles' models are `core/llm/models.yaml:34-40` (`default`), `:61-68` (`architect`), `:73-79` (`writer`), `:91-97` (`judge`); the versions are `prompts/prompts.lock.json:12` (`architect/generate`), `:16` (`generate-cited`), `:20` (`repair`), `:24` (`repair-cited`), `:28` (`evaluation/ai15_refine`), `:32` (`evaluation/answer`), `:36` (`evaluation/judge`), `:40` (`evaluation/trigger`), `:48` (`writers/references`), `:52` (`writers/triggers`). The schemas and evidence are in each section below.
+Sources for the table: each prompt's `model_role` is line 4 of its file (`prompts/<id>.md:4`); the roles' models are `core/llm/models.yaml:34-40` (`default`), `:61-68` (`architect`), `:73-79` (`writer`), `:91-97` (`judge`); the versions are `prompts/prompts.lock.json:12` (`architect/generate`), `:16` (`generate-cited`), `:20` (`repair`), `:24` (`repair-cited`), `:28` (`evaluation/ai15_refine`), `:32` (`evaluation/answer`), `:36` (`evaluation/judge`), `:40` (`evaluation/trigger`), `:48` (`optimizer/revise`), `:52` (`writers/references`), `:56` (`writers/triggers`). The schemas and evidence are in each section below.
 
 Every role above falls back to a model at least as strong, never a weaker one (`core/llm/models.yaml:12-19`; chains in [models-and-gateway.md](models-and-gateway.md#fallback-chains-ai-21)). No role sets `temperature` or `reasoning_effort` (`core/llm/models.yaml:21-25`; the roles at `:33-118`).
 
@@ -119,6 +120,14 @@ The evaluation prompts measure the result: `evaluation/answer` and `evaluation/j
 - **Output:** `JudgeResult`: one score per rubric item, each `rubric_id` (the item's `id`), `passed` and a rationale of at most 1000 characters; duplicate ids are refused (`evaluation/harness/evaluate.py:33-51`). The code then requires exactly the rubric's ids, none missing and none extra, or the prompt fails (`evaluation/harness/evaluate.py:175-182`, `:321-326`).
 - **Limits:** calibration passes at 80% agreement with the human labels (`evaluation/harness/evaluate.py:24`); Cohen's kappa is reported, not gated ([ai-16-human-labeling.md](ai-16-human-labeling.md), line 61).
 - **Known failure cases:** **AI-16 judge calibration is still pending.** No calibration run is registered; every benchmark report starts as `not_calibrated` until a separate calibration against reviewed human labels runs ([ai-16-report-contract.md](ai-16-report-contract.md), lines 17-21), and the human labels do not exist yet ([ai-16-human-labeling.md](ai-16-human-labeling.md), lines 5-8). E18 did not measure it either (`evaluation/experiments.yaml:1006`). Until it runs, the judge's scores are unvalidated.
+
+### `optimizer/revise` v2
+
+- **Purpose:** revise one SkillSpec using a ranked AI-24 priority (`prompts/optimizer/revise.md:8-15`; `core/optimizer/generate.py:52-85`).
+- **Role and model:** `architect` (`prompts/optimizer/revise.md:4`): Sonnet 5.5 (`core/llm/models.yaml:61-68`).
+- **Inputs:** the existing SkillSpec, priority row, and optional AI-16 benchmark failure analysis. Each is supplied in a named untrusted block; the prompt treats their contents as data, not instructions (`prompts/optimizer/revise.md:11-32`; `core/optimizer/generate.py:69-80`).
+- **Output:** one complete `SkillSpecCitedResponse`; the caller restores fields not written by the model, validates identity and mandatory guardrails, then runs `screen_spec` before returning the candidate (`core/agents/spec_draft.py:19-25`; `core/optimizer/generate.py:81-85`).
+- **Limits and evidence:** one candidate-generation call plus a safety-screen call. No live AI-23 evaluation has been run; fake responses are smoke tests only.
 
 ### `evaluation/ai15_refine` v2
 

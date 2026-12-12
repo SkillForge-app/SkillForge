@@ -44,8 +44,8 @@
     "version": 1
   },
   "optimizer/revise": {
-    "sha256": "116ec9ca1237d050638afacc97c7927cf0412d47a74ee79e73afae52e00bcd28",
-    "version": 1
+    "sha256": "89441ad235f4e9d98e92be68e35de4c2a7c7aee1f16462e41787f813c89892e7",
+    "version": 2
   },
   "writers/references": {
     "sha256": "48b21a8ba00db557809045c16ebede22f69d3c3dc4d414764703049ef11721fc",
