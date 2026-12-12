@@ -27,8 +27,10 @@ from core.llm import (
     DeadlineExceeded,
     FakeGateway,
     LLMInputError,
+    LLMInputTooLong,
     LLMRefused,
     LLMUnavailable,
+    PromptInputError,
     use_fake,
 )
 from core.llm.limits import Limits, set_limits
@@ -215,12 +217,46 @@ async def test_screen_outage_fails_closed(fake: FakeGateway) -> None:
         await screen_spec(example())
 
 
+@pytest.fixture
+def tiny_input_limit() -> Iterator[None]:
+    previous = set_limits(Limits(max_input_chars=20))
+    yield
+    set_limits(previous)
+
+
+@pytest.mark.usefixtures("tiny_input_limit")
 async def test_too_long_for_the_screen_is_a_rejection_not_an_outage(fake: FakeGateway) -> None:
-    fake.register_error("analysis/safety", LLMInputError("the prompt is too long"))
+    """The real overflow: the gateway's max_input_chars check (check_input_size) refuses it."""
+    fake.register("analysis/safety", allow())
     with pytest.raises(SpecRejected) as info:
         await screen_spec(example())
     assert info.value.code == "spec_too_long"
     assert [i.code for i in info.value.issues] == ["spec_too_long"]
+    assert isinstance(info.value.__cause__, SafetyUnavailable)
+    assert isinstance(info.value.__cause__.__cause__, LLMInputTooLong)
+    assert screen_calls(fake) == []  # refused before any call
+
+
+async def test_a_scripted_size_overflow_is_spec_too_long(fake: FakeGateway) -> None:
+    fake.register_error("analysis/safety", LLMInputTooLong("the prompt is too long"))
+    with pytest.raises(SpecRejected) as info:
+        await screen_spec(example())
+    assert info.value.code == "spec_too_long"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [LLMInputError("bad input"), PromptInputError("analysis/safety: missing inputs")],
+    ids=["LLMInputError", "PromptInputError"],
+)
+async def test_another_input_error_fails_closed_not_rejected(
+    fake: FakeGateway, error: LLMInputError
+) -> None:
+    """Only the size overflow is the user's to fix: any other input error is SafetyUnavailable."""
+    fake.register_error("analysis/safety", error)
+    with pytest.raises(SafetyUnavailable) as info:
+        await screen_spec(example())
+    assert info.value.__cause__ is error
 
 
 async def test_budget_exceeded_is_raised_as_is(fake: FakeGateway) -> None:
