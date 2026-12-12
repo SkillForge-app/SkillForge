@@ -10,13 +10,13 @@
 # FAKE MODE INSIDE THE CONTAINERS (and refuse to run otherwise), run Locust for the profile while
 # sampling `docker stats`, wait for the queues to drain, check job integrity and fake mode again, save
 # Prometheus query results and a summary, then tear down. Results: devops/perf/results/<time>-<profile>/.
-# Exit 0 only when the run met the target load (README.md, "Target").
+# Exit 0 only when the run met the pass criteria (README.md, "Pass criteria").
 #
 # There is no live mode and no way to ask for one: any other argument is refused.
 #
 # Settings (optional; any change to the load makes the run's profile "custom", not comparable):
 #   PERF_USERS, PERF_SPAWN_RATE, PERF_RUN_TIME (Locust's --run-time), PERF_MODE (sse | polling)
-#   PERF_MIN_REQUESTS   the target's HTTP request count (default 240)
+#   PERF_MIN_REQUESTS   the minimum HTTP request count (default 240: an interim floor, README.md)
 #   PERF_BACKEND_REF    another full backend/ commit SHA than sources.env's (also makes the run custom)
 #   PERF_KEEP=1         leave the stack up after the run (Grafana on 127.0.0.1:3002); `run.sh down` later
 set -euo pipefail

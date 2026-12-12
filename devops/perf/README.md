@@ -33,7 +33,7 @@ is installed on the host. The first run builds the images and downloads the embe
 66 MB, sha256-checked), which takes about 10 more minutes. After that the images and the model are
 cached.
 
-`run.sh` exits 0 only when the run met the **target** below. Each run's files go to
+`run.sh` exits 0 only when the run met the **pass criteria** below. Each run's files go to
 `devops/perf/results/<UTC time>-<profile>/`, which git ignores (BE-19 says raw reports stay out of git):
 
 | File | Contents |
@@ -104,7 +104,7 @@ used about 2.4 CPUs between them. The api and both workers fit on a 4-vCPU GitHu
 | Profile | Mode | Users | Spawn rate | Run time | Stop timeout | Used for |
 |---|---|---:|---:|---:|---:|---|
 | `full` | SSE | 5 | 1/s | 180 s | 150 s | The baseline; Backend's "SSE 5 users" run, same settings |
-| `short` | SSE | 3 | 1/s | 120 s | 150 s | CI (`perf.yml`); 120 s leaves margin over the 240-request target on a slower runner (90 s gave 281 here) |
+| `short` | SSE | 3 | 1/s | 120 s | 150 s | CI (`perf.yml`); 120 s leaves margin over the 240-request floor on a slower runner (90 s gave 281 here) |
 
 SSE mode is the default because it covers more than polling: the locustfile drops every stream after
 its first event and resumes with `Last-Event-ID`. It then checks that the streamed progress equals the
@@ -112,12 +112,12 @@ final snapshot. `PERF_MODE=polling`, `PERF_USERS`, `PERF_SPAWN_RATE`, `PERF_RUN_
 `PERF_BACKEND_REF` override a profile, and the run is then labelled `custom`, so it is not compared
 with the baseline by mistake.
 
-## Target
+## Pass criteria
 
 This is what `run.sh` checks (exit 0 only if all hold):
 
-- **At least 240 HTTP requests and no failures.** This is the target agreed from Backend's numbers.
-  Only real HTTP requests count. The locustfile's `FLOW` events (end-to-end, design and compilation
+- **At least 240 HTTP requests and no failures.** This is an interim floor, not a load target (see
+  the note below). Only real HTTP requests count. The locustfile's `FLOW` events (end-to-end, design and compilation
   completions) are synthetic and are not counted (BE-19, "Limitations").
 - No failed flows and no Locust exceptions; Locust itself exits 0.
 - In SSE mode, no failed streams, and every completed generation verified its reconnect.
@@ -125,10 +125,16 @@ This is what `run.sh` checks (exit 0 only if all hold):
 - Afterwards, the queues drained within 2 minutes, with no failed design runs, compilations or jobs.
 - Fake mode is verified again after the load.
 
-> Source note: 240 requests with no failures is the target from the OPS-13 task. I didn't find it in
-> `backend/docs/performance-testing.md` or in #80 or #83. Backend should confirm it when they read
-> this. BE-19's "Dependency: OPS-13" still asks DevOps for official latency and throughput thresholds.
-> The baseline below gives the numbers to set them from.
+> **Where 240 comes from.** The 240 requests with no failures came from Backend's migration test, not
+> from a load target. Nobody chose it as the load this environment must carry. `run.sh` uses it only as
+> an interim floor, so a run that did too little work can't pass. **Backend will confirm the real
+> target**, along with the latency and throughput thresholds BE-19's "Dependency: OPS-13" asks for.
+> When they do:
+>
+> - change `PERF_MIN_REQUESTS`'s default in `run.sh`, and the other checks if needed;
+> - update this section in the same PR.
+>
+> The baseline below gives the numbers to set the thresholds from.
 
 ## Baseline (done-when evidence)
 
@@ -145,7 +151,7 @@ Result: **PASSED.**
 | Measure | Value |
 |---|---:|
 | Load | SSE, 5 users, spawn 1/s, 180 s (195 s with the graceful stop) |
-| HTTP requests | **573** (target ≥ 240) |
+| HTTP requests | **573** (interim floor ≥ 240) |
 | HTTP failures / error rate | **0 / 0.00%** |
 | HTTP throughput | **2.94 req/s** |
 | HTTP latency p50 / p95 / p99 (client) | **34 ms / 129 ms / 760 ms** |
@@ -208,7 +214,7 @@ The next lever is more workers, not a faster API: `docker compose ... up --scale
    compares with CI runs, so keep the first green `perf.yml` run of each profile as the runner
    baseline. The `environment.txt` of the two runs must agree on profile, host CPUs and memory.
    Different code (backend ref, `ai/` tree) is what you are measuring.
-2. **The target is the gate.** A run that fails it is a regression, whatever its latency.
+2. **The pass criteria are the gate.** A run that fails them is a regression, whatever its latency.
 3. **Then compare `summary.json`** with the baseline. These are signals to investigate. They are
    starting values set from one baseline run, so tighten them once a few runs show the run-to-run
    noise:

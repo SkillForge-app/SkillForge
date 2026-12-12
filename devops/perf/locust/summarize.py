@@ -5,7 +5,7 @@ Prometheus is reachable), called by devops/perf/run.sh:
     python /app/perf/summarize.py /results <locust exit code> <minimum HTTP requests>
 
 Writes /results/prometheus/*.json (raw query results), /results/summary.json and /results/summary.md.
-Exits 0 only when the target load passed: Locust exited 0, at least <minimum> HTTP requests, no HTTP
+Exits 0 only when the pass criteria held: Locust exited 0, at least <minimum> HTTP requests, no HTTP
 or flow failures, no exceptions, and every SSE completion verified its reconnect.
 """
 
