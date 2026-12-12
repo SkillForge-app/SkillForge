@@ -83,8 +83,8 @@ def main() -> int:
     bad = []
     for mount in mounts:
         dest, kind = mount["Destination"], mount["Type"]
-        secret = kind == "bind" and re.fullmatch(r"/run/secrets/[a-z]+_api_key", dest)
-        if secret and not mount["RW"]:
+        api_file = kind == "bind" and re.fullmatch(r"/run/secrets/[a-z]+_api_key", dest)
+        if api_file and not mount["RW"]:
             continue
         if kind == "tmpfs" and dest == "/work":
             continue
@@ -122,14 +122,14 @@ def main() -> int:
     env = box["Config"]["Env"]
     # Not secrets: SANDBOX_KEYS holds key names; GPG_KEY is the official Python image's public
     # release-signing key fingerprint (set by the base image, the same in every python:* image).
-    not_secret = {"SANDBOX_KEYS", "GPG_KEY"}
-    secretish = [e.split("=", 1)[0] for e in env
-                 if re.search(r"KEY|TOKEN|SECRET|PASSWORD", e.split("=", 1)[0])
-                 and e.split("=", 1)[0] not in not_secret]  # fmt: skip
+    allowed_names = {"SANDBOX_KEYS", "GPG_KEY"}
+    flagged = [e.split("=", 1)[0] for e in env
+               if re.search(r"KEY|TOKEN|SECRET|PASSWORD", e.split("=", 1)[0])
+               and e.split("=", 1)[0] not in allowed_names]  # fmt: skip
     record(
         "no key in the container's configuration (environment)",
-        not secretish,
-        f"variables named like secrets: {secretish or 'none'}; SANDBOX_KEYS="
+        not flagged,
+        f"variables named like secrets: {flagged or 'none'}; SANDBOX_KEYS="
         + next((e.split("=", 1)[1] for e in env if e.startswith("SANDBOX_KEYS=")), "unset"),
     )
     canary = args.canary_file.read_text(encoding="utf-8").strip()

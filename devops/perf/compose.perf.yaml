@@ -1,0 +1,226 @@
+# The performance environment (OPS-13): an overlay on the root compose.yaml, used through
+# devops/perf/run.sh, never on its own:
+#   docker compose -p skillforge-perf --env-file devops/perf/perf.env \
+#     -f compose.yaml -f devops/perf/compose.perf.yaml --profile api --profile worker --profile perf ...
+# Relative paths resolve against the repo root (the folder of the first file). How to run it and the
+# baseline: devops/perf/README.md.
+#
+# What it changes, and why:
+#   - Its own project (skillforge-perf): its own disposable PostgreSQL, Redis and artifacts volumes,
+#     and its own images (SKILLFORGE_IMAGE_TAG=perf-<backend sha>), so a dev stack is never touched.
+#   - Fixed CPU and memory limits on every service, no swap: runs are comparable on the same host class.
+#   - Fake LLM mode forced: literal values, not ${...}, so no shell or .env can turn it off; the worker
+#     gets no OpenRouter key secret at all.
+#   - No way out: the api and both workers sit only on `perf-internal`, an internal network with no
+#     route to the internet, so even a wrong mode could not reach a model provider. run.sh checks all
+#     of this inside the running containers before any load starts, and refuses to run otherwise.
+#   - The api listens on 8019 (BE-19's locustfile accepts only http://127.0.0.1:8019) and publishes no
+#     port; Locust shares its network namespace, so 127.0.0.1:8019 is the api itself, with no proxy.
+#   - Prometheus (scraping the api's /metrics and the RQ queue every 5 s) and Grafana, on ports of
+#     their own, next to any monitoring stack.
+
+# Fake LLM mode, for every service that runs Backend's or AI's code.
+x-fake-llm: &fake-llm
+  SKILLFORGE_PIPELINE: fake
+  SKILLFORGE_LLM_BACKEND: fake
+  PACKAGE_STORAGE_ENABLED: "false"
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  # ---------------------------------------------------------------- data: own volumes, no host ports
+  postgres:
+    ports: !reset []
+    networks: [default, perf-internal]
+    cpus: 1.0
+    mem_limit: 1g
+    memswap_limit: 1g
+
+  redis:
+    ports: !reset []
+    networks: [default, perf-internal]
+    cpus: 0.5
+    mem_limit: 256m
+    memswap_limit: 256m
+
+  # ---------------------------------------------------------------- app: fake mode, no way out
+  migrate:
+    environment:
+      <<: *fake-llm
+    networks: [perf-internal]
+
+  api:
+    environment:
+      <<: *fake-llm
+      # Random per run (run.sh), at least 32 bytes and different: Backend's BE-20 rules. A disposable
+      # stack, so they are plain environment here; after #94 the api also reads them as compose secrets
+      # under the same names, which run.sh exports too.
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?run devops/perf/run.sh}
+      SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:?run devops/perf/run.sh}
+      APP_ENV: development
+    # The image's command (python.Dockerfile, api target) on port 8019 instead of 8000.
+    command:
+      - sh
+      - -c
+      - >-
+        trusted="$$(python /usr/local/lib/compose_subnets.py)"
+        && exec uvicorn backend.app.main:app --host 0.0.0.0 --port 8019
+        --proxy-headers --forwarded-allow-ips "$$trusted" --no-server-header
+    ports: !reset []
+    networks: [perf-internal]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8019/health', timeout=4).status == 200 else 1)"
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 15s
+    cpus: 1.0
+    mem_limit: 1g
+    memswap_limit: 1g
+
+  worker:
+    environment:
+      <<: *fake-llm
+    # No OpenRouter key: not even an empty secret file.
+    secrets: !reset []
+    networks: [perf-internal]
+    cpus: 1.0
+    mem_limit: 2g
+    memswap_limit: 2g
+
+  compile-worker:
+    environment:
+      <<: *fake-llm
+    networks: [perf-internal]
+    cpus: 1.0
+    mem_limit: 1g
+    memswap_limit: 1g
+
+  # model-init keeps the default network: it downloads the pinned embedding model (sha256-checked) into
+  # the `models` volume, which run.sh keeps between runs as a cache.
+
+  # ---------------------------------------------------------------- metrics
+  prometheus:
+    <<: *hardening
+    profiles: [perf]
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+      - --web.external-url=http://127.0.0.1:${PERF_PROMETHEUS_PORT:-9091}
+    volumes:
+      - ./devops/perf/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:${PERF_PROMETHEUS_PORT:-9091}:9090"
+    networks: [default, perf-internal]
+    cpus: 0.5
+    mem_limit: 300m
+    memswap_limit: 300m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  # RQ queue depth (redis_key_size{key="rq:queue:skills"}): the design-run backlog under load.
+  redis-exporter:
+    <<: *hardening
+    profiles: [perf]
+    image: oliver006/redis_exporter:v1.97.0@sha256:f5f903fbe77571d455ede0453b084d6840bc62fc105efac001034421cab83b99
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_EXPORTER_CHECK_KEYS: "rq:queue:*"
+    cpus: 0.25
+    mem_limit: 32m
+    memswap_limit: 32m
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # The "SkillForge performance" dashboard, live during a run (anonymous viewer, local port only).
+  grafana:
+    <<: *hardening
+    profiles: [perf]
+    image: grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-skillforge_dev}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/perf.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./devops/perf/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./devops/perf/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    tmpfs: [/tmp]
+    ports:
+      - "127.0.0.1:${PERF_GRAFANA_PORT:-3002}:3000"
+    # A full CPU: its first start (database migrations, on an empty volume every run) took 95 s alone
+    # on half a CPU, and longer next to the rest of the stack starting. Idle afterwards (about 2%).
+    cpus: 1.0
+    mem_limit: 512m
+    memswap_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 180s
+    depends_on:
+      prometheus:
+        condition: service_started
+
+  # ---------------------------------------------------------------- load
+  # BE-19's locustfile at the pinned commit. Never started by `up`: run.sh runs it (`run --rm`) only
+  # after the fake-mode check passed. It shares the api's network namespace (127.0.0.1:8019).
+  locust:
+    <<: *hardening
+    profiles: [perf-load]
+    build:
+      context: ./devops/perf
+      dockerfile: locust.Dockerfile
+      additional_contexts:
+        backend: ${SKILLFORGE_BACKEND_SRC:-./backend}
+    image: skillforge-perf-locust:${SKILLFORGE_IMAGE_TAG:-local}
+    pull_policy: never
+    network_mode: service:api
+    # The host user, so the reports in the results folder are the caller's files.
+    user: "${PERF_UID:-10001}:${PERF_GID:-10001}"
+    tmpfs: [/tmp]
+    environment:
+      SKILLFORGE_LOAD_TEST: "1"
+      SKILLFORGE_LOAD_TEST_HOST: http://127.0.0.1:8019
+      SKILLFORGE_LOAD_MODE: ${PERF_MODE:-sse}
+      PERF_RESULTS: /results
+    volumes:
+      - ${PERF_RESULTS_DIR:-./devops/perf/results/manual}:/results
+    cpus: 1.0
+    mem_limit: 512m
+    memswap_limit: 512m
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  # The api, the workers, migrate and Locust: no route out (no gateway, no external DNS).
+  perf-internal:
+    internal: true
+
+volumes:
+  promdata:
+  grafanadata:
