@@ -74,6 +74,27 @@ they do not include the `with_skill`/`without_skill` condition or the original s
 
 See [AI-16 human-labeling instructions](ai-16-human-labeling.md) before preparing labels.
 
+## Compare optimizer candidates
+
+Run the same immutable release and skill once with the baseline compiled instructions and once
+with the candidate compiled instructions. The runs must use the same test prompts, rubric, model
+configuration and prompt versions. Compare their completed reports without making further model
+calls:
+
+```powershell
+.\.venv\Scripts\python.exe -m evaluation.harness compare `
+  --baseline .\evaluation\harness\runs\<baseline>\report.json `
+  --candidate .\evaluation\harness\runs\<candidate>\report.json `
+  --calibration .\evaluation\harness\runs\<calibration>\calibration.json
+```
+
+The command rejects mismatched experiment identities or incomplete runs and prints the baseline,
+candidate and delta for overall and critical rubric pass rates. `status = "evidence_ready"` requires
+live runs against a reviewed skill and a passed live calibration report for the same dataset,
+skill, judge model and judge-prompt version. Otherwise the result is `raw_metrics_only`; it does not
+invent an improvement threshold or claim the candidate is better. Fake runs are smoke checks, not
+benchmark evidence.
+
 ## Model limitation
 
 The answer and judge roles currently use the same configured model,

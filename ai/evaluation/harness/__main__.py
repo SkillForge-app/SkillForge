@@ -15,6 +15,7 @@ from pathlib import Path
 
 from core.llm import load_prompt, track_usage
 from evaluation.common import AI_ROOT, model_for, text_sha256
+from evaluation.harness.comparison import ReportComparisonError, compare_reports
 from evaluation.harness.data import load_calibration, load_skill
 from evaluation.harness.evaluate import (
     calibrate_judge,
@@ -114,6 +115,31 @@ def _calibrate(args: argparse.Namespace) -> int:
     return 0 if result.passed else 1
 
 
+def _compare(args: argparse.Namespace) -> int:
+    try:
+        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+        candidate = json.loads(args.candidate.read_text(encoding="utf-8"))
+        calibration = (
+            json.loads(args.calibration.read_text(encoding="utf-8"))
+            if args.calibration is not None
+            else None
+        )
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ReportComparisonError(f"cannot read benchmark report: {exc}") from exc
+    if not isinstance(baseline, dict) or not isinstance(candidate, dict):
+        raise ReportComparisonError("benchmark reports must contain JSON objects")
+    if calibration is not None and not isinstance(calibration, dict):
+        raise ReportComparisonError("calibration report must contain a JSON object")
+    print(
+        json.dumps(
+            compare_reports(baseline, candidate, calibration=calibration),
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m evaluation.harness")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -147,11 +173,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     calibration.add_argument("--out", type=Path)
 
+    compare = commands.add_parser(
+        "compare", help="compare two completed reports from the same benchmark run conditions"
+    )
+    compare.add_argument("--baseline", type=Path, required=True)
+    compare.add_argument("--candidate", type=Path, required=True)
+    compare.add_argument("--calibration", type=Path, help="passed AI-16 calibration report")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
             return _run(args)
-        return _calibrate(args)
+        if args.command == "calibrate":
+            return _calibrate(args)
+        return _compare(args)
     except (OSError, ValueError, RuntimeError) as exc:
         print(exc, file=sys.stderr)
         return 2
