@@ -1,0 +1,6 @@
+# Build context: devops/autoscale/. Only the two programs and their pinned requirements go in.
+*
+!requirements.txt
+!autoscaler.py
+!loadgen.py
+!graphs.py

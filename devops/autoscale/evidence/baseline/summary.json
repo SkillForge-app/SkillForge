@@ -1,0 +1,37 @@
+{
+  "scenario": "spike",
+  "target_p95_wait_s": 30.0,
+  "start_utc": "2026-12-08T17:55:26.098734+00:00",
+  "jobs_done_at_s": 245.6,
+  "back_to_min_at_s": 245.6,
+  "queues": {
+    "skills": {
+      "jobs": 6,
+      "failed": 0,
+      "p50_wait_s": 120.06,
+      "p95_wait_s": 241.28,
+      "max_wait_s": 241.28,
+      "over_target": 5,
+      "target_met": false,
+      "peak_replicas": 1.0
+    }
+  },
+  "target_met": false,
+  "worker_first_above_min_at_s": null,
+  "prometheus": {
+    "window": "294s",
+    "p95_wait_s_histogram": {
+      "skills": 288.0
+    },
+    "share_over_target": {
+      "skills": 0.8333333333333334
+    },
+    "jobs_counted": {
+      "skills": 6.001344832223559,
+      "compile": 0.0
+    },
+    "OpsQueueWaitHigh_states_seen": {
+      "pending": 1.0
+    }
+  }
+}

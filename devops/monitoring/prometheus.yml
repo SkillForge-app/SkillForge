@@ -34,6 +34,20 @@ scrape_configs:
     static_configs:
       - targets: [redis-exporter:9121]
 
+  # The worker autoscaler (OPS-20, devops/autoscale/): queue depth, queue wait (histogram), oldest job and its
+  # decisions. Found by compose's DNS name, so only while it runs (the autoscale overlay). Every 5 s: a burst
+  # is over in minutes, and the graphs must show each scale step.
+  - job_name: autoscaler
+    scrape_interval: 5s
+    dns_sd_configs:
+      - names: [autoscaler]
+        type: A
+        port: 9108
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: instance
+        replacement: autoscaler
+
   - job_name: blackbox-exporter
     static_configs:
       - targets: [blackbox:9115]
