@@ -9,7 +9,7 @@ Owner: Track B, covered by the AI Lead (AI-07 to AI-14). The writers are in [Wri
 | AI-07 | At least 90% of the 103 test requests produce a valid SkillSpec | **Met: PASSED 103 of 103 on 2026-11-29** (E13, $2.97), on the path without web knowledge: `architect/generate` v3, `architect/repair` v1, `SkillSpecResponse`. That path is unchanged by AI-12 (a request with no passages gets exactly it) |
 | AI-12 | "Seed skills generated with sources" | **Met on fixture passages with a live model: PASSED on 2026-11-29** (E15, `architect-seed-2026-11-29`): all 10 seed requests got a valid spec that cites retrieved pages. Not yet on the real retriever: DE's knowledge store does not hold the seed domains yet, so that run comes later |
 | AI-13 | "No uncited claims in reference files" | **Met on fixture passages with a live model: PASSED** (the same E15 run): 22 of 22 reference files, 195 claims, 0 uncited, and the human spot-check 10 of 10 supported (bar: 9). 25 claims (13%) are weakly supported, reported with no gate. Same limitation as AI-12 |
-| AI-14 | "Trigger accuracy measured in AI-17" | **Built and tested offline.** Done when AI-17 (Yousef) measures the descriptions against the seed benchmark's trigger prompts |
+| AI-14 | "Trigger accuracy measured in AI-17" | **Met: measured by E18** (AI-17, Yousef, #72, merged 7 Dec 2026, `ai-17-e18-20261205`): E15's descriptions (`writers/triggers` v1, Sonnet) against the seed benchmark 1.0.0's trigger prompts, 266 of 266 decisions: precision 100%, recall 71.7% (43 of 152 should-trigger prompts missed), specificity 100%. AI-17 sets no pass/fail threshold. The shipped `writers/triggers` v2 (Haiku, since AI-20) is not measured yet |
 
 Offline everything already runs: a fake run of the seed set gives 10 of 10 specs with sources. A fake run never counts: the fake model gives every request the same canned spec.
 
@@ -118,7 +118,7 @@ descriptions = (await describe(result.spec)).by_target   # {target: description}
 ```
 
 ### AI-13: the reference writer (`core/agents/writers/references.py`)
-- **One model call per reference** (prompt `writers/references` v1, role `architect`).
+- **One model call per reference** (prompt `writers/references` v2, role `writer`: Haiku since AI-20; v1 ran on `architect`, Sonnet, in E15).
   - **Its input:** only the passages behind that reference (the Architect's `evidence`), wrapped as untrusted data.
   - **Its output:** sections of claims, each citing chunk ids. The model never writes Markdown, URLs or citation markers.
 - **Every claim is checked:**
@@ -142,7 +142,7 @@ descriptions = (await describe(result.spec)).by_target   # {target: description}
   - **To recalibrate:** run the command again (it needs the local model files: `SKILLFORGE_MODEL_CACHE`, offline), then update the constant. A test checks that it matches the latest committed report.
 
 ### AI-14: the trigger writer (`core/agents/writers/triggers.py`)
-- **One call** (prompt `writers/triggers` v1) writes the description from the spec's summary, `use_when` and `avoid_when`.
+- **One call** (prompt `writers/triggers` v2, role `writer`: Haiku since AI-20) writes the description from the spec's summary, `use_when` and `avoid_when`.
 - **Checks, per target:** not empty, no XML-like tag, at most `PLATFORM_LIMITS[target].description` characters (1024 today; only Claude's limit is verified).
 - **On failure:** one repair call. If it still fails, that target falls back to `draft_description` (which a valid spec always fits), and `Descriptions.fallback` lists it.
 - **The hand-off to AI-17 (Yousef):** these descriptions, plus the seed benchmark 1.0.0's 80 test prompts and 60 should-not-trigger prompts.
@@ -154,7 +154,7 @@ descriptions = (await describe(result.spec)).by_target   # {target: description}
 - **When:** it touches `core/pipeline/interface.py`, so it comes after review batch `-c1` is merged, and needs Backend's approval. Neither done-when depends on it.
 
 
-**Prompts and model.** The prompts are in `ai/prompts/architect/`: `generate` version 3 and `repair` version 1 (no web knowledge), and `generate-cited` version 1 and `repair-cited` version 1 (with passages). The cited pair is the v3/v1 text plus AI-12's knowledge rules; the writers' prompts are in `ai/prompts/writers/` (version 1). Since version 2 (2026-11-26, before any live run), `generate` also tells the model three rules `validate_spec` enforces:
+**Prompts and model.** The prompts are in `ai/prompts/architect/`: `generate` version 3 and `repair` version 1 (no web knowledge), and `generate-cited` version 1 and `repair-cited` version 1 (with passages). The cited pair is the v3/v1 text plus AI-12's knowledge rules; the writers' prompts are in `ai/prompts/writers/` (version 2 since AI-20, 30 Nov 2026: the `writer` role on Haiku; the text is unchanged from version 1). Since version 2 (2026-11-26, before any live run), `generate` also tells the model three rules `validate_spec` enforces:
 - the field length limits;
 - the exact way the description is built from the summary and triggers, and its limit;
 - the words a skill name must not contain.

@@ -22,7 +22,7 @@ Experiment ids (E1, E2, ...) are the entries of `ai/evaluation/experiments.yaml`
 |------|-------|
 | `complete()` / `embed()` contract and `FakeGateway` | Ready (PR 1) |
 | Prompt file format, loader, version lock | Ready (PR 1) |
-| Real LiteLLM backend: retries, fallbacks, JSON repair, cost per call (AI-02) | Ready (PR 2). It is the default backend. Checked live through OpenRouter by the AI-05, AI-06, AI-07, AI-12/13, AI-20 and AI-17 evaluation runs (E7, E9, E12 to E15, E17, E18; reports in `ai/evaluation/*/reports/`) |
+| Real LiteLLM backend: retries, fallbacks, JSON repair, cost per call (AI-02) | Ready (PR 2). It is the default backend. Checked live through OpenRouter by the AI-05, AI-06, AI-07, AI-12/13, AI-20, AI-17 and AI-15 evaluation runs (E7, E9, E12 to E15, E17 to E19; reports in `ai/evaluation/*/reports/`) |
 | Production limits: fallbacks, budgets, rate limits, deadlines (AI-21) | Ready ([production-config.md](production-config.md)). Budgets measured by AI-20 (E17, #68) |
 | `writer` role and prompt caching (AI-20) | Ready (#68) |
 
