@@ -14,7 +14,7 @@ Every runbook answers four questions: **what it means, how to check, how to fix,
 ## Alerts
 
 Each rule's `runbook_url` must point to the runbook in its row. AI-21's alerts are AI's
-(`ai/ops/alerts.yaml`, runbook `ai/docs/ai/runbook.md`); DevOps' are in `devops/monitoring/rules/ops.yaml`,
+(`ai/ops/alerts.yaml`, runbook `ai/docs/ai/runbook.md`); DevOps' are in `devops/monitoring/rules/ops.yaml` and `autoscale.yaml` (OPS-20),
 with one file each in [alerts/](alerts/).
 
 | Alert | Severity | Team | Runbook |
@@ -41,6 +41,8 @@ with one file each in [alerts/](alerts/).
 | `AIMetricsExporterDown` | ticket | ops | [alerts/aimetricsexporterdown.md](alerts/aimetricsexporterdown.md) |
 | `OpsScrapeTargetDown` | ticket | ops | [alerts/opsscrapetargetdown.md](alerts/opsscrapetargetdown.md) |
 | `OpsDemoKeySpendHigh` | ticket | ops | [alerts/opsdemokeyspendhigh.md](alerts/opsdemokeyspendhigh.md) |
+| `OpsQueueWaitHigh` | ticket | ops | [alerts/opsqueuewaithigh.md](alerts/opsqueuewaithigh.md) |
+| `OpsAutoscalerFailing` | ticket | ops | [alerts/opsautoscalerfailing.md](alerts/opsautoscalerfailing.md) |
 
 **Adding an alert:** add its rule with a `runbook_url`, write its runbook (for DevOps, a file in `alerts/` with
 the four sections), and add its row here. `check_runbooks.py` fails until all three are there.

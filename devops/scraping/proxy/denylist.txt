@@ -1,0 +1,8 @@
+# Names the scraping proxy refuses, with every name under them (egress_proxy.py). Plain domain names only.
+# The model API hosts: the crawler holds no key for them and has no reason to reach them, so a crawled
+# page can't make it talk to them either. A name here is refused before any DNS lookup.
+# Changing this list changes what the crawler can reach: it needs a DevOps review and a line in
+# devops/scraping/README.md.
+openrouter.ai
+anthropic.com
+openai.com

@@ -1,0 +1,262 @@
+# The scraping network (OPS-09): Data Engineering's crawler in its own containers and on its own networks, away
+# from the API, the workers, Redis and the web app. An overlay on compose.yaml (which it does not change). From
+# the repo root, after `bash devops/scraping/scraping.sh secrets` once:
+#
+#   docker compose -f compose.yaml -f compose.scraping.yaml --profile objectstore --profile scraping up -d --build
+#
+# Or `bash devops/scraping/scraping.sh up`. What it isolates, how, and the evidence: devops/scraping/README.md.
+#
+#   crawler            DE's package (data/skillforge_data) in its own image. Run on demand:
+#                        docker compose -f compose.yaml -f compose.scraping.yaml run --rm crawler <command>
+#                      Its default command checks the database, the object store and the way out, then exits.
+#   crawler-schedule   the same container setup, running DE-14's `python -m skillforge_data.daily --retention`
+#                      once a day (dry run unless SCRAPING_RETENTION_APPLY=true).
+#   scraping-proxy     the crawler's only way to the internet: refuses private, loopback, link-local and other
+#                      non-public addresses (SSRF), and the model API hosts.
+#   scraping-s3-relay  the crawler's only way to the object store: the S3 port and nothing else.
+#   scraping-db-init   one-shot: the crawler's database role, skillforge_crawler (knowledge schema only).
+#   scraping-s3-init   one-shot: the crawler's S3 identity (raw and clean buckets only).
+#
+# Networks. The crawler is on two `internal` networks (no route out, no gateway to the host) and on no network
+# with the API, the workers, Redis, the web app or the object store:
+#
+#   scraping         internal  crawler, crawler-schedule, scraping-proxy
+#   scraping-data    internal  crawler, crawler-schedule, postgres, scraping-s3-relay
+#   scraping-egress  bridge    scraping-proxy only: the one route to the internet
+#   default          bridge    compose.yaml's: api, workers, web, redis, postgres, objectstore, and the relay and
+#                              the two init jobs. Never the crawler.
+#
+# Credentials are compose FILE secrets in devops/scraping/.secrets/ (gitignored; scraping.sh secrets makes them),
+# never `environment:`, which `docker inspect` shows. Not env-sourced secrets: compose copies those into the
+# container's file system, which a read-only root refuses. The crawler gets its own database password and its own
+# S3 key, and nothing else: not POSTGRES_PASSWORD, the admin S3 key, JWT_SECRET_KEY or the OpenRouter key.
+
+x-logging: &json-logs
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-hardening: &hardening
+  init: true
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  logging: *json-logs
+
+x-crawler-env: &crawler-env
+  # The way out. httpx (DE's fetcher) and botocore read these. NO_PROXY: the two internal services are
+  # reached directly (the proxy would refuse their private addresses anyway).
+  HTTPS_PROXY: http://scraping-proxy:3128
+  https_proxy: http://scraping-proxy:3128
+  HTTP_PROXY: http://scraping-proxy:3128
+  http_proxy: http://scraping-proxy:3128
+  NO_PROXY: postgres,scraping-s3-relay,localhost,127.0.0.1
+  no_proxy: postgres,scraping-s3-relay,localhost,127.0.0.1
+  # entrypoint.sh builds DATABASE_URL from these and the password secret.
+  SCRAPING_DB_HOST: postgres
+  SCRAPING_DB_PORT: "5432"
+  SCRAPING_DB_NAME: skillforge
+  # The object store, through the relay. The key comes from the secrets (entrypoint.sh).
+  S3_ENDPOINT: http://scraping-s3-relay:8333
+  S3_REGION: us-east-1
+
+x-crawler: &crawler
+  <<: *hardening
+  profiles: [scraping]
+  image: skillforge-crawler:${SKILLFORGE_IMAGE_TAG:-local}
+  networks: [scraping, scraping-data]
+  environment: *crawler-env
+  secrets:
+    - scraping_db_password
+    - scraping_s3_access_key
+    - scraping_s3_secret_key
+  mem_limit: 1g
+  memswap_limit: 1g
+  cpus: 1.0
+  pids_limit: 128
+  depends_on:
+    scraping-db-init:
+      condition: service_completed_successfully
+    scraping-s3-init:
+      condition: service_completed_successfully
+    scraping-proxy:
+      condition: service_healthy
+    scraping-s3-relay:
+      condition: service_healthy
+
+services:
+  # ---------------------------------------------------------------- compose.yaml's services, joined
+  # Only `networks` (and the objectstore services' profiles) change. Listing `default` keeps them where
+  # compose.yaml put them; without it they would leave it.
+  postgres:
+    networks: [default, scraping-data]
+
+  objectstore:
+    profiles: [objectstore, scraping]
+
+  objectstore-init:
+    profiles: [objectstore, scraping]
+
+  # ---------------------------------------------------------------- the crawler
+  crawler:
+    <<: *crawler
+    build:
+      context: .
+      dockerfile: devops/scraping/crawler.Dockerfile
+      target: crawler
+    restart: "no"
+
+  crawler-schedule:
+    <<: *crawler
+    pull_policy: never  # built by `crawler`
+    command: ["python", "/opt/scraping/schedule.py"]
+    environment:
+      <<: *crawler-env
+      # When, in UTC (HH:MM).
+      SCRAPING_DAILY_AT: ${SCRAPING_DAILY_AT:-03:30}
+      # exactly `true`: the job deletes (--apply). Anything but true or false: the service refuses to start.
+      SCRAPING_RETENTION_APPLY: ${SCRAPING_RETENTION_APPLY:-false}
+      SCRAPING_JOB_TIMEOUT: ${SCRAPING_JOB_TIMEOUT:-3600}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "/opt/scraping/schedule.py", "--healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 2
+      start_period: 30s
+    stop_grace_period: 40s
+
+  # ---------------------------------------------------------------- the ways out
+  scraping-proxy:
+    <<: *hardening
+    profiles: [scraping]
+    build:
+      context: .
+      dockerfile: devops/scraping/crawler.Dockerfile
+      target: proxy
+    image: skillforge-scraping-proxy:${SKILLFORGE_IMAGE_TAG:-local}
+    networks: [scraping, scraping-egress]
+    environment:
+      # Extra addresses to refuse, comma-separated CIDRs: the host's own PUBLIC addresses, on a server that has
+      # them (private, loopback and link-local ones are always refused).
+      SCRAPING_PROXY_DENY_CIDRS: ${SCRAPING_PROXY_DENY_CIDRS:-}
+    restart: unless-stopped
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "python", "/opt/proxy/egress_proxy.py", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
+  scraping-s3-relay:
+    <<: *hardening
+    profiles: [scraping]
+    image: skillforge-scraping-proxy:${SKILLFORGE_IMAGE_TAG:-local}  # built by `scraping-proxy`
+    pull_policy: never
+    command: ["python", "/opt/proxy/relay.py", "--listen-port", "8333", "--target", "objectstore:8333"]
+    networks: [default, scraping-data]
+    restart: unless-stopped
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.25
+    pids_limit: 32
+    healthcheck:
+      test: ["CMD", "python", "/opt/proxy/relay.py", "--healthcheck", "--listen-port", "8333"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+    depends_on:
+      objectstore:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------- one-shot setup (default network only)
+  scraping-db-init:
+    <<: *hardening
+    profiles: [scraping]
+    # compose.yaml's postgres image: its psql.
+    image: pgvector/pgvector:0.8.6-pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
+    entrypoint: ["/bin/sh", "/scraping-init/db-init.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: skillforge
+      PGDATABASE: skillforge
+      PGPASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+    volumes:
+      - ./devops/scraping/init:/scraping-init:ro
+    secrets: [scraping_db_password]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  scraping-s3-init:
+    <<: *hardening
+    profiles: [scraping]
+    # compose.yaml's objectstore image: its `weed shell`.
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    entrypoint: ["/bin/sh", "/scraping-init/s3-init.sh"]
+    volumes:
+      - ./devops/scraping/init:/scraping-init:ro
+    secrets: [scraping_s3_access_key, scraping_s3_secret_key]
+    restart: "no"
+    depends_on:
+      objectstore-init:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------- isolation checks (scraping.sh check)
+  # The view from compose.yaml's default network, where the API, the workers, Redis and the web app are: the
+  # crawler's names must not resolve and its addresses must not answer. No secrets, no entrypoint.
+  scraping-peer-probe:
+    <<: *hardening
+    profiles: [scraping-check]
+    image: skillforge-crawler:${SKILLFORGE_IMAGE_TAG:-local}
+    pull_policy: never
+    entrypoint: ["python", "/opt/scraping/isolation_check.py", "--peer"]
+    networks: [default]
+    restart: "no"
+
+  # A listening web server on the default network, in place of the API where the API is not running (CI does not
+  # build it): the crawler must not reach it either. Started and removed by scraping.sh check.
+  scraping-api-standin:
+    <<: *hardening
+    profiles: [scraping-check]
+    image: skillforge-crawler:${SKILLFORGE_IMAGE_TAG:-local}
+    pull_policy: never
+    entrypoint: ["python", "-m", "http.server", "8000", "--bind", "0.0.0.0", "--directory", "/opt/scraping"]
+    networks: [default]
+    restart: "no"
+
+networks:
+  # internal: no route out. inhibit_ipv4: the bridge itself gets no address, so the HOST is not on these networks
+  # either. Without it an internal network still has a gateway address on the host, and anything the host serves
+  # on 0.0.0.0 (sshd, a local database, a Docker API on 2375) answers the crawler there: scraping.sh check found
+  # exactly that before this option was set (devops/scraping/README.md, "The host").
+  scraping:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  scraping-data:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  scraping-egress: {}
+
+secrets:
+  scraping_db_password:
+    file: ${SCRAPING_SECRETS_DIR:-./devops/scraping/.secrets}/scraping_db_password
+  scraping_s3_access_key:
+    file: ${SCRAPING_SECRETS_DIR:-./devops/scraping/.secrets}/scraping_s3_access_key
+  scraping_s3_secret_key:
+    file: ${SCRAPING_SECRETS_DIR:-./devops/scraping/.secrets}/scraping_s3_secret_key

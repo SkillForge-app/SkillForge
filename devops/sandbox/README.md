@@ -32,6 +32,7 @@ One sandbox container per run. Each row is checked on every `sandbox.sh check`: 
 | Writes | Read-only root file system. The only writable place is `/work`: a tmpfs (512 MiB, mode 0700, owned by the sandbox user, `nosuid,nodev`) made for this container and deleted with it. `HOME`, `TMPDIR` and caches point into it. No `/dev/shm` (`ipc: none`); `/dev/mqueue` is still mounted, but `ulimit msgqueue=0` refuses every new queue there | in: walks every folder outside `/proc` and `/sys` (about 5,500), finds none writable, and tries to write in 16 folders, refused in all. Fills `/work` up to ENOSPC at 512 MiB. out: `ReadonlyRootfs` |
 | User and privileges | uid/gid 10001, no capabilities (`cap_drop: ALL`), `no-new-privileges`, Docker's default seccomp profile, not privileged, no devices | in: `CapEff`/`CapBnd` 0, `NoNewPrivs` 1, `Seccomp` 2. out: the same from the config |
 | Host access | No host folder and no Docker socket. The only files from outside are the three key files (read-only bind mounts made by compose secrets) and Docker's `/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf`. No published ports | in: the mount table, a search for any Unix socket on disk, `DOCKER_HOST`. out: `Mounts`, `Binds`, `Tmpfs`, `PortBindings` |
+| The host | The `sandbox` network is made with `com.docker.network.bridge.inhibit_ipv4`, so the host has no address on it. Without that option an `internal` network still has a gateway address on the host, and anything the host serves on 0.0.0.0 answers the box there with no proxy in the way: a stand-in web server on the host answered **HTTP 200** from inside the box before the fix ([evidence](#evidence)) | in: TCP to the host's address on the network (its gateway; once there is none, a free address of the subnet) on 11 ports (ssh, web, the Docker API on 2375/2376, the proxy's, the local stack's): none may connect, and a refusal (RST) also fails, because it means the packet reached the host. out: the network has `inhibit_ipv4=true` and no gateway |
 | Network | Only on the `sandbox` network, which is `internal` (no route out). `egress-proxy` is the only service also on an outside network. It allows `CONNECT <host>:443` for the exact names in `proxy/allowlist.txt` and nothing else: no plain HTTP, no other port, no IP literal, no subdomain, and no allowed name that resolves to a private, loopback or link-local address. Every decision is logged as one JSON line, without headers or payloads | in: the 3 allowed hosts answer over verified TLS; 6 other HTTPS hosts get 403; plain HTTP, ports 80/22, `1.1.1.1`, `169.254.169.254` and `openrouter.ai.example.com` get 403; direct TCP, UDP DNS and name lookups without the proxy all fail; LiteLLM (the AI gateway's client) reaches OpenRouter through the proxy (401 with a dummy key, so no billed call). out: the sandbox is on one network, it is `internal`, and the proxy is the only bridge |
 | Limits | 2 CPUs, 2 GiB memory with no swap, 256 processes, core dumps off. Settable with `SANDBOX_CPUS`, `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_WORK_BYTES` | in: the cgroup values, then each limit is hit. `fork` stops with EAGAIN before 256; allocating 2.5 GiB is OOM-killed; 4 busy processes get about 2.0 CPUs. out: `Memory`, `MemorySwap`, `NanoCpus`, `PidsLimit` |
 | Keys | Compose **file** secrets `/run/secrets/{openrouter,anthropic,openai}_api_key`, never `environment:` (which `docker inspect` shows). They are empty unless `live --yes` writes one, and emptied again on exit. `SANDBOX_KEYS` (names only) says which to export to the run's process, so a run gets only the key it needs. Env-sourced secrets can't be used: compose copies them into the container's file system, which a read-only root refuses | in: the process has exactly the named key variables (lengths only are printed); the key files can't be changed. out: no secret-like variable in the container config. **Canary:** `check` puts a made-up key in the OpenRouter file and searches `docker inspect` (sandbox and proxy), both containers' logs and the check outputs for it: not found |
@@ -52,6 +53,9 @@ Adding a host widens what code under test can reach: it needs a DevOps review an
 - Code in the box can send anything it reads to the allowed model hosts (with any key, including one it
   brings). The box holds no data except the run's own inputs and at most one key.
 - `/work` allows exec (the CLIs need it). Whatever runs there is still bound by everything above.
+- The egress proxy itself is on a normal bridge, so it can reach the host (it needs a route out). It is not
+  code under test, and it refuses every name outside the allow-list and every allowed name that resolves to
+  a private, loopback or link-local address.
 
 ## How to run
 
@@ -177,6 +181,21 @@ temp root. Backend's adapters (BE) are not wired to this sandbox yet.
 | `environment.txt` | Host, Docker version, the AI commit, image ids |
 
 The PR's CI runs record the same checks on a GitHub runner (Ubuntu 24.04).
+
+[`evidence/2026-12-12-inhibit-ipv4/`](evidence/2026-12-12-inhibit-ipv4/): the host-reachability fix, the same
+machine (Docker 29.9.3, Docker Desktop, WSL2 kernel 6.18), the same pinned `ai/`. `before/` is the branch with
+the two new checks but the old `compose.sandbox.yaml`; `after/` adds `inhibit_ipv4`.
+
+| File | Before | After |
+|---|---|---|
+| `host-probe.txt` | The network has gateway `172.22.0.1` (the host). From the box, 9 of 10 ports there answer with RST, and a stand-in web server on the host (`--network host`, `0.0.0.0:18555`) answers **HTTP 200**, without the proxy | No gateway. The same server is not reached from the box at any address the host has: the egress and `docker0` gateways and `host.docker.internal` are "network unreachable", and `.1` of the subnet is now the egress proxy's own address. Control: from the proxy's container the server answers 200, so it was up |
+| `inside.txt`, `.json` | **19/20**: "the host does not answer on the sandbox network" FAILS (10 of 11 ports answer) | **20/20** (the host probe: timeout or EHOSTUNREACH on all 11) |
+| `outside.txt`, `.json` | **9/10**: "the host has no address on the sandbox network" FAILS (`inhibit_ipv4=None`, gateway `172.21.0.1`) | **10/10**, canary found nowhere |
+| `fake-run.txt` | | 10/10 seed skills completed in fake mode, 0 connections at the proxy |
+
+On this machine port 8000 on the gateway timed out rather than answering, in both runs: something in the
+Docker Desktop VM drops it. The check needs every port to be unanswered, so one silent port does not make it
+pass.
 
 ## Notes
 

@@ -122,7 +122,7 @@ cmd_build() {
 }
 
 cmd_check() {
-  local dir="${OUT}/check" name="${SANDBOX_PROJECT}-check" code=0 py
+  local dir="${OUT}/check" name="${SANDBOX_PROJECT}-check" code=0 py probe
   py="$(python_bin)"
   export_ai
   rm -rf "${dir}"
@@ -136,10 +136,14 @@ cmd_check() {
   export SANDBOX_KEYS=openrouter
   compose up --detach --wait --wait-timeout 60 egress-proxy
   compose run --detach --name "${name}" sandbox sleep 900 > /dev/null
-  log "inside the box: isolation_check.py"
+  # Where the host is, or would be, on the box's network: found after the box has its address.
+  probe="$("${py}" "${HERE}/checks/inspect_check.py" --host-probe-for "${name}")" \
+    || die "cannot work out the host probe address"
+  log "inside the box: isolation_check.py (host probe address ${probe})"
   docker exec "${name}" /opt/sandbox/entrypoint.sh python /opt/sandbox/isolation_check.py \
     --cpus "${SANDBOX_CPUS}" --memory "${SANDBOX_MEMORY_BYTES}" --pids "${SANDBOX_PIDS}" \
-    --work-bytes "${SANDBOX_WORK_BYTES}" --json /work/isolation.json > "${dir}/inside.txt" 2>&1 || code=1
+    --work-bytes "${SANDBOX_WORK_BYTES}" --host-probe "${probe}" \
+    --json /work/isolation.json > "${dir}/inside.txt" 2>&1 || code=1
   cat "${dir}/inside.txt"
   docker exec "${name}" cat /work/isolation.json > "${dir}/inside.json" || code=1
   compose logs --no-color egress-proxy > "${dir}/proxy.log" 2>&1
