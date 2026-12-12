@@ -37,8 +37,9 @@ die() { printf 'perf: ERROR: %s\n' "$*" >&2; exit 1; }
 
 dc() {
   docker compose -p "${PROJECT}" --env-file "${PERF}/perf.env" \
-    -f compose.yaml -f "${PERF}/compose.perf.yaml" \
-    --profile api --profile worker --profile perf "$@"
+    -f compose.yaml -f devops/autoscale/compose.autoscale.yaml \
+    -f "${PERF}/compose.perf.yaml" -f "${PERF}/compose.perf-autoscale.yaml" \
+    --profile api --profile worker --profile autoscale --profile perf "$@"
 }
 # With the load generator's profile: only for building and running Locust, never for `up`.
 dc_load() { dc --profile perf-load "$@"; }
@@ -64,7 +65,7 @@ case "${PROFILE}" in
   short) users=3 spawn=1 runtime=120s modes="sse polling" ;;
   down)
     # The variables compose interpolates must exist; their values don't matter for `down`.
-    export JWT_SECRET_KEY=x SESSION_SECRET_KEY=x POSTGRES_PASSWORD=x OPENROUTER_API_KEY=
+    export JWT_SECRET_KEY=x SESSION_SECRET_KEY=x POSTGRES_PASSWORD=x OPENROUTER_API_KEY='' SKILLFORGE_BACKEND_SRC=x
     teardown
     exit 0
     ;;
@@ -141,6 +142,7 @@ export PERF_UID PERF_GID
   echo "profile=${label} users=${users} spawn_rate=${spawn} run_time=${runtime} modes=${modes// /,} acceptance=${acceptance}"
   echo "devops_commit=$(git rev-parse HEAD)$([ -z "$(git status --porcelain -- compose.yaml devops ai ':!devops/perf/results' ':!devops/perf/.work')" ] || echo ' (with local changes)')"
   echo "backend_ref=${ref}"
+  echo "autoscaler=OPS-20, on: worker 1-6, compile-worker 1-5 (compose.perf-autoscale.yaml); each mode starts at 1 of each"
   echo "ai_tree=$(git rev-parse HEAD:ai)"
   echo "host=$(docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes, {{.OperatingSystem}}, {{.KernelVersion}}')"
   echo "docker=$(docker version --format '{{.Server.Version}}'), $(docker compose version --short 2> /dev/null || true)"
@@ -156,7 +158,7 @@ say "starting from empty data volumes"
 dc_load down --remove-orphans --timeout 30 > /dev/null 2>&1 || true
 remove_data
 say "building (backend ${ref:0:12}, images :${SKILLFORGE_IMAGE_TAG})"
-if ! dc_load --progress plain build migrate model-init locust > "${RESULTS}/build.log" 2>&1; then
+if ! dc_load --progress plain build migrate model-init autoscaler locust > "${RESULTS}/build.log" 2>&1; then
   tail -n 40 "${RESULTS}/build.log" >&2
   die "build failed (${RESULTS}/build.log)"
 fi
@@ -171,7 +173,7 @@ for attempt in 1 2 3; do
   sleep 10
 done
 say "starting the stack"
-dc up -d api worker compile-worker prometheus redis-exporter grafana
+dc up -d api worker compile-worker autoscaler prometheus redis-exporter grafana
 
 wait_healthy() {
   local deadline=$((SECONDS + 600)) service id state
@@ -192,16 +194,20 @@ wait_healthy() {
     say "${service}: healthy"
   done
 }
-wait_healthy api worker compile-worker prometheus grafana
+wait_healthy api worker compile-worker autoscaler prometheus grafana
 
 # ---------------------------------------------------------------- fake mode, or no load
 fake_check() {
   local when="$1" service ok=1
+  local id
+  # Every replica: the autoscaler may have started more workers than the one compose began with.
   for service in api worker compile-worker; do
-    if ! dc exec -T "${service}" python - "${service}" < "${PERF}/fake_check.py" 2>&1 \
-      | tee -a "${RESULTS}/fake-check.txt"; then
-      ok=0
-    fi
+    for id in $(dc ps -q "${service}"); do
+      if ! docker exec -i "${id}" python - "${service}" < "${PERF}/fake_check.py" 2>&1 \
+        | tee -a "${RESULTS}/fake-check.txt"; then
+        ok=0
+      fi
+    done
   done
   if dc logs worker 2> /dev/null | grep -q 'LLM mode FAKE'; then
     echo "fake-check: worker log: OK 'LLM mode FAKE' at startup" | tee -a "${RESULTS}/fake-check.txt"
@@ -231,17 +237,43 @@ sample_stats() {
   done
 }
 
+# Other containers on the same Docker host (another stack, another session) compete for its CPUs, and a
+# run next to them is not comparable. Appends who was running, their CPU and the host's load average to
+# $1, and keeps the most seen in `others_max`: verdict.txt and summary.md flag any run with others_max > 0.
+others_max=0
+contention() {
+  local file="$1" when="$2" ids n
+  ids="$(docker ps --format '{{.ID}} {{.Label "com.docker.compose.project"}}' | awk -v p="${PROJECT}" '$2 != p { print $1 }')"
+  n="$(printf '%s' "${ids}" | grep -c . || true)"
+  [ "${n}" -le "${others_max}" ] || others_max="${n}"
+  {
+    echo "## ${when}: $(date -u +%FT%TZ)"
+    # /proc/loadavg is not namespaced: inside a container it is the Docker host's (WSL2's VM on Docker Desktop).
+    echo "Docker host load average (1, 5, 15 min): $(dc exec -T postgres cat /proc/loadavg 2> /dev/null | cut -d' ' -f1-3) on $(docker info --format '{{.NCPU}}') CPUs"
+    echo "other containers running: ${n}"
+    # shellcheck disable=SC2086 # one argument per container id
+    [ "${n}" = 0 ] || docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' ${ids} || true
+  } >> "${file}" 2> /dev/null
+}
+
 # Runs one mode's load and its checks; sets mode_verdict and appends that mode's line to `verdicts`.
 verdicts=""
 after_fake=1
 run_mode() {
-  local mode="$1" out="${RESULTS}/$1" since sampler locust_exit drained busy queue failed_jobs summary_exit
+  local mode="$1" out="${RESULTS}/$1" since log_from sampler locust_exit drained busy queue failed_jobs summary_exit
   mkdir -p "${out}"
   # Locust's /results is this mode's folder; SKILLFORGE_LOAD_MODE comes from PERF_MODE.
   export PERF_RESULTS_DIR="./${out}" PERF_MODE="${mode}"
   # This mode's jobs are the ones created from here on (the database's clock, not the host's).
   since="$(psql "SELECT now()" | tr -d '\r')"
+  # Each mode starts from idle, as OPS-20's target does: 1 worker of each kind (the queues drained
+  # after the previous mode, so these replicas are idle). The autoscaler takes it from there.
+  dc up -d --no-deps --no-recreate --no-build --scale worker=1 --scale compile-worker=1 \
+    worker compile-worker > /dev/null 2>&1
+  # Where this mode's part of the autoscaler's decision log starts.
+  log_from="$(dc logs --no-log-prefix autoscaler 2> /dev/null | wc -l)"
 
+  contention "${out}/contention.txt" "before the ${mode} load"
   sample_stats "${out}" > "${out}/docker-stats.csv" 2> /dev/null &
   sampler=$!
   say "load (${mode}): ${users} users, spawn rate ${spawn}/s, ${runtime} (Grafana: http://127.0.0.1:3002)"
@@ -261,6 +293,7 @@ run_mode() {
   touch "${out}/.stop-stats"
   wait "${sampler}" || true
   rm -f "${out}/.stop-stats"
+  contention "${out}/contention.txt" "after the ${mode} load"
   say "Locust (${mode}) exited ${locust_exit}"
 
   # After the load: drained, and this mode's jobs intact.
@@ -286,6 +319,8 @@ run_mode() {
 
   echo "# after the ${mode} load" >> "${RESULTS}/fake-check.txt"
   fake_check "after the ${mode} load" || after_fake=0
+  # This mode's autoscaler decisions (JSON lines): summarize.py reports the replicas they reached.
+  dc logs --no-log-prefix autoscaler 2> /dev/null | tail -n "+$((log_from + 1))" > "${out}/autoscaler.log" || true
 
   # The mode's summary and verdict: every BE-19 target, in summarize.py.
   if [ -f "${out}/run.json" ]; then
@@ -316,17 +351,25 @@ done
 # ---------------------------------------------------------------- overall verdict
 kind="BE-19 acceptance"
 [ "${acceptance}" = 1 ] || kind="not BE-19 acceptance: profile ${label}"
+shared="no other containers on the Docker host"
+if [ "${others_max}" != 0 ]; then
+  shared="${others_max} other containers on the Docker host (<mode>/contention.txt): not official, rerun alone"
+  say "WARNING: ${shared}"
+fi
 {
   echo "verdict=${verdict}"
   echo "acceptance=${acceptance} (${kind})"
   printf '%s' "${verdicts}"
   echo "fake_after=${after_fake}"
+  echo "other_containers_max=${others_max} (${shared})"
 } > "${RESULTS}/verdict.txt"
 {
   echo "# Perf run: ${verdict} (${kind})"
   echo
   echo "Profile ${label}: ${users} users, spawn rate ${spawn}/s, ${runtime} per mode; modes: ${modes}."
   echo "Fake AI only: these numbers measure the platform, not a model. Fake mode after the load: $([ "${after_fake}" = 1 ] && echo verified || echo '**NOT verified**')."
+  echo
+  echo "Host: ${shared}."
   for mode in ${modes}; do
     echo
     cat "${RESULTS}/${mode}/summary.md" 2> /dev/null || printf '## %s: no summary\n' "${mode}"

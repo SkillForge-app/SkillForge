@@ -121,14 +121,17 @@ def main() -> int:
 
     # ---------------------------------------------------------------- docker stats samples
     resources: dict = {}
+    # Running replicas of each service at each sample: the autoscaler changes them during the load.
+    replicas: dict = {}
     stats_file = os.path.join(out, "docker-stats.csv")
     if os.path.exists(stats_file):
         with open(stats_file, encoding="utf-8") as f:
             for row in csv.reader(f):
                 if len(row) != 4 or row[0] == "time":
                     continue
-                _, name, cpu, mem = row
+                when, name, cpu, mem = row
                 service = re.sub(r"^skillforge-perf-|-run-[0-9a-f]+$|-\d+$", "", name)
+                replicas.setdefault(service, {}).setdefault(when, set()).add(name)
                 entry = resources.setdefault(service, {"cpu": [], "mem": []})
                 try:
                     entry["cpu"].append(float(cpu.rstrip("%")))
@@ -141,9 +144,33 @@ def main() -> int:
             "cpu_max_pct": round(max(v["cpu"]), 1) if v["cpu"] else None,
             "mem_max_mib": round(max(v["mem"]), 1) if v["mem"] else None,
             "samples": len(v["cpu"]),
+            "replicas_max": max((len(n) for n in replicas.get(service, {}).values()), default=None),
         }
         for service, v in sorted(resources.items())
     }
+
+    # ---------------------------------------------------------------- the autoscaler's decisions (OPS-20)
+    # run.sh saves this mode's part of its JSON decision log. Replicas start at 1 of each per mode.
+    autoscaler = None
+    log_file = os.path.join(out, "autoscaler.log")
+    if os.path.exists(log_file):
+        autoscaler = {"replicas_max": {"worker": 1, "compile-worker": 1}, "scale_ups": 0,
+                      "scale_downs": 0, "problems": []}
+        with open(log_file, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                kind = entry.get("event")
+                if kind == "scaled":
+                    service = entry.get("service")
+                    if service in autoscaler["replicas_max"]:
+                        autoscaler["replicas_max"][service] = max(
+                            autoscaler["replicas_max"][service], int(entry.get("replicas_to", 0)))
+                    autoscaler["scale_ups" if entry.get("direction") == "up" else "scale_downs"] += 1
+                elif kind in ("scale_error", "error") or (kind == "config_check" and not entry.get("match")):
+                    autoscaler["problems"].append(f"{kind} {entry.get('service', '')}".strip())
 
     # ---------------------------------------------------------------- verdict
     http, sse = run["http"], run["sse"]
@@ -188,10 +215,14 @@ def main() -> int:
         ("Failed generations (flows)", "0", str(flow_failures), flow_failures == 0),
         ("Locust exceptions", "0", str(run["exceptions"]), run["exceptions"] == 0),
         ("Locust exit code", "0", str(locust_exit), locust_exit == 0),
+        *([("Autoscaler (OPS-20) worked: no scale errors, configuration matched", "yes",
+            "yes" if not autoscaler["problems"] else ", ".join(sorted(set(autoscaler["problems"]))),
+            not autoscaler["problems"])] if autoscaler else []),
     ]
     checks = {name: met for name, _, _, met in rows}
     passed = all(checks.values())
     summary = {"passed": passed, "acceptance": bool(acceptance), "targets": TARGETS,
+               "autoscaler": autoscaler,
                "checks": checks, "locust_exit": locust_exit, "failed_jobs": failed_jobs,
                "drained": bool(drained), "load_s": load_s, "run": run, "server": server,
                "resources": resources}
@@ -225,6 +256,10 @@ def main() -> int:
         f"| Server p50 / p95 (Prometheus, until headers) | {fmt_s(server['p50_s'])} / {fmt_s(server['p95_s'])} |",
         f"| Server requests by status (Prometheus) | {server['requests_by_status'] or 'n/a'} |",
         f"| Max RQ queue depth | {server['queue_depth_max'] if server['queue_depth_max'] is not None else 'n/a'} |",
+        *([f"| Max workers reached (autoscaler; worker / compile-worker, from 1 each) | "
+           f"{autoscaler['replicas_max']['worker']} / {autoscaler['replicas_max']['compile-worker']} "
+           f"({autoscaler['scale_ups']} scale-ups, {autoscaler['scale_downs']} scale-downs) |"]
+          if autoscaler else []),
         "",
         "| Flow | count | failed | p50 | p95 |",
         "|---|---:|---:|---:|---:|",
@@ -236,9 +271,9 @@ def main() -> int:
         *[f"| {name} | {v['count']} | {v['failures']} | {fmt_ms(v['p50_ms'])} | {fmt_ms(v['p95_ms'])} | {fmt_ms(v['max_ms'])} |"
           for name, v in run["by_name"].items()],
         "",
-        "| Container | CPU mean | CPU max | Memory max |",
-        "|---|---:|---:|---:|",
-        *[f"| {name} | {v['cpu_mean_pct']}% | {v['cpu_max_pct']}% | {v['mem_max_mib']} MiB |"
+        "| Container (per replica) | Max replicas seen | CPU mean | CPU max | Memory max |",
+        "|---|---:|---:|---:|---:|",
+        *[f"| {name} | {v['replicas_max']} | {v['cpu_mean_pct']}% | {v['cpu_max_pct']}% | {v['mem_max_mib']} MiB |"
           for name, v in resources.items()],
     ]
     with open(os.path.join(out, "summary.md"), "w", encoding="utf-8") as f:

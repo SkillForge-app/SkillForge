@@ -12,6 +12,7 @@ are with Fake AI only.**
 | File | What it is |
 |---|---|
 | `compose.perf.yaml` | An overlay on the root `compose.yaml`, which it never edits. It sets resource limits, forces fake mode, switches on BE-19's server-side load-test guard, isolates the network, and adds Prometheus, Grafana and Locust |
+| `compose.perf-autoscale.yaml` | Lets OPS-20's autoscaler (`devops/autoscale/`, unchanged) scale this stack's two workers, with OPS-20's limits. See "How it is sized" |
 | `run.sh` | One run, start to finish: build, start, wait until healthy, check fake mode, then per mode (SSE, then polling) run the load, check jobs and fake mode, summarize; tear down |
 | `fake_check.py` | The fake-mode check. It runs inside the api, worker and compile-worker containers |
 | `sources.env` | The pinned `backend/` commit (full SHA), pinned the same way as `devops/release/sources.env` |
@@ -46,11 +47,13 @@ git). The run's own files are at the top; each mode has a folder of its own (`ss
 | `verdict.txt` | `PASSED` or `FAILED`, whether it was BE-19 acceptance, and each mode's conditions |
 | `environment.txt` | Profile, modes, DevOps commit, backend ref, `ai/` tree, host CPUs and memory, Docker version |
 | `fake-check.txt` | The fake-mode check, before the load and after each mode |
+| `<mode>/contention.txt` | Other containers on the Docker host, their CPU, and the host's load average, before and after the mode's load. Any other container marks the run "not official, rerun alone" in `verdict.txt` and `summary.md` |
 | `<mode>/summary.md`, `<mode>/summary.json` | That mode's targets (required, measured, met) and numbers |
 | `<mode>/locust_stats.csv`, `locust_stats_history.csv`, `locust_failures.csv`, `locust_exceptions.csv`, `locust.html`, `locust.log` | Locust's own reports |
 | `<mode>/run.json` | HTTP-only, per-request, per-flow and SSE statistics, plus the run window |
 | `<mode>/prometheus/*.json` | Raw query results for the mode's window: requests by status, server p50/p95 (overall and per route), RPS and p95 over time, queue depth |
-| `<mode>/docker-stats.csv` | CPU and memory of every container, every 5 s during the mode's load |
+| `<mode>/docker-stats.csv` | CPU and memory of every container (every worker replica), every 5 s during the mode's load |
+| `<mode>/autoscaler.log` | The autoscaler's decisions during the mode (JSON lines): scale-ups and scale-downs, configuration checks, errors |
 | `<mode>/job-integrity.txt` | The mode's design runs, compilations and jobs (created during it) by status, after the queues drained |
 
 ## How it is isolated
@@ -60,8 +63,10 @@ git). The run's own files are at the top; each mode has a folder of its own (`ss
     `PACKAGE_STORAGE_ENABLED=false` as literal values on `migrate`, `api`, `worker` and `compile-worker`.
     No shell variable and no `.env` can change them. The worker gets no OpenRouter secret at all
     (`secrets: !reset []`), and `run.sh` drops any `*_API_KEY` from its own environment.
-  - **Verified.** Before Locust starts, and again after it, `fake_check.py` runs inside the api, the
-    worker and the compile-worker. It checks the settings in every process of the container, including
+  - **Verified.** Before Locust starts, and again after it, `fake_check.py` runs inside the api and
+    every running worker and compile-worker replica. A replica the autoscaler starts and stops within a
+    mode is not checked itself, but it has the checked replicas' configuration: the autoscaler only
+    scales when the configuration hashes match. It checks the settings in every process of the container, including
     what the image entrypoint exported. It checks that no `*_API_KEY` is set anywhere and that no secret
     file is non-empty. It checks the objects Backend and AI actually build:
     `core_adapter.get_pipeline()` must be `FakePipeline` and `core.llm.gateway.get_gateway()` must be
@@ -92,19 +97,31 @@ git). The run's own files are at the top; each mode has a folder of its own (`ss
   `production` does).
 - **Tracing is set, not defaulted.** Backend #105 turned tracing off unless `OTEL_ENABLED=true`. The
   stack sets `OTEL_ENABLED=false` on the api and both workers, the same as `compose.yaml` today (which
-  does not set it). If `compose.yaml` starts setting it, change it here in the same PR, and record a new
-  baseline: spans cost CPU on the api and workers.
+  does not set it). `compose.yaml` stays at false until there is a collector to send spans to. When it
+  changes, change it here in the same PR and record a new baseline: spans cost CPU on the api and
+  workers.
+- **The autoscaler has the Docker socket.** That is OPS-20's trust boundary, unchanged
+  (`devops/autoscale/README.md`): it runs none of Backend's or AI's code, publishes no port, and only
+  runs `docker compose up --scale` for the two worker services. On this stack it reads `perf.env` and
+  the repo read-only, and gets no provider key (its compose secret is empty).
 
 ## How it is sized
 
 These are fixed limits, with no swap, so runs are comparable. Change them only in a PR that also
 records a new baseline.
 
+The two workers are scaled the way production is designed: OPS-20's autoscaler (`devops/autoscale/`)
+runs in the stack with OPS-20's own limits, and BE-19's 30 s end-to-end target was set with it. Each
+mode starts at one replica of each (`run.sh` scales them back down before the mode). Each mode's
+summary says the most replicas reached, and fails if the autoscaler logged a scale error or a
+configuration mismatch.
+
 | Service | CPUs | Memory | Note |
 |---|---:|---:|---|
 | api | 1.0 | 1 GiB | one uvicorn process, port 8019 |
-| worker (RQ: design runs) | 1.0 | 2 GiB | one worker |
-| compile-worker | 1.0 | 1 GiB | one worker |
+| worker (RQ: design runs) | 1.0 per replica | 2 GiB per replica | 1 to 6 replicas (autoscaler) |
+| compile-worker | 1.0 per replica | 1 GiB per replica | 1 to 5 replicas (autoscaler) |
+| autoscaler | 0.5 | 128 MiB | OPS-20's, scaling every 5 s from queue wait |
 | postgres | 1.0 | 1 GiB | |
 | redis | 0.5 | 256 MiB | |
 | locust | 1.0 | 512 MiB | |
@@ -112,9 +129,10 @@ records a new baseline.
 | grafana | 1.0 | 512 MiB | its first start takes about 95 s; idle afterwards |
 | redis-exporter | 0.25 | 32 MiB | |
 
-All the limits add up to 7.25 CPUs, but they are caps, not reservations: during the load the containers
-used about 2.4 CPUs between them. The api and both workers fit on a 4-vCPU GitHub runner
-(`ubuntu-24.04`) without contention.
+The limits are caps, not reservations. With one replica of each worker they add up to 7.75 CPUs, and
+with the autoscaler's maximum (6 + 5 replicas) to 16.75. What a run actually reached is in its
+summary. On a 4-vCPU GitHub runner (`ubuntu-24.04`) more than a few replicas compete for CPU, so a
+runner's numbers are its own baseline, not the laptop's.
 
 ## Profiles
 
@@ -194,9 +212,41 @@ are labelled `custom`. Same laptop as the baseline below; Docker Desktop on WSL2
    Where the time goes: the design worker averaged 93% (SSE) and 96% (polling) of its 1-CPU cap, with
    up to 8 design runs waiting, and design took 23.5 s p50 in SSE mode against 19.3 s in polling. So the
    queue in front of the single design worker is what pushes SSE's end-to-end p95 past 30 s. The API is
-   far inside its target (server-side p95 63 ms and 39 ms). Meeting the SSE target with Fake AI most
-   likely needs a second design worker; that changes the sizing table, so it takes a decision and a new
-   baseline, not a quiet edit here.
+   far inside its target (server-side p95 63 ms and 39 ms). This run had one fixed worker of each
+   kind. The decision since: no fixed second design worker; the stack runs OPS-20's autoscaler instead,
+   as production is designed (run 3).
+3. **`20261212T212834Z-custom`, with the autoscaler, `e8cae4c` and AI's `ai/` tree (`a60bc18`,
+   origin/AI that day, in the working tree for this run only): FAILED. Not official: rerun alone.**
+   Other sessions' containers shared the Docker host during the whole run. Five were running during
+   the polling load (21:42 UTC), one of them at 134% CPU. Windows' CPU load was 100%, and the Docker
+   VM's 5-minute load average just after the run was 10.6 on 12 CPUs. There was no record at the
+   start of the SSE load; `run.sh` now writes one before and after each mode (`contention.txt`). This
+   table records what happened. It is not a conclusion about the autoscaler:
+
+   | Target | SSE | Polling |
+   |---|---:|---:|
+   | Load | 10 users, 316 s | 10 users, 329 s |
+   | API p95 (≤ 500 ms) | **888 ms: missed** | **1.31 s: missed** |
+   | End-to-end p95 (≤ 30 s) | **80.11 s: missed** | **51.06 s: missed** |
+   | Errors (< 1%) | 0 of 1,514 | 1 of 2,551 (a dropped connection) |
+   | SSE failures (0) | 0 of 182 streams and 91 completions; 91 of 91 reconnects verified | n/a |
+   | Failed jobs (0) | 0 | 0 (1 failed generation flow: the dropped connection) |
+   | Generations completed | 91 | 89 |
+   | Max workers reached (worker / compile-worker) | 6 / 5 | 6 / 5 |
+   | Autoscaler: scale errors, configuration mismatches | none | none |
+   | Verdict | FAILED | FAILED |
+
+   What did work: the autoscaler scaled this stack. Its configuration hashes matched every time, and it
+   went from 1 to 6 design workers and from 1 to 5 compile workers in both modes. It reached 6 design
+   workers within 40 s of the load starting and 5 compile workers within 80 s. Fake mode was verified on every replica after each mode. What it means for the 30 s
+   target needs a run with the host to itself.
+
+**Open question for Backend: SSE design is about 4 s slower than polling.** In run 2 (one worker of
+each kind, the same load), design took 23.5 s p50 in SSE mode against 19.3 s in polling, and
+end-to-end p95 was 31.13 s against 26.55 s. The design worker was saturated in both modes, so the extra
+time may be what serving the streams costs the worker or the api, or how the locustfile times an SSE
+completion against a polled one. Run 3 doesn't settle it (the host was shared). Backend: is this
+expected, and is it in the server or in the measurement?
 
 ## Baseline (done-when evidence, the 5-user profile before the targets)
 
