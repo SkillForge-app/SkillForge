@@ -6,8 +6,8 @@
 #                 a tmpfs made for this container and gone with it. Non-root, no capabilities, no new
 #                 privileges, no /dev/shm (ipc: none), CPU/memory/process limits, no Docker socket and no
 #                 host folder: the only files from outside are the three key files, read-only.
-#                 Network: `sandbox` only, which is `internal` (no route out). Its HTTP(S) clients are
-#                 pointed at egress-proxy.
+#                 Network: `sandbox` only, which is `internal` (no route out) and has no host address
+#                 (inhibit_ipv4, below). Its HTTP(S) clients are pointed at egress-proxy.
 #   egress-proxy  the only service on both networks. Lets through CONNECT to the hosts in
 #                 proxy/allowlist.txt (the model APIs) on port 443, and nothing else. Logs every decision.
 #
@@ -91,8 +91,14 @@ services:
       - openai_api_key
 
 networks:
+  # internal: no route out. inhibit_ipv4: the bridge itself gets no address, so the HOST is not on this network
+  # either. Without it an internal network still has a gateway address on the host, and anything the host
+  # serves on 0.0.0.0 answers the box there with no proxy in the way: a stand-in web server on the host
+  # answered HTTP 200 from inside the box (devops/sandbox/evidence/2026-12-12-inhibit-ipv4/before/).
   sandbox:
     internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
   egress: {}
 
 secrets:

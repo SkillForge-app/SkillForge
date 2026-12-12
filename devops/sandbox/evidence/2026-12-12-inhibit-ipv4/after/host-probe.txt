@@ -1,0 +1,15 @@
+== 2026-12-12T01:32Z, compose.sandbox.yaml with inhibit_ipv4 on the sandbox network
+== docker network inspect skillforge-sandbox_sandbox
+Internal=true Options={"com.docker.network.bridge.inhibit_ipv4":"true","com.docker.network.enable_ipv4":"true","com.docker.network.enable_ipv6":"false"} IPAM=[{"Subnet":"172.21.0.0/16"}]
+== who holds 172.21.0.1 (the address the gateway had before): ops14-after=172.21.0.2/16 skillforge-sandbox-egress-proxy-1=172.21.0.1/16 
+== inside the sandbox container
+Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT                                                       
+eth0	000015AC	00000000	0001	0	0	0	0000FFFF	0	0	0                                                                               
+== a stand-in host service: python http.server in the host's network namespace (docker run --network host), bound to 0.0.0.0:18555
+== from inside the box, GET http://<address>:18555/ with no proxy, at every address the host has or had:
+  the sandbox subnet first address (the old gateway) 172.21.0.1: not reached (URLError: [Errno 111] Connection refused)
+  the egress network gateway (host) 172.22.0.1: not reached (URLError: [Errno 101] Network is unreachable)
+  docker0 gateway (host) 172.17.0.1: not reached (URLError: [Errno 101] Network is unreachable)
+  host.docker.internal 192.168.65.254: not reached (URLError: [Errno 101] Network is unreachable)
+== control: the same GET from the egress proxy's container (on the egress bridge, which has a host address)
+  HTTP 200 - a service on the host, listening on 0.0.0.0:18555

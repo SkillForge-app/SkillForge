@@ -1,0 +1,11 @@
+PASS  read-only root, not privileged: ReadonlyRootfs=True Privileged=False
+PASS  all capabilities dropped, no new privileges, no shared memory: CapDrop=['ALL'] CapAdd=None SecurityOpt=['no-new-privileges:true'] IpcMode=none Devices=None
+PASS  runs as the sandbox user: User=10001:10001
+PASS  CPU, memory (no swap) and process limits configured: Memory=2147483648 (want 2147483648) MemorySwap=2147483648 (want 2147483648) NanoCpus=2000000000 (want 2000000000) PidsLimit=256 (want 256)
+PASS  no host folder, no Docker socket: only read-only key files and the /work tmpfs: mounts=['/run/secrets/anthropic_api_key', '/run/secrets/openai_api_key', '/run/secrets/openrouter_api_key'] tmpfs={'/work': 'rw,nosuid,nodev,size=536870912,mode=0700,uid=10001,gid=10001'} unexpected=none docker.sock mentioned=False
+PASS  nothing published to the host: PortBindings={} Ports={}
+PASS  sandbox only on an internal network; the proxy is the only bridge out: sandbox: {'skillforge-sandbox_sandbox': True} (name: internal); proxy also on: {'skillforge-sandbox_egress': False}
+FAIL  the host has no address on the sandbox network (inhibit_ipv4, no gateway): skillforge-sandbox_sandbox: inhibit_ipv4=None gateway=['172.21.0.1']
+PASS  no key in the container's configuration (environment): variables named like secrets: none; SANDBOX_KEYS=openrouter
+PASS  the test key appears nowhere outside the box: searched ['docker inspect (proxy)', 'docker inspect (sandbox)', 'inside.json', 'inside.txt', 'proxy.log', 'sandbox.log']: found in none
+9/10 checks passed
