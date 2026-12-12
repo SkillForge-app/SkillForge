@@ -1,0 +1,21 @@
+# What of the repo is sent to the scraping image build (crawler.Dockerfile, context: the repo root). BuildKit
+# uses this file instead of any .dockerignore. An allow-list: nothing goes in unless listed.
+*
+
+# Data Engineering's package (only the code: not its tests, docs, db/ or bench/).
+!data/skillforge_data/
+
+# DevOps's scraping files.
+!devops/scraping/requirements.txt
+!devops/scraping/crawler/
+!devops/scraping/proxy/
+!devops/scraping/checks/isolation_check.py
+
+# Never, even inside the folders above.
+**/.env*
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.DS_Store
+**/Thumbs.db

@@ -1,0 +1,99 @@
+# The scraping network (OPS-09, devops/scraping/README.md): build the crawler, start it next to postgres, redis and
+# the object store, and prove its isolation. Not a required check. No secret: scraping.sh makes throwaway crawler
+# credentials for this run, and .env.example's local values do the rest. The only outside connections are the
+# isolation check's: example.com over HTTPS and HTTP through the scraping proxy (DE's own fetcher), and refused
+# attempts (the proxy answers those itself; nothing reaches the target).
+name: scraping
+
+on:
+  pull_request:
+    branches: [DevOps]
+    paths:
+      - compose.scraping.yaml
+      - compose.yaml
+      - devops/scraping/**
+      - devops/compose/postgres-initdb/**
+      - devops/objectstore/**
+      - devops/docker/s3tools.Dockerfile
+      - data/skillforge_data/**
+      - data/db/**
+      - .github/workflows/scraping.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scraping-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolation:
+    name: crawler isolation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: skillforge-scraping-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Settings and throwaway crawler credentials
+        run: |
+          cp .env.example .env
+          bash devops/scraping/scraping.sh secrets
+      - name: compose.yaml + compose.scraping.yaml is valid
+        run: >-
+          docker compose -f compose.yaml -f compose.scraping.yaml
+          --profile objectstore --profile scraping --profile scraping-check config --quiet
+      - name: Every pulled image in the overlay is pinned by digest
+        run: |
+          set -o pipefail
+          unpinned="$(grep -E '^\s+image:' compose.scraping.yaml | grep -v '@sha256:' | grep -v 'image: skillforge-' || true)"
+          if [ -n "${unpinned}" ]; then
+            echo "::error::image without a digest in compose.scraping.yaml:"; echo "${unpinned}"; exit 1
+          fi
+          grep -E '^ARG PYTHON_IMAGE=.*@sha256:[0-9a-f]{64}$' devops/scraping/crawler.Dockerfile
+      - name: Build and start (postgres, redis, object store, crawler, schedule, proxy, relay)
+        run: bash devops/scraping/scraping.sh up
+      - name: Isolation checks
+        run: bash devops/scraping/scraping.sh check
+      - name: Summary
+        if: always()
+        run: |
+          out=devops/scraping/out/check
+          table() {
+            python3 - "$1" <<'PY'
+          import json, sys
+          try:
+              lines = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.startswith("{")]
+          except OSError:
+              print("(no output)"); sys.exit()
+          for l in lines:
+              if l.get("summary"):
+                  print(f"-- {l['checks']} checks, {l['failed']} failed")
+              else:
+                  print(f"{'PASS' if l['ok'] else 'FAIL'}  [{l['group']}] {l['check']}  {l['detail']}")
+          PY
+          }
+          {
+            echo "## Scraping network isolation (OPS-09)"
+            echo '### Inside the crawler'
+            echo '```'; table "$out/crawler.jsonl"; echo '```'
+            echo "### From compose.yaml's default network (the API's)"
+            echo '```'; table "$out/peer.jsonl"; echo '```'
+            echo '### From the host (docker inspect, secrets)'
+            echo '```'; table "$out/inspect.jsonl"; echo '```'
+            echo '### DE-14 retention, once, as scheduled (dry run)'
+            echo '```'; grep -E '"scraping.schedule"|daily.step|DRY RUN' "$out/schedule-once.log" 2> /dev/null || echo "(no output)"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Logs
+        if: failure()
+        run: >-
+          docker compose -f compose.yaml -f compose.scraping.yaml --profile objectstore --profile scraping
+          logs --no-color
+      - name: Clean up
+        if: always()
+        run: >-
+          docker compose -f compose.yaml -f compose.scraping.yaml
+          --profile objectstore --profile scraping --profile scraping-check down -v
