@@ -119,6 +119,9 @@ python -m evaluation.ai15 run --source-run <E15 run folder> --backend-ref 640112
 python -m evaluation.ai15 run --source-run <E15 run folder> --backend-ref 6401120 --live --budget-usd <cap>
 ```
 
+The exit code of a `--live` run is its verdict: 0 PASSED, 1 FAILED, 2 NOT DECIDED. A plan-only
+run exits 0. A failing baseline (step 1) exits 1, and a usage or Backend error exits 2.
+
 The E15 run folder is not in Git: it holds request text. The command checks it against E15's
 registered `source_sha256`. The report goes to `evaluation/ai15/reports/`, and the id-only
 tracked run goes to `evaluation/ai15/reports/runs/<run>/predictions.jsonl`. `reproduce check`
@@ -140,12 +143,39 @@ registered as `E19:ai15-verify-2026-12-07`. Run at 46bb7fa, after the amended ru
 - **What changed:** commas, articles, "Acts as" to "You act as", and lower-case after a colon in
   command descriptions. The three `SKILL.md` files and marketing-strategist's `CLAUDE.md` came
   back unchanged.
-- **More than wording, in two descriptions** (measured, not gated: description text is free under
-  both checks). The compiler had cut review-nda's `review-nda` command description off at
-  "…share or rec…"; the refiner completed it ("…share or receive.") and dropped the skill title.
-  `prepare-negotiation-points` gained ", then draft neutral questions or revisions for them",
-  taken from its own step 2. Both are faithful to the package, but they add meaning, which the
-  prompt's "wording only" does not intend. A follow-up could hold descriptions to the original
-  facts, or have the compiler stop truncating them.
+- **More than wording, in two descriptions:** see the next section.
 - **Not covered:** Codex packages, the other 7 seed skills, and reference files (the compiler
   emits none).
+
+### The two descriptions that changed more than wording
+
+Two command descriptions in review-nda's package came back with more meaning than they went in
+with. Both are in the `description` frontmatter of a command file. The other 10 changed files
+changed wording only.
+
+| File | Compiled (before) | Refined (after) |
+|---|---|---|
+| `.claude/commands/review-nda.md` | "Review an NDA and flag risky clauses (Review NDAs Before Signing): Confirm the user's role (disclosing party, receiving party or mutual), the jurisdiction if known, and what they plan to share or rec…" | "Review an NDA and flag risky clauses before signing: confirm the user's role (disclosing party, receiving party or mutual), the jurisdiction if known, and what they plan to share or receive." |
+| `.claude/commands/prepare-negotiation-points.md` | "Prepare questions and requested changes (Review NDAs Before Signing): Select the flagged clauses the user most wants changed" | "Prepare questions and requested changes (Review NDAs Before Signing): Select the flagged clauses the user most wants changed, then draft neutral questions or revisions for them" |
+
+**Why they changed.** Backend's compiler builds a command description as
+`"<procedure title> (<skill title>): <first step>"` and cuts it at 200 characters with "…"
+(`backend/app/compiler/claude_artifacts.py`, line 126, at `6401120`). That gives the refiner
+two kinds of input it treats as unfinished text:
+
+- `review-nda` was over 200 characters, so the compiler cut it mid-word ("rec…"). The refiner
+  finished the word ("receive.") and, to read as one sentence, folded the skill title into
+  "before signing". The new text is 190 characters, inside the limit.
+- `prepare-negotiation-points` holds only the first step, "Select the flagged clauses…", which
+  says what to pick but not what the command produces. The refiner added the command's own
+  step 2 (", then draft neutral questions or revisions for them").
+
+**Why the run still passed.** Both checks leave description text free: they hold the
+description to the platform's length limit and to no XML-like tags, not to its original facts.
+BE-09's validator checks the same limits. So the rule measured these changes but did not gate
+them. Both new descriptions are faithful to the package (nothing was invented, and the added
+clause is the command's own step), but they add meaning, and the prompt asks for wording only.
+
+**Follow-up.** Either have the compiler stop cutting descriptions mid-word (Backend), or tell
+the refiner prompt to keep a description's facts as they are (AI). A prompt change needs a new
+measured run before it ships.

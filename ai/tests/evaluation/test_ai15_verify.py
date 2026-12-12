@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from evaluation import ai15_refiner
 from evaluation.ai15 import SKILLS
+from evaluation.ai15 import __main__ as cli
 from evaluation.ai15 import evaluate as ev
 from evaluation.ai15.structure import skeleton, skeleton_errors
 from evaluation.reproduce.track import TrackError, bad_fields, canonical, convert_line
@@ -237,10 +238,12 @@ def _source_run(tmp_path: Path) -> Path:
     return run
 
 
-def _run(tmp_path: Path, live: bool) -> tuple[int, list[str]]:
+def _run(tmp_path: Path, live: bool, timeout_for: str | None = None) -> tuple[int, list[str]]:
     printed: list[str] = []
 
     def refine(before: Path, after: Path, live: bool) -> int:
+        if before.name == timeout_for:
+            raise TimeoutError
         argv = ["--before", str(before), "--after", str(after), "--platform", "claude"]
         return ai15_refiner.main(argv)  # the fake backend: no --live
 
@@ -306,7 +309,34 @@ def test_a_validator_failure_after_refinement_fails_ai15(
     _fake_backend(monkeypatch, tmp_path, invalid={"yes"})
     _fake_model(monkeypatch, "reviewing a CHANGED thing")
     code, _ = _run(tmp_path, live=True)
-    assert code == 0
+    assert code == 1
     report = json.loads(next((tmp_path / "reports").glob("ai15-verify-*.json")).read_text())
     assert report["verdict"] == "FAILED"
     assert report["details"]["review-nda"]["validator"] == "Invalid skill description."
+
+
+def test_a_timeout_leaves_ai15_not_decided_and_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_backend(monkeypatch, tmp_path, invalid=set())
+    _fake_model(monkeypatch, "reviewing one thing")
+    code, printed = _run(tmp_path, live=True, timeout_for=SKILLS[1])
+    assert code == 2, printed
+    report = json.loads(next((tmp_path / "reports").glob("ai15-verify-*.json")).read_text())
+    assert report["verdict"] == "NOT DECIDED"
+    assert report["packages"][SKILLS[1]]["error"] == "timeout"
+
+
+@pytest.mark.parametrize(("verdict", "code"), [("PASSED", 0), ("FAILED", 1), ("NOT DECIDED", 2)])
+def test_the_command_exits_with_the_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verdict: str, code: int
+) -> None:
+    """`python -m evaluation.ai15 run` hands run()'s code to the shell: a script can gate on it."""
+    assert ev.EXIT_CODES[verdict] == code
+    source = tmp_path / "e15"
+    source.mkdir()
+    (source / "predictions.jsonl").write_text("")
+    monkeypatch.setattr(cli, "repo_root", lambda cwd: tmp_path)
+    monkeypatch.setattr(cli, "run", lambda **kwargs: ev.EXIT_CODES[verdict])
+    argv = ["run", "--source-run", str(source), "--backend-ref", "Backend", "--live"]
+    assert cli.main(argv) == code

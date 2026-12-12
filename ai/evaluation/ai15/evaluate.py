@@ -49,6 +49,9 @@ OUTPUT_CALIBRATION: dict[str, Any] = {
 OUTPUT_CHARS_PER_TOKEN = OUTPUT_CALIBRATION["written_chars"] / OUTPUT_CALIBRATION["output_tokens"]
 # Errors that say nothing about the refiner: the run must be repeated (RULE).
 NOT_DECIDING = ("provider_error", "timeout", "budget")
+# The live run's exit code is its verdict, so a script or CI step can gate on it. The other
+# exits: 0 for plan only, 1 when the baseline fails before any call, 2 for a usage error.
+EXIT_CODES = {"PASSED": 0, "FAILED": 1, "NOT DECIDED": 2}
 TRACKED = (
     "md_files",
     "refined",
@@ -371,7 +374,7 @@ def run(
         run_dir=run_dir,
     )
     out(f"{report.verdict}: {written.md}")
-    return 0
+    return EXIT_CODES[report.verdict]
 
 
 def _refine_all(

@@ -1,4 +1,8 @@
-"""python -m evaluation.ai15 run --source-run <E15 run folder> --backend-ref <commit> [--live]"""
+"""python -m evaluation.ai15 run --source-run <E15 run folder> --backend-ref <commit> [--live]
+
+Exit code of a --live run: 0 PASSED, 1 FAILED, 2 NOT DECIDED. Otherwise: 0 after a plan-only
+run, 1 when a compiled package fails Backend's validator before refinement, 2 on an error.
+"""
 
 import argparse
 import sys
