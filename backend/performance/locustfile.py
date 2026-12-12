@@ -29,11 +29,25 @@ def begin_shutdown(environment, **kwargs):
 class GenerationUser(HttpUser):
     wait_time = between(1, 3)
 
+    def reject_unsafe_start(self, reason):
+        self.environment.process_exit_code = 1
+
+        self.environment.events.request.fire(
+            request_type="SAFETY",
+            name="Load Test / Startup",
+            response_time=0,
+            response_length=0,
+            exception=RuntimeError(reason),
+            context={},
+        )
+
+        raise StopUser()
+
     def on_start(self):
         self.client.trust_env = False
 
         if os.getenv("SKILLFORGE_LOAD_TEST") != "1":
-            raise StopUser()
+            self.reject_unsafe_start("Unsafe load test configuration")
 
         allowed_host = os.getenv(
             "SKILLFORGE_LOAD_TEST_HOST",
@@ -44,7 +58,31 @@ class GenerationUser(HttpUser):
             self.host.rstrip("/") != "http://127.0.0.1:8019"
             or allowed_host.rstrip("/") != "http://127.0.0.1:8019"
         ):
-            raise StopUser()
+            self.reject_unsafe_start("Unsafe load test configuration")
+
+        try:
+            response = self.client.get(
+                "/internal/load-test-safety",
+                name="Safety / Fake AI",
+                timeout=5,
+                allow_redirects=False,
+            )
+
+            if response.status_code != 200:
+                self.reject_unsafe_start("Unsafe load test configuration")
+
+            if response.json() != {
+                "load_test": True,
+                "fake_ai": True,
+            }:
+                self.reject_unsafe_start("Unsafe load test configuration")
+
+        except (ValueError, OSError):
+            self.reject_unsafe_start("Safety preflight failed")
+
+        self.client.headers.update(
+            {"X-SkillForge-Load-Test": "1"}
+        )
 
         email = f"load-{uuid4().hex}@example.com"
         password = f"LoadTest-{uuid4().hex}!"
@@ -161,7 +199,7 @@ class GenerationUser(HttpUser):
                 answers = [
                     {
                         "question_id": question["id"],
-                        "text": "Python developers using Claude Code",
+                        "text": "AI engineers using Codex",
                     }
                     for question in data["questions"]
                 ]
@@ -238,7 +276,7 @@ class GenerationUser(HttpUser):
                     answers = [
                         {
                             "question_id": question["id"],
-                            "text": "Python developers using Claude Code",
+                            "text": "AI engineers using Codex",
                         }
                         for question in snapshot["questions"]
                     ]
@@ -318,10 +356,13 @@ class GenerationUser(HttpUser):
                     {
                         "project_id": project_id,
                         "request": (
-                            "Create a Python assistant for developers "
-                            "that reviews code and writes unit tests."
+                            'We are a 6-person startup building a support chatbot on top of an LLM. I '
+                            'want a skill that acts like a senior AI engineer for Codex: it should help '
+                            'us pick models and embeddings, design retrieval over our help-centre '
+                            'articles, write evaluation sets, and warn us about cost and prompt-injection '
+                            'risks before we ship.'
                         ),
-                        "targets": ["claude"],
+                        "targets": ["codex"],
                     },
                 )
 
@@ -359,7 +400,7 @@ class GenerationUser(HttpUser):
                     {
                         "project_id": project_id,
                         "spec_version_id": design["spec_version_id"],
-                        "target_platform": "claude_code",
+                        "target_platform": "codex",
                     },
                 )
 
@@ -404,8 +445,8 @@ class GenerationUser(HttpUser):
                         ) as archive:
                             names = archive.namelist()
 
-                            if "CLAUDE.md" not in names:
-                                raise ValueError("Missing CLAUDE.md")
+                            if "AGENTS.md" not in names:
+                                raise ValueError("Missing AGENTS.md")
 
                             if archive.testzip() is not None:
                                 raise ValueError("Corrupted ZIP")

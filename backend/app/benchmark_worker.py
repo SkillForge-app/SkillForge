@@ -40,6 +40,7 @@ from backend.app.db.session import SessionLocal
 from backend.app.services.initialization_retry import (
     retry_initialization,
 )
+from backend.app.core.job_platform import classify_platform
 from backend.app.core.job_cost import read_usage_cost  # noqa: E402
 from backend.app.core.job_observability import (  # noqa: E402
     JobObservation,
@@ -89,6 +90,7 @@ def _execute_benchmark_job(
         if run is None or run.status != "queued":
             logger.warning("Benchmark run %s is missing or not queued", run_id)
             return
+        observation.platform = classify_platform(run.platform)
         run.status = "running"
         run.started_at = datetime.now(timezone.utc)
         db.commit()

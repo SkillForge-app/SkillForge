@@ -37,9 +37,26 @@ def _one_line(text: str) -> str:
 
 
 def _truncate(text: str, limit: int) -> str:
+    """Shorten text without cutting through a word."""
+    if limit <= 0:
+        return ""
     if len(text) <= limit:
         return text
-    return text[: limit - 1].rstrip() + "…"
+
+    suffix = "\u2026"
+    available = limit - len(suffix)
+
+    if available <= 0:
+        return suffix
+
+    prefix = text[:available]
+
+    if not text[available].isspace() and not prefix[-1].isspace():
+        prefix = prefix.rsplit(maxsplit=1)[0] if any(
+            char.isspace() for char in prefix
+        ) else ""
+
+    return prefix.rstrip() + suffix
 
 
 def _frontmatter(fields: list[tuple[str, str, bool]]) -> list[str]:

@@ -60,11 +60,16 @@ def test_rejected_request_never_creates_job(
     )
 
     with pytest.raises(HTTPException) as exc:
+        _test_pipeline = pipeline
+        monkeypatch.setattr(
+            design_runs,
+            "pipeline_dependency",
+            lambda: _test_pipeline,
+        )
         design_runs.create_design_run(
             payload,
             db=db,
             user=user,
-            pipeline=pipeline,
         )
 
     assert exc.value.status_code == status_code
@@ -141,12 +146,17 @@ def test_rejected_answers_never_enqueue(
     )
 
     with pytest.raises(HTTPException) as exc:
+        _test_pipeline = Mock()
+        monkeypatch.setattr(
+            design_runs,
+            "pipeline_dependency",
+            lambda: _test_pipeline,
+        )
         design_runs.answer_design_run(
             run.id,
             payload,
             db=db,
             user=user,
-            pipeline=Mock(),
         )
 
     assert exc.value.status_code == status_code
@@ -243,12 +253,17 @@ def test_rejected_answers_persist_usage(monkeypatch):
     )
 
     with pytest.raises(HTTPException) as exc:
+        _test_pipeline = Mock()
+        monkeypatch.setattr(
+            design_runs,
+            "pipeline_dependency",
+            lambda: _test_pipeline,
+        )
         design_runs.answer_design_run(
             run.id,
             payload,
             db=db,
             user=user,
-            pipeline=Mock(),
         )
 
     assert exc.value.status_code == 422

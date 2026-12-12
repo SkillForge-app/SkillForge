@@ -94,7 +94,6 @@ def test_create_design_run_queue_failure(monkeypatch):
             payload,
             database,
             Mock(role="admin"),
-            Mock(),
         )
 
     assert error.value.status_code == 503
@@ -156,7 +155,6 @@ def test_answers_claim_conflict(monkeypatch):
             payload,
             database,
             Mock(role="admin"),
-            Mock(),
         )
 
     assert error.value.status_code == 409
@@ -213,7 +211,6 @@ def test_answers_queue_failure(monkeypatch):
             payload,
             database,
             Mock(role="admin"),
-            Mock(),
         )
 
     assert error.value.status_code == 503
@@ -282,6 +279,12 @@ def test_invalid_sse_cursor(cursor, monkeypatch):
 @pytest.fixture(autouse=True)
 def be14_mock_safety_screen(monkeypatch):
     from backend.app.pipeline.outcome import StepOutcome
+
+    monkeypatch.setattr(
+        design_runs,
+        "get_pipeline",
+        lambda: Mock(),
+    )
 
     def allowed_analysis(*args, **kwargs):
         return StepOutcome(

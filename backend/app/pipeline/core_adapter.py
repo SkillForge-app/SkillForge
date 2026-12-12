@@ -1,12 +1,10 @@
-"""The only file that imports the `ai/` package (`core.pipeline`).
+"""Backend adapter for the AI design pipeline.
 
-It runs where both packages are installed (the API image once DevOps adds `ai/`, and the worker).
-`core` is imported inside the functions, so the backend still starts and its tests still run
-where `ai/` is not installed.
+AI dependencies are imported lazily through import_ai_module.
+Evaluation operations use evaluation_adapter and share the
+same lazy import boundary.
 
-Choose the implementation with SKILLFORGE_PIPELINE:
-    real  (default)  RealPipeline: needs the LLM keys from ai/.env
-    fake             FakePipeline: the example data from ai/examples/, no model calls
+SKILLFORGE_PIPELINE selects real or fake execution.
 """
 
 import os
@@ -26,17 +24,22 @@ class PipelineUnavailable(RuntimeError):
     """The `ai/` package is not installed in this environment."""
 
 
-def _import_core():
+def import_ai_module(name: str) -> Any:
+    """Load an optional AI dependency without changing sys.path."""
     try:
-        analysis = import_module("core.analysis")
-        pipeline = import_module("core.pipeline")
+        return import_module(name)
     except ImportError as exc:
         raise PipelineUnavailable(
-            "The AI package (ai/core) is not installed. Install it next to the backend, "
-            "or set SKILLFORGE_PIPELINE=fake for local work."
+            "Required AI dependency is unavailable."
         ) from exc
 
+
+def _import_core():
+    analysis = import_ai_module("core.analysis")
+    pipeline = import_ai_module("core.pipeline")
+
     return analysis, pipeline
+
 
 
 def _outcome(result: Any) -> StepOutcome:
@@ -85,7 +88,9 @@ class CorePipeline:
 
 
     def budget_context(self, skill_id: str | None, spent_usd: float):
-        from core.llm import get_limits, skill_run
+        llm = import_ai_module("core.llm")
+        get_limits = llm.get_limits
+        skill_run = llm.skill_run
 
         from backend.app.core.config import settings
         from backend.app.services.usage_limits import validate_limits

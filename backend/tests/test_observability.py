@@ -1,4 +1,4 @@
-﻿import json
+import json
 import logging
 from uuid import uuid4
 
@@ -275,3 +275,39 @@ def test_retry_later_is_recorded_as_failure(tracing):
 
     assert span.attributes["job.status"] == "retry_later"
     assert span.status.status_code.name == "ERROR"
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    [
+        ("claude_code", "claude_code"),
+        ("codex", "codex"),
+        ("multi", "multi"),
+        ("unknown", "unknown"),
+        ("PRIVATE_PLATFORM", "unknown"),
+    ],
+)
+def test_job_platform_telemetry(
+    tracing, monkeypatch, platform, expected
+):
+    _, exporter = tracing
+    records = []
+
+    monkeypatch.setattr(
+        job_observability,
+        "record_job_execution",
+        lambda *args, **kwargs: records.append(kwargs),
+    )
+
+    with job_observability.observe_job(
+        "design",
+        str(uuid4()),
+    ) as observation:
+        observation.platform = platform
+        observation.status = "completed"
+
+    span = exporter.get_finished_spans()[0]
+
+    assert span.attributes["job.platform"] == expected
+    assert records[0]["platform"] == expected
+    assert "PRIVATE_PLATFORM" not in str(span.attributes)
