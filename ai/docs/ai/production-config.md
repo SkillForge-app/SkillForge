@@ -60,7 +60,7 @@ startup()     # applies SKILLFORGE_ENV's profile; raises StartupError in staging
 ## Cost and rate limits
 **Per call:**
 - `max_tokens` is the smaller of the role's value and `max_output_tokens`.
-- A rendered prompt over `max_input_chars` raises `LLMInputError` before any call.
+- A rendered prompt over `max_input_chars` raises `LLMInputTooLong` (a subclass of `LLMInputError`) before any call.
 
 **Per skill: for BE.** Wrap **each step of one job** in `skill_run`. Pass what the earlier steps cost; it is in each `StepResult.usage.cost_usd`.
 
