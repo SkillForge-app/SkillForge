@@ -5,6 +5,7 @@
     python s3tool.py backup        every bucket (objects, metadata, lifecycle) as a tar stream on stdout
     python s3tool.py restore       a tar stream from `backup` on stdin, into the buckets (which must be empty)
     python s3tool.py fingerprint   one sorted line per bucket and object, to compare two stores with `diff`
+    python s3tool.py check-empty   exit 0 when no bucket holds an object, 3 when one does (read-only; restore.sh)
 
 Settings, from the environment: S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION (default us-east-1): the same
 names as data/docs/object-storage.md. Messages go to stderr, so stdout carries only data.
@@ -309,6 +310,22 @@ def cmd_fingerprint() -> None:
     sys.stdout.write("".join(f"{line}\n" for line in sorted(lines)))
 
 
+EXIT_NOT_EMPTY = 3   # check-empty: a bucket holds objects (restore.sh tells this apart from a failure)
+
+
+def cmd_check_empty() -> None:
+    """Read-only: lists every bucket and asks each for one key. A restore target must be empty, and restore.sh asks
+    before it touches the database, so a refusal leaves the database and the buckets as they were."""
+    s3 = client()
+    wait_ready(s3)
+    buckets = existing_buckets(s3)
+    full = [bucket for bucket in buckets if s3.list_objects_v2(Bucket=bucket, MaxKeys=1).get("Contents")]
+    if full:
+        say(f"not empty: {', '.join(full)} (of {len(buckets)} buckets)")
+        raise SystemExit(EXIT_NOT_EMPTY)
+    say(f"empty: {len(buckets)} buckets, no objects")
+
+
 def cmd_sample(count: int) -> None:
     """Deterministic sample objects in Data Engineering's key layout (data/docs/object-storage.md), for the seeded
     restore drill only: never run against a store that holds real data."""
@@ -330,7 +347,7 @@ def cmd_sample(count: int) -> None:
 
 
 COMMANDS = {"init": cmd_init, "smoke": cmd_smoke, "backup": cmd_backup, "restore": cmd_restore,
-            "fingerprint": cmd_fingerprint}
+            "fingerprint": cmd_fingerprint, "check-empty": cmd_check_empty}
 
 
 def main(argv: list[str]) -> int:

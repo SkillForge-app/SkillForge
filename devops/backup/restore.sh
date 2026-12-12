@@ -7,7 +7,14 @@
 #
 # A scratch project gets its own containers and volumes (<project>_pgdata, <project>_objectdata), no ports and no
 # first-start init; remove it afterwards with:  docker compose -p <project> down --volumes
-# The target database and buckets must hold no data: a restore never merges into, or overwrites, data.
+# The target database and buckets must hold no data: a restore never merges into, or overwrites, data. Both are
+# checked before anything is written, so a refusal leaves the database and the buckets as they were.
+# A backup without objects/objects.tar is refused: restoring it would leave the buckets as they are, so the
+# database and the files could disagree. Options for that case:
+#   --db-only       restore the database alone (also skips the objects.tar of a backup that has one). The target
+#                   must still have no objects: empty buckets, or no objectstore volume at all
+#   --keep-buckets  with --db-only: leave the target's buckets as they are, even with objects in them. Only when
+#                   you know they belong to this backup
 # Report (gitignored): backups/restore-<project>-<UTC time>/ (fingerprints, diffs, timings), or -r DIR.
 set -euo pipefail
 BK_NAME=restore
@@ -17,13 +24,17 @@ BK_NAME=restore
 project=""
 report=""
 into_main=no
+db_only=no
+keep_buckets=no
 backup=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -p) project="${2:?-p needs a project}"; shift 2 ;;
     -r) report="${2:?-r needs a directory}"; shift 2 ;;
     --into-main) into_main=yes; shift ;;
-    -h | --help) sed -n '2,12p' "$0"; exit 0 ;;
+    --db-only) db_only=yes; shift ;;
+    --keep-buckets) keep_buckets=yes; shift ;;
+    -h | --help) sed -n '2,18p' "$0"; exit 0 ;;
     -*) bk_die "unknown argument: $1 (see --help)" ;;
     *) [ -z "$backup" ] || bk_die "one backup directory only"; backup="$1"; shift ;;
   esac
@@ -31,25 +42,27 @@ done
 [ -n "$project" ] || bk_die "-p <project> is required"
 if [ -z "$backup" ] || [ ! -d "$backup" ]; then bk_die "give the backup directory (from backup.sh)"; fi
 bk_valid_project "$project"
+[ "$keep_buckets" = no ] || [ "$db_only" = yes ] ||
+  bk_die "--keep-buckets is only for --db-only: a backup's objects are restored only into empty buckets"
 bk_require_env
 backup="$(cd "$backup" && { pwd -W 2> /dev/null || pwd; })"
 [ -n "$report" ] || report="$BK_ROOT/backups/restore-${project}-$(bk_stamp)"
 
 if [ "$project" = "$BK_MAIN_PROJECT" ]; then
   [ "$into_main" = yes ] || bk_die "'$project' is the main project: restore into a scratch project, or pass --into-main"
-  [ -t 0 ] || bk_die "--into-main needs a terminal for the confirmation"
-  printf 'This DROPS the database %s of the main project and replaces it with %s.\nType "restore %s" to go on: ' \
-    "$BK_DB" "$backup" "$project" >&2
-  read -r answer
-  [ "$answer" = "restore $project" ] || bk_die "not confirmed"
   mode=main
 else
   [ "$into_main" = no ] || bk_die "--into-main is only for the project $BK_MAIN_PROJECT"
   mode=scratch
 fi
 
+# The database and the buckets go together: a backup without the buckets restores only with --db-only.
 with_objects=no
-[ -f "$backup/objects/objects.tar" ] && with_objects=yes
+if [ -f "$backup/objects/objects.tar" ]; then
+  [ "$db_only" = yes ] || with_objects=yes
+elif [ "$db_only" = no ]; then
+  bk_die "$backup has no objects/objects.tar (backup.sh found no objectstore running, or had --no-objects). Restoring it would leave the target's buckets as they are, so the database and the files could disagree. Back up again with the objectstore running, or pass --db-only to restore the database alone"
+fi
 
 umask 077
 mkdir -p "$report"
@@ -84,6 +97,40 @@ WHERE c.relkind = 'r' AND n.nspname !~ '^pg_' AND n.nspname <> 'information_sche
 SQL
 )"
 [ -z "$nonempty" ] || bk_die "$project: the database already holds data (${nonempty//$'\n'/, }): restore only into an empty one"
+
+# Refuse buckets that hold objects, before the database is touched: s3tool's restore checks too, but only after
+# the database has been replaced. With --db-only the buckets stay as they are, so they must be empty as well (or
+# not exist), unless --keep-buckets says they belong to this backup.
+buckets_empty() {
+  local out rc=0
+  out="$(bk_s3 "$project" "$mode" check-empty 2>&1)" || rc=$?
+  case "$rc" in
+    0) bk_say "the buckets hold no objects" ;;
+    3) bk_die "$project: the buckets already hold objects ($(printf '%s' "$out" | tr -d '\r' | grep 'not empty' | sed 's/^s3tool: //')). Nothing was changed. $1" ;;
+    *) printf '%s\n' "$out" >&2
+       bk_die "$project: could not check the buckets (s3tool check-empty, exit $rc). Nothing was changed. If it printed its usage, the S3 tools image predates the check: docker compose --profile objectstore build objectstore-init" ;;
+  esac
+}
+if [ "$with_objects" = yes ]; then
+  buckets_empty "Restore only into empty buckets: a scratch project, or a fresh objectdata volume (runbook)"
+elif [ "$keep_buckets" = yes ]; then
+  bk_say "--db-only --keep-buckets: the buckets are not checked and stay as they are"
+elif bk_running "$project" "$mode" objectstore; then
+  buckets_empty "With --db-only they would stay as they are, beside a database from the backup. Empty them (a fresh objectdata volume, runbook), or pass --keep-buckets if they belong to this backup"
+elif docker volume inspect "${project}_objectdata" > /dev/null 2>&1; then
+  bk_die "$project: the objectstore is not running, but its volume ${project}_objectdata exists, so it may hold objects. Nothing was changed. Start it (docker compose -p $project --profile objectstore up -d objectstore) so the buckets can be checked, or pass --keep-buckets if they belong to this backup"
+else
+  bk_say "no objectstore volume in $project: no buckets to check"
+fi
+
+# Into main: the typed confirmation comes last, after every read-only check, right before the first write.
+if [ "$mode" = main ]; then
+  [ -t 0 ] || bk_die "--into-main needs a terminal for the confirmation"
+  printf 'This DROPS the database %s of the main project and replaces it with %s%s.\nType "restore %s" to go on: ' \
+    "$BK_DB" "$backup" "$([ "$with_objects" = yes ] && echo ", buckets included" || echo " (database only)")" "$project" >&2
+  read -r answer
+  [ "$answer" = "restore $project" ] || bk_die "not confirmed"
+fi
 
 # Roles first: the database's owners and grants refer to them. CREATE ROLE becomes create-if-missing (the server's
 # own user, and on a fresh main volume the init's roles, already exist); the ALTER ROLE lines then set the
@@ -142,10 +189,12 @@ if [ "$with_objects" = yes ]; then
     head -40 "$report/objects-fingerprint.diff" >&2
     failed=yes
   fi
+else
+  bk_say "objects: not restored and not compared (--db-only)"
 fi
 printf 'verify (fingerprints)\t%s\n' "$(bk_since "$t")" >> "$timings"
 
 column -t -s "$(printf '\t')" "$timings" >&2 || cat "$timings" >&2
 [ "$failed" = no ] || bk_die "the restore does not match the backup (report: $report)"
-bk_say "restore ok: $project matches $backup (report: $report)"
+bk_say "restore ok: $project matches $backup$([ "$with_objects" = yes ] || echo " (database only)") (report: $report)"
 echo "$report"

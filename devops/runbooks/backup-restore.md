@@ -35,7 +35,11 @@ issue, and delete the old ones.
   `compose.scratch.yaml`). Before writing, the scripts check that every volume the target's containers mount
   is the project's own.
 - **A restore never merges or overwrites data.** It refuses a target database or bucket that already holds
-  data, and it refuses a damaged backup (`SHA256SUMS`).
+  data, and it refuses a damaged backup (`SHA256SUMS`). Both the database and the buckets are checked **before
+  anything is written**, so a refusal leaves both as they were.
+- **The database and the buckets go together.** A backup without `objects/objects.tar` is refused, because
+  restoring it would leave the target's buckets as they are, beside a database from another time. Restoring
+  the database alone needs `--db-only` (see [A backup without the buckets](#a-backup-without-the-buckets)).
 - **Restoring into the main project** needs `--into-main` and typing `restore skillforge` at the prompt (see
   [Restore into the main stack](#restore-into-the-main-stack)).
 - Everything goes through `docker compose -p <project>` and service names, never container names.
@@ -58,18 +62,46 @@ bash devops/backup/restore.sh -p skillforge-restore backups/skillforge-<UTC time
 ```
 
 What it does:
-1. Checks `SHA256SUMS`.
-2. Starts `skillforge-restore` (its own volumes, no ports) and checks its mounts.
-3. Refuses a target that holds data.
-4. Restores the roles (`CREATE ROLE` becomes create-if-missing, then the `ALTER ROLE` lines set the attributes
+1. Refuses a backup without `objects/objects.tar`, unless `--db-only`.
+2. Checks `SHA256SUMS`.
+3. Starts `skillforge-restore` (its own volumes, no ports) and checks its mounts.
+4. Refuses a target whose database holds data, or whose buckets hold objects (`s3tool.py check-empty`,
+   read-only). Nothing has been written yet.
+5. Restores the roles (`CREATE ROLE` becomes create-if-missing, then the `ALTER ROLE` lines set the attributes
    and password hashes).
-5. Drops and recreates the database from the dump (`pg_restore --create --exit-on-error`). This rebuilds every
+6. Drops and recreates the database from the dump (`pg_restore --create --exit-on-error`). This rebuilds every
    index, the HNSW one included.
-6. Runs `ANALYZE` (statistics are not in a dump; without them the planner may skip the HNSW index).
-7. Restores the buckets.
-8. **Compares** the restored fingerprints with the backup's and exits 1 if they differ.
+7. Runs `ANALYZE` (statistics are not in a dump; without them the planner may skip the HNSW index).
+8. Restores the buckets.
+9. **Compares** the restored fingerprints with the backup's and exits 1 if they differ.
 
 The report (fingerprints, diffs, logs, timings) goes to `backups/restore-<project>-<UTC time>/`.
+
+If it stops with `could not check the buckets` and prints `s3tool.py`'s usage, the S3 tools image was built
+before `check-empty` existed. Rebuild it with `docker compose --profile objectstore build objectstore-init`
+and run the restore again. Nothing was changed.
+
+### A backup without the buckets
+
+`backup.sh` leaves out the buckets when no `objectstore` is running in the project, or with `--no-objects`.
+`restore.sh` refuses such a backup:
+
+```
+restore: ERROR: backups/<backup> has no objects/objects.tar (...). Restoring it would leave the target's buckets
+as they are, so the database and the files could disagree. Back up again with the objectstore running, or pass
+--db-only to restore the database alone
+```
+
+- **Best:** back up again with the objectstore running, so the database and the files come from the same moment.
+- **`--db-only`:** restore the database alone. With a backup that has `objects.tar`, it skips the buckets too.
+  The target must still hold no objects: its buckets must be empty, or it must have no `<project>_objectdata`
+  volume at all. If the objectstore is stopped but its volume exists, the restore stops and asks you to start
+  it, so the buckets can be checked.
+- **`--db-only --keep-buckets`:** leave the target's buckets as they are, objects and all, without checking
+  them. Use it only when you know those objects belong to this backup's database, for example when the
+  database was lost and the buckets were not. The restore then compares only the database.
+
+A database-only restore says `(database only)` on its last line and `objects: not restored and not compared`.
 
 To look at the restored data: `docker compose -p skillforge-restore exec postgres psql -U skillforge -d skillforge`.
 To remove it: `docker compose -p skillforge-restore down --volumes`.
@@ -86,12 +118,19 @@ Only to replace the main database. For example, after `docker compose down -v` d
 4. For the buckets too: `docker compose --profile objectstore rm -sf objectstore`, then
    `docker volume rm skillforge_objectdata`, then `docker compose --profile objectstore up -d objectstore`. Don't
    run `objectstore-init` first; the restore brings the buckets and their lifecycle rules.
-5. Run `bash devops/backup/restore.sh -p skillforge --into-main backups/<backup>` and type `restore skillforge`.
+   If the backup has no `objects.tar`, keep the objectstore running on its new empty volume anyway, so the restore
+   can check it. The alternative is to use `--db-only --keep-buckets` (see
+   [A backup without the buckets](#a-backup-without-the-buckets)) and accept that the buckets may not match.
+5. Run `bash devops/backup/restore.sh -p skillforge --into-main backups/<backup>` (add `--db-only` for a backup
+   without the buckets). It first checks, read-only, that the database is empty and the buckets hold no
+   objects. Only then does it ask you to type `restore skillforge`, so a refusal never comes after the
+   confirmation and never after anything was dropped.
 6. Start the rest again: `docker compose up -d` with your usual profiles.
 
 Steps 2 to 4 are deliberately manual: no script deletes a main volume. The `--into-main` path has not been run
 against a real main stack. Its steps are the same as a scratch restore's, which the drill runs every time,
-except for the confirmation prompt.
+except for the confirmation prompt. Its checks, and the order of the checks before the prompt, are covered by
+the self-test (`devops/backup/test-restore-guards.sh`, below).
 
 ## Things to know
 
@@ -127,7 +166,9 @@ bash devops/backup/drill.sh seeded [CHUNKS] [OBJECTS] # source: a new seeded pro
 ```
 
 - **`main`:** backs up the running main project (read-only), restores it into `skillforge-drill-<id>`, compares,
-  and removes the scratch project. Start postgres yourself first; the drill never does.
+  and removes the scratch project. Start postgres yourself first; the drill never does. Without an objectstore
+  running in the main project, the backup has no buckets. The drill then restores it with `--db-only`, and the
+  report says so.
 - **`seeded`:** builds a separate source project `skillforge-drillsrc-<id>` (own volumes, no ports). It gets
   Data Engineering's schema through the normal first-start init, `data/bench/generate.sql` and
   `build_index.sql` (random unit vectors, 10 chunks per document, HNSW), the buckets, and sample objects in
@@ -179,6 +220,33 @@ Negative checks, same day, each one caught:
 - a restore into `skillforge` without `--into-main`: refused;
 - one vector component changed by 0.000001, a role password changed, an object's metadata replaced, a value
   removed from a CHECK constraint: each shows in the fingerprint diff.
+
+### The restore guards, 12 December 2026
+
+A review found that a backup without `objects.tar` restored the database and left the buckets as they were.
+Also, `s3tool.py restore` refused non-empty buckets only *after* the database had been replaced. Both could
+leave the database and the files out of step. Both are now refused before anything is written (see
+[A backup without the buckets](#a-backup-without-the-buckets)).
+
+- **Self-test, in CI:** `bash devops/backup/test-restore-guards.sh` (job `repo-checks`). It runs the real
+  `restore.sh` against a fake `docker`, so it needs no containers, and it touches no volume or bucket. Its 19
+  checks: each refusal (no `objects.tar`; buckets with objects, with and without `--db-only`, into main and
+  into a scratch project; a stopped objectstore with a volume; an S3 tools image without `check-empty`;
+  `--keep-buckets` without `--db-only`) exits 1 with its message and writes nothing. No roles, no
+  `DROP DATABASE`, no `pg_restore`, no bucket restore. Into main, the checks run before the confirmation
+  prompt. The allowed cases get through. Against the previous `restore.sh`, 16 of the 19 checks fail.
+- **Live, same day,** against real PostgreSQL and SeaweedFS in throwaway projects:
+  - refused, and the target database was untouched (same oid, no restored table):
+    - a backup with buckets, into buckets that hold objects;
+    - a backup without buckets, with no flag;
+    - the same with `--db-only`, with the objectstore running and holding objects;
+    - the same with the objectstore stopped and its volume still there;
+  - restored:
+    - with `--db-only --keep-buckets` (database only);
+    - with `--db-only` into a fresh project with no objectstore volume;
+    - a backup with buckets into a fresh project (both fingerprints equal).
+- **`drill.sh seeded`** (20,000 chunks, 300 objects): pass. All four checks passed. It took 238 s on a busier
+  laptop, with every step 3 to 5 times slower than on 28 November, `pg_dump` included.
 
 ## Open for production
 

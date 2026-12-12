@@ -101,10 +101,13 @@ t=$(bk_now)
 bash "$BK_ROOT/devops/backup/backup.sh" -p "$source_project" -o "$dir/backup" >> "$log" 2>&1 || bk_die "backup failed (log: $log)"
 step "backup (total)" "$(bk_since "$t")"
 
-# 2. Restore into the scratch project, which also compares the fingerprints.
+# 2. Restore into the scratch project, which also compares the fingerprints. A backup without the buckets (no
+# objectstore running in the source) is restored with --db-only, as restore.sh requires; the report says so.
 t=$(bk_now)
 result=pass
-bash "$BK_ROOT/devops/backup/restore.sh" -p "$target" -r "$dir/restore" "$dir/backup" >> "$log" 2>&1 || result=FAIL
+restore_args=()
+[ -f "$dir/backup/objects/objects.tar" ] || restore_args=(--db-only)
+bash "$BK_ROOT/devops/backup/restore.sh" -p "$target" -r "$dir/restore" "${restore_args[@]}" "$dir/backup" >> "$log" 2>&1 || result=FAIL
 step "restore + verify (total)" "$(bk_since "$t")"
 
 # 3. pgvector checks, when there are embeddings: the index is used, and exact search gives the same answers.
@@ -167,6 +170,8 @@ fp="$dir/backup/postgres/fingerprint.tsv"
     else
       echo "| Objects fingerprint equal | FAIL |"
     fi
+  else
+    echo "| Objects: not in this backup (no objectstore running in the source), restored with --db-only | n/a |"
   fi
   printf '%s' "$vector_rows"
   echo

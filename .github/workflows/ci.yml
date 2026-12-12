@@ -68,6 +68,8 @@ jobs:
         run: for f in devops/github/*.json; do python3 -m json.tool "$f" > /dev/null; done
       - name: The release changelog script passes its self-test
         run: python3 devops/release/changelog.py --selftest
+      - name: The restore guards pass their self-test (fake docker, no containers)
+        run: bash devops/backup/test-restore-guards.sh
       - name: CODEOWNERS has no errors
         env:
           GH_TOKEN: ${{ github.token }}
