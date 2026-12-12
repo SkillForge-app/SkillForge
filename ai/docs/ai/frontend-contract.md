@@ -3,6 +3,7 @@
 For Frontend (FE-08 questions, FE-09 gap check, FE-10 progress, FE-11 spec form, FE-25/FE-26 later). This page states what the AI code returns, field by field, with the source `file:line` of each fact, and what the UI should do with it. Sections marked **Backend owns** are Backend's to confirm (Abdo). The AI-16 and AI-23 sections are Yousef's.
 
 - **Written 26 Nov 2026; AI facts re-checked 5 Dec 2026** against `origin/AI` 0191472. That includes **#39** (merged 26 Nov: the pipeline input rules and the closing progress event, marked *(#39)* below), **#40** (merged 29 Nov, e83d265: the extraction contract, marked *(#40)*), **#54** (merged 1 Dec, e71d799: AI-12, the design step uses web knowledge) and **#55** (merged 5 Dec: AI-24, contract A5 = B4).
+- **8 Dec 2026 update:** BE-08's event stream (Server-Sent Events, merged into origin/Backend in #73, 6401120) is in section 3, the status table, open point 5 and "Not available yet". The AI-16 and AI-23 dates are now "to be confirmed by Yousef". The SSE lines cite origin/Backend 6401120. Nothing else was re-checked.
 - **Backend lines** (`backend/…`) are still those of origin/Backend a1caf3b, and were not re-checked on 5 Dec. origin/Backend has moved on since (b1826fe, BE-02 to BE-05), so they're Backend's to confirm.
 - **Every example is generated, never hand-written.** `python -m evaluation.contract export` (and `export --gap`, which uses the local embedding model) writes them to [frontend-contract/](frontend-contract/), and CI fails when one is out of date (`tests/evaluation/test_frontend_contract.py`).
   - **How they're made:** the pipeline examples run `RealPipeline` with a fake model gateway, whose answers are the fixture files in `ai/tests/fixtures/llm/` and the examples in `ai/examples/`. The design examples pin the knowledge index: an empty one, except `design-ok-with-sources`, which uses the fixture passages. The AI-16 examples run the harness with a fake answer and judge model. The gap examples run `check_gap` with the real local model over `ai/tests/fixtures/gap/skills.yaml`.
@@ -27,11 +28,11 @@ For Frontend (FE-08 questions, FE-09 gap check, FE-10 progress, FE-11 spec form,
 |---|---|---|---|
 | 1 | AI-05 clarification questions | Yes (rules tightened in #39) | AI |
 | 2 | AI-08 gap checker | The function, yes. **Not a pipeline step**; Backend doesn't call it yet | AI (function), Backend (the call, the registry) |
-| 3 | Job progress | Events, yes (#39). **Live push (BE-08 SSE): not built**; Backend saves events on the run, so poll `GET /design-runs/{id}` | AI (events), Backend (delivery, job state) |
+| 3 | Job progress | Events, yes (#39). **Live push: yes, BE-08 SSE** (#73): `GET /api/v1/design-runs/{run_id}/events` (section 3) | AI (events), Backend (delivery, job state) |
 | 4 | Validation states, generation errors | Yes (#39) | AI; Backend's own validator is Backend's |
 | 5 | Extraction / injection (#40) | Yes; **rejection reasons never reach the user** | AI, DE |
 | 6 | AI-16 evaluation reports | Harness, yes. **No calibrated report exists** (no human labels yet) | Yousef |
-| 7 | AI-23 optimizer | **No.** Its date is conditional (section 7) | Yousef |
+| 7 | AI-23 optimizer | **No.** Date: to be confirmed by Yousef (section 7) | Yousef |
 | 8 | SkillSpec v0.2 | Yes, unchanged | AI |
 
 ---
@@ -149,12 +150,27 @@ Until Backend calls it, FE-09 has no data. **Not available yet: owner Backend (B
 
 **Delivery (Backend owns)**
 - Backend appends each event to the run's `progress` list (at most 200) and saves it as it comes (`runner.py:168-171`). `GET /design-runs/{run_id}` therefore shows progress while design runs.
-- **Live push to the browser (BE-08, Server-Sent Events) is not built:** origin/Backend has no event stream. **Owner Backend; the plan put BE-08 in P1 (by 4 Dec 2026).** Until then, poll the run.
+- **Live push to the browser: BE-08's event stream (Server-Sent Events), merged in #73.** Lines below are origin/Backend 6401120.
+  - **Route:** `GET /api/v1/design-runs/{run_id}/events`, `text/event-stream` (`backend/app/api/routes/design_runs.py:286-360`; the router's prefix is `/api/v1`, `:41`). 404 when the run doesn't exist (`:343-347`).
+  - **Events** (`backend/app/services/progress_events.py`): each frame is `id:` (when set), `event:` and one `data:` line of JSON (`encode_event`, `:18-26`).
+
+    | `event` | `id` | `data` | When |
+    |---|---|---|---|
+    | `progress` | 1, 2, 3, … (its place in `progress`) | one progress event: `step`, `stage`, `attempt`, `message` (the table above) | each saved event, in order (`:54-59`) |
+    | `status` | none | `{status, step}` | when the run's status or step changes, including on connect (`:64-78`) |
+    | `done` | none | the whole run, as `GET /design-runs/{run_id}` returns it | then the stream ends (`:80-85`) |
+    | `reset` | 0 | `{"reason": "cursor_expired"}` | the resume cursor is past the run's events: they are sent again from the first (`:50-52`) |
+    | `run_error` | none | `{"code": "run_not_found"}` | the run disappeared mid-stream; the stream ends (`:41-46`) |
+
+  - **The stream ends** at `completed`, `blocked`, `retry_later`, `failed` and also at `needs_input` (`progress_events.py:15`, `backend/app/pipeline/runner.py:25`). After answering the questions, open a new stream.
+  - **Reconnecting:** the browser's `EventSource` resends the last `id` it saw as `Last-Event-ID`, and the stream continues after that progress event. A value that isn't a whole number of 0 or more gets a 400, "Invalid Last-Event-ID" (`design_runs.py:321-332`).
+  - **Heartbeat:** a `: heartbeat` comment after 15 s with nothing sent (`progress_events.py:14`, `:87-89`). Backend polls the run every 0.5 s (`:13`).
+  - **The rule above still holds:** the outcome is the `done` event's `status` (the job status), never the last `progress` event.
 
 **Which source data may be shown**
 - **During progress: none.** Since AI-12 (#54), the design step (Skill Architect v1) first retrieves web knowledge (`research`, `ai/core/agents/architect.py:246`). The pipeline uses it by default: `build_spec` is called without `knowledge=False` (`interface.py:265`, `architect.py:687`).
   - But `research` sends no progress event. Events come only from the writing attempts (`architect.py:578`) and the close (`:713`), so **no event carries a source**.
-- **"Sources being read" (FE-10): not available.** It needs a new event field, which means a contract change (AI + BE), and BE-08 must carry it. AI-12 (#54) didn't add one, and **no date is set**. Owner: AI (the field) with Backend (BE-08).
+- **"Sources being read" (FE-10): not available.** It needs a new event field, which means a contract change (AI + BE). BE-08's stream sends each saved event as Backend's `ProgressEvent`, which has exactly `step`, `stage`, `attempt` and `message` (`backend/app/schemas/design_runs.py:116-126`, origin/Backend 6401120), so that schema needs the field too. AI-12 (#54) didn't add one, and **no date is set**. Owner: AI (the field) with Backend (`ProgressEvent`).
 - **After `ok`:** the `SkillSpec.sources[]` may be shown: `id`, `url`, `retrieved` (date), `title?`, `licence?` (`ai/core/spec/models.py:213`). Link to `url`.
   - **When the knowledge index has passages for the request,** `sources[]` lists the pages the spec's references cite (`src-1`, `src-2`, …). The code builds it from the retrieved passages; the model only cites ids and never writes a URL (`enforce`, `architect.py:400`; `docs/ai/skill-architect.md`, "enforce").
   - **When the index is empty, or nothing is found,** `sources` and `knowledge.references` are `[]`. An empty index also adds a `knowledge_unavailable` warning at `/sources` (`architect.py:256`, `:626-627`).
@@ -299,7 +315,7 @@ Backend adds its own codes on top (for example `empty_result`, `runner.py:154`, 
 
 **For FE-25**
 - **Headline:** `metrics.with_skill.pass_rate` against `metrics.without_skill.pass_rate`, and `uplift` (the difference).
-- **While `calibration.status` is `not_calibrated`, label the scores "not yet checked against human reviewers".** Today every report is uncalibrated: no human labels exist yet (`docs/ai/ai-16-human-labeling.md`, "Status and prerequisite"). Calibrated reports are **not available yet; owner Yousef. The repo states no date**; Yousef to confirm.
+- **While `calibration.status` is `not_calibrated`, label the scores "not yet checked against human reviewers".** Today every report is uncalibrated: no human labels exist yet (`docs/ai/ai-16-human-labeling.md`, "Status and prerequisite"). Calibrated reports are **not available yet; owner Yousef. Date: to be confirmed by Yousef.**
 - **On `completed_with_errors`,** show the scores as partial (`metrics.completed` of `metrics.n`).
 
 **Examples** (fake answer and judge models over 2 prompts of the seed release `1.0.0`, skill `ai-engineer`; validated against the schema)
@@ -327,7 +343,7 @@ Backend adds its own codes on top (for example `empty_result`, `runner.py:154`, 
 - **Exists now:** no optimizer code on `AI` (0191472), and no AI-23 branch. What exists:
   - AI-04's rule: "a new version of a skill must beat the old one on the same benchmark version" (`docs/ai/seed-benchmark.md:8`);
   - the optimizer's ratings input, contract A5 = B4 (#55): `ai/core/feedback/`, `docs/ai/ratings-priorities.md`, and a fake priorities file for AI-23, `ai/examples/optimizer-priorities/priorities.json`.
-- **Not available yet; owner Yousef. Conditional: 7 Dec 2026** if the conditions below are met, **otherwise about 10 Dec** (Yousef to confirm).
+- **Not available yet; owner Yousef. Date: to be confirmed by Yousef.** The earlier estimate (7 Dec 2026 if the conditions below were met, otherwise about 10 Dec) is withdrawn: on 8 Dec the calibrated AI-16 outputs are still pending.
 - **The conditions** (Yousef's estimate of 26 Nov), as of 5 Dec 2026:
 
   | Condition | Status |
@@ -357,14 +373,13 @@ Listed, not decided here. All lines are origin/Backend a1caf3b unless they start
 2. **`completed_with_errors` is missing from the DB status check:** `chk_evaluation_run_status` (`backend/app/db/models.py:383`) against AI-16's benchmark status (`ai/evaluation/harness/evaluate.py:428-431`).
 3. **`targets`:** Backend defaults to `["claude"]` with at least one (`backend/app/schemas/design_runs.py:31-33`). A3 allows `[]`, meaning "not chosen yet" (`ai/core/analysis/types.py:122-126`). Both work today, but FE needs one rule for the platform picker.
 4. **The gap step isn't wired:** there's no `gap_check` step (`ai/core/pipeline/interface.py:71`), the proposal is open (`ai/docs/ai/gap-checker.md:99`), and there's no gap code in `backend/app`.
-5. **BE-08 Server-Sent Events aren't built:** there's no event stream in `backend/app`. Progress is only visible by polling `GET /design-runs/{run_id}` (`backend/app/api/routes/design_runs.py:141`, events saved at `backend/app/pipeline/runner.py:168-171`). FE-10's doc is still waiting on it (`frontend/docs/frontend/FE-10-job-progress.md`, origin/Frontend).
+5. **BE-08 Server-Sent Events: built** (#73, origin/Backend 6401120; section 3). FE-10's doc was waiting on it (`frontend/docs/frontend/FE-10-job-progress.md`, origin/Frontend) and can now use the stream.
 
 ## Not available yet
 
 | What | Owner | When |
 |---|---|---|
 | Gap check in the pipeline / FE-09 data | Backend (BE-11) with AI (AI-08) | Plan: P2 (7 Dec 2026 – 1 Jan 2027) |
-| Live progress push (SSE) | Backend (BE-08) | Plan: P1 (by 4 Dec 2026) |
-| Sources during progress (FE-10) | AI (the event field) with Backend (BE-08) | No date set. Sources in generated specs came with AI-12 (#54, section 3) |
-| Calibrated AI-16 reports | Yousef (AI-16) | Not stated; Yousef to confirm |
-| Optimizer history (FE-26) | Yousef (AI-23) | Conditional: 7 Dec 2026 if the conditions in section 7 are met, otherwise about 10 Dec (Yousef to confirm) |
+| Sources during progress (FE-10) | AI (the event field) with Backend (`ProgressEvent`) | No date set. Live progress itself is available (BE-08, #73). Sources in generated specs came with AI-12 (#54, section 3) |
+| Calibrated AI-16 reports | Yousef (AI-16) | To be confirmed by Yousef |
+| Optimizer history (FE-26) | Yousef (AI-23) | To be confirmed by Yousef |

@@ -36,6 +36,7 @@ RENDERERS = {
     "analyzer": ("evaluation.analyzer.evaluate", "EvalReport"),
     "safety": ("evaluation.safety.evaluate", "SafetyReport"),
     "architect": ("evaluation.architect.evaluate", "ArchitectReport"),  # AI-07
+    "ai15": ("evaluation.ai15.evaluate", "AI15Report"),  # AI-15 (E19)
 }
 # Run in the tree at recorded_at: the .json must hold exactly the report's fields plus `run`.
 _SCRIPT = """

@@ -1,6 +1,6 @@
 # Experiments: the log, and how each result is reproduced (AI-25)
 
-**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **34 final entries: 34 reproduce.** Every final entry on this branch reproduces (30 Nov 2026).
+**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **36 final entries: 36 reproduce.** Every final entry on this branch reproduces (8 Dec 2026).
 
 ```bash
 cd ai
@@ -59,6 +59,7 @@ cd ai
   - **No duplicate keys, at any depth.** A plain JSON or YAML parser keeps the last of two equal keys, so text could hide under a first `id`. Every file `reproduce` reads (tracked runs, source runs, reports, the registry, label files) is parsed by `evaluation/reproduce/strict.py`, which refuses duplicates.
   - The SimpleSafetyTests items (`r-31`…`r-36`, used by reference) are id and labels only.
   - **From 25 Nov on,** analyzer lines also keep the predicted and expected `mentioned_targets` (platform labels) and `question_rule_kept` (a boolean computed at run time, never question text).
+  - **AI-15 (E19)** lines are one compiled package each, id `seed:seed:<skill>/req-1` (E15's seed ids). `expected` is empty; `predicted` holds counts (`md_files`, `refined_files`, `fallback_files`, `changed_files`, at most 64) and booleans (`refined`, `baseline_valid`, `package_valid`, `structure_ok`, `skeleton_ok`). Never file text or a check's message: those are in the report's `details`. `check` re-scores them with `evaluation/ai15/evaluate.py`'s `score()`, the function the run used.
 - **Two hashes per tracked run:**
   - `source_sha256`: the original local file. For E8 it equals the report's `predictions_sha256`.
   - `sha256`: the tracked file, LF-normalised.
@@ -203,6 +204,18 @@ cd ai
 - **Re-scored** from the tracked id-only runs (`runs/20261130T085604Z`, `runs/20261130T091105Z`, `runs/20261130T105348Z`): every set metric, the writer counts and the verdicts match.
 - **Follow-ups (outside AI-20):** the writers are not wired into `RealPipeline.design` (the shipped pipeline writes no reference files or trigger descriptions); retrieval matches an equal domain or a path prefix only, so an analyzer subdomain that no passage is tagged with finds nothing (also on the real retriever); pinning OpenRouter's provider routing could raise the prompt-cache hit rate (5 of 10 in Run B).
 - **AI-20 spend:** $1.1127 of $2.00.
+
+### E18, AI-17 trigger accuracy (live, Yousef)
+- **Final:** `ai-17-e18-20261205` (#72, merged 7 Dec 2026): the trigger classifier (`evaluation/trigger` v2, Sonnet 5.5) on the 19 seed 1.0.0 skill/target pairs, with E15's AI-14 descriptions (`profiles/seed-1.0.0.json`, `writers/triggers` v1). 266 of 266 decisions: precision 100%, recall 71.7% (43 of 152 should-trigger prompts missed), specificity 100%, near-miss false positives 0%. No pass/fail threshold is defined. $0.4257.
+- **Re-scored** from the tracked id-only run (`runs/e18-20261205`) against the seed 1.0.0 prompt labels: every aggregate and per-pair metric matches.
+- **Limits:** Claude and Codex get the same description text; the shipped `writers/triggers` v2 (Haiku) is not measured.
+
+### E19, AI-15 refinement against BE-09's package validator (live)
+**Rule, fixed before the run** (f298b5d; amended on 8 Dec 2026 by the AI Lead, before any live call, in 46bb7fa): a package passes only if (a) BE-09's `validate_package` passes on it, (b) there is no structural diff (`compare_packages` and the independent skeleton check both empty), and (c) at least one of its files was changed by the refiner. AI-15 passes if all 3 do.
+- **Final:** `ai15-verify-2026-12-07`: E15's review-nda, ai-engineer and marketing-strategist specs, compiled with Backend's `ClaudeCompiler` at 6401120 (offline, from a `git archive`), refined by `evaluation/ai15_refine` v2 (Sonnet 5.5). **AI-15 PASSED:** 3 of 3 packages pass the validator before and after, with no structural diff; 16 of 16 Markdown files refined, none fell back, no repair call, 12 changed (4, 5 and 3 per package). $0.2362 in 16 calls.
+- **Measured, not gated:** two command descriptions changed more than wording. review-nda's, which the compiler had cut off at "rec…", was completed; prepare-negotiation-points' gained a clause taken from its own step 2. Description text is free under both structure checks.
+- **Re-scored** from the tracked id-only run (`runs/20261207T234059Z`) with `evaluation/ai15/evaluate.py`'s `score()`: every package, metric and the verdict match.
+- **Limits:** Claude Code only, 3 of the 10 seed skills; the package is the compiler's output, which has no reference files.
 
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun (`analyzer-gate-2026-11-28`).

@@ -1004,3 +1004,41 @@ experiments:
       - "All 19 profile entries use identical description text across Claude and Codex where both targets exist; this run does not compare target-specific description quality."
       - "The release has no Codex pair for explain-medical-results; its Claude pair is included. Results are classifier evaluation only and define no pass/fail threshold."
       - "The run did not measure AI-16 judge calibration; AI-18 must still use its separate calibration evidence."
+  - id: E19:ai15-verify-2026-12-07
+    experiment: E19
+    task: AI-15
+    question: "AI-15 (\"Package validator still passes after refinement\"): do 3 E15 seed packages (review-nda, ai-engineer, marketing-strategist), compiled with Backend's ClaudeCompiler at 6401120 and refined by the AI-15 refiner, pass BE-09's validate_package, with no structural diff and at least one file changed per package?"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/ai15/reports/ai15-verify-2026-12-07.json
+    recorded_at: 46bb7fa0500bf298b7837ed50c62cee7314cad04
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run with evaluation/ai15/evaluate.py score(), the function the run used: every package, metric and the verdict (PASSED) match."
+    tracked_run:
+      path: ai/evaluation/ai15/reports/runs/20261207T234059Z/predictions.jsonl
+      source_sha256: f66887703508ec38f060627dfdbc2f58fd1a7f594d381625ac1444a60f11fc28
+      sha256: 98331c39e22f41f20c13b53e24213007d1955aaf0e3d45bfacae789465461ac8
+      lines: 3
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: evaluation/ai15_refine v2
+    cost_usd: 0.2362
+    command: ["python", "-m", "evaluation.ai15", "run", "--source-run", "<E15 run folder 20261129T230704Z>", "--backend-ref", "6401120", "--live", "--budget-usd", "0.50"]
+    inputs:
+      - path: ai/prompts/evaluation/ai15_refine.md
+        sha256: 779c8d65bd21b86ddd0999b803a941e5fdc0207e0efc7b37890dcaea6ddc7dec
+      - path: ai/core/llm/models.yaml
+        sha256: 63daea73f02c4ea0e7d9994f106e1b5fb0cef2d12e6fee3c247d51df01607983
+      - path: ai/evaluation/ai15_refiner.py
+        sha256: 29fe7b885f5838476dc61f9b97c2f6b3edb2f2eb346d8f6973e45b3e5255e094
+      - path: ai/evaluation/ai15_package_check.py
+        sha256: a493671a23e79697ce7e688a7f62e76c9a42d1ae4c91044db17a586951255e4f
+      - path: ai/evaluation/ai15/structure.py
+        sha256: ebeb5c5b73af747e4148e7ea156e6f6cafc3f49dda38dc644708d6c28fac5c9e
+    limitations:
+      - "Rule fixed before the run: first written in f298b5d, amended on 2026-12-08 by the AI Lead before any live call (46bb7fa, the commit the run ran at) to add (c), at least one file changed per package."
+      - "Claude Code only, 3 of the 10 seed skills. Codex packages were not compiled or refined. The compiler emits no reference files, so the package is the compiler's output (CLAUDE.md, .claude/settings.json, the agent, the commands and SKILL.md); the book's references/*.md were not part of it."
+      - "Backend ran offline from a git archive of 6401120 with the AI venv's interpreter (Python 3.11.9, pydantic 2.14.3, Jinja2 3.1.6, PyYAML 6.0.3), not Backend's own locked environment. review-nda's compiled SKILL.md is byte-identical to the book's (compiler 40e89f3; backend/app/compiler is unchanged between the two commits)."
+      - "4 of 16 Markdown files came back unchanged (the three SKILL.md files and marketing-strategist's CLAUDE.md); none fell back, no repair call was needed. 12 changed."
+      - "Not only wording, in two descriptions (allowed by the prompt, not gated: description text is free under both structure checks): review-nda's review-nda command description was cut off by the compiler (\"...share or rec…\") and the refiner completed it (\"...share or receive.\") and dropped the skill title; prepare-negotiation-points' description gained \", then draft neutral questions or revisions for them\", taken from its own step 2."
+      - "Spend: $0.2362 in 16 calls (estimate before the run: expected $0.4066, high $0.8831; budget $0.50)."
