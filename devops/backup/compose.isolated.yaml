@@ -1,0 +1,11 @@
+# Layered on the root compose.yaml for a SECOND project next to the main one (OPS-12, devops/backup/):
+#   docker compose -p <name> -f compose.yaml -f devops/backup/compose.isolated.yaml ...
+# The project name gives it its own containers, network and volumes (<name>_pgdata, <name>_objectdata), so the
+# main project's are never mounted. No ports: nothing to clash with, and nothing reachable from the host.
+services:
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  objectstore:
+    ports: !reset []

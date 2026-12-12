@@ -1,0 +1,189 @@
+# The release workflow (OPS-15, devops/release.md). A pushed vX.Y.Z or vX.Y.Z-rc.N tag runs the whole CI,
+# starts the whole stack with the version's images on the runner (`staging`), then waits for a reviewer
+# to approve `production`. Production deploys (a no-op until OPS-16) and publishes the GitHub Release.
+# To run it again for an existing tag: Actions > release > Run workflow, with the TAG under "Use workflow
+# from". It refuses to run on a branch. It holds no secret, and the LLM runs in fake mode.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: meta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: Runs on a tag only
+        if: github.ref_type != 'tag'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          echo "::error::release runs on a tag, not on ${REF}: choose the tag under 'Use workflow from'"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Every branch and tag: the previous release tag, and origin/main for the final-release check.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The version, from the tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.([1-9][0-9]*))?$ ]]; then
+            echo "::error::'${TAG}' is not vX.Y.Z or vX.Y.Z-rc.N (devops/release.md). Never move a tag: push a correct one."
+            exit 1
+          fi
+          prerelease=false
+          [ -n "${BASH_REMATCH[4]}" ] && prerelease=true
+          commit="$(git rev-parse "refs/tags/${TAG}^{commit}")"
+          [ "$(git rev-parse HEAD)" = "${commit}" ] || { echo "::error::the checkout is not ${TAG}'s commit"; exit 1; }
+          {
+            echo "tag=${TAG}"
+            echo "version=${TAG#v}"
+            echo "prerelease=${prerelease}"
+          } | tee -a "$GITHUB_OUTPUT"
+          echo "commit ${commit}"
+      - name: A final release is on main
+        if: steps.version.outputs.prerelease == 'false'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::${TAG} is a final release, but its commit is not on main. Pre-releases (-rc.N) may come from any branch."
+            exit 1
+          fi
+          echo "${TAG}'s commit is on main"
+      - name: backend/ and frontend/ are pinned to commits
+        run: bash devops/release/sources.sh
+      - name: CHANGELOG.md has this release, and it matches git
+        env:
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          python3 devops/release/changelog.py check "${TAG}"
+          {
+            echo "### ${TAG}"
+            echo
+            echo "Commit \`$(git rev-parse --short=12 HEAD)\`, pre-release: ${PRERELEASE}."
+            echo
+            python3 devops/release/changelog.py section "${TAG}" | sed 's/^## /#### /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ci:
+    needs: meta
+    uses: ./.github/workflows/ci.yml
+
+  staging:
+    name: staging
+    needs: [meta, ci]
+    runs-on: ubuntu-24.04
+    # The api, worker and web images from scratch, plus one 66 MB model download: 1.5 minutes for
+    # v0.1.0-rc.1. The limit leaves room for a slow registry or a cold npm cache.
+    timeout-minutes: 60
+    environment:
+      name: staging
+    outputs:
+      backend: ${{ steps.record.outputs.backend }}
+      frontend: ${{ steps.record.outputs.frontend }}
+    env:
+      SKILLFORGE_IMAGE_TAG: ${{ needs.meta.outputs.version }}
+      DEMO_LLM_MODE: fake
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use the pinned backend/ and frontend/ commits
+        run: bash devops/release/sources.sh | tee -a "$GITHUB_ENV"
+      - name: Start the whole stack with the version's images
+        # demo.sh: postgres, redis, migrate, api, model-init, worker, compile-worker, web, the seed, then the health table.
+        # It fails unless every row is up.
+        run: bash devops/demo/demo.sh up
+      - name: Smoke test
+        run: bash devops/release/smoke.sh
+      - name: Record the sources and the images
+        id: record
+        run: |
+          src() { local commit; read -r _ _ commit < ".demo/src/$1.ref"; echo "commit ${commit}"; }
+          backend="$(if [ -f .demo/src/backend.ref ]; then src backend; else echo "this tag"; fi)"
+          frontend="$(if [ -f .demo/src/frontend.ref ]; then src frontend; else echo "this tag"; fi)"
+          { echo "backend=${backend}"; echo "frontend=${frontend}"; } | tee -a "$GITHUB_OUTPUT"
+          {
+            echo "### Staging: ${SKILLFORGE_IMAGE_TAG}"
+            echo
+            echo "- backend/ from ${backend}"
+            echo "- frontend/ from ${frontend}"
+            echo "- ai/, data/, devops/ from this tag"
+            echo
+            echo '```'
+            docker image ls --filter "reference=skillforge-*:${SKILLFORGE_IMAGE_TAG}" \
+              --format 'table {{.Repository}}:{{.Tag}}\t{{.ID}}\t{{.Size}}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Logs
+        if: failure()
+        env:
+          TAIL: "300"
+        run: bash devops/demo/demo.sh logs || true
+      # No clean-up step: the runner is thrown away with the stack.
+
+  production:
+    name: production
+    needs: [meta, staging]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Waits here until a reviewer approves (devops/secrets.md, GitHub environments).
+    environment:
+      name: production
+      url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.meta.outputs.tag }}
+    permissions:
+      contents: write # the GitHub Release, and nothing before the approval
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy (a no-op until OPS-16)
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          echo "Approved. There is no production host yet (OPS-16), so nothing is deployed."
+          echo "OPS-16 adds here: push skillforge-{api,worker,web}:${VERSION} to a registry, then deploy them."
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+          BACKEND: ${{ needs.staging.outputs.backend }}
+          FRONTEND: ${{ needs.staging.outputs.frontend }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            python3 devops/release/changelog.py section "${TAG}" | sed '1d'
+            echo
+            echo "### Built and checked"
+            echo
+            echo "- Staging and approval: ${RUN_URL}"
+            echo "- backend/ from ${BACKEND}; frontend/ from ${FRONTEND}; everything else from ${TAG}"
+          } > "${RUNNER_TEMP}/notes.md"
+          if gh release view "${TAG}" > /dev/null 2>&1; then
+            echo "::notice::${TAG} is already published; it is left as it is"
+            exit 0
+          fi
+          flags=(--verify-tag --title "${TAG}" --notes-file "${RUNNER_TEMP}/notes.md")
+          if [ "${PRERELEASE}" = true ]; then flags+=(--prerelease); else flags+=(--latest); fi
+          gh release create "${TAG}" "${flags[@]}"

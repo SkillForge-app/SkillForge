@@ -18,6 +18,13 @@ ai/.data/
 ai/.venv/
 ai/.env
 
+# The demo's exported backend/ and frontend/ sources (devops/demo/fetch-sources.sh)
+.demo/
+
+# Backups and restore-drill reports (devops/backup/, OPS-12): database dumps hold real data and
+# password hashes. Never commit them.
+/backups/
+
 # OS files
 .DS_Store
 Thumbs.db

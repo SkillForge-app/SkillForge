@@ -1,0 +1,58 @@
+{
+  "passed": false,
+  "failed": [
+    "the host has no address on the sandbox network (inhibit_ipv4, no gateway)"
+  ],
+  "checks": [
+    {
+      "check": "read-only root, not privileged",
+      "passed": true,
+      "detail": "ReadonlyRootfs=True Privileged=False"
+    },
+    {
+      "check": "all capabilities dropped, no new privileges, no shared memory",
+      "passed": true,
+      "detail": "CapDrop=['ALL'] CapAdd=None SecurityOpt=['no-new-privileges:true'] IpcMode=none Devices=None"
+    },
+    {
+      "check": "runs as the sandbox user",
+      "passed": true,
+      "detail": "User=10001:10001"
+    },
+    {
+      "check": "CPU, memory (no swap) and process limits configured",
+      "passed": true,
+      "detail": "Memory=2147483648 (want 2147483648) MemorySwap=2147483648 (want 2147483648) NanoCpus=2000000000 (want 2000000000) PidsLimit=256 (want 256)"
+    },
+    {
+      "check": "no host folder, no Docker socket: only read-only key files and the /work tmpfs",
+      "passed": true,
+      "detail": "mounts=['/run/secrets/anthropic_api_key', '/run/secrets/openai_api_key', '/run/secrets/openrouter_api_key'] tmpfs={'/work': 'rw,nosuid,nodev,size=536870912,mode=0700,uid=10001,gid=10001'} unexpected=none docker.sock mentioned=False"
+    },
+    {
+      "check": "nothing published to the host",
+      "passed": true,
+      "detail": "PortBindings={} Ports={}"
+    },
+    {
+      "check": "sandbox only on an internal network; the proxy is the only bridge out",
+      "passed": true,
+      "detail": "sandbox: {'skillforge-sandbox_sandbox': True} (name: internal); proxy also on: {'skillforge-sandbox_egress': False}"
+    },
+    {
+      "check": "the host has no address on the sandbox network (inhibit_ipv4, no gateway)",
+      "passed": false,
+      "detail": "skillforge-sandbox_sandbox: inhibit_ipv4=None gateway=['172.21.0.1']"
+    },
+    {
+      "check": "no key in the container's configuration (environment)",
+      "passed": true,
+      "detail": "variables named like secrets: none; SANDBOX_KEYS=openrouter"
+    },
+    {
+      "check": "the test key appears nowhere outside the box",
+      "passed": true,
+      "detail": "searched ['docker inspect (proxy)', 'docker inspect (sandbox)', 'inside.json', 'inside.txt', 'proxy.log', 'sandbox.log']: found in none"
+    }
+  ]
+}

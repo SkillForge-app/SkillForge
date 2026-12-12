@@ -1,0 +1,18 @@
+# The demo's additions to the root compose.yaml (OPS, Codespaces demo; also integration day). Only
+# used through devops/demo/demo.sh, which sets the variables below; docs/devops/demo-codespaces.md.
+#   docker compose -f compose.yaml -f devops/demo/compose.demo.yaml \
+#     --profile api --profile worker --profile web ...
+# Relative paths resolve against the repo root (the folder of the first file).
+#
+# Since OPS-03 the rest lives in compose.yaml: backend/ comes from SKILLFORGE_BACKEND_SRC (demo.sh
+# sets it), the LLM mode from SKILLFORGE_PIPELINE / SKILLFORGE_LLM_BACKEND (fake by default), and
+# the worker's key is a compose secret there. `docker compose ... config` shows only the secret's
+# variable name; still use `config --quiet`: it prints every other resolved setting.
+
+services:
+  # frontend/ from this checkout, or from .demo/src/frontend (devops/demo/fetch-sources.sh). The
+  # Dockerfile path is absolute so its web.Dockerfile.dockerignore still applies.
+  web:
+    build:
+      context: ${DEMO_FRONTEND_CONTEXT:-./frontend}
+      dockerfile: ${DEMO_ROOT:?run devops/demo/demo.sh}/devops/docker/web.Dockerfile

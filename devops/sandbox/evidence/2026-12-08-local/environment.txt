@@ -1,0 +1,7 @@
+Recorded 2026-12-08 on the OPS-14 author's laptop:
+Windows 11, Docker Desktop: Docker Engine 29.9.3 (linux/amd64), Docker Compose version v5.7.0
+ai/ commit (sources.env, recorded in the image): 03f1aa55a9646cd95ffa06fe8d5033dbcda19a68
+Images:
+  skillforge-sandbox:local sha256:831b4628af2fecca39d1790fd13bf0ad38e562e5f380e15a9ca0f2f3ac73881e
+  skillforge-sandbox-agents:local sha256:dc113e60b276c4fc4292391f3d7d562c6c3a2b6004751f36e1faa44d015f1062 (built earlier the same day, for agents.txt only: the CLI checks)
+  skillforge-sandbox-proxy:local sha256:9ce0bbf2e024fbb90ffd2d3291c7979e15a951c35221a9854427c508d253ff27
