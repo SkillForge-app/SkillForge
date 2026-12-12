@@ -103,7 +103,7 @@ Ids, file paths, sources, tools, `avoid_when` and the rubric are left out. The s
 
 **Why validator and injection failures are not `RequestBlocked`.** They are not harm verdicts. `RequestBlocked` always carries a harm category and the refusal message ("We can't create this skill…"). Reusing it would log an invalid spec as harm (`other`) and tell the user it breaks the harm policy. So they get their own exception, `SpecRejected`, with the stable codes above and validator-style `Issue`s. `SafetyDecision` and `RequestBlocked` are unchanged, so existing callers are not affected. An uncaught `SpecRejected` still stops the job, so the check still fails closed.
 
-- **`spec_too_long`:** the rendered spec is longer than the profile's `max_input_chars` (200,000 in staging and production). Retrying the same spec would fail again, so this is a rejection, not `SafetyUnavailable`.
+- **`spec_too_long`:** the rendered spec is longer than the profile's `max_input_chars` (200,000 in staging and production). Retrying the same spec would fail again, so this is a rejection, not `SafetyUnavailable`. Only this overflow (`LLMInputTooLong`) becomes `spec_too_long`. Any other `LLMInputError` from the screen is a fault on our side, not in the spec, so it fails closed as `SafetyUnavailable`.
 
 **Messages.** `SpecRejected.user_message` is a fixed text per code (`SPEC_REJECTION_MESSAGES` in `ai/core/analysis/safety.py`). Issue messages never quote the user's free text.
 

@@ -40,7 +40,7 @@ from core.knowledge.injection_guard import check_spec
 from core.llm import (
     BudgetExceeded,
     LLMError,
-    LLMInputError,
+    LLMInputTooLong,
     LLMRefused,
     complete,
     load_prompt,
@@ -265,7 +265,8 @@ async def screen_spec(
     1. validate_spec (with `existing_names`): any error -> SpecRejected("invalid_spec"), no call;
     2. check_spec (injection rules, layer 4): any error -> SpecRejected("spec_injection");
     3. screen_request on spec_screen_text(spec), fail-closed: block or a model refusal ->
-       RequestBlocked; a screen failure -> SafetyUnavailable.
+       RequestBlocked; a text over max_input_chars -> SpecRejected("spec_too_long"); any other
+       screen failure (another LLMInputError included) -> SafetyUnavailable.
     Returns the "allow" decision; a high-risk domain always gets professional_disclaimer.
     Also raises BudgetExceeded, and DeadlineExceeded after the `analyze` step's deadline."""
     if isinstance(spec, SkillSpec):
@@ -281,7 +282,9 @@ async def screen_spec(
         async with step_deadline("analyze"):
             decision = await screen_request(spec_screen_text(valid))
     except SafetyUnavailable as exc:
-        if isinstance(exc.__cause__, LLMInputError):  # over max_input_chars: retrying won't help
+        # Only the size overflow is the user's to fix (retrying won't help). Any other input
+        # error is ours, so it fails closed as SafetyUnavailable, like an outage.
+        if isinstance(exc.__cause__, LLMInputTooLong):
             issue = Issue("", "spec_too_long", "the spec is too long for the safety screen")
             _reject("spec_too_long", [issue], cause=exc)
         raise

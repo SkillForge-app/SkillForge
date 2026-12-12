@@ -83,7 +83,7 @@ Every error is a subclass of `LLMError`. Catch the most specific one you can han
 | `PromptNotFound` | No prompt file for that id, or the id is malformed |
 | `PromptFormatError` | The prompt file itself is broken. Tests catch this |
 | `PromptInputError` | `inputs` do not match the prompt's declared inputs |
-| `LLMInputError` | Other bad caller input, e.g. a blank text to embed, or a prompt longer than the environment's `max_input_chars` (AI-21) |
+| `LLMInputError` | Other bad caller input, e.g. a blank text to embed. Its subclass `LLMInputTooLong` is a prompt longer than the environment's `max_input_chars` (AI-21) |
 | `ConfigError` | Unknown model role, bad `models.yaml`, unknown backend |
 | `LLMOutputInvalid` | The output did not validate against `output_model`, even after one repair attempt. Also raised when the reply was cut off at `max_tokens` |
 | `LLMRefused` | A model declined the request (e.g. a safety refusal) and no other model in the chain answered, even if a later fallback failed or was skipped for a missing key. It is a subclass of `LLMOutputInvalid`, so existing handlers still catch it |
@@ -252,7 +252,7 @@ The environment profile sets most of these (`core/ops/environments.yaml`; how th
 | Limit | Value | What happens past it | Where |
 |---|---|---|---|
 | Output tokens | the role's `max_tokens` (16000; Architect 24000), capped at the environment's `max_output_tokens` (32,000 in every environment) | the reply is cut off and the call raises `LLMOutputInvalid` at once, with no repair | `models.yaml`, `environments.yaml`, `capped_max_tokens` |
-| Input size | `max_input_chars`: 200,000 in staging and production, 400,000 in dev | `LLMInputError` before any call | `environments.yaml` |
+| Input size | `max_input_chars`: 200,000 in staging and production, 400,000 in dev | `LLMInputTooLong` (an `LLMInputError`) before any call | `environments.yaml` |
 | Request text (`analyze`) | 1 to 4,000 characters after trimming | `failed` / `invalid_request`, no model call | [backend-integration.md](backend-integration.md) |
 | Time per attempt | the role's `timeout_s` (table in [Model roles](#model-roles)) | a timeout is transient: retried on the same model, then the next link | `models.yaml`, `_classify` in `core/llm/litellm_gateway.py` |
 | Retries | `num_retries` 2 per link for transient errors (timeouts, 429, connection errors, 5xx) | the next link of the chain; after the last, `LLMUnavailable` | same |

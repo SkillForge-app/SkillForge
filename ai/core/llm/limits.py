@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
-from core.llm.errors import DeadlineExceeded, LLMInputError, LLMUnavailable
+from core.llm.errors import DeadlineExceeded, LLMInputTooLong, LLMUnavailable
 
 
 @dataclass(frozen=True)
@@ -87,7 +87,7 @@ def capped_max_tokens(role_max_tokens: int | None) -> int | None:
 def check_input_size(prompt_id: str, chars: int) -> None:
     cap = _limits.max_input_chars
     if cap is not None and chars > cap:
-        raise LLMInputError(f"{prompt_id}: the prompt is {chars} characters; the limit is {cap}")
+        raise LLMInputTooLong(f"{prompt_id}: the prompt is {chars} characters; the limit is {cap}")
 
 
 class RoleLimiter:
