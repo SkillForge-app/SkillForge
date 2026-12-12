@@ -3,10 +3,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from backend.app.core.auth_dependencies import require_admin
+from backend.app.core.auth_dependencies import get_current_user
 from backend.app.db.models import OptimizationRun, User
 from backend.app.db.session import get_db
 from backend.app.services.usage_limits import enforce_user_quota
+from backend.app.schemas.common import ErrorResponse
 from backend.app.schemas.optimization import (
     OptimizationRunCreate,
     OptimizationRunResponse,
@@ -20,7 +21,12 @@ from backend.app.services.optimization_service import (
 router = APIRouter(
     prefix="/api/v1/optimizations",
     tags=["Optimizations"],
-    dependencies=[Depends(require_admin)],
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
+    },
 )
 
 
@@ -29,16 +35,31 @@ router = APIRouter(
     response_model=OptimizationRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
     responses={
-        404: {"description": "Spec or evaluation not found"},
-        409: {"description": "Invalid baseline evaluation"},
-        429: {"description": "Usage quota exceeded"},
-        503: {"description": "Optimizer unavailable"},
+        404: {
+            "model": ErrorResponse,
+            "description": "Spec or evaluation not found or inaccessible",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "Invalid baseline evaluation or unsupported live mode",
+        },
+        429: {
+            "model": ErrorResponse,
+            "description": "Usage quota exceeded",
+            "headers": {
+                "Retry-After": {"schema": {"type": "integer"}},
+            },
+        },
+        503: {
+            "model": ErrorResponse,
+            "description": "Optimizer, quota service or queue unavailable",
+        },
     },
 )
 def create_optimization(
     payload: OptimizationRunCreate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    user: User = Depends(get_current_user),
 ) -> OptimizationRun:
     """Validate and start an optimization job."""
 
@@ -52,7 +73,7 @@ def create_optimization(
     from backend.app.queues import skills_queue
     from backend.app.services.queue_failure import handle_queue_failure
 
-    evaluation = validate_optimization_request(db, payload)
+    evaluation = validate_optimization_request(db, payload, user)
 
     if (
         not settings.OPTIMIZATION_ENABLED
@@ -69,7 +90,7 @@ def create_optimization(
             detail="Live optimization is not enabled.",
         )
 
-    enforce_user_quota(admin.id)
+    enforce_user_quota(user.id)
 
     run = OptimizationRun(
         spec_version_id=payload.spec_version_id,
@@ -109,17 +130,22 @@ def create_optimization(
 @router.get(
     "",
     response_model=list[OptimizationRunResponse],
+    responses={
+        404: {"model": ErrorResponse, "description": "Spec version not found or inaccessible"},
+    },
 )
 def get_optimizations(
     spec_version_id: UUID | None = None,
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> list[OptimizationRun]:
     """List optimization jobs."""
 
     return list_optimization_runs(
         db,
+        user=user,
         spec_version_id=spec_version_id,
         limit=limit,
         offset=offset,
@@ -129,11 +155,15 @@ def get_optimizations(
 @router.get(
     "/{run_id}",
     response_model=OptimizationRunResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": "Optimization not found or inaccessible"},
+    },
 )
 def get_optimization(
     run_id: UUID,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> OptimizationRun:
     """Track an optimization job."""
 
-    return get_optimization_run(db, run_id)
+    return get_optimization_run(db, run_id, user)

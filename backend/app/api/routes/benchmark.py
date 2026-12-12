@@ -139,6 +139,15 @@ def create_benchmark_run(
     user: User = Depends(get_current_user),
     _admin: User = Depends(require_admin),
 ) -> EvaluationRun:
+    return queue_benchmark_run(payload, db, user)
+
+
+def queue_benchmark_run(
+    payload: BenchmarkRunCreate,
+    db: Session,
+    user: User,
+) -> EvaluationRun:
+    """Create and enqueue a benchmark run after route authorization."""
     task = db.get(EvaluationTask, payload.task_id)
     if task is None:
         raise HTTPException(

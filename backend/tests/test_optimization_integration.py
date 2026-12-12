@@ -1,4 +1,4 @@
-﻿import os
+import os
 from uuid import uuid4
 
 import pytest
@@ -410,6 +410,43 @@ def test_optimization_real_queue_success(monkeypatch, tmp_path):
         assert saved_spec is not None
         assert saved_spec.spec_data == original_data
 
+        from backend.app.schemas.evaluation import EvaluationRunResponse
+        from backend.app.schemas.optimization import OptimizationRunResponse
+
+        saved_evaluation = db.get(EvaluationRun, evaluation_id)
+        assert saved_evaluation is not None
+
+        evaluation_response = EvaluationRunResponse.model_validate(
+            saved_evaluation
+        )
+
+        assert evaluation_response.report_data is not None
+        assert evaluation_response.report_data.status == "completed"
+        assert evaluation_response.report_data.metrics.completed == 8
+
+        optimization_response = OptimizationRunResponse.model_validate(
+            updated
+        )
+
+        assert optimization_response.status == "completed"
+        assert optimization_response.result_data is not None
+        assert optimization_response.summary is not None
+
+        assert optimization_response.summary.mode == "fake"
+        assert optimization_response.summary.promotion_allowed is False
+        assert optimization_response.best_spec_version_id is None
+
+        typed_candidate = optimization_response.result_data.candidates[0]
+
+        assert typed_candidate.report.status == "completed"
+        assert typed_candidate.comparison.status == "raw_metrics_only"
+
+        evaluation_response.model_dump_json()
+        optimization_response.model_dump_json()
+
+        print("AI16 EVALUATION RESPONSE VALIDATED")
+        print("AI23 OPTIMIZATION RESPONSE VALIDATED")
+        print("JSON SERIALIZATION PASSED")
         print("BE22 REAL WORKER SUCCESS PASSED")
 
     finally:

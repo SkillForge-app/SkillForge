@@ -224,9 +224,12 @@ def _execute_benchmark_job(
             calibration.get("passed") is True
             or calibration.get("status") == "passed"
         )
-        calibration_status = (
-            "passed" if calibration_passed else "not_calibrated"
-        )
+        if calibration.get("status") == "failed":
+            calibration_status = "failed"
+        elif calibration_passed:
+            calibration_status = "passed"
+        else:
+            calibration_status = "not_calibrated"
         run.report_data = report_data
         run.usage = usage_data
         run.summary = {

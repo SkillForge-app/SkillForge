@@ -1,16 +1,16 @@
 ﻿from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-OptimizationStatus = Literal[
-    "queued",
-    "running",
-    "completed",
-    "failed",
-    "cancelled",
-]
+from backend.app.schemas.evaluation_results import (
+    OptimizationResult,
+    OptimizationSummary,
+    RunStatus,
+)
+
+OptimizationStatus = RunStatus
 
 
 class OptimizationRunCreate(BaseModel):
@@ -30,13 +30,17 @@ class OptimizationRunResponse(BaseModel):
     id: UUID
     spec_version_id: UUID
     evaluation_run_id: UUID
-    best_spec_version_id: UUID | None = None
+
+    best_spec_version_id: UUID | None = Field(
+        default=None,
+        description="Null in fake mode. Automatic promotion is disabled.",
+    )
 
     status: OptimizationStatus
 
     config: dict[str, Any] = Field(default_factory=dict)
-    result_data: dict[str, Any] | None = None
-    summary: dict[str, Any] = Field(default_factory=dict)
+    result_data: OptimizationResult | None = None
+    summary: OptimizationSummary | None = None
     usage: dict[str, Any] = Field(default_factory=dict)
 
     error_message: str | None = None
@@ -44,3 +48,8 @@ class OptimizationRunResponse(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     created_at: datetime
+
+    @field_validator("summary", mode="before")
+    @classmethod
+    def normalize_empty_summary(cls, value: Any) -> Any:
+        return None if value == {} else value

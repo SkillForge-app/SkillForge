@@ -320,7 +320,7 @@ def test_optimization_queue_submission(monkeypatch):
         quota,
     )
 
-    run = create_optimization(payload, db, admin=admin)
+    run = create_optimization(payload, db, user=admin)
 
     assert run.status == "queued"
     quota.assert_called_once_with(admin.id)
@@ -398,7 +398,7 @@ def test_optimization_queue_failure(monkeypatch):
     )
 
     with pytest.raises(HTTPException) as exc:
-        create_optimization(payload, db, admin=admin)
+        create_optimization(payload, db, user=admin)
 
     assert exc.value.status_code == 503
 
@@ -484,7 +484,7 @@ def test_optimization_quota_exceeded(monkeypatch):
     )
 
     with pytest.raises(HTTPException) as exc:
-        create_optimization(payload, db, admin=admin)
+        create_optimization(payload, db, user=admin)
 
     assert exc.value.status_code == 429
     assert exc.value.headers == {"Retry-After": "60"}
