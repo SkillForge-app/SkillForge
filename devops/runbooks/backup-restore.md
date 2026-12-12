@@ -11,7 +11,7 @@ Staging and production backups are still open (see [Open for production](#open-f
 | The database `skillforge`: every schema (Data Engineering's `knowledge`, Backend's `public`), data, indexes, views, functions, grants, the `vector` extension | `pg_dump -Fc` | `postgres/skillforge.dump` |
 | Roles, memberships, password hashes (`skillforge`, `skillforge_ai_reader`) | `pg_dumpall --globals-only` | `postgres/globals.sql` |
 | What a correct restore must reproduce: row count and checksum of every table, and the definitions | `devops/backup/fingerprint.sql` | `postgres/fingerprint.tsv` |
-| Every bucket (only when the `objectstore` profile is running): objects, content types, user metadata, lifecycle rules, and each object's original `LastModified` | `devops/objectstore/s3tool.py backup` | `objects/objects.tar`, `objects/fingerprint.tsv` |
+| Every bucket (only when the `objectstore` profile is running), `skillforge-ledger` included: objects, content types, user metadata, lifecycle rules, bucket policies (the ledger's no-delete rule), and each object's original `LastModified` | `devops/objectstore/s3tool.py backup` | `objects/objects.tar`, `objects/fingerprint.tsv` |
 | Versions, timings, and a sha256 of every file | | `postgres/versions.txt`, `timings.tsv`, `SHA256SUMS` |
 
 **Not in it:**
@@ -117,7 +117,8 @@ Only to replace the main database. For example, after `docker compose down -v` d
    The first-start init creates the empty schema.
 4. For the buckets too: `docker compose --profile objectstore rm -sf objectstore`, then
    `docker volume rm skillforge_objectdata`, then `docker compose --profile objectstore up -d objectstore`. Don't
-   run `objectstore-init` first; the restore brings the buckets and their lifecycle rules.
+   run `objectstore-init` first; the restore brings the buckets, their lifecycle rules and the ledger's policy.
+   (Init writes no object, so an init that ran anyway leaves the buckets empty and the restore still goes ahead.)
    If the backup has no `objects.tar`, keep the objectstore running on its new empty volume anyway, so the restore
    can check it. The alternative is to use `--db-only --keep-buckets` (see
    [A backup without the buckets](#a-backup-without-the-buckets)) and accept that the buckets may not match.
@@ -176,7 +177,7 @@ bash devops/backup/drill.sh seeded [CHUNKS] [OBJECTS] # source: a new seeded pro
 - **Checks:**
   - the Postgres fingerprint: row count and checksum of every table, columns, constraints, indexes (the HNSW
     one valid), views, functions, sequences, grants, extensions, roles with their password hashes;
-  - the objects fingerprint: keys, sizes, sha256, content types, metadata, lifecycle rules;
+  - the objects fingerprint: keys, sizes, sha256, content types, metadata, lifecycle rules, bucket policies;
   - when there are embeddings: the exact top-10 of a stored vector is identical in source and restore, and
     the planner uses the restored HNSW index.
 - **Output:** the report, with timings, goes to `backups/drill-<kind>-<id>/drill-report.md`. Copy its tables
@@ -248,6 +249,26 @@ leave the database and the files out of step. Both are now refused before anythi
 - **`drill.sh seeded`** (20,000 chunks, 300 objects): pass. All four checks passed. It took 238 s on a busier
   laptop, with every step 3 to 5 times slower than on 28 November, `pg_dump` included.
 
+### The ledger bucket, 12 December 2026
+
+`skillforge-ledger` is write-once ([compose.md, "The ledger bucket"](../compose.md#the-ledger-bucket)). Its
+no-delete rule is a **bucket policy**, so the backup has to carry it: a restore target runs no
+`objectstore-init`, and without the policy a restored ledger could be deleted from.
+
+- **What changed:** `s3tool.py backup` writes each bucket's policy into the manifest (format 2). `restore` sets the
+  policy **before** the objects, so the ledger is never without it, even if the restore stops halfway. It also
+  puts every object with `If-None-Match: *`, so the store itself refuses to overwrite one. `fingerprint` adds
+  `policy=` to a bucket's line when the bucket has one; a bucket without a policy prints as before, so older
+  backups' fingerprints still compare.
+- **Older backups:** `restore` reads format 1 and 2. A format-1 backup has no policies, so its ledger comes back
+  without the rule until the next `objectstore-init` sets it (tested: restored 300 objects, then init said
+  `policy set`). An S3 tools image from before this change refuses a format-2 backup ("another format") without
+  writing anything: rebuild it (`docker compose --profile objectstore build objectstore-init`).
+- **`drill.sh seeded 2000 300`:** pass. The sample now spreads its objects over the four buckets: 75 of the 300 are
+  in the ledger. The objects fingerprint, the ledger's policy line included, was equal. On the restored target, the
+  ledger key and the admin key were both refused a delete, a re-put with `If-None-Match: *` got 412, and the
+  object was unchanged. Whole drill 119.9 s; buckets backup 7.2 s, buckets restore 9.8 s.
+
 ## Open for production
 
 Answers to Data Engineering's questions for OPS-12 (`data/docs/backup-restore.md`, section 4), for the local
@@ -259,7 +280,7 @@ stack. Production waits for the staging environment (OPS-06).
 | 2. How often, how long, where | By hand, to the gitignored `backups/` | Open |
 | 3. RPO and RTO | None set. Measured restore: 9 s for 20,000 chunks | Open. With logical dumps, the RTO of a large database is hours (index rebuild) |
 | 4. A staging database for the drill | The drill makes its own scratch project | OPS-06 |
-| 5. Object storage | A full copy of every bucket (`objects.tar`), restored and compared by the drill | Open: versioning or replication |
+| 5. Object storage | A full copy of every bucket (`objects.tar`), the ledger and its policy included, restored and compared by the drill | Open: versioning or replication |
 | 6. Roles and grants | In the backup (`globals.sql`), restored and compared | Open: from the secret store, not from a dump |
 | 7. Who runs the drill, how often | DevOps, as listed under [The restore drill](#the-restore-drill); results in this file | The same, on staging |
 | 8. Scheduled backups and alerts | None (local) | Open: a missing or failed backup should alert through OPS-10's Alertmanager |

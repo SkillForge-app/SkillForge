@@ -1,0 +1,12 @@
+s3tool: note: PutObject WITHOUT If-None-Match onto an existing key: 200, stored now {"v":2} (the store cannot require the header: the writer must always send If-None-Match: *)
+s3tool: ok   If-None-Match: * on a new key: 200
+s3tool: ok   If-None-Match: * on the same key again: 412 PreconditionFailed
+s3tool: ok   the first body is still the one stored
+s3tool: ok   ledger key: DeleteObject refused (AccessDenied)
+s3tool: ok   ledger key: DeleteObjects (batch) refused for the key
+s3tool: ok   admin key: DeleteObject refused too (the bucket policy)
+s3tool: ok   the object survived every delete
+s3tool: ok   ledger key: PutObject in another bucket refused
+s3tool: ok   ledger key: ListObjects refused
+s3tool: ok   race: 16 writers x 50 rounds, exactly one 200 per key and its body stored (outcomes {"200":50,"412 PreconditionFailed":750})
+s3tool: ledger-check ok

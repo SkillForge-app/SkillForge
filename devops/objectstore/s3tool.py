@@ -1,14 +1,18 @@
 """Object storage tool for the local stack (OPS-12): runs in the S3 tools image (devops/docker/s3tools.Dockerfile).
 
-    python s3tool.py init          create the buckets and the raw lifecycle rule, then read the rule back (idempotent)
-    python s3tool.py smoke         the boto3 calls Data Engineering's storage/s3.py makes, against every bucket
-    python s3tool.py backup        every bucket (objects, metadata, lifecycle) as a tar stream on stdout
+    python s3tool.py init          create the buckets, the raw lifecycle rule and the ledger policy, read both back, and
+                                   check what the ledger key may do (idempotent; writes no object)
+    python s3tool.py smoke         the boto3 calls Data Engineering's storage/s3.py makes, against DE's three buckets
+    python s3tool.py backup        every bucket (objects, metadata, lifecycle, policy) as a tar stream on stdout
     python s3tool.py restore       a tar stream from `backup` on stdin, into the buckets (which must be empty)
     python s3tool.py fingerprint   one sorted line per bucket and object, to compare two stores with `diff`
     python s3tool.py check-empty   exit 0 when no bucket holds an object, 3 when one does (read-only; restore.sh)
+    python s3tool.py ledger-check T R   the ledger's write-once rules and a T-writer race, R rounds. WRITES objects
+                                   that cannot be deleted: a scratch store only
 
 Settings, from the environment: S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION (default us-east-1): the same
-names as data/docs/object-storage.md. Messages go to stderr, so stdout carries only data.
+names as data/docs/object-storage.md; init and ledger-check also S3_LEDGER_ACCESS_KEY and S3_LEDGER_SECRET_KEY.
+Messages go to stderr, so stdout carries only data.
 """
 from __future__ import annotations
 
@@ -20,6 +24,7 @@ import re
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -29,8 +34,25 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-BUCKETS = ("skillforge-raw", "skillforge-clean", "skillforge-packages")
+BUCKETS = ("skillforge-raw", "skillforge-clean", "skillforge-packages")   # Data Engineering's; `smoke` tests these
 RAW_BUCKET = "skillforge-raw"
+# Write-once: ledger/<yyyy>/<mm>/<event_id>.json, written with If-None-Match: * by the ledger key alone
+# (S3_LEDGER_ACCESS_KEY, an identity the objectstore service defines with Read and Write on this bucket only).
+# SeaweedFS's Write includes DeleteObject, so this policy denies every delete, to the admin key too. SeaweedFS 4.53
+# keeps but does not evaluate the s3:if-none-match condition key (devops/objectstore/evidence/), so the policy cannot
+# require the header: an overwrite is refused only when the writer sends If-None-Match: * (devops/compose.md).
+LEDGER_BUCKET = "skillforge-ledger"
+LEDGER_POLICY = {
+    "Version": "2012-10-17",
+    "Statement": [{
+        "Sid": "LedgerNoDelete",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"],
+        "Resource": f"arn:aws:s3:::{LEDGER_BUCKET}/*",
+    }],
+}
+ALL_BUCKETS = (*BUCKETS, LEDGER_BUCKET)
 # 35 days: the safety net behind Data Engineering's daily 30-day delete job (data/docs/object-storage.md, section 4).
 # The job clears the database row first, then deletes the object; this rule only catches objects the job missed.
 RAW_EXPIRY_DAYS = 35
@@ -40,9 +62,13 @@ RAW_LIFECYCLE_RULES = [{
     "Filter": {"Prefix": ""},
     "Expiration": {"Days": RAW_EXPIRY_DAYS},
 }]
-FORMAT = 1
+# 2: each bucket also carries its policy. `restore` reads 1 and 2; an older image refuses 2, so it can never restore
+# the ledger without its no-delete policy.
+FORMAT = 2
+READ_FORMATS = (1, 2)
 _MISSING_CODES = {"404", "NoSuchKey", "NotFound"}   # as in Data Engineering's storage/s3.py
 _NO_LIFECYCLE_CODES = {"NoSuchLifecycleConfiguration", "404", "NotFound"}
+_NO_POLICY_CODES = {"NoSuchBucketPolicy", "404", "NotFound"}
 _BLOB_NAME = re.compile(r"^blobs/[0-9a-f]{64}$")
 
 
@@ -62,16 +88,21 @@ def error_code(exc: Exception) -> str | None:
     return None
 
 
-def client() -> Any:
-    missing = [name for name in ("S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY") if not os.environ.get(name)]
+def client(key: str = "S3_ACCESS_KEY", secret: str = "S3_SECRET_KEY", pool: int = 10) -> Any:
+    missing = [name for name in ("S3_ENDPOINT", key, secret) if not os.environ.get(name)]
     if missing:
         fail(f"missing settings: {', '.join(missing)} (copy them from .env.example to .env)")
-    # The same arguments as Data Engineering's S3Storage.from_env(); only retries and timeouts are added.
+    # The same arguments as Data Engineering's S3Storage.from_env(); only retries, timeouts and the pool are added.
     return boto3.client(
-        "s3", endpoint_url=os.environ["S3_ENDPOINT"], aws_access_key_id=os.environ["S3_ACCESS_KEY"],
-        aws_secret_access_key=os.environ["S3_SECRET_KEY"], region_name=os.environ.get("S3_REGION", "us-east-1"),
-        config=Config(retries={"max_attempts": 3, "mode": "standard"}, connect_timeout=5, read_timeout=60),
+        "s3", endpoint_url=os.environ["S3_ENDPOINT"], aws_access_key_id=os.environ[key],
+        aws_secret_access_key=os.environ[secret], region_name=os.environ.get("S3_REGION", "us-east-1"),
+        config=Config(retries={"max_attempts": 3, "mode": "standard"}, connect_timeout=5, read_timeout=60,
+                      max_pool_connections=pool),
     )
+
+
+def ledger_client(pool: int = 10) -> Any:
+    return client("S3_LEDGER_ACCESS_KEY", "S3_LEDGER_SECRET_KEY", pool)
 
 
 _AUTH_CODES = {"SignatureDoesNotMatch", "InvalidAccessKeyId", "AccessDenied", "InvalidToken"}
@@ -129,10 +160,69 @@ def put_lifecycle(s3: Any, bucket: str, rules: list[dict[str, Any]]) -> None:
         fail(f"{bucket}: the lifecycle read back is not the one set: {canonical(back)}")
 
 
+def bucket_policy(s3: Any, bucket: str) -> dict[str, Any] | None:
+    try:
+        return json.loads(s3.get_bucket_policy(Bucket=bucket)["Policy"])
+    except ClientError as exc:
+        if error_code(exc) in _NO_POLICY_CODES:
+            return None
+        raise
+
+
+def put_policy(s3: Any, bucket: str, policy: dict[str, Any]) -> None:
+    s3.put_bucket_policy(Bucket=bucket, Policy=json.dumps(policy))
+    back = bucket_policy(s3, bucket)
+    if canonical(back) != canonical(policy):
+        fail(f"{bucket}: the policy read back is not the one set: {canonical(back)}")
+
+
+def refused(call: Any) -> bool:
+    """True when the store answers AccessDenied; any other answer, success included, is False."""
+    try:
+        call()
+    except ClientError as exc:
+        return error_code(exc) == "AccessDenied"
+    return False
+
+
+def check_ledger_key() -> None:
+    """What the ledger key may do, checked without writing an object: init leaves every bucket as empty as it found
+    it, so a restore target that only ran init still passes restore.sh's check-empty."""
+    s3 = ledger_client()
+    probe = f"_init/{uuid.uuid4().hex}"
+    try:
+        s3.get_object(Bucket=LEDGER_BUCKET, Key=probe)
+        fail(f"{LEDGER_BUCKET}: {probe} should not exist")
+    except ClientError as exc:
+        if error_code(exc) in _AUTH_CODES:
+            fail(f"the object store refused S3_LEDGER_ACCESS_KEY ({error_code(exc)}): objectstore and objectstore-init "
+                 "must read the same .env; after changing the key, recreate objectstore (docker compose --profile "
+                 "objectstore up -d --force-recreate objectstore)")
+        if error_code(exc) not in _MISSING_CODES:
+            raise
+    checks = [("reads the ledger (a missing key gives NoSuchKey)", True)]
+    upload = s3.create_multipart_upload(Bucket=LEDGER_BUCKET, Key=probe)["UploadId"]
+    s3.abort_multipart_upload(Bucket=LEDGER_BUCKET, Key=probe, UploadId=upload)
+    checks.append(("writes to the ledger (a multipart upload, started and aborted: no object)", True))
+    checks.append(("may not delete in the ledger", refused(lambda: s3.delete_object(Bucket=LEDGER_BUCKET, Key=probe))))
+    checks.append(("may not list the ledger", refused(lambda: s3.list_objects_v2(Bucket=LEDGER_BUCKET, MaxKeys=1))))
+    for bucket in BUCKETS:
+        checks.append((f"may not read {bucket}", refused(lambda b=bucket: s3.get_object(Bucket=b, Key=probe))))
+        checks.append((f"may not write to {bucket}",
+                       refused(lambda b=bucket: s3.create_multipart_upload(Bucket=b, Key=probe))))
+    # The same policy again: should the key be allowed, the check fails without having changed anything.
+    checks.append(("may not change the ledger's policy",
+                   refused(lambda: s3.put_bucket_policy(Bucket=LEDGER_BUCKET, Policy=json.dumps(LEDGER_POLICY)))))
+    for name, ok in checks:
+        say(f"ledger key: {'ok  ' if ok else 'FAIL'} {name}")
+    if not all(ok for _, ok in checks):
+        fail("the ledger key can do more than put and get in the ledger: check the objectstore service's identity file")
+
+
 def cmd_init() -> None:
     s3 = client()
     wait_ready(s3)
-    for bucket in BUCKETS:
+    for bucket in ALL_BUCKETS:
         say(f"{bucket}: {'created' if ensure_bucket(s3, bucket) else 'already exists'}")
     current = lifecycle_rules(s3, RAW_BUCKET)
     if rules_match(current, RAW_LIFECYCLE_RULES):
@@ -145,9 +235,20 @@ def cmd_init() -> None:
     if not rules_match(back, RAW_LIFECYCLE_RULES):
         fail(f"{RAW_BUCKET}: lifecycle read back does not match: {canonical(back)}")
     say(f"{RAW_BUCKET}: lifecycle read back: {canonical(back)}")
-    for bucket in BUCKETS:
+    # The ledger included: an expiry rule there would delete past its no-delete policy.
+    for bucket in ALL_BUCKETS:
         if bucket != RAW_BUCKET and lifecycle_rules(s3, bucket) is not None:
             fail(f"{bucket}: has a lifecycle rule; only {RAW_BUCKET} may expire objects")
+    if canonical(bucket_policy(s3, LEDGER_BUCKET)) == canonical(LEDGER_POLICY):
+        say(f"{LEDGER_BUCKET}: policy already set")
+    else:
+        put_policy(s3, LEDGER_BUCKET, LEDGER_POLICY)
+        say(f"{LEDGER_BUCKET}: policy set")
+    back_policy = bucket_policy(s3, LEDGER_BUCKET)
+    if canonical(back_policy) != canonical(LEDGER_POLICY):
+        fail(f"{LEDGER_BUCKET}: policy read back does not match: {canonical(back_policy)}")
+    say(f"{LEDGER_BUCKET}: policy read back: {canonical(back_policy)}")
+    check_ledger_key()
     say("init ok")
 
 
@@ -222,7 +323,8 @@ def cmd_backup() -> None:
     count = size = 0
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         for bucket in existing_buckets(s3):
-            entry: dict[str, Any] = {"name": bucket, "lifecycle": lifecycle_rules(s3, bucket), "objects": []}
+            entry: dict[str, Any] = {"name": bucket, "lifecycle": lifecycle_rules(s3, bucket),
+                                     "policy": bucket_policy(s3, bucket), "objects": []}
             for item in list_objects(s3, bucket):
                 key = item["Key"]
                 obj = s3.get_object(Bucket=bucket, Key=key)
@@ -273,7 +375,7 @@ def cmd_restore() -> None:
                     (root / "blobs" / digest).write_bytes(body)
                 else:
                     fail(f"unexpected entry in the backup: {member.name!r}")
-        if manifest is None or manifest.get("format") != FORMAT:
+        if manifest is None or manifest.get("format") not in READ_FORMATS:
             fail("the backup has no manifest.json, or another format")
         assert manifest is not None
         for entry in manifest["buckets"]:
@@ -283,6 +385,9 @@ def cmd_restore() -> None:
                 fail(f"{bucket}: is not empty; restore only into empty buckets (a scratch store, or a fresh volume)")
         for entry in manifest["buckets"]:
             bucket = entry["name"]
+            # The policy first: the ledger is never without its no-delete rule, even if the restore stops halfway.
+            if entry.get("policy") is not None:
+                put_policy(s3, bucket, entry["policy"])
             if entry["lifecycle"] is not None:
                 put_lifecycle(s3, bucket, entry["lifecycle"])
             for obj in entry["objects"]:
@@ -290,7 +395,8 @@ def cmd_restore() -> None:
                 extra: dict[str, Any] = {"Metadata": obj["metadata"] or {}}
                 if obj["content_type"]:
                     extra["ContentType"] = obj["content_type"]
-                s3.put_object(Bucket=bucket, Key=obj["key"], Body=body, **extra)
+                # If-None-Match: the buckets were checked empty above; this makes the store refuse an overwrite too.
+                s3.put_object(Bucket=bucket, Key=obj["key"], Body=body, IfNoneMatch="*", **extra)
             say(f"{bucket}: {len(entry['objects'])} objects restored")
     say("restore ok")
 
@@ -300,7 +406,10 @@ def cmd_fingerprint() -> None:
     wait_ready(s3)
     lines: list[str] = []
     for bucket in existing_buckets(s3):
-        lines.append(f"bucket\t{bucket}\tlifecycle={canonical(lifecycle_rules(s3, bucket))}")
+        line = f"bucket\t{bucket}\tlifecycle={canonical(lifecycle_rules(s3, bucket))}"
+        policy = bucket_policy(s3, bucket)
+        # Only when there is one, so a bucket without a policy prints as it did before (older backups' fingerprints).
+        lines.append(line if policy is None else f"{line}\tpolicy={canonical(policy)}")
         for item in list_objects(s3, bucket):
             obj = s3.get_object(Bucket=bucket, Key=item["Key"])
             digest = hashlib.sha256(obj["Body"].read()).hexdigest()
@@ -340,10 +449,97 @@ def cmd_sample(count: int) -> None:
                 f"clean text of sample page {i}\n".encode() * (1 + i % 60), "text/plain"),
             2: ("skillforge-packages", f"sample-skill-{i}/1.{i % 5}.0/package.zip", bytes(range(256)) * (1 + i % 20),
                 "application/zip"),
-        }[i % 3]
+            3: (LEDGER_BUCKET, f"ledger/2026/{1 + i % 12:02d}/{uuid.UUID(digest[:32])}.json",
+                json.dumps({"event_id": str(uuid.UUID(digest[:32])), "sample": i}).encode(), "application/json"),
+        }[i % 4]
         s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type,
                       Metadata={"sample": "ops-12-drill", "index": str(i)})
     say(f"sample ok: {count} objects")
+
+
+def status(exc: ClientError) -> str:
+    return f"{exc.response['ResponseMetadata']['HTTPStatusCode']} {error_code(exc)}"
+
+
+def attempt(call: Any) -> str:
+    try:
+        call()
+        return "200"
+    except ClientError as exc:
+        return status(exc)
+
+
+def cmd_ledger_check(threads: int, rounds: int) -> None:
+    """The ledger's write-once behaviour, end to end. It WRITES objects that can never be deleted (under _check/), so
+    run it only against a scratch store: never one that holds real data."""
+    admin, s3 = client(), ledger_client(pool=threads * 2)
+    wait_ready(admin)
+    run = uuid.uuid4().hex[:12]
+    key, first = f"_check/{run}/event.json", b'{"v":1}'
+    checks: list[tuple[str, bool]] = []
+
+    def put(body: bytes, target: str = key, **extra: Any) -> str:
+        return attempt(lambda: s3.put_object(Bucket=LEDGER_BUCKET, Key=target, Body=body, **extra))
+
+    def stored(target: str = key) -> bytes:
+        return s3.get_object(Bucket=LEDGER_BUCKET, Key=target)["Body"].read()
+
+    checks.append(("If-None-Match: * on a new key: 200", put(first, IfNoneMatch="*") == "200"))
+    checks.append(("If-None-Match: * on the same key again: 412 PreconditionFailed",
+                   put(b'{"v":2}', IfNoneMatch="*") == "412 PreconditionFailed"))
+    checks.append(("the first body is still the one stored", stored() == first))
+    checks.append(("ledger key: DeleteObject refused (AccessDenied)",
+                   refused(lambda: s3.delete_object(Bucket=LEDGER_BUCKET, Key=key))))
+    errors = s3.delete_objects(Bucket=LEDGER_BUCKET, Delete={"Objects": [{"Key": key}]}).get("Errors", [])
+    checks.append(("ledger key: DeleteObjects (batch) refused for the key",
+                   [(e["Key"], e["Code"]) for e in errors] == [(key, "AccessDenied")]))
+    checks.append(("admin key: DeleteObject refused too (the bucket policy)",
+                   refused(lambda: admin.delete_object(Bucket=LEDGER_BUCKET, Key=key))))
+    checks.append(("the object survived every delete", stored() == first))
+    checks.append(("ledger key: PutObject in another bucket refused",
+                   refused(lambda: s3.put_object(Bucket=BUCKETS[0], Key=key, Body=b"x"))))
+    checks.append(("ledger key: ListObjects refused", refused(lambda: s3.list_objects_v2(Bucket=LEDGER_BUCKET))))
+
+    # The race: `threads` writers PUT the same new key at once, `rounds` times. Exactly one may win each round, and
+    # the stored body must be the winner's: a check-then-write store would let several through.
+    tally: dict[str, int] = {}
+    bad_rounds = 0
+    for r in range(rounds):
+        target = f"_check/{run}/race-{r}.json"
+        results: dict[int, str] = {}
+        barrier = threading.Barrier(threads)
+
+        def racer(i: int, target: str = target, results: dict[int, str] = results,
+                  barrier: threading.Barrier = barrier) -> None:
+            barrier.wait()
+            results[i] = put(f'{{"writer":{i}}}'.encode(), target, IfNoneMatch="*")
+
+        pool = [threading.Thread(target=racer, args=(i,)) for i in range(threads)]
+        for thread in pool:
+            thread.start()
+        for thread in pool:
+            thread.join()
+        winners = [i for i, outcome in results.items() if outcome == "200"]
+        for outcome in results.values():
+            tally[outcome] = tally.get(outcome, 0) + 1
+        if len(winners) != 1 or stored(target) != f'{{"writer":{winners[0]}}}'.encode():
+            bad_rounds += 1
+            say(f"race round {r}: winners {winners}, outcomes {sorted(results.values())}")
+    race = (f"race: {threads} writers x {rounds} rounds, exactly one 200 per key and its body stored "
+            f"(outcomes {canonical(dict(sorted(tally.items())))})")
+    checks.append((race, bad_rounds == 0))
+
+    # Not a check: what the store does WITHOUT the header (SeaweedFS cannot be told to require it; evidence README).
+    loose = f"_check/{run}/no-header.json"
+    put(b'{"v":1}', loose, IfNoneMatch="*")
+    outcome = put(b'{"v":2}', loose)
+    say(f"note: PutObject WITHOUT If-None-Match onto an existing key: {outcome}, stored now {stored(loose).decode()} "
+        "(the store cannot require the header: the writer must always send If-None-Match: *)")
+    for name, ok in checks:
+        say(f"{'ok  ' if ok else 'FAIL'} {name}")
+    if not all(ok for _, ok in checks):
+        fail("ledger-check failed")
+    say("ledger-check ok")
 
 
 COMMANDS = {"init": cmd_init, "smoke": cmd_smoke, "backup": cmd_backup, "restore": cmd_restore,
@@ -354,8 +550,11 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == "sample" and argv[2].isdigit():
         cmd_sample(int(argv[2]))
         return 0
+    if len(argv) == 4 and argv[1] == "ledger-check" and argv[2].isdigit() and argv[3].isdigit():
+        cmd_ledger_check(max(2, int(argv[2])), max(1, int(argv[3])))
+        return 0
     if len(argv) != 2 or argv[1] not in COMMANDS:
-        say(f"usage: s3tool.py {{{'|'.join(COMMANDS)}}} | sample <count>")
+        say(f"usage: s3tool.py {{{'|'.join(COMMANDS)}}} | sample <count> | ledger-check <threads> <rounds>")
         return 2
     COMMANDS[argv[1]]()
     return 0

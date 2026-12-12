@@ -13,7 +13,7 @@ One command starts the shared services every department develops against. It's d
 | `worker` | `worker` | RQ worker, queue `skills`: design runs, benchmark runs | (no ports) | |
 | `compile-worker` | `worker` | Backend's compile worker: compile jobs from PostgreSQL, package upload | (no ports) | |
 | `web` | `web` | Frontend's Next.js app (`frontend/`) | `http://127.0.0.1:3000` | `web:3000` |
-| `objectstore`, `objectstore-init` | `objectstore` | S3-compatible storage (SeaweedFS), DE's three buckets | `http://127.0.0.1:9000` | `http://objectstore:8333` |
+| `objectstore`, `objectstore-init` | `objectstore` | S3-compatible storage (SeaweedFS), DE's three buckets and the write-once ledger | `http://127.0.0.1:9000` | `http://objectstore:8333` |
 | Monitoring (`devops/monitoring/compose.monitoring.yaml`) | `monitoring` | Prometheus with AI-21's alerts, Alertmanager to on-call, Grafana | `:3001` (Grafana), `:9090`, `:9093` | |
 
 - **Everything at once, the way integration day runs it:** `bash devops/compose/integration-day.sh`
@@ -316,8 +316,9 @@ AI's retrieval embeds queries with a local model (`local/BAAI/bge-small-en-v1.5`
 
 ## Object storage
 S3-compatible object storage for Data Engineering's pipeline (`data/docs/object-storage.md`) and Backend's
-packages: the buckets `skillforge-raw`, `skillforge-clean` and `skillforge-packages`. It's in the `objectstore`
-profile, so a plain `docker compose up` doesn't start it.
+packages: the buckets `skillforge-raw`, `skillforge-clean` and `skillforge-packages`, and the write-once
+`skillforge-ledger` ([below](#the-ledger-bucket)). It's in the `objectstore` profile, so a plain `docker compose up`
+doesn't start it.
 
 ```
 docker compose --profile objectstore up -d --build      # the store, then objectstore-init (plus postgres and redis)
@@ -328,13 +329,17 @@ docker compose --profile objectstore run --rm objectstore-init smoke   # the bot
 - **Settings** (`.env`, from `.env.example`): `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PORT`. Data Engineering's
   code reads `S3_ENDPOINT=http://127.0.0.1:9000` (`http://objectstore:8333` from another compose service) and
   the same two keys. **The store refuses to start while either key is empty**: SeaweedFS without credentials lets
-  anyone in. An `.env` made before OPS-12 lacks them; copy the three lines from `.env.example`.
-- **`objectstore-init`** runs on every `up` and changes nothing when everything is already there:
-  - it creates the three buckets if they are missing;
+  anyone in. An `.env` made before OPS-12 lacks them; copy the three lines from `.env.example`. The ledger's own
+  key, `S3_LEDGER_ACCESS_KEY` and `S3_LEDGER_SECRET_KEY`, is required the same way ([below](#the-ledger-bucket)).
+- **`objectstore-init`** runs on every `up`, changes nothing when everything is already there, and writes no object:
+  - it creates the four buckets if they are missing;
   - it sets one lifecycle rule on `skillforge-raw`: objects expire **35 days** after upload. That's the safety net
     behind Data Engineering's daily job, which deletes raw pages at 30 days and clears their database rows first
     (`data/docs/object-storage.md`, section 4);
-  - it reads the rule back from the store, and fails if it isn't the one it set.
+  - it sets the ledger's no-delete policy;
+  - it reads the rule and the policy back from the store, and fails if either isn't the one it set, or if any
+    other bucket has a lifecycle rule;
+  - it checks what the ledger key may do (below).
 - **Expiry is not on time.** The store's maintenance worker runs the lifecycle job once a day, so an object can
   outlive its 35 days by up to a day. To run it now:
   `echo 's3.lifecycle.run-shard -shards 0-15 -s3 localhost:18333 -refresh 1s -runtime 30s' | docker compose exec -T objectstore weed shell -master=localhost:9333`
@@ -343,6 +348,39 @@ docker compose --profile objectstore run --rm objectstore-init smoke   # the bot
 - **Data** is in the `skillforge_objectdata` volume. `docker compose down -v` without the profile leaves the
   store and this volume alone; `docker compose --profile objectstore down -v` removes them too (the buckets are
   then gone).
+
+### The ledger bucket
+`skillforge-ledger` holds one JSON file per event, `ledger/<yyyy>/<mm>/<event_id>.json`, and is **write-once**: a
+file, once written, is never replaced or deleted.
+
+- **Its own key**, `S3_LEDGER_ACCESS_KEY` and `S3_LEDGER_SECRET_KEY` (`.env.example`). It may put and get in this
+  bucket and nothing else: no list, no delete, no other bucket, no change to the bucket's policy or settings. The
+  `objectstore` service gives it to SeaweedFS as a second identity (`ledger-writer`, in an identity file it writes
+  at every start). The store refuses to start while either value is empty, equal to `S3_ACCESS_KEY`, or holds a
+  character other than letters, digits and `_+/=.-`. An `.env` made before the ledger lacks them; copy the two
+  lines from `.env.example`. To change the key, change `.env` and run `up -d` again: the store is recreated and
+  the old key stops working (tested).
+- **How to write:** every PUT sends `If-None-Match: *` (boto3: `put_object(..., IfNoneMatch="*")`). When the key
+  already exists, the store answers **412 PreconditionFailed** and keeps the first file. Treat a 412 as "already
+  written": get the file and compare. The same bytes mean a retry of the same event; different bytes mean two
+  events claimed one `event_id`, which is a bug to report, never to overwrite. Tested with 32 writers putting the
+  same new key at once, 200 rounds: exactly one 200 per key, every time.
+- **What the store enforces, and what it doesn't:**
+  - **Delete: refused**, for every key and to the admin key too, single and batch deletes alike. It's a bucket
+    policy (`LedgerNoDelete`), because SeaweedFS's `Write` permission includes delete. Only the admin key can remove
+    the policy, and the next `objectstore-init` puts it back.
+  - **Overwrite: refused only when the writer sends `If-None-Match: *`.** A PUT or a copy without the header
+    replaces the file. SeaweedFS 4.53 can't be made to require the header: it stores a policy condition on
+    `s3:if-none-match` but doesn't evaluate it (such a policy refused every put, with the header or without). So
+    the rule lives in the writer's code, and review has to check it.
+  - **Expiry: none.** `objectstore-init` fails if the ledger gets a lifecycle rule, which would delete past the
+    policy.
+- **`objectstore-init` checks the key on every `up`**, without writing an object: it can get from the ledger (a
+  missing key answers NoSuchKey), it can start a multipart upload there (aborted at once), and it is refused a
+  delete, a list, a policy change, and any read or write in the other three buckets.
+- **Evidence:** [devops/objectstore/evidence/2026-12-12-ledger/](objectstore/evidence/2026-12-12-ledger/README.md).
+  To check a new SeaweedFS version, run `objectstore-init ledger-check 16 50` against a **scratch** project, never
+  the main one: it writes files that can't be deleted.
 
 **Why SeaweedFS, not MinIO** (OPS-12, 28 November 2026): MinIO's community edition has been source-only since
 October 2025: no binaries, no images. Its repository was archived on 25 April 2026, and its last release
