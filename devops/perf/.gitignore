@@ -1,0 +1,4 @@
+# devops/perf/run.sh's local files: the pinned backend/ export and the results of each run (raw Locust
+# reports stay out of git, as BE-19 asks; the numbers that matter go in README.md).
+/.work/
+/results/

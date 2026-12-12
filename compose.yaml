@@ -2,15 +2,74 @@
 #   cp .env.example .env     # once
 #   docker compose up -d
 # How to stop, reset and connect: devops/compose.md
-# Every image is pinned by digest to a release at least two weeks old.
+# Every image is pinned by digest to a release at least two weeks old. SkillForge's own images are
+# built here and tagged ${SKILLFORGE_IMAGE_TAG:-local}: the release workflow sets the version
+# (devops/release.md), so a release's images are skillforge-api:0.1.0 and so on.
 name: skillforge
+
+# ---------------------------------------------------------------- shared by the Python services
+# How migrate, model-init and the workers build: devops/docker/python.Dockerfile, from the repo root
+# (ai/ and DevOps's files, through its allow-list) plus backend/ as the named context `backend`.
+x-python-build: &python-build
+  context: .
+  dockerfile: devops/docker/python.Dockerfile
+  additional_contexts:
+    # backend/ from this checkout, or from the export devops/demo/fetch-sources.sh makes
+    # (./.demo/src/backend; the demo and integration-day scripts set this).
+    backend: ${SKILLFORGE_BACKEND_SRC:-./backend}
+
+# Backend's settings, the same in the API and both workers (backend/app/core/config.py and friends).
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://skillforge:${POSTGRES_PASSWORD}@postgres:5432/skillforge
+  REDIS_URL: redis://redis:6379/0
+  # Compile output (written by the compile worker, served by the API) and benchmark reports (written
+  # by the RQ worker): the `artifacts` volume. The image's default, /app/artifacts, is not writable.
+  ARTIFACTS_DIR: /artifacts
+  SKILLFORGE_ENV: ${SKILLFORGE_ENV:-dev}
+  # fake (the default here): AI's FakePipeline, the canned examples in ai/examples/, no model calls.
+  # real: RealPipeline, which needs the OpenRouter key (only the worker gets it, as a secret).
+  SKILLFORGE_PIPELINE: ${SKILLFORGE_PIPELINE:-fake}
+  # Package upload to the object store (BE-10). true only with the objectstore profile on.
+  PACKAGE_STORAGE_ENABLED: ${PACKAGE_STORAGE_ENABLED:-false}
+  S3_ENDPOINT: http://objectstore:8333
+  # The host in the presigned download links: a URL the BROWSER can reach, not a service name.
+  S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://127.0.0.1:${S3_PORT:-9000}}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+
+# Log rotation for the long-running app services (web, api, worker, compile-worker): Docker's
+# json-file driver, at most 3 files of 10 MB each per container, so a busy codespace or laptop never
+# fills its disk with logs. json-file keeps `docker compose logs` and monitoring's ai-metrics
+# (which reads the logs through the Docker API) working as before.
+x-logging: &json-logs
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+# What both workers share. Non-root (uid 10001, also set in the image), no capabilities, read-only
+# root filesystem (only /tmp and their volumes are writable; `worker` overrides this for its secret),
+# restarted unless stopped by hand.
+x-worker-service: &worker-service
+  profiles: [worker]
+  pull_policy: never
+  init: true
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  logging: *json-logs
 
 services:
   postgres:
     # The same image as .github/workflows/data.yml.
     image: pgvector/pgvector:0.8.6-pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
-    # A fixed name, so `docker exec skillforge-postgres ...` (as in data/CLAUDE.md) works from anywhere.
-    container_name: skillforge-postgres
+    # No container_name: Compose names it (skillforge-postgres-1), so a second project (`-p`, as the backup
+    # drill uses) can run next to this one. Reach it with `docker compose exec postgres ...`.
     environment:
       POSTGRES_USER: skillforge
       POSTGRES_DB: skillforge
@@ -46,16 +105,23 @@ services:
       timeout: 5s
       retries: 12
 
-  # ---------------------------------------------------------------- api
-  # The API (FastAPI, backend/) and its one-shot migration. Only with the `api` profile:
-  #   docker compose --profile api up -d --build
-  # `migrate` builds the image and runs `alembic upgrade head`; `api` starts only after it exited 0.
+  # ---------------------------------------------------------------- api, workers and model cache
+  # Backend's API and its two workers, plus AI's model cache. All run images built from
+  # devops/docker/python.Dockerfile: Backend's code (backend/) and AI's (ai/, installed as a package)
+  # in one environment, because the API and the workers import both. Two profiles:
+  #   docker compose --profile api --profile worker up -d --build    # everything Backend needs
+  #   --profile api      migrate, api                  (design runs are queued, nothing runs them)
+  #   --profile worker   migrate, model-init, worker, compile-worker
+  # backend/ comes from this checkout or from SKILLFORGE_BACKEND_SRC (the pinned export the demo and
+  # integration-day scripts make). How it fits together: devops/compose.md, "API and workers".
+
+  # One-shot: `alembic upgrade head`. api and the workers start only after it exited 0.
   migrate:
-    profiles: [api]
+    profiles: [api, worker]
     build:
-      context: ./backend
-      dockerfile: ../devops/docker/api.Dockerfile
-    image: skillforge-api:local
+      <<: *python-build
+      target: api
+    image: skillforge-api:${SKILLFORGE_IMAGE_TAG:-local}
     command: ["alembic", "-c", "backend/alembic.ini", "upgrade", "head"]
     environment:
       DATABASE_URL: postgresql+psycopg://skillforge:${POSTGRES_PASSWORD}@postgres:5432/skillforge
@@ -66,20 +132,26 @@ services:
 
   api:
     profiles: [api]
-    image: skillforge-api:local  # built by `migrate`
+    image: skillforge-api:${SKILLFORGE_IMAGE_TAG:-local}  # built by `migrate`
     pull_policy: never
+    logging: *json-logs
     environment:
-      DATABASE_URL: postgresql+psycopg://skillforge:${POSTGRES_PASSWORD}@postgres:5432/skillforge
-      REDIS_URL: redis://redis:6379/0
+      <<: *backend-env
+      # Signs the login tokens (Backend refuses one under 32 bytes). Local placeholder in .env.example.
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      # The compile worker's output, served by GET /api/v1/runs/{id}/files. Read-only here.
+      - artifacts:/artifacts:ro
     healthcheck:
-      # The slim image has no curl; Python's urllib does the same.
+      # The slim image has no curl; Python's urllib does the same. /health, not /openapi.json:
+      # Backend turns the docs and the schema off outside dev (devops/security.md, OPS-11).
       test:
         - CMD
         - python
         - -c
-        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=4).status == 200 else 1)"
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"
       interval: 10s
       timeout: 5s
       retries: 12
@@ -92,49 +164,119 @@ services:
       redis:
         condition: service_healthy
 
-  # ---------------------------------------------------------------- worker and model cache
-  # The worker that will run the AI pipeline (ai/core/pipeline/interface.py), and the one-shot
-  # service that fills its model cache. Only with the `worker` profile:
-  #   docker compose --profile worker up -d --build
-  # Image: devops/docker/worker.Dockerfile (AI's code, installed from ai/uv.lock). How it works,
-  # and what is still Backend's: devops/compose.md, "Worker and model cache".
-
-  # Downloads the pinned embedding model (ai/core/llm/models.yaml: repo, revision, file, sha256)
-  # into the `models` volume. Idempotent: when the file is already there and its sha256 matches,
-  # it downloads nothing. The ONLY writer of that volume.
+  # One-shot: downloads the pinned embedding model (ai/core/llm/models.yaml: repo, revision, file,
+  # sha256) into the `models` volume. Idempotent: when the file is already there and its sha256
+  # matches, it downloads nothing. The ONLY writer of that volume. It builds the worker image.
   model-init:
     profiles: [worker]
     build:
-      context: .
-      dockerfile: devops/docker/worker.Dockerfile
-    image: skillforge-worker:local
+      <<: *python-build
+      target: worker
+    image: skillforge-worker:${SKILLFORGE_IMAGE_TAG:-local}
     command: ["python", "-m", "core.llm.local_embed", "download"]
     volumes:
       - models:/models
     restart: "no"
 
-  # PLACEHOLDER until Backend's worker exists: checks the model offline (devops/docker/worker_check.py),
-  # then waits. Backend's version adds, in the `api` profile:
-  #   command: ["rq", "worker", "--with-scheduler", "--url", "redis://redis:6379/0", "skills"]
-  #   env_file: [ai/.env]          # LLM provider keys only from ai/.env, never from this file
-  #   environment: DATABASE_URL, REDIS_URL, SKILLFORGE_VECTOR_STORE=pgvector,
-  #     SKILLFORGE_PGVECTOR_DSN (the skillforge_ai_reader role), SKILLFORGE_PGVECTOR_TABLE
-  #   depends_on: migrate (completed) and redis (healthy)
+  # The RQ worker: queue `skills` (design runs: 900 s per job; benchmark runs), with the scheduler
+  # that re-queues delayed retries. It first checks the model offline and logs the LLM mode
+  # (devops/docker/worker_check.py), and does not start if the model is missing.
+  # --maintenance-interval 60 (RQ's default is 600) and --worker-ttl 90 (default 420): an idle worker
+  # sweeps for jobs whose worker died only between Redis waits of worker_ttl - 15 s, so both bound how
+  # soon a killed worker's job is found. A swept job runs Backend's failure callback, which marks its
+  # run failed: within about 3 minutes of the kill, not 7-17 (devops/compose.md, "When a worker dies").
   # AI's rate limits are per process: total provider rate = worker processes x the limits.
   worker:
-    profiles: [worker]
-    image: skillforge-worker:local  # built by `model-init`
-    pull_policy: never
-    init: true
+    <<: *worker-service
+    # Not a read-only root fs, unlike compile-worker: compose copies an environment-sourced secret into
+    # the container, which it refuses for a read-only one ("`file` is the sole supported option"), and a
+    # file source would put the key in a file on the host. As uid 10001 the worker still can't change
+    # anything in the image: it can write only /tmp, /var/tmp and its volumes (devops/compose.md, Secrets).
+    read_only: false
+    image: skillforge-worker:${SKILLFORGE_IMAGE_TAG:-local}  # built by `model-init`
+    command:
+      - sh
+      - -c
+      - >-
+        python /app/devops/worker_check.py --once
+        && exec rq worker --with-scheduler --maintenance-interval 60
+        --worker-ttl "$${RQ_WORKER_TTL}" --url redis://redis:6379/0 skills
     environment:
-      # A missing model fails loudly instead of downloading (SKILLFORGE_MODEL_CACHE=/models is
-      # set in the image).
+      <<: *backend-env
+      SKILLFORGE_LLM_BACKEND: ${SKILLFORGE_LLM_BACKEND:-fake}
+      # The worker's heartbeat TTL, read by the command above and by worker_health.py.
+      RQ_WORKER_TTL: "90"
+      # Retrieval reads DE's knowledge chunks in this PostgreSQL, through DE's read-only role
+      # (data/db/roles-local.sql; its local password, overridable). Opened lazily: fake mode never
+      # queries it.
+      SKILLFORGE_VECTOR_STORE: pgvector
+      SKILLFORGE_PGVECTOR_DSN: postgresql://skillforge_ai_reader:${AI_READER_PASSWORD:-skillforge_dev_reader}@postgres:5432/skillforge
+      SKILLFORGE_PGVECTOR_TABLE: knowledge.knowledge_chunks
+      # A missing model fails loudly instead of downloading (SKILLFORGE_MODEL_CACHE=/models is set
+      # in the image).
       HF_HUB_OFFLINE: "1"
+    # The provider key, as a secret and NOT in `environment:`: compose copies it into the container's
+    # /run/secrets/openrouter_api_key (no host file, no mount), and the image's entrypoint
+    # (devops/docker/worker-entrypoint.sh) exports it to the worker process only, so `docker inspect`
+    # and the monitoring socket proxy can't see it. Only this service gets it: nothing else calls a model.
+    secrets: [openrouter_api_key]
     volumes:
       - models:/models:ro
+      - artifacts:/artifacts
+    healthcheck:
+      test: ["CMD", "python", "/app/devops/worker_health.py", "rq"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    # A job runs in a forked work horse; on `stop`, RQ lets it finish for this long, then it is
+    # killed and the job fails (devops/compose.md, "When a worker dies").
+    stop_grace_period: 60s
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 256
     depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
       model-init:
         condition: service_completed_successfully
+      # Only when the objectstore profile is on: then the buckets exist before any job runs.
+      objectstore-init:
+        condition: service_completed_successfully
+        required: false
+
+  # The compile worker: polls PostgreSQL for queued compile jobs (no Redis queue), runs each in a
+  # subprocess with a 300 s limit, retries up to 3 attempts, and uploads the package to the
+  # object store when PACKAGE_STORAGE_ENABLED=true. Never calls a model, so it gets no key.
+  compile-worker:
+    <<: *worker-service
+    image: skillforge-worker:${SKILLFORGE_IMAGE_TAG:-local}  # built by `model-init`
+    command: ["python", "-m", "backend.app.worker"]
+    environment:
+      <<: *backend-env
+    volumes:
+      - artifacts:/artifacts
+    healthcheck:
+      test: ["CMD", "python", "/app/devops/worker_health.py", "compile"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 128
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      # Not used by the compile worker today (only rq.Retry is imported); kept so every worker
+      # starts after the same services.
+      redis:
+        condition: service_healthy
+      objectstore-init:
+        condition: service_completed_successfully
+        required: false
 
   # ---------------------------------------------------------------- web app
 
@@ -147,11 +289,16 @@ services:
       context: ./frontend
       dockerfile: ../devops/docker/web.Dockerfile
       args:
-        # Baked into the browser code at build time: the URL the BROWSER calls, so a host URL,
-        # not a service name. Changing it needs a rebuild (--build).
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
-    image: skillforge-web:local
+        # Where the Next.js SERVER sends the browser's /api/* calls (Frontend's same-origin rewrite,
+        # frontend/apps/web/next.config.ts): the api service. Read at BUILD time (a standalone build
+        # fixes its rewrites), so changing it needs a rebuild (--build).
+        API_INTERNAL_URL: ${API_INTERNAL_URL:-http://api:8000}
+        # Empty, always: the browser calls /api on its own origin, the only one the CSP allows
+        # (connect-src 'self'). Not read from .env, so an old .env line can't break it.
+        NEXT_PUBLIC_API_BASE_URL: ""
+    image: skillforge-web:${SKILLFORGE_IMAGE_TAG:-local}
     init: true
+    logging: *json-logs
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     healthcheck:
@@ -165,7 +312,61 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
-    # No depends_on: api, so `--profile web` works alone. Both: --profile api --profile web.
+    # No depends_on: api, so `--profile web` works alone (its /api/* calls then fail with 500).
+    # Both: --profile api --profile web.
+
+  # ---------------------------------------------------------------- object storage
+  # S3-compatible object storage (SeaweedFS, Apache-2.0) with Data Engineering's three buckets. Only with the
+  # `objectstore` profile:
+  #   docker compose --profile objectstore up -d --build
+  # Not MinIO: its community edition is source-only and unmaintained (devops/compose.md, "Object storage").
+  objectstore:
+    profiles: [objectstore]
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    # `weed mini`: master, volume, filer, S3 gateway and the maintenance worker that runs the lifecycle
+    # (expiry) jobs, in one process. Without credentials SeaweedFS lets anyone in, so it refuses to start.
+    # `:-` and not `:?`: Compose checks `:?` even when this profile is off, which would break a plain
+    # `docker compose up` for every .env made before these settings existed.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        if [ -z "$$AWS_ACCESS_KEY_ID" ] || [ -z "$$AWS_SECRET_ACCESS_KEY" ];
+        then echo "objectstore: S3_ACCESS_KEY and S3_SECRET_KEY must be set: copy them from .env.example to .env" >&2;
+        exit 1; fi;
+        exec /entrypoint.sh mini -dir=/data
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-}
+    ports:
+      # S3 only. The admin UI (12535), master (9333) and filer (8888) stay inside the container.
+      - "127.0.0.1:${S3_PORT:-9000}:8333"
+    volumes:
+      - objectdata:/data
+    healthcheck:
+      # Any HTTP answer from the S3 port (an unsigned request gets 403), so the gateway is up.
+      test: ["CMD-SHELL", "wget -q -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q 'HTTP/'"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+
+  # One-shot: creates skillforge-raw, skillforge-clean and skillforge-packages, sets the raw bucket's
+  # 35-day expiry and reads it back (devops/objectstore/s3tool.py). Idempotent: safe on every `up`.
+  objectstore-init:
+    profiles: [objectstore]
+    build:
+      context: ./devops/objectstore
+      dockerfile: ../docker/s3tools.Dockerfile
+    image: skillforge-s3tools:${SKILLFORGE_IMAGE_TAG:-local}
+    command: ["init"]
+    environment:
+      S3_ENDPOINT: http://objectstore:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+    depends_on:
+      objectstore:
+        condition: service_healthy
+    restart: "no"
 
 volumes:
   pgdata:
@@ -173,3 +374,16 @@ volumes:
   # The pinned embedding model (about 66 MB). Written only by model-init; every worker (AI's and
   # DE's) mounts it read-only with HF_HUB_OFFLINE=1.
   models:
+  # The object store's data (profile objectstore).
+  objectdata:
+  # Compile output and benchmark reports (ARTIFACTS_DIR=/artifacts): written by the two workers, read
+  # by the API.
+  artifacts:
+
+secrets:
+  # The OpenRouter key, from the shell's OPENROUTER_API_KEY (the Codespaces secret), never from a
+  # file. Compose refuses to create the `worker` service while the variable is UNSET; an EMPTY value
+  # gives it no key (fake mode). devops/compose/integration-day.sh and devops/demo/demo.sh export
+  # it, empty unless live mode is chosen.
+  openrouter_api_key:
+    environment: OPENROUTER_API_KEY

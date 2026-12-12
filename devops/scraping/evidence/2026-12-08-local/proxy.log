@@ -1,0 +1,197 @@
+{"decision": "start", "deny_cidrs": [], "denylist": ["anthropic.com", "openai.com", "openrouter.ai"], "listen": "0.0.0.0:3128", "ports": [80, 443], "ts": "2026-12-08T17:12:39Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:12:40Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:13:04Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:13:13Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:13:44Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "169.254.169.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "169.254.169.254", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "169.254.170.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "fd00:ec2::254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "64:ff9b::a9fe:a9fe", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "::ffff:169.254.169.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "10.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.16.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "192.168.1.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "100.64.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "127.0.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "0.0.0.0", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "::1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "localhost", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "2130706433", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "0x7f000001", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "postgres", "method": "CONNECT", "port": 443, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "api", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "redis", "method": "CONNECT", "port": 443, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "objectstore", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "example.com", "method": "CONNECT", "port": 22, "reason": "port not allowed", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "example.com", "method": "GET", "port": 8333, "reason": "port not allowed", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "reason": "method POST (only CONNECT, GET, HEAD)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "reason": "bad URL", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "openrouter.ai", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "api.anthropic.com", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "api.openai.com", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "eu.openrouter.ai", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.25.0.7", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.25.0.5", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.25.0.6", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.25.0.4", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.25.0.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.25.0.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.25.0.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.25.0.3", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.25.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.25.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.22.255.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.22.255.254", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.24.255.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.24.255.254", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.23.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "172.23.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "host.docker.internal", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "deny", "host": "gateway.docker.internal", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:14:15Z"}
+{"client": "172.22.0.2", "decision": "error", "host": "metadata.google.internal", "method": "GET", "port": 80, "reason": "dns: gaierror", "ts": "2026-12-08T17:14:16Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:14:16Z"}
+{"client": "172.22.0.2", "decision": "allow", "host": "example.com", "method": "CONNECT", "port": 443, "ts": "2026-12-08T17:14:16Z"}
+{"bytes_down": 5228, "bytes_up": 860, "client": "172.22.0.2", "decision": "closed", "host": "example.com", "method": "CONNECT", "port": 443, "seconds": 0.282, "ts": "2026-12-08T17:14:16Z"}
+{"client": "172.22.0.2", "decision": "allow", "host": "example.com", "method": "CONNECT", "port": 443, "ts": "2026-12-08T17:14:16Z"}
+{"client": "172.22.0.2", "decision": "allow", "host": "example.com", "method": "GET", "port": 80, "ts": "2026-12-08T17:14:17Z"}
+{"bytes_down": 699, "bytes_up": 236, "client": "172.22.0.2", "decision": "closed", "host": "example.com", "method": "GET", "port": 80, "seconds": 0.132, "ts": "2026-12-08T17:14:17Z"}
+{"client": "172.22.0.2", "decision": "allow", "host": "example.com", "method": "GET", "port": 80, "ts": "2026-12-08T17:14:17Z"}
+{"bytes_down": 753, "bytes_up": 266, "client": "172.22.0.2", "decision": "closed", "host": "example.com", "method": "GET", "port": 80, "seconds": 0.112, "ts": "2026-12-08T17:14:17Z"}
+{"bytes_down": 5284, "bytes_up": 890, "client": "172.22.0.2", "decision": "closed", "host": "example.com", "method": "CONNECT", "port": 443, "seconds": 0.419, "ts": "2026-12-08T17:14:17Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:14:47Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:15:19Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:15:51Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:16:20Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:16:22Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:16:37Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:16:53Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:17:24Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:17:56Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:18:27Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:18:58Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "169.254.169.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "169.254.169.254", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "169.254.170.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "fd00:ec2::254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "64:ff9b::a9fe:a9fe", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "::ffff:169.254.169.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "10.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.16.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "192.168.1.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "100.64.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "127.0.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "0.0.0.0", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "::1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "localhost", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "2130706433", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "0x7f000001", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "postgres", "method": "CONNECT", "port": 443, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "api", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "redis", "method": "CONNECT", "port": 443, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "objectstore", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "example.com", "method": "CONNECT", "port": 22, "reason": "port not allowed", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "example.com", "method": "GET", "port": 8333, "reason": "port not allowed", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "reason": "method POST (only CONNECT, GET, HEAD)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "reason": "bad URL", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "openrouter.ai", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "api.anthropic.com", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "api.openai.com", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "eu.openrouter.ai", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.7", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.5", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.6", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.4", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.3", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.22.255.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.22.255.254", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.24.255.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.24.255.254", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.23.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.23.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "host.docker.internal", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "gateway.docker.internal", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:19:07Z"}
+{"client": "172.22.0.3", "decision": "error", "host": "metadata.google.internal", "method": "GET", "port": 80, "reason": "dns: gaierror", "ts": "2026-12-08T17:19:08Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "example.com", "method": "CONNECT", "port": 443, "ts": "2026-12-08T17:19:08Z"}
+{"bytes_down": 5229, "bytes_up": 860, "client": "172.22.0.3", "decision": "closed", "host": "example.com", "method": "CONNECT", "port": 443, "seconds": 0.278, "ts": "2026-12-08T17:19:08Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "example.com", "method": "CONNECT", "port": 443, "ts": "2026-12-08T17:19:08Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "example.com", "method": "GET", "port": 80, "ts": "2026-12-08T17:19:08Z"}
+{"bytes_down": 699, "bytes_up": 236, "client": "172.22.0.3", "decision": "closed", "host": "example.com", "method": "GET", "port": 80, "seconds": 0.163, "ts": "2026-12-08T17:19:09Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "example.com", "method": "GET", "port": 80, "ts": "2026-12-08T17:19:09Z"}
+{"bytes_down": 753, "bytes_up": 266, "client": "172.22.0.3", "decision": "closed", "host": "example.com", "method": "GET", "port": 80, "seconds": 0.117, "ts": "2026-12-08T17:19:09Z"}
+{"bytes_down": 5283, "bytes_up": 890, "client": "172.22.0.3", "decision": "closed", "host": "example.com", "method": "CONNECT", "port": 443, "seconds": 0.461, "ts": "2026-12-08T17:19:09Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:19:28Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:19:59Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:20:29Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:21:00Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:21:31Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:22:01Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:22:33Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:23:04Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:23:34Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:24:05Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:24:36Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:25:06Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:25:37Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "169.254.169.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "169.254.169.254", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "169.254.170.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "fd00:ec2::254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "64:ff9b::a9fe:a9fe", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "::ffff:169.254.169.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "10.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.16.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "192.168.1.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "100.64.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "127.0.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "0.0.0.0", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "::1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "localhost", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "2130706433", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "0x7f000001", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "postgres", "method": "CONNECT", "port": 443, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "api", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "redis", "method": "CONNECT", "port": 443, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "objectstore", "method": "GET", "port": 80, "reason": "single-label host (a service name, not a public site)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "example.com", "method": "CONNECT", "port": 22, "reason": "port not allowed", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "example.com", "method": "GET", "port": 8333, "reason": "port not allowed", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "reason": "method POST (only CONNECT, GET, HEAD)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "reason": "bad URL", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "openrouter.ai", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "api.anthropic.com", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "api.openai.com", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "eu.openrouter.ai", "method": "CONNECT", "port": 443, "reason": "host denied (denylist.txt)", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.7", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.5", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.6", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.4", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.2", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.3", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.25.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.22.255.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.22.255.254", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.24.255.254", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.24.255.254", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.23.0.1", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "172.23.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "host.docker.internal", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "gateway.docker.internal", "method": "GET", "port": 80, "reason": "non-public address", "ts": "2026-12-08T17:25:49Z"}
+{"client": "172.22.0.3", "decision": "error", "host": "metadata.google.internal", "method": "GET", "port": 80, "reason": "dns: gaierror", "ts": "2026-12-08T17:25:50Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "example.com", "method": "CONNECT", "port": 443, "ts": "2026-12-08T17:25:50Z"}
+{"bytes_down": 5229, "bytes_up": 860, "client": "172.22.0.3", "decision": "closed", "host": "example.com", "method": "CONNECT", "port": 443, "seconds": 0.463, "ts": "2026-12-08T17:25:50Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "example.com", "method": "CONNECT", "port": 443, "ts": "2026-12-08T17:25:51Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "example.com", "method": "GET", "port": 80, "ts": "2026-12-08T17:25:51Z"}
+{"bytes_down": 700, "bytes_up": 236, "client": "172.22.0.3", "decision": "closed", "host": "example.com", "method": "GET", "port": 80, "seconds": 0.202, "ts": "2026-12-08T17:25:51Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "example.com", "method": "GET", "port": 80, "ts": "2026-12-08T17:25:51Z"}
+{"bytes_down": 753, "bytes_up": 266, "client": "172.22.0.3", "decision": "closed", "host": "example.com", "method": "GET", "port": 80, "seconds": 0.262, "ts": "2026-12-08T17:25:51Z"}
+{"bytes_down": 5283, "bytes_up": 890, "client": "172.22.0.3", "decision": "closed", "host": "example.com", "method": "CONNECT", "port": 443, "seconds": 0.822, "ts": "2026-12-08T17:25:51Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:26:08Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "127.0.0.1", "method": "CONNECT", "port": 443, "reason": "non-public address", "ts": "2026-12-08T17:26:38Z"}

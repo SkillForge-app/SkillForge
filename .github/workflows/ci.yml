@@ -1,6 +1,7 @@
 # CI entry point (OPS-02). Always runs, so the one required check `ci-ok` always reports.
 # Department workflows (ai.yml, backend.yml, frontend.yml, data.yml) run only when their folder
-# changed. `ci-ok` passes when every job passed or was skipped.
+# changed (data.yml also when ai/ changed, for its ai-real job). `ci-ok` passes when every job passed or was skipped. release.yml (OPS-15) calls it on a
+# release tag; with no base commit there, every department's workflow runs.
 name: CI
 
 on:
@@ -11,6 +12,7 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -64,6 +66,10 @@ jobs:
         run: find devops -name '*.sh' -print0 | xargs -0 -r shellcheck
       - name: JSON files parse
         run: for f in devops/github/*.json; do python3 -m json.tool "$f" > /dev/null; done
+      - name: The release changelog script passes its self-test
+        run: python3 devops/release/changelog.py --selftest
+      - name: The restore guards pass their self-test (fake docker, no containers)
+        run: bash devops/backup/test-restore-guards.sh
       - name: CODEOWNERS has no errors
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,10 +122,14 @@ jobs:
     if: needs.changes.outputs.frontend == 'true'
     uses: ./.github/workflows/frontend.yml
 
+  # Also when only ai/ changed, for data.yml's ai-real job (DE's contract tests against AI's code);
+  # its build job then does not run.
   data:
     needs: changes
-    if: needs.changes.outputs.data == 'true'
+    if: needs.changes.outputs.data == 'true' || needs.changes.outputs.ai == 'true'
     uses: ./.github/workflows/data.yml
+    with:
+      build: ${{ needs.changes.outputs.data == 'true' }}
 
   ci-ok:
     name: ci-ok

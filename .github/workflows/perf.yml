@@ -1,0 +1,72 @@
+# The performance environment (OPS-13, devops/perf/README.md): BE-19's load test on a runner, fake LLM
+# mode, by hand only (it takes about 15 minutes and its numbers are for comparing, not for gating PRs).
+# No secret and no model call: run.sh drops any provider key, compose.perf.yaml fixes fake mode and puts
+# the api and workers on a network with no way out, and run.sh checks both inside the containers before
+# any load starts. backend/ is not this checkout's: devops/perf/sources.env pins it.
+name: perf
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "short (3 users, 120 s) or full (5 users, 180 s: the baseline's profile)"
+        type: choice
+        options: [short, full]
+        default: short
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  perf:
+    name: BE-19 load test (${{ inputs.profile }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: compose.perf.yaml is valid
+        env:
+          JWT_SECRET_KEY: check-only
+          SESSION_SECRET_KEY: check-only
+          POSTGRES_PASSWORD: check-only
+        run: |
+          docker compose -p skillforge-perf --env-file devops/perf/perf.env \
+            -f compose.yaml -f devops/perf/compose.perf.yaml \
+            --profile api --profile worker --profile perf --profile perf-load config --quiet
+      - name: Run (build, fake-mode check, load, teardown)
+        env:
+          PROFILE: ${{ inputs.profile }}
+        run: bash devops/perf/run.sh "$PROFILE"
+      - name: Summary
+        if: always()
+        run: |
+          dir="$(find devops/perf/results -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sort | tail -n 1)"
+          {
+            echo "## Performance run (OPS-13)"
+            if [ -z "$dir" ]; then echo "No results folder."; exit 0; fi
+            echo '```'
+            cat "$dir/environment.txt" "$dir/verdict.txt" 2> /dev/null || true
+            echo '```'
+            echo '### Fake-mode check'
+            echo '```'
+            cat "$dir/fake-check.txt" 2> /dev/null || echo "(no output)"
+            echo '```'
+            cat "$dir/summary.md" 2> /dev/null || echo "No summary (the run stopped before the load)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-${{ inputs.profile }}-${{ github.run_id }}
+          path: devops/perf/results/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Clean up
+        if: always()
+        run: bash devops/perf/run.sh down

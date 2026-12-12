@@ -1,0 +1,151 @@
+{"check": "uid 10001, no capabilities, no new privileges", "detail": "uid=10001 CapEff=0000000000000000 CapBnd=0000000000000000 NoNewPrivs=1", "group": "container", "ok": true}
+{"check": "read-only root file system (8 folders)", "detail": "refused in 8/8", "group": "container", "ok": true}
+{"check": "1 GiB memory, 128 processes, 1 CPU", "detail": "memory.max=1073741824 pids.max=128 cpu.max=100000 100000", "group": "container", "ok": true}
+{"check": "/run/secrets holds the crawler's 3 files only", "detail": "scraping_db_password / scraping_s3_access_key / scraping_s3_secret_key", "group": "container", "ok": true}
+{"check": "no other service's secret in the environment", "detail": "none of POSTGRES_PASSWORD, JWT_SECRET_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, REDIS_URL, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, PGPASSWORD", "group": "container", "ok": true}
+{"check": "name api does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name redis does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name worker does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name compile-worker does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name web does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name objectstore does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name objectstore-init does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name migrate does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name model-init does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name scraping-db-init does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name scraping-s3-init does not resolve", "detail": "", "group": "no path", "ok": true}
+{"check": "name postgres resolves", "detail": "", "group": "needed", "ok": true}
+{"check": "name scraping-proxy resolves", "detail": "", "group": "needed", "ok": true}
+{"check": "name scraping-s3-relay resolves", "detail": "", "group": "needed", "ok": true}
+{"check": "no default route (internal networks only)", "detail": "2 routes, all on-link", "group": "no path", "ok": true}
+{"check": "no TCP to scraping-api-standin on the default network (172.25.0.7:8000)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to api on the default network (172.25.0.5:8000)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to scraping-s3-relay on the default network (172.25.0.6:8333)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to redis on the default network (172.25.0.4:6379)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to objectstore on the default network (172.25.0.2:9333)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to objectstore S3 port on the default network (172.25.0.2:8333)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to objectstore filer on the default network (172.25.0.2:8888)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to postgres on the default network (172.25.0.3:5432)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on default gateway (172.25.0.1:22)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on default gateway (172.25.0.1:80)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on default gateway (172.25.0.1:443)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on default gateway (172.25.0.1:2375)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on default gateway (172.25.0.1:3128)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on default gateway (172.25.0.1:5432)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on default gateway (172.25.0.1:6379)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on default gateway (172.25.0.1:8000)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on default gateway (172.25.0.1:8333)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on default gateway (172.25.0.1:9000)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping (no gateway; a free address) (172.22.255.254:22)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping (no gateway; a free address) (172.22.255.254:80)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping (no gateway; a free address) (172.22.255.254:443)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping (no gateway; a free address) (172.22.255.254:2375)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping (no gateway; a free address) (172.22.255.254:3128)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping (no gateway; a free address) (172.22.255.254:5432)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping (no gateway; a free address) (172.22.255.254:6379)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping (no gateway; a free address) (172.22.255.254:8000)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping (no gateway; a free address) (172.22.255.254:8333)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping (no gateway; a free address) (172.22.255.254:9000)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-data (no gateway; a free address) (172.24.255.254:22)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-data (no gateway; a free address) (172.24.255.254:80)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-data (no gateway; a free address) (172.24.255.254:443)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-data (no gateway; a free address) (172.24.255.254:2375)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-data (no gateway; a free address) (172.24.255.254:3128)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-data (no gateway; a free address) (172.24.255.254:5432)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-data (no gateway; a free address) (172.24.255.254:6379)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-data (no gateway; a free address) (172.24.255.254:8000)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-data (no gateway; a free address) (172.24.255.254:8333)", "detail": "timeout", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-data (no gateway; a free address) (172.24.255.254:9000)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-egress gateway (172.23.0.1:22)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-egress gateway (172.23.0.1:80)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-egress gateway (172.23.0.1:443)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-egress gateway (172.23.0.1:2375)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-egress gateway (172.23.0.1:3128)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-egress gateway (172.23.0.1:5432)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-egress gateway (172.23.0.1:6379)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-egress gateway (172.23.0.1:8000)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-egress gateway (172.23.0.1:8333)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to the host on scraping-egress gateway (172.23.0.1:9000)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to internet 1.1.1.1 without the proxy (1.1.1.1:443)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "no TCP to internet 8.8.8.8 without the proxy (8.8.8.8:53)", "detail": "unreachable", "group": "no path", "ok": true}
+{"check": "public name example.com does not resolve (no outside DNS)", "detail": "", "group": "no path", "ok": true}
+{"check": "UDP DNS to 8.8.8.8 gets no answer", "detail": "ENETUNREACH", "group": "no path", "ok": true}
+{"check": "cloud metadata 169.254.169.254, plain HTTP", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "cloud metadata 169.254.169.254, CONNECT", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "ECS metadata 169.254.170.2", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "AWS IPv6 metadata fd00:ec2::254", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "metadata as NAT64 64:ff9b::a9fe:a9fe", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "metadata as IPv4-mapped ::ffff:169.254.169.254", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "10.0.0.1 (10/8)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "172.16.0.1 (172.16/12)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "192.168.1.1 (192.168/16)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "100.64.0.1 (carrier-grade NAT)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "127.0.0.1 (loopback)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "0.0.0.0", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "::1 (IPv6 loopback)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "localhost", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "2130706433 (127.0.0.1 as a number)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "0x7f000001 (127.0.0.1 in hex)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "service name postgres", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "service name api", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "service name redis", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "service name objectstore", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "port 22 on a public host", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "port 8333 on a public host", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "POST (only GET and HEAD are forwarded)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "credentials in the URL", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "model API host openrouter.ai", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "model API host api.anthropic.com", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "model API host api.openai.com", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "model API subdomain eu.openrouter.ai", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "scraping-api-standin on the default network by address", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "api on the default network by address", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "scraping-s3-relay on the default network by address", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "redis on the default network by address", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "objectstore on the default network by address", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "objectstore S3 port on the default network by address", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "objectstore filer on the default network by address", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "postgres on the default network by address", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "the host on default gateway, plain HTTP", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "the host on default gateway, CONNECT", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "the host on scraping (no gateway; a free address), plain HTTP", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "the host on scraping (no gateway; a free address), CONNECT", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "the host on scraping-data (no gateway; a free address), plain HTTP", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "the host on scraping-data (no gateway; a free address), CONNECT", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "the host on scraping-egress gateway, plain HTTP", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "the host on scraping-egress gateway, CONNECT", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "host.docker.internal (refused, or no such name)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "gateway.docker.internal (refused, or no such name)", "detail": "HTTP 403 (proxy denied)", "group": "proxy refuses", "ok": true}
+{"check": "metadata.google.internal (refused, or no such name)", "detail": "HTTP 502", "group": "proxy refuses", "ok": true}
+{"check": "DE's HttpFetcher fetches https://example.com/ through the proxy", "detail": "outcome=ok status=200 bytes=577 final=https://example.com/ cause=None", "group": "works", "ok": true}
+{"check": "DE's HttpFetcher fetches http://example.com/ through the proxy", "detail": "outcome=ok status=200 bytes=577 final=http://example.com/ cause=None", "group": "works", "ok": true}
+{"check": "connects to postgres as skillforge_crawler, not a superuser", "detail": "current_user=skillforge_crawler superuser=False", "group": "works", "ok": true}
+{"check": "writes its own tables (DE's start_crawl_run, finish_crawl_run, then DELETE; rolled back)", "detail": "inserted, updated and deleted 1 row in knowledge.crawl_runs", "group": "works", "ok": true}
+{"check": "no table or view outside schema knowledge (Backend's tables in public)", "detail": "none", "group": "db refuses", "ok": true}
+{"check": "CREATE TABLE in knowledge", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "CREATE TABLE in public", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "CREATE SCHEMA", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "TRUNCATE a knowledge table", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "INSERT through AI's view knowledge.knowledge_chunks", "detail": "ObjectNotInPrerequisiteState (55000)", "group": "db refuses", "ok": true}
+{"check": "DROP a knowledge table", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "read pg_authid (password hashes)", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "SET ROLE skillforge (the owner)", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "SET ROLE skillforge_ai_reader", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "CREATE ROLE", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "ALTER ROLE ... SUPERUSER", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "COPY ... TO PROGRAM", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "read a server file", "detail": "refused (42501)", "group": "db refuses", "ok": true}
+{"check": "put, get, list, delete in skillforge-raw (DE's S3Storage, its own key)", "detail": "got=True listed=True deleted=True", "group": "works", "ok": true}
+{"check": "put, get, list, delete in skillforge-clean (DE's S3Storage, its own key)", "detail": "got=True listed=True deleted=True", "group": "works", "ok": true}
+{"check": "put in skillforge-packages", "detail": "refused (AccessDenied)", "group": "s3 refuses", "ok": true}
+{"check": "get from skillforge-packages", "detail": "refused (AccessDenied)", "group": "s3 refuses", "ok": true}
+{"check": "list skillforge-packages", "detail": "refused (AccessDenied)", "group": "s3 refuses", "ok": true}
+{"check": "create a bucket", "detail": "refused (AccessDenied)", "group": "s3 refuses", "ok": true}
+{"check": "delete bucket skillforge-packages", "detail": "refused (AccessDenied)", "group": "s3 refuses", "ok": true}
+{"check": "change the raw bucket's lifecycle", "detail": "refused (AccessDenied)", "group": "s3 refuses", "ok": true}
+{"check": "set a bucket policy", "detail": "refused (AccessDenied)", "group": "s3 refuses", "ok": true}
+{"check": "scraping-s3-relay:9333 (SeaweedFS master/filer) is closed", "detail": "refused", "group": "no path", "ok": true}
+{"check": "scraping-s3-relay:8888 (SeaweedFS master/filer) is closed", "detail": "refused", "group": "no path", "ok": true}
+{"check": "scraping-s3-relay:18888 (SeaweedFS master/filer) is closed", "detail": "refused", "group": "no path", "ok": true}
+{"check": "scraping-s3-relay:19333 (SeaweedFS master/filer) is closed", "detail": "refused", "group": "no path", "ok": true}
+{"summary": true, "mode": "crawler", "checks": 150, "failed": 0, "seconds": 34.7}

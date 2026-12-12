@@ -1,0 +1,2 @@
+schedule: SCRAPING_RETENTION_APPLY must be exactly true or false, got 'yes'; nothing was run
+

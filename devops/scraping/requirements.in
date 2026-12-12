@@ -1,0 +1,8 @@
+# The third-party packages Data Engineering's code imports (data/skillforge_data), with DE's lower
+# bounds from data/pyproject.toml. Only these: the crawler image does not install DE's whole declared
+# set (Playwright, trafilatura, tree-sitter, GitPython, ... are not imported by any module today).
+# crawler.Dockerfile imports every skillforge_data module at build time, so a new import fails the
+# build instead of the crawler at 03:30. Regenerate requirements.txt with the command at its top.
+httpx>=0.27
+psycopg[binary]>=3.2
+boto3>=1.34

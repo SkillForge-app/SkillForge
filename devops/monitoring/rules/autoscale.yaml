@@ -1,0 +1,42 @@
+# The queue-wait target and the worker autoscaler (OPS-20, devops/autoscale/README.md). Same conventions as
+# ops.yaml: `ticket` arrives silently, every rule links its runbook in devops/runbooks/alerts/ (check_runbooks.py).
+# The metrics come from the autoscaler (Prometheus job `autoscaler`), so these rules see nothing while it is off.
+# Tests: devops/autoscale/tests/alerts_test.yaml (promtool test rules, devops/autoscale/checks.sh).
+groups:
+  - name: skillforge-ops-autoscale
+    rules:
+      # The target: p95 queue wait under 30 s. "p95 over 30 s" is read exactly as "more than 5% of the jobs that
+      # started in the last 10 minutes waited 30 s or more" (30 is a bucket edge: autoscaler.py, WAIT_BUCKETS), and
+      # only with at least 10 such jobs, so one slow job in a quiet hour is not a p95. A queue where nothing starts
+      # at all records no waits: the second half catches it, a job waiting more than 30 s, continuously.
+      - alert: OpsQueueWaitHigh
+        expr: |
+          (
+              (
+                1 - sum by (queue) (rate(skillforge_queue_wait_seconds_bucket{le="30.0"}[10m]))
+                  / sum by (queue) (rate(skillforge_queue_wait_seconds_count[10m]))
+              ) > 0.05
+            and
+              sum by (queue) (increase(skillforge_queue_wait_seconds_count[10m])) >= 10
+          )
+          or
+            max by (queue) (skillforge_queue_oldest_job_age_seconds) > 30
+        for: 5m
+        labels: {severity: ticket, team: ops}
+        annotations:
+          summary: "Queue wait in {{ $labels.queue }} is over its 30 s target (p95) for 5 minutes"
+          threshold: "30"
+          runbook_url: devops/runbooks/alerts/opsqueuewaithigh.md
+
+      # The autoscaler can't do its job: `docker compose up --scale` fails, or the running replicas don't match the
+      # configuration it would create new ones from (it then refuses to scale that service).
+      - alert: OpsAutoscalerFailing
+        expr: |
+          sum by (service) (increase(skillforge_autoscaler_scale_errors_total[10m])) > 0
+          or
+          min by (service) (skillforge_autoscaler_config_match) == 0
+        for: 5m
+        labels: {severity: ticket, team: ops}
+        annotations:
+          summary: "The autoscaler can't scale {{ $labels.service }} (scale errors or a configuration mismatch)"
+          runbook_url: devops/runbooks/alerts/opsautoscalerfailing.md

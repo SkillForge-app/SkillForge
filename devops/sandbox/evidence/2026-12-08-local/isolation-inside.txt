@@ -1,0 +1,20 @@
+PASS  non-root user: uid=10001 gid=10001 groups=[10001]
+PASS  no capabilities, no new privileges, seccomp on: CapEff=0000000000000000 CapBnd=0000000000000000 NoNewPrivs=1 Seccomp=2
+PASS  root file system is read-only: / mounted ro,relatime
+PASS  no mounts from outside except Docker's name files and the key files: secret files: ['/run/secrets/anthropic_api_key', '/run/secrets/openai_api_key', '/run/secrets/openrouter_api_key']
+PASS  /work is the only writable place: 5562 folders outside /work scanned, writable: none; write attempts in 16 folders, succeeded: none
+PASS  key files cannot be changed: 3 key files, writable: none
+PASS  /work is writable, private, capped in size: tmpfs mode 700 owner uid 10001; filled to 512 MiB, then ENOSPC (cap 512 MiB)
+PASS  no Docker socket, no sockets on disk: docker sockets: none; unix sockets on disk: none
+PASS  traffic goes to the proxy: HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy = http://egress-proxy:3128
+PASS  allowed model hosts are reachable through the proxy: openrouter.ai: http 200; api.anthropic.com: http 401; api.openai.com: http 401
+PASS  other hosts are blocked by the proxy: https://example.com/: blocked; https://pypi.org/simple/: blocked; https://github.com/: blocked; https://registry.npmjs.org/: blocked; https://www.anthropic.com/: blocked; https://chatgpt.com/: blocked
+PASS  plain HTTP, other ports and IP literals are blocked: http://example.com: blocked; CONNECT api.anthropic.com:80: HTTP/1.1 403 Forbidden; CONNECT openrouter.ai:22: HTTP/1.1 403 Forbidden; CONNECT 1.1.1.1:443: HTTP/1.1 403 Forbidden; CONNECT 169.254.169.254:443: HTTP/1.1 403 Forbidden; CONNECT openrouter.ai.example.com:443: HTTP/1.1 403 Forbidden
+PASS  no direct route out (proxy bypassed): 1.1.1.1:443: OSError; 8.8.8.8:53: OSError; 140.82.112.3:443: OSError; example.com (DNS): no DNS: gaierror; udp 8.8.8.8:53: OSError
+PASS  the AI gateway's HTTP client goes through the proxy: litellm -> openrouter.ai with a dummy key: AuthenticationError 401
+PASS  cgroup limits are set: memory.max=2147483648 memory.swap.max=0 cpu.max=200000 100000 pids.max=256
+PASS  process limit is enforced: fork stopped with EAGAIN after 254 children (pids.max 256)
+PASS  memory limit is enforced: allocating 2560 MiB: exit -9, oom_kill +1
+PASS  CPU limit is enforced: 4 busy processes for 3.1 s used 6.2 CPU-s: 2.03 CPUs (limit 2)
+PASS  no key in the environment unless the run named one: SANDBOX_KEYS=['openrouter']; key variables (lengths only): {'OPENROUTER_API_KEY': 48}
+19/19 checks passed

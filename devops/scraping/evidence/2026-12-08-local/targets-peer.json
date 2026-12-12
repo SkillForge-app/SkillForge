@@ -1,0 +1,1 @@
+{"direct": [["crawler-schedule on scraping", "172.22.0.2", 8000], ["crawler-schedule on scraping-data", "172.24.0.3", 8000], ["scraping-proxy on scraping", "172.22.0.1", 3128], ["scraping-proxy on scraping-egress", "172.23.0.2", 3128]], "gateways": [], "control": [["redis", "redis", 6379], ["postgres", "postgres", 5432]]}

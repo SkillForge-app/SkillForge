@@ -7,8 +7,15 @@
 **/*.tsbuildinfo
 **/coverage
 
-# Local env files: never baked into an image (the API URL comes in as a build arg)
+# Local env files: never baked into an image (the API's address comes in as a build arg)
 **/.env*
+
+# Tests are not part of the runtime image. They also break it: `next build` type-checks every .ts(x),
+# and apps/web/test/job-progress.test.tsx (since 6e9f27c) imports vitest and @testing-library/react,
+# which frontend/ does not install. Frontend's fix: add them as devDependencies (devops/compose.md).
+**/test
+**/*.test.ts
+**/*.test.tsx
 
 # Logs and OS files
 **/npm-debug.log*

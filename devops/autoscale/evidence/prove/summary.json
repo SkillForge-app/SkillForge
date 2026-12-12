@@ -1,0 +1,47 @@
+{
+  "scenario": "full",
+  "target_p95_wait_s": 30.0,
+  "start_utc": "2026-12-08T17:40:09.838058+00:00",
+  "jobs_done_at_s": 366.6,
+  "back_to_min_at_s": 570.9,
+  "queues": {
+    "skills": {
+      "jobs": 31,
+      "failed": 0,
+      "p50_wait_s": 0.01,
+      "p95_wait_s": 8.59,
+      "max_wait_s": 9.03,
+      "over_target": 0,
+      "target_met": true,
+      "peak_replicas": 6.0
+    },
+    "compile": {
+      "jobs": 20,
+      "failed": 0,
+      "p50_wait_s": 8.68,
+      "p95_wait_s": 14.72,
+      "max_wait_s": 14.92,
+      "over_target": 0,
+      "target_met": true,
+      "peak_replicas": 5.0
+    }
+  },
+  "target_met": true,
+  "worker_first_above_min_at_s": 8.1,
+  "prometheus": {
+    "window": "619s",
+    "p95_wait_s_histogram": {
+      "compile": 14.5,
+      "skills": 9.2
+    },
+    "share_over_target": {
+      "skills": 0.0,
+      "compile": 0.0
+    },
+    "jobs_counted": {
+      "skills": 32.208130081300816,
+      "compile": 20.13008130081301
+    },
+    "OpsQueueWaitHigh_states_seen": {}
+  }
+}

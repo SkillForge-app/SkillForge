@@ -1,0 +1,11 @@
+# What of devops/sandbox/ is sent to the sandbox image build (sandbox.Dockerfile, context: this folder).
+# An allow-list, like python.Dockerfile's: the exported ai/ (.build/), key files (.secrets/) and run
+# outputs (out/) are never in this context. ai/ comes in as its own named context.
+*
+!proxy/egress_proxy.py
+!proxy/allowlist.txt
+!checks/isolation_check.py
+!checks/fake_harness.py
+!entrypoint.sh
+!agents/package.json
+!agents/package-lock.json

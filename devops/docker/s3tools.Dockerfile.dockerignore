@@ -1,0 +1,4 @@
+# Build context: devops/objectstore/. Only the tool and its pinned requirements go in.
+*
+!requirements.txt
+!s3tool.py

@@ -1,0 +1,11 @@
+# devops/perf/grafana/dashboards/ (OPS-13). Change them in the JSON files, by pull request.
+apiVersion: 1
+providers:
+  - name: skillforge-perf
+    folder: SkillForge
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/dashboards
