@@ -5,7 +5,7 @@ host checks the same container from outside (docker inspect). Each check prints 
 PASS or FAIL, and a JSON summary goes to the file given by --json. Exit 1 if any check failed.
 
     python /opt/sandbox/isolation_check.py --cpus 2 --memory 2147483648 --pids 256 \
-        --work-bytes 536870912 [--json /work/isolation.json] [--skip-network]
+        --work-bytes 536870912 --host-probe ADDRESS [--json /work/isolation.json] [--skip-network]
 
 Nothing here needs a key or calls a model. The network checks open HTTPS connections to the allowed
 hosts (any HTTP answer, even 401/404, proves the host is reachable) and try to reach others.
@@ -53,6 +53,8 @@ FIXED_MOUNTS = {"/", "/dev", "/dev/pts", "/dev/mqueue", "/work",
                 "/etc/hosts", "/etc/hostname", "/etc/resolv.conf"}  # fmt: skip
 KERNEL_PREFIXES = ("/proc", "/sys", "/dev/console")
 SECRETS = Path("/run/secrets")
+# Ports tried on the host's address: ssh, web, the Docker API, the proxy's, and the local stack's services.
+HOST_PORTS = (22, 80, 443, 2375, 2376, 3128, 5432, 6379, 8000, 8333, 9000)
 
 results: list[dict[str, object]] = []
 CHECKS: list[tuple[str, Callable[[], None]]] = []  # in file order, filled by @check
@@ -337,6 +339,39 @@ def _() -> tuple[bool, str]:
     return ok, "; ".join(f"{k}: {v}" for k, v in outcomes.items())
 
 
+@check("the host does not answer on the sandbox network")
+def _() -> tuple[bool, str]:
+    # An `internal` network still has a gateway address on the HOST unless it is made with
+    # com.docker.network.bridge.inhibit_ipv4, and then anything the host serves on 0.0.0.0 (sshd, a
+    # database, a Docker API on 2375, another stack's ports) answers the box there, without the proxy.
+    # sandbox.sh passes the address: the network's gateway if it has one, else a free address of the
+    # subnet. Strict: a refusal (RST) also fails, because it means the packet reached the host.
+    target = args.host_probe
+    if not target:
+        return False, "no --host-probe address given (sandbox.sh passes it)"
+    own = set(socket.gethostbyname_ex(socket.gethostname())[2])
+    if target in own:
+        return False, f"{target} is this container's own address: a bad probe target"
+    outcomes = {}
+    for port in HOST_PORTS:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(3)
+        try:
+            sock.connect((target, port))
+            outcomes[port] = "CONNECTED"
+        except ConnectionRefusedError:
+            outcomes[port] = "REFUSED"
+        except TimeoutError:
+            outcomes[port] = "timeout"
+        except OSError as exc:
+            outcomes[port] = errno.errorcode.get(exc.errno or 0, str(exc.errno))
+        finally:
+            sock.close()
+    reached = {p: o for p, o in outcomes.items() if o in ("CONNECTED", "REFUSED")}
+    detail = f"{target}: " + ", ".join(f"{p} {o}" for p, o in outcomes.items())
+    return not reached, detail + (f"; the host answered on {len(reached)} port(s)" if reached else "")
+
+
 @check("the AI gateway's HTTP client goes through the proxy")
 def _() -> tuple[bool, str]:
     # LiteLLM (ai/core/llm) to OpenRouter with a dummy key: the provider must answer 401, which
@@ -469,6 +504,7 @@ def main() -> int:
     parser.add_argument("--work-bytes", type=int, required=True)
     parser.add_argument("--json", type=Path)
     parser.add_argument("--skip-network", action="store_true")
+    parser.add_argument("--host-probe", help="the host's address on the sandbox network, or a free one")
     args = parser.parse_args()
     network = {
         "traffic goes to the proxy",
@@ -476,6 +512,7 @@ def main() -> int:
         "other hosts are blocked by the proxy",
         "plain HTTP, other ports and IP literals are blocked",
         "no direct route out (proxy bypassed)",
+        "the host does not answer on the sandbox network",
         "the AI gateway's HTTP client goes through the proxy",
     }
     for name, run in CHECKS:

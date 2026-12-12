@@ -6,12 +6,16 @@ what `docker inspect` would show anyone with Docker access). Run by devops/sandb
 
     python inspect_check.py --container NAME --proxy NAME --cpus 2 --memory BYTES --pids 256 \
         --canary-file FILE [--log FILE ...] [--json FILE]
+    python inspect_check.py --host-probe-for CONTAINER
+        prints the address isolation_check.py --host-probe tries: the host's address on the container's
+        (one) network, or, when the network has no gateway (inhibit_ipv4), its highest free address
 
 --canary-file holds a made-up key that sandbox.sh put in the openrouter key file for this check:
 it must appear nowhere in `docker inspect` or in the given logs. Standard library only.
 """
 
 import argparse
+import ipaddress
 import json
 import re
 import subprocess
@@ -33,7 +37,39 @@ def inspect(kind: str, name: str) -> tuple[dict, str]:
     return json.loads(raw)[0], raw
 
 
+def ipv4_configs(network: dict) -> list[dict]:
+    return [cfg for cfg in (network.get("IPAM", {}).get("Config") or []) if ":" not in cfg.get("Subnet", ":")]
+
+
+def host_probe_address(container: str) -> str:
+    """The host's address on the container's network (its gateway), or, when the network has none (made with
+    inhibit_ipv4), the highest address of the subnet that no container holds. Docker hands out addresses
+    from the bottom, so no container takes it during the check. Either way, nothing may answer there."""
+    box, _ = inspect("container", container)
+    names = list(box["NetworkSettings"]["Networks"])
+    if len(names) != 1:
+        raise SystemExit(f"inspect_check: {container} is on {len(names)} networks, expected 1")
+    network, _ = inspect("network", names[0])
+    configs = ipv4_configs(network)
+    if not configs:
+        raise SystemExit(f"inspect_check: network {names[0]} has no IPv4 subnet")
+    if configs[0].get("Gateway"):
+        return configs[0]["Gateway"]
+    used = {ep.get("IPv4Address", "").split("/")[0] for ep in (network.get("Containers") or {}).values()}
+    subnet = ipaddress.ip_network(configs[0]["Subnet"])
+    for step in range(1, 1024):
+        candidate = str(subnet.broadcast_address - step)
+        if candidate not in used:
+            return candidate
+    raise SystemExit(f"inspect_check: no free address in {subnet}")
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--host-probe-for"]:
+        if len(sys.argv) != 3:
+            raise SystemExit("usage: inspect_check.py --host-probe-for CONTAINER")
+        print(host_probe_address(sys.argv[2]))
+        return 0
     parser = argparse.ArgumentParser()
     parser.add_argument("--container", required=True)
     parser.add_argument("--proxy", required=True)
@@ -117,6 +153,20 @@ def main() -> int:
         and len(proxy_out) == 1
         and not any(proxy_out_internal.values()),
         f"sandbox: {internal} (name: internal); proxy also on: {proxy_out_internal}",
+    )
+    # `internal` alone still gives the host an address on the bridge (the gateway), where the host answers
+    # the box on every port it serves on 0.0.0.0. inhibit_ipv4 leaves the bridge without one.
+    host_side = {}
+    for name in box_networks:
+        network = inspect("network", name)[0]
+        host_side[name] = (
+            (network.get("Options") or {}).get("com.docker.network.bridge.inhibit_ipv4"),
+            [cfg["Gateway"] for cfg in ipv4_configs(network) if cfg.get("Gateway")],
+        )
+    record(
+        "the host has no address on the sandbox network (inhibit_ipv4, no gateway)",
+        bool(host_side) and all(inhibit == "true" and not gateways for inhibit, gateways in host_side.values()),
+        "; ".join(f"{n}: inhibit_ipv4={i} gateway={g or 'none'}" for n, (i, g) in host_side.items()),
     )
 
     env = box["Config"]["Env"]
