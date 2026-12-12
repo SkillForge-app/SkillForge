@@ -216,6 +216,10 @@ def test_optimization_real_queue_success(monkeypatch, tmp_path):
 
     optimizer_gateway = FakeGateway()
     optimizer_gateway.register("optimizer/revise", response)
+    optimizer_gateway.register(
+        "analysis/safety",
+        {"verdict": "allow", "conditions": [], "rationale": "safe"},
+    )
 
     benchmark_gateway = harness_gateway()
 
