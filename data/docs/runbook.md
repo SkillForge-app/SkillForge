@@ -58,6 +58,28 @@ tried; the schedule should not start one while another still runs.
 Tried on a temporary database with an in-memory object store (`tests/test_daily_entrypoint.py`). **Not tried:** a real S3 or
 SeaweedFS store, the database roles of production, a large database.
 
+## Run a crawl (`python -m skillforge_data.crawler`, 12 December 2026)
+
+One crawl, once. From `data/`, or in the scraping stack (OPS-09, `compose.scraping.yaml`, on the `DevOps` branch):
+
+```
+python -m skillforge_data.crawler --urls urls.txt --domain legal/contracts --pipeline-version <version> [--skill-domain legal/contracts]
+docker compose -f compose.yaml -f compose.scraping.yaml run --rm crawler python -m skillforge_data.crawler --urls /data/urls.txt --domain legal/contracts --pipeline-version <version>
+```
+
+- `--urls`: one URL per line, `URL<TAB>label` for a licence label of AI's `crawl_list()`; blank lines and `#` lines are skipped. `--domain` (repeat for more)
+  and `--pipeline-version` are required: they are what `Crawler.run()` takes. Nothing else is configurable: the fetch settings are `FetchConfig()`'s.
+- **Environment:** `DATABASE_URL` (the `crawler` service builds it from its secret), **`SKILLFORGE_DENY_LIST`** (the file of removed URLs: **without a readable
+  one the crawl stops**, see `remove-url.md`), and `HTTP_PROXY`/`HTTPS_PROXY`, which httpx reads (the compose file sets them). The container's root is read-only
+  and `compose.scraping.yaml` mounts neither the URL file nor the deny-list file: **open (DevOps)**.
+- **What it does:** fetches every URL (robots.txt, rate limit, the removed URLs, the proxy) and writes the run to `crawl_runs` and the sources to `sources`.
+  **It hands no page to the pipeline**: nothing is extracted, embedded or stored beyond that, because it has no `on_page` and the image has no AI code.
+- **Output:** one JSON line per step (`event: crawl.step`): `read_urls`, `normalise`, `connect` (when `DATABASE_URL` is used), `crawl`. **Exit code 0** when the
+  run ended `succeeded` or `partial`; **1** when a step failed or every page failed.
+- **In the scraping image the command stops at `normalise`:** it needs AI's `normalise_url` and the image has no AI package. **Open (DevOps, AI).**
+- `proxy_denied` (`FetchResult.cause`): the egress proxy refused the request. Not a network error and not a 403 of the site. It is never tried again.
+- **Not tried:** a run in the real image, with the real proxy and database (the fetcher was tried against `egress_proxy.py` on localhost).
+
 ## Priority and owner
 
 | Severity in the code | Priority | Log level |
@@ -249,4 +271,10 @@ Exit code: 0 done, 1 no connection or no `DATABASE_URL`, 2 refused (nothing writ
 - **How AI's retriever reads it** (tried locally once, as `skillforge_ai_reader`): `SKILLFORGE_VECTOR_STORE=pgvector`,
   `SKILLFORGE_PGVECTOR_DSN=<the reader's connection string>`, `SKILLFORGE_PGVECTOR_TABLE=knowledge.knowledge_chunks`.
 - **Not tried:** a Codespace, and a database that other services are using at the same time.
+
+## The list of removed URLs (needed by every crawl and re-fetch)
+
+`SKILLFORGE_DENY_LIST` is the path of the file `remove-url` writes (`remove-url.md`). A crawl or a re-fetch **stops with `DenyListError` when it is not set or
+the file cannot be read**. Before the first crawl, where nothing was removed yet, create an empty file. **The file must be the same on every machine that
+crawls, and be backed up: where it lives is open (DevOps).**
 
