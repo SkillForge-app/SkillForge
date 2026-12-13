@@ -10,6 +10,8 @@
 #   bash devops/demo/demo.sh reset      # delete the containers AND the volumes, monitoring's too (asks first)
 #   bash devops/demo/demo.sh prepare    # sources, images, model cache, no start (post-create)
 #   bash devops/demo/demo.sh check      # sources + the compose files are valid (CI)
+#   bash devops/demo/demo.sh seed-demo  # AI's seed benchmark skills as projects, on a running stack
+#                                       # (devops/demo/seed_demo.py; integration-day.sh --seed-demo)
 #
 # Settings, all optional, from your shell:
 #   OPENROUTER_API_KEY  the Codespaces secret. Set: live LLM mode. Not set: fake mode.
@@ -420,6 +422,31 @@ cmd_check() {
   say "the compose files are valid, monitoring's too (api from ${DEMO_BACKEND_CONTEXT}, web from ${DEMO_FRONTEND_CONTEXT})"
 }
 
+# AI's seed benchmark skills as projects (devops/demo/seed_demo.py), owned by a demo account. Its
+# password comes from SEED_DEMO_PASSWORD in your shell, else from .demo/seed-demo.env (gitignored;
+# made once, random, and kept: `reset` deletes the account with the database, the file stays and
+# the next seed registers it again). The password is never printed. Idempotent.
+cmd_seed_demo() {
+  need_docker
+  contexts
+  healthy api || die "the api is not healthy: start the stack first (bash devops/demo/demo.sh up)"
+  local file=.demo/seed-demo.env
+  if [ -z "${SEED_DEMO_PASSWORD:-}" ]; then
+    if [ ! -s "${file}" ]; then
+      mkdir -p .demo
+      (umask 077 && printf 'SEED_DEMO_PASSWORD=%s
+' "$(od -An -tx1 -N16 /dev/urandom | tr -d ' 
+')" > "${file}")
+      say "made a password for the demo account in ${file} (gitignored)"
+    fi
+    SEED_DEMO_PASSWORD="$(sed -n 's/^SEED_DEMO_PASSWORD=//p' "${file}" | tr -d '')"
+  fi
+  export SEED_DEMO_EMAIL="${SEED_DEMO_EMAIL:-demo@example.com}" SEED_DEMO_PASSWORD
+  # -e NAME with no value: compose copies it from this shell, so the password is not on a command line.
+  dc exec -T -e SEED_DEMO_EMAIL -e SEED_DEMO_PASSWORD api python - < devops/demo/seed_demo.py
+  say "sign in to the web app as ${SEED_DEMO_EMAIL} (password: SEED_DEMO_PASSWORD, or ${file})"
+}
+
 # The end-to-end check against this demo's stack (same files and profiles). It needs DEMO_STORAGE=1
 # (the package download) and refuses anything but fake LLM mode.
 cmd_verify() {
@@ -439,6 +466,7 @@ case "${1:-up}" in
   prepare) cmd_prepare ;;
   check) cmd_check ;;
   verify) shift; cmd_verify "$@" ;;
-  -h | --help | help) sed -n '2,25p' "$0" ;;
-  *) die "unknown command '$1' (up, status, logs, verify, stop, reset, prepare, check)" ;;
+  seed-demo) cmd_seed_demo ;;
+  -h | --help | help) sed -n '2,27p' "$0" ;;
+  *) die "unknown command '$1' (up, status, logs, verify, seed-demo, stop, reset, prepare, check)" ;;
 esac
