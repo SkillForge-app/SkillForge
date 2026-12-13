@@ -87,7 +87,7 @@ fake.set("analyze", "blocked", user_message="...", error_code="blocked.fraud_sca
 fake.set("design", "failed", error_code="invalid_spec")
 fake.calls                                              # every call, in order
 ```
-- **Data:** it returns the example AnalyzedRequests and SkillSpecs from `ai/examples/`.
+- **Data:** it returns the example AnalyzedRequests and SkillSpecs from `ai/examples/`, except that an example analysis holds the request it was given, as the real one does: `analyze` stores the text (stripped), `clarify` keeps `analyzed.request`. A `value=` you script is returned as is.
 - **Events:** `started`, `attempt 1`, then the same closing event the real pipeline sends for the scripted result (table above).
 - **Input rules:** it applies the real input rules first, so a blank text or an unknown answer gives `invalid_request` whatever is scripted.
 - **Pairing:** use it together with `SKILLFORGE_LLM_BACKEND=fake` when you also want the real pipeline code to run without a key.
