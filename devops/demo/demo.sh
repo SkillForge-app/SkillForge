@@ -434,12 +434,10 @@ cmd_seed_demo() {
   if [ -z "${SEED_DEMO_PASSWORD:-}" ]; then
     if [ ! -s "${file}" ]; then
       mkdir -p .demo
-      (umask 077 && printf 'SEED_DEMO_PASSWORD=%s
-' "$(od -An -tx1 -N16 /dev/urandom | tr -d ' 
-')" > "${file}")
+      (umask 077 && printf 'SEED_DEMO_PASSWORD=%s\n' "$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')" > "${file}")
       say "made a password for the demo account in ${file} (gitignored)"
     fi
-    SEED_DEMO_PASSWORD="$(sed -n 's/^SEED_DEMO_PASSWORD=//p' "${file}" | tr -d '')"
+    SEED_DEMO_PASSWORD="$(sed -n 's/^SEED_DEMO_PASSWORD=//p' "${file}" | tr -d '\r')"
   fi
   export SEED_DEMO_EMAIL="${SEED_DEMO_EMAIL:-demo@example.com}" SEED_DEMO_PASSWORD
   # -e NAME with no value: compose copies it from this shell, so the password is not on a command line.
