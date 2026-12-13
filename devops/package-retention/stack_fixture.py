@@ -1,0 +1,307 @@
+"""test-stack.sh's fixture: seeds Backend's tables and the buckets, takes snapshots, checks the job's rights.
+
+Runs inside the package retention image (boto3, psycopg), mounted by test-stack.sh, against a THROWAWAY compose project
+only: it writes ledger events, which nothing can delete once the ledger's no-delete policy (#120) is on.
+
+    seed1 | seed2 | seed3 | seed4    as the database owner and the admin S3 key (DATABASE_URL, S3_ACCESS_KEY/SECRET_KEY)
+    snapshot                         to stdout: each object of the 4 buckets (key, size, ETag, time, body sha256)
+    keys BUCKET [PREFIX]             one key per line
+    rights                           with the JOB's credentials (through entrypoint.sh): every refusal it must get
+"""
+
+import hashlib
+import json
+import os
+import sys
+import uuid
+from datetime import UTC, datetime
+
+import boto3
+import psycopg
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+PACKAGES, LEDGER = "skillforge-packages", "skillforge-ledger"
+BUCKETS = ("skillforge-raw", "skillforge-clean", PACKAGES, LEDGER)
+PLATFORMS = ("claude_code", "codex")
+# Fixed ids, so test-stack.sh can name them.
+ADMIN = "00000000-0000-4000-8000-0000000000ad"
+SKILL = {name: f"5c111000-0000-4000-8000-00000000000{n}" for n, name in enumerate("ABCDE", start=1)}
+PROVISIONAL = f"{uuid.UUID(int=7)}/{uuid.UUID(int=8)}/{'a' * 64}/package.zip"
+
+
+def s3():
+    return boto3.client(
+        "s3",
+        endpoint_url=os.environ["S3_ENDPOINT"],
+        aws_access_key_id=os.environ["S3_ACCESS_KEY"],
+        aws_secret_access_key=os.environ["S3_SECRET_KEY"],
+        region_name="us-east-1",
+        config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 2, "mode": "standard"}),
+    )
+
+
+def db():
+    return psycopg.connect(os.environ["DATABASE_URL"], autocommit=False)
+
+
+def key(skill: str, version: int, platform: str) -> str:
+    return f"{SKILL[skill]}/{version}/{platform}/package.zip"
+
+
+def add_versions(conn, s3c, skill: str, versions: dict[int, tuple]) -> None:
+    """versions: number -> (retention_successful, retention_in_use). A row, a package row and an object per platform."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO skills (id, user_id, name) VALUES (%s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            (SKILL[skill], ADMIN, f"retention test {skill}"),
+        )
+        for number, (successful, in_use) in versions.items():
+            cur.execute(
+                "INSERT INTO skill_versions"
+                " (skill_id, version_number, spec_data, retention_successful, retention_in_use)"
+                " VALUES (%s, %s, '{}'::jsonb, %s, %s) RETURNING id",
+                (SKILL[skill], number, successful, in_use),
+            )
+            version_id = cur.fetchone()[0]
+            for platform in PLATFORMS:
+                k = key(skill, number, platform)
+                cur.execute(
+                    "INSERT INTO packages (skill_version_id, target_platform, storage_key, checksum)"
+                    " VALUES (%s, %s, %s, %s)",
+                    (version_id, platform, k, hashlib.sha256(k.encode()).hexdigest()),
+                )
+                s3c.put_object(Bucket=PACKAGES, Key=k, Body=f"package {k}".encode())
+
+
+def ledger_takedown(s3c, skill: str) -> str:
+    """As Backend's LedgerStorage.append: a TakedownLedgerEvent, written once (If-None-Match)."""
+    event_id, now = str(uuid.uuid4()), datetime.now(UTC)
+    body = {
+        "schema_version": 1,
+        "event_id": event_id,
+        "action": "takedown",
+        "skill_id": SKILL[skill],
+        "spec_fingerprints": [],
+        "package_checksums": [],
+        "admin_id": ADMIN,
+        "reason": "retention test",
+        "created_at": now.isoformat().replace("+00:00", "Z"),
+    }
+    k = f"ledger/{now:%Y/%m}/{event_id}.json"
+    s3c.put_object(
+        Bucket=LEDGER, Key=k, Body=json.dumps(body).encode(), ContentType="application/json", IfNoneMatch="*"
+    )
+    return event_id
+
+
+def db_takedown(conn, skill: str, event_id: str) -> None:
+    """As Backend's takedown_skill after the ledger write."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE skills SET is_public = false, taken_down_at = now(), taken_down_by = %s,"
+            " takedown_reason = 'retention test' WHERE id = %s",
+            (ADMIN, SKILL[skill]),
+        )
+        cur.execute(
+            "INSERT INTO moderation_audit_log (id, skill_id, admin_id, action, reason)"
+            " VALUES (%s, %s, %s, 'takedown', 'retention test')",
+            (event_id, SKILL[skill], ADMIN),
+        )
+
+
+def seed1() -> None:
+    s3c = s3()
+    existing = {b["Name"] for b in s3c.list_buckets().get("Buckets", [])}
+    if LEDGER not in existing:
+        # The ledger bucket comes with #120 (objectstore-init); on a DevOps branch without it, the test makes it.
+        s3c.create_bucket(Bucket=LEDGER)
+        print(f"fixture: created {LEDGER} (objectstore-init does not make it on this branch)")
+    with db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO users (id, email, role) VALUES (%s, 'retention-admin@test.invalid', 'admin')", (ADMIN,)
+            )
+        add_versions(conn, s3c, "A", {v: (True, False) for v in range(1, 6)})
+        add_versions(conn, s3c, "B", {v: (True, v == 3) for v in range(1, 4)})
+    # Not package keys of the final form, and other buckets: never touched.
+    s3c.put_object(Bucket=PACKAGES, Key=PROVISIONAL, Body=b"provisional compile package")
+    s3c.put_object(Bucket="skillforge-raw", Key="example.org/ab/ab12.html", Body=b"raw page")
+
+
+def seed2() -> None:
+    s3c = s3()
+    with db() as conn:
+        add_versions(conn, s3c, "A", {6: (True, False)})
+        add_versions(conn, s3c, "C", {v: (True, v == 1) for v in range(1, 8)})
+        db_takedown(conn, "B", ledger_takedown(s3c, "B"))
+
+
+def seed3() -> None:
+    s3c = s3()
+    with db() as conn:
+        # D: version 3's success is not known yet -> the skill is held. E: the ledger has a takedown the DB lost.
+        add_versions(conn, s3c, "D", {v: (None if v == 3 else True, False) for v in range(1, 8)})
+        add_versions(conn, s3c, "E", {v: (True, False) for v in range(1, 3)})
+    ledger_takedown(s3c, "E")
+
+
+def seed4() -> None:
+    with db() as conn:
+        add_versions(conn, s3(), "A", {7: (True, False)})
+
+
+def snapshot() -> None:
+    s3c, out = s3(), {}
+    for bucket in BUCKETS:
+        for page in s3c.get_paginator("list_objects_v2").paginate(Bucket=bucket):
+            for item in page.get("Contents", []):
+                body = s3c.get_object(Bucket=bucket, Key=item["Key"])["Body"].read()
+                out[f"{bucket}/{item['Key']}"] = {
+                    "size": item["Size"],
+                    "etag": item["ETag"],
+                    "last_modified": item["LastModified"].isoformat(),
+                    "sha256": hashlib.sha256(body).hexdigest(),
+                }
+    print(json.dumps(out, indent=1, sort_keys=True))
+
+
+def keys(bucket: str, prefix: str = "") -> None:
+    for page in s3().get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+        for item in page.get("Contents", []):
+            print(item["Key"])
+
+
+def rights() -> int:
+    """With the job's own key and role: each of these must be refused. One JSON line each, then a summary."""
+    s3c, ledger_key, failed, checks = s3(), None, 0, 0
+    page = s3c.list_objects_v2(Bucket=LEDGER, Prefix="ledger/")
+    ledger_key = page["Contents"][0]["Key"]
+    package_key = s3c.list_objects_v2(Bucket=PACKAGES, Prefix=SKILL["A"] + "/")["Contents"][0]["Key"]
+
+    def refused(name: str, call, sqlstates=("42501", "25006")) -> None:
+        nonlocal failed, checks
+        checks += 1
+        try:
+            call()
+            ok, detail = False, "ALLOWED"
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            ok, detail = code in ("AccessDenied", "Forbidden", "403"), code
+        except psycopg.Error as exc:
+            ok, detail = exc.sqlstate in sqlstates, f"{exc.sqlstate} {type(exc).__name__}"
+        failed += not ok
+        print(json.dumps({"check": name, "ok": ok, "detail": detail}))
+
+    refused("s3: put into the ledger", lambda: s3c.put_object(Bucket=LEDGER, Key="ledger/2026/12/x.json", Body=b"{}"))
+    refused("s3: overwrite a ledger event", lambda: s3c.put_object(Bucket=LEDGER, Key=ledger_key, Body=b"{}"))
+    refused("s3: delete a ledger event", lambda: s3c.delete_object(Bucket=LEDGER, Key=ledger_key))
+    refused(
+        "s3: batch-delete a ledger event",
+        lambda: _batch_errors(s3c.delete_objects(Bucket=LEDGER, Delete={"Objects": [{"Key": ledger_key}]})),
+    )
+    refused(
+        "s3: copy over a ledger event",
+        lambda: s3c.copy_object(
+            Bucket=LEDGER, Key=ledger_key, CopySource={"Bucket": LEDGER, "Key": ledger_key}, MetadataDirective="REPLACE"
+        ),
+    )
+    refused("s3: put a package", lambda: s3c.put_object(Bucket=PACKAGES, Key=package_key, Body=b"x"))
+    refused("s3: get a package", lambda: s3c.get_object(Bucket=PACKAGES, Key=package_key))
+    refused("s3: list raw", lambda: s3c.list_objects_v2(Bucket="skillforge-raw"))
+    refused("s3: delete in raw", lambda: s3c.delete_object(Bucket="skillforge-raw", Key="example.org/ab/ab12.html"))
+    refused("s3: create a bucket", lambda: s3c.create_bucket(Bucket="retention-test-bucket"))
+    refused(
+        "s3: change the packages bucket's policy",
+        lambda: s3c.put_bucket_policy(Bucket=PACKAGES, Policy=json.dumps({"Version": "2012-10-17", "Statement": []})),
+    )
+
+    def sql(statement: str):
+        def call():
+            with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor() as cur:
+                cur.execute(statement)
+
+        return call
+
+    refused("db: update packages", sql("UPDATE packages SET deletion_status = 'active'"))
+    refused("db: delete skill_versions", sql("DELETE FROM skill_versions"))
+    refused("db: insert into skills", sql("INSERT INTO skills (user_id, name) VALUES (gen_random_uuid(), 'x')"))
+    refused("db: read the specs", sql("SELECT spec_data FROM skill_versions"))
+    refused("db: read the checksums", sql("SELECT checksum FROM packages"))
+    refused("db: read users", sql("SELECT email FROM users"))
+    refused("db: read the takedown reason", sql("SELECT takedown_reason FROM skills"))
+    refused("db: read the audit log", sql("SELECT * FROM moderation_audit_log"))
+    refused("db: create a table", sql("CREATE TABLE public.retention_probe (x int)"))
+    # The same writes with the read-only default switched off for the transaction: the privileges refuse them too.
+    read_write = "SET TRANSACTION READ WRITE; "
+    refused(
+        "db: update packages, in a read-write transaction",
+        sql(read_write + "UPDATE packages SET deletion_status = 'active'"),
+        sqlstates=("42501",),
+    )
+    refused(
+        "db: delete skill_versions, in a read-write transaction",
+        sql(read_write + "DELETE FROM skill_versions"),
+        sqlstates=("42501",),
+    )
+    refused(
+        "db: insert into skills, in a read-write transaction",
+        sql(read_write + "INSERT INTO skills (user_id, name) VALUES (gen_random_uuid(), 'x')"),
+        sqlstates=("42501",),
+    )
+    refused(
+        "db: create a table, in a read-write transaction",
+        sql(read_write + "CREATE TABLE public.retention_probe (x int)"),
+        sqlstates=("42501",),
+    )
+
+    def allowed(name: str, call, expect=None) -> None:
+        nonlocal failed, checks
+        checks += 1
+        try:
+            got = call()
+            ok, detail = (expect is None or got == expect), f"got {got!r}"
+        except (ClientError, psycopg.Error) as exc:
+            ok, detail = False, f"refused: {type(exc).__name__}"
+        failed += not ok
+        print(json.dumps({"check": name, "ok": ok, "detail": detail}))
+
+    def scalar(statement: str):
+        with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor() as cur:
+            return cur.execute(statement).fetchone()[0]
+
+    # What it needs must still work, or the refusals above would prove nothing.
+    allowed("s3: list the packages", lambda: bool(s3c.list_objects_v2(Bucket=PACKAGES).get("Contents")), True)
+    allowed("s3: get a ledger event", lambda: s3c.get_object(Bucket=LEDGER, Key=ledger_key)["Body"].read()[:1], b"{")
+    allowed(
+        "db: read what the job reads",
+        lambda: scalar(
+            "SELECT count(*) > 0 FROM packages p JOIN skill_versions v ON v.id = p.skill_version_id"
+            " JOIN skills s ON s.id = v.skill_id WHERE s.taken_down_at IS NULL OR v.retention_in_use"
+        ),
+        True,
+    )
+    allowed("db: every transaction is read-only by default", lambda: scalar("SHOW default_transaction_read_only"), "on")
+    print(json.dumps({"summary": True, "checks": checks, "failed": failed}))
+    return 1 if failed else 0
+
+
+def _batch_errors(response: dict) -> None:
+    errors = response.get("Errors", [])
+    if errors:
+        raise ClientError({"Error": {"Code": errors[0].get("Code", "")}}, "DeleteObjects")
+
+
+if __name__ == "__main__":
+    command, args = sys.argv[1], sys.argv[2:]
+    steps = {"seed1": seed1, "seed2": seed2, "seed3": seed3, "seed4": seed4}
+    if command in steps:
+        steps[command]()
+    elif command == "snapshot":
+        snapshot()
+    elif command == "keys":
+        keys(*args)
+    elif command == "rights":
+        sys.exit(rights())
+    else:
+        sys.exit(f"unknown command {command}")
