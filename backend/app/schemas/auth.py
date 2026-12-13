@@ -53,3 +53,9 @@ class OAuthUserInfo(BaseModel):
     email: EmailStr
     email_verified: bool
     full_name: str | None = None
+
+class BrowserAuthResponse(BaseModel):
+    user: UserResponse
+    csrf_token: str
+    expires_in: int = Field(gt=0)
+    return_to: str = "/skills/new"

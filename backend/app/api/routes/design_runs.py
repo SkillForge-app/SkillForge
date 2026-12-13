@@ -1,3 +1,5 @@
+from backend.app.core.session_dependencies import load_browser_session
+from backend.app.queues import redis_connection as session_redis
 import logging
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
@@ -516,10 +518,18 @@ def design_run_events(
             ) from exc
 
     user_id = user.id
-    authorization = request.headers.get("Authorization", "")
-    scheme, _, token = authorization.partition(" ")
+    authorization = request.headers.get("Authorization")
 
     def token_is_valid() -> bool:
+        if authorization is None:
+            try:
+                session = load_browser_session(request, session_redis)
+                return session.user_id == user_id
+            except HTTPException:
+                return False
+
+        scheme, _, token = authorization.partition(" ")
+
         if scheme.lower() != "bearer" or not token:
             return False
 

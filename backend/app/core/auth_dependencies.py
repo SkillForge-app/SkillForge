@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -8,6 +8,8 @@ from backend.app.core.security import (
     InvalidTokenError,
     decode_access_token,
 )
+from backend.app.core.session_dependencies import load_browser_session
+from backend.app.queues import redis_connection
 from backend.app.db.models import User
 from backend.app.db.session import get_db
 
@@ -23,17 +25,22 @@ def unauthorized() -> HTTPException:
 
 
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
 ) -> User:
-    if credentials is None:
-        raise unauthorized()
+    if request.headers.get("Authorization") is not None:
+        if credentials is None:
+            raise unauthorized()
 
-    try:
-        payload = decode_access_token(credentials.credentials)
-        user_id = UUID(payload["sub"])
-    except (InvalidTokenError, ValueError, TypeError, KeyError):
-        raise unauthorized()
+        try:
+            payload = decode_access_token(credentials.credentials)
+            user_id = UUID(payload["sub"])
+        except (InvalidTokenError, ValueError, TypeError, KeyError):
+            raise unauthorized()
+    else:
+        session = load_browser_session(request, redis_connection)
+        user_id = session.user_id
 
     user = db.get(User, user_id)
 
