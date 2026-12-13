@@ -10,7 +10,7 @@ Where a decision is not yet confirmed by Backend, it is marked **proposed 13 Dec
 confirmed by the person named.
 DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboard is used in the weekly review.** Needs: BE-18.
 
-**Not tried:** **the SQL below was never run on PostgreSQL.** `data/tests/test_analytics_sql.py` applies it (table, checks, `analytics.valid_platforms()`, the writer and the three dashboard queries) on small data, but it was written when the machine had too little free memory for Docker (1.9 GB); **it has not run yet. The CI will run it first.** The five JSON Schemas are checked by `data/tests/test_analytics_contract.py` (see "Files").
+**Tried locally on 13 December 2026 (PostgreSQL 18):** `data/tests/test_analytics_sql.py` applies the SQL below (table, checks, `analytics.valid_platforms()`, the writer and the three dashboard queries) on small data, and `data/tests/test_analytics_contract.py` checks the five JSON Schemas: **67 passed (24 SQL and 43 schemas).** **A deliberate break:** with the `CASE` taken out of `valid_platforms()` (so that it gives NULL for a missing list), **2 of the 24 SQL tests failed** (a request event with no `platforms`, and the function on its own); with the `CASE` back, 24 passed. **Not tried:** a role that is not a superuser, the monthly partitions, and the real writer of Backend.
 
 ## Decisions of 13 December 2026
 
@@ -74,7 +74,7 @@ They fix the `producer` and `source` of each event, `schema_version` as `1`, the
 **`domain`:** the pattern `[^ ]` (at least one character that is not a space) is **copied from `knowledge.is_valid_domains()`** in `db/schema-draft.sql`, which asks of each element only that it is not NULL and not empty after `btrim` (spaces); it has **no format** such as `area/sub`, so none is invented here. (The function also asks for one value at least and no repeat, which applies to a list; this event carries one value.)
 **Checked** by `data/tests/test_analytics_contract.py` (needs `jsonschema`, now in `[dev]` of `data/pyproject.toml`; no database): the five are valid draft 2020-12 schemas, a correct example of each passes, and 27 wrong ones are refused, each changing one thing (an extra field, an unknown platform, empty or repeated `platforms`, a rating outside 1 to 5 or not whole, a negative or 7-decimal cost, a failure code that is a sentence, a wrong version or source, a `platform` on a request event, none on a download, an empty domain).
 
-## Proposed SQL (**not tried on PostgreSQL**)
+## Proposed SQL (tried locally on PostgreSQL 18, 13 December: see the top)
 
 ```sql
 CREATE SCHEMA analytics;
@@ -119,15 +119,15 @@ CREATE TABLE analytics.events_default PARTITION OF analytics.events DEFAULT;    
 CREATE TABLE analytics.events_2026_11 PARTITION OF analytics.events FOR VALUES FROM ('2026-11-01') TO ('2026-12-01');
 ```
 
-- **Why a function:** a `CHECK` cannot contain a subquery in PostgreSQL, and the duplicate test needs one, so `analytics.valid_platforms()` holds it. It returns `false`, not NULL, for a missing or non-array list: a `CHECK` lets a NULL through, so a request event with no `platforms` would otherwise be accepted (found by reading, while writing the test; **not run**).
+- **Why a function:** a `CHECK` cannot contain a subquery in PostgreSQL, and the duplicate test needs one, so `analytics.valid_platforms()` holds it. It returns `false`, not NULL, for a missing or non-array list: a `CHECK` lets a NULL through, so a request event with no `platforms` would otherwise be accepted (found by reading, while writing the test; the test fails without it: see the top).
 - Monthly partitions are created by a small job (not part of this proposal). **Retention:** the raw partitions older than 13 months are dropped; aggregates are kept 24 months without `actor_key` (the aggregate table is not in this proposal).
 
-## The writer (**not tried**)
+## The writer (tried on small data: `test_analytics_sql.py`)
 
 Backend owns the write interface and the validation (Backend, 2 December); DE owns the table and the JSON Schemas. **Whether the writer is a SQL function or a Python package is Backend's decision** (decision 12); the contract does not change with it. Either way: the API writes `skill_request_started`, `skill_package_downloaded` and `skill_rated`; the worker's side writes `skill_request_completed` and `skill_request_failed`, through the same writer, with `source = 'worker'`. The writer checks the properties against the JSON Schema, which a SQL function cannot do by itself. A sketch of the SQL form, for the record:
 
 ```sql
--- NOT TRIED. The one place that writes an event.
+-- Tried (test_analytics_sql.py). The one place that writes an event.
 CREATE FUNCTION analytics.record_event(
     p_event_id uuid, p_event_name text, p_schema_version integer, p_occurred_at timestamptz,
     p_producer text, p_source text, p_platform text, p_actor_key text, p_properties jsonb
@@ -143,7 +143,7 @@ $$;
 
 (`p_platform` is null for a request event.) The role that calls it, and whether events go through a queue instead, are open (below).
 
-## Weekly dashboard: definitions and SQL (**all "not tried": not run on any database**)
+## Weekly dashboard: definitions and SQL (the three queries are run by `test_analytics_sql.py` on small data)
 
 Indicators are per `platform` and per week, except the cost. `finished = completed + failed`. **Requests, completed and failed are counted per platform by `unnest` of `platforms[]`**: a request for two platforms counts once for each, so **the sum over platforms is more than the number of requests**. Downloads and ratings use the `platform` column.
 
@@ -156,7 +156,7 @@ Indicators are per `platform` and per week, except the cost. `finished = complet
 | Ratings | count of `skill_rated`; average of `rating`; distribution of 1 to 5, per platform |
 
 ```sql
--- NOT TRIED. Weekly review, per platform. A request event counts once for each of its platforms.
+-- Tried (test_analytics_sql.py). Weekly review, per platform. A request event counts once for each of its platforms.
 WITH per_platform AS (
     SELECT date_trunc('week', e.occurred_at) AS week, e.event_name, p.platform, e.properties
     FROM analytics.events e
@@ -184,7 +184,7 @@ SELECT week, platform,
 FROM per_platform
 GROUP BY 1, 2 ORDER BY 1 DESC, 2;
 
--- NOT TRIED. Cost per week, all platforms together (the cost is the total of a request, not of a platform).
+-- Tried (test_analytics_sql.py). Cost per week, all platforms together (the cost is the total of a request, not of a platform).
 SELECT date_trunc('week', occurred_at) AS week,
        count(*) FILTER (WHERE event_name = 'skill_request_completed')                                                  AS completed,
        sum((properties ->> 'cost_usd')::numeric) FILTER (WHERE event_name = 'skill_request_completed')                  AS total_cost_usd,
@@ -196,7 +196,7 @@ FROM analytics.events
 WHERE event_name IN ('skill_request_completed', 'skill_request_failed') AND occurred_at >= now() - interval '12 weeks'
 GROUP BY 1 ORDER BY 1 DESC;
 
--- NOT TRIED. Rating distribution, 1 to 5, per platform and week.
+-- Tried (test_analytics_sql.py). Rating distribution, 1 to 5, per platform and week.
 SELECT date_trunc('week', occurred_at) AS week, platform, (properties ->> 'rating')::int AS rating, count(*) AS n
 FROM analytics.events
 WHERE event_name = 'skill_rated' AND occurred_at >= now() - interval '12 weeks'
