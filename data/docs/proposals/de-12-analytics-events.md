@@ -10,7 +10,7 @@ Where a decision is not yet confirmed by Backend, it is marked **proposed 13 Dec
 confirmed by the person named.
 DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboard is used in the weekly review.** Needs: BE-18.
 
-**Not tried:** nothing in the SQL below was run on PostgreSQL. The five JSON Schemas (`data/contracts/analytics/v1/`) are the only part that was checked (by examples; see "Files").
+**Not tried:** **the SQL below was never run on PostgreSQL.** `data/tests/test_analytics_sql.py` applies it (table, checks, `analytics.valid_platforms()`, the writer and the three dashboard queries) on small data, but it was written when the machine had too little free memory for Docker (1.9 GB); **it has not run yet. The CI will run it first.** The five JSON Schemas are checked by `data/tests/test_analytics_contract.py` (see "Files").
 
 ## Decisions of 13 December 2026
 
@@ -55,7 +55,7 @@ DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboar
 
 | Event | `producer` / `source` | `platform` column | Properties |
 |---|---|---|---|
-| `skill_request_started` | `backend` / `api` | empty | `request_id` uuid **req**; `platforms` array **req** (1 to 4 of the four values, no duplicate); `domain` text (AI's `area/sub`, optional) |
+| `skill_request_started` | `backend` / `api` | empty | `request_id` uuid **req**; `platforms` array **req** (1 to 4 of the four values, no duplicate); `domain` text (one value, optional; its rule is copied from the database, see below) |
 | `skill_request_completed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `duration_ms` int ≥ 0; `cost_usd` (the whole request, LLM only; left out if the price is unknown); `input_tokens` int ≥ 0; `output_tokens` int ≥ 0; `model` text |
 | `skill_request_failed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `failure_code` code **req**; `duration_ms` int ≥ 0; `cost_usd` (only for `budget_exceeded`: what was spent until the stop) |
 | `skill_package_downloaded` | `frontend` or `backend` / `api` | **required** | `request_id` **req** |
@@ -71,19 +71,21 @@ DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboar
 One JSON Schema (draft 2020-12, `additionalProperties: false`) per event, for **the whole event as written**: the envelope and `properties`.
 `skill_request_started.schema.json`, `skill_request_completed.schema.json`, `skill_request_failed.schema.json`, `skill_package_downloaded.schema.json`, `skill_rated.schema.json`.
 They fix the `producer` and `source` of each event, `schema_version` as `1`, the four platforms, and the `platform` column (required for the two user events, **not allowed** for the three request events).
-**Checked** with the `jsonschema` library on examples: the five are valid schemas, a correct example of each passes, and 24 wrong ones are refused (an extra field, an unknown platform, empty or repeated `platforms`, a rating outside 1 to 5 or not whole, a negative or 7-decimal cost, a failure code that is a sentence, a wrong version or source, a `platform` on a request event, none on a download). **Not done:** a test in the repository (the library `jsonschema` is not a dependency of `data/`; see the pull request).
+**`domain`:** the pattern `[^ ]` (at least one character that is not a space) is **copied from `knowledge.is_valid_domains()`** in `db/schema-draft.sql`, which asks of each element only that it is not NULL and not empty after `btrim` (spaces); it has **no format** such as `area/sub`, so none is invented here. (The function also asks for one value at least and no repeat, which applies to a list; this event carries one value.)
+**Checked** by `data/tests/test_analytics_contract.py` (needs `jsonschema`, now in `[dev]` of `data/pyproject.toml`; no database): the five are valid draft 2020-12 schemas, a correct example of each passes, and 27 wrong ones are refused, each changing one thing (an extra field, an unknown platform, empty or repeated `platforms`, a rating outside 1 to 5 or not whole, a negative or 7-decimal cost, a failure code that is a sentence, a wrong version or source, a `platform` on a request event, none on a download, an empty domain).
 
-## Proposed SQL (**not tried**)
+## Proposed SQL (**not tried on PostgreSQL**)
 
 ```sql
 CREATE SCHEMA analytics;
 
 -- A CHECK cannot contain a subquery, so the list of platforms is checked by a function.
 CREATE FUNCTION analytics.valid_platforms(p jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-    SELECT jsonb_typeof(p) = 'array'
-       AND jsonb_array_length(p) >= 1
-       AND p <@ '["claude_code", "codex", "chatgpt", "generic"]'::jsonb
-       AND jsonb_array_length(p) = (SELECT count(DISTINCT v) FROM jsonb_array_elements_text(p) AS t(v))
+    SELECT CASE WHEN jsonb_typeof(p) = 'array' THEN          -- a missing list (NULL) or a non-array is false, not NULL: a CHECK lets NULL through
+        jsonb_array_length(p) >= 1
+        AND p <@ '["claude_code", "codex", "chatgpt", "generic"]'::jsonb
+        AND jsonb_array_length(p) = (SELECT count(DISTINCT v) FROM jsonb_array_elements_text(p) AS t(v))
+    ELSE false END
 $$;
 
 CREATE TABLE analytics.events (
@@ -117,7 +119,7 @@ CREATE TABLE analytics.events_default PARTITION OF analytics.events DEFAULT;    
 CREATE TABLE analytics.events_2026_11 PARTITION OF analytics.events FOR VALUES FROM ('2026-11-01') TO ('2026-12-01');
 ```
 
-- **Why a function:** a `CHECK` cannot contain a subquery in PostgreSQL, and the duplicate test needs one, so `analytics.valid_platforms()` holds it. A `CHECK` that calls a user function is allowed; **not run yet**, so whether it applies is not known.
+- **Why a function:** a `CHECK` cannot contain a subquery in PostgreSQL, and the duplicate test needs one, so `analytics.valid_platforms()` holds it. It returns `false`, not NULL, for a missing or non-array list: a `CHECK` lets a NULL through, so a request event with no `platforms` would otherwise be accepted (found by reading, while writing the test; **not run**).
 - Monthly partitions are created by a small job (not part of this proposal). **Retention:** the raw partitions older than 13 months are dropped; aggregates are kept 24 months without `actor_key` (the aggregate table is not in this proposal).
 
 ## The writer (**not tried**)

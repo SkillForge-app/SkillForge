@@ -59,8 +59,8 @@
         },
         "domain": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*$",
-          "maxLength": 100
+          "pattern": "[^ ]",
+          "description": "One domain value. The rule is the one knowledge.is_valid_domains() applies to each element: not empty after btrim (spaces)."
         }
       },
       "required": [
