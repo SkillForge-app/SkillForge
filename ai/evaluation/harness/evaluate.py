@@ -315,6 +315,7 @@ def validate_calibration_labels(benchmark: SkillBenchmark, labels: Sequence[Huma
                 f"human label is missing rubric ids for {label.prompt_id}: {sorted(missing)}"
             )
 
+
 async def calibrate_judge(
     benchmark: SkillBenchmark,
     labels: Sequence[HumanLabel],

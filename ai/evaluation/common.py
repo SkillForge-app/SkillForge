@@ -48,9 +48,7 @@ def git_provenance() -> dict[str, str | bool]:
         "code_commit": commit.stdout.strip()
         if commit.returncode == 0 and commit.stdout.strip()
         else "unknown",
-        "working_tree_dirty": bool(status.stdout.strip())
-        if status.returncode == 0
-        else "unknown",
+        "working_tree_dirty": bool(status.stdout.strip()) if status.returncode == 0 else "unknown",
     }
 
 
