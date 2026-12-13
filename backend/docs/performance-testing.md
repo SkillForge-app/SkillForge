@@ -196,8 +196,18 @@ Synthetic FLOW measurements must not be counted as HTTP requests.
 The previous 240-request threshold belongs to migration rehearsal
 and is not a BE-19 acceptance criterion.
 
-Official acceptance requires the full OPS-13 performance run.
-The existing load-test safety guards must remain enabled.
+Official acceptance requires the full OPS-13 performance run
+using the updated acceptance configuration from DevOps PR #116.
+
+From the repository root, run the full profile:
+
+    bash devops/perf/run.sh full
+
+Polling and SSE must both be assessed against the agreed targets.
+
+The client-side load-test restrictions must remain enabled.
+The server-side load-test guard (APP_ENV=test), introduced in
+Backend PR #105, must also remain enabled in the acceptance environment.
 
 ## Limitations
 
