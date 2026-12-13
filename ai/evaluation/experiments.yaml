@@ -1042,3 +1042,37 @@ experiments:
       - "4 of 16 Markdown files came back unchanged (the three SKILL.md files and marketing-strategist's CLAUDE.md); none fell back, no repair call was needed. 12 changed."
       - "Not only wording, in two descriptions (allowed by the prompt, not gated: description text is free under both structure checks): review-nda's review-nda command description was cut off by the compiler (\"...share or rec…\") and the refiner completed it (\"...share or receive.\") and dropped the skill title; prepare-negotiation-points' description gained \", then draft neutral questions or revisions for them\", taken from its own step 2."
       - "Spend: $0.2362 in 16 calls (estimate before the run: expected $0.4066, high $0.8831; budget $0.50)."
+  - id: E20:harness-review-nda-2026-12-13
+    experiment: E20
+    task: AI-16
+    question: "AI-16 baseline: on the 8 test prompts of review-nda (seed release 1.0.0), how do the judge's rubric pass rates compare with and without the compiled skill instructions?"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/harness/reports/harness-review-nda-2026-12-13.json
+    recorded_at: fba4c90106f4fd71273df06ec733e5b99e3f2274
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run (each arm's rubric decisions as rubric ids) with the harness's own compute_metrics on rebuilt results: the status and every metric match (with skill 32/56, critical 16/16; without 20/56, critical 11/16; uplift +21.4 points)."
+    tracked_run:
+      path: ai/evaluation/harness/reports/runs/20261213T170708990328Z/predictions.jsonl
+      source_sha256: 32c0add5bb92490efd9dd7c75a8f8575de9ed544d5e8d71fbc0c87e65a41c6e8
+      sha256: 01c2830bfa80c69383b77fcab53819c3bbc2174f51bf8e341cfa1eb9a202964e
+      lines: 8
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: evaluation/answer v2, evaluation/judge v1
+    cost_usd: 0.338
+    command: ["python", "-m", "evaluation.harness", "run", "--release", "evaluation/benchmarks/seed/releases/1.0.0", "--skill", "review-nda", "--instructions", "<compiled CLAUDE.md, sha256 6d7ed67a1514a6ece5aa0ea0ec0fee8a4eb00446af153190e39c7e9efd3ad1ce>", "--concurrency", "1", "--max-cost", "1", "--live"]
+    inputs:
+      - path: ai/prompts/evaluation/answer.md
+        sha256: 7c62cc0335d720a68b96168af87f0173f8e2b2ee39224611f995aba28c9cf4f8
+      - path: ai/prompts/evaluation/judge.md
+        sha256: 5bf2e14c8b5602c2813e2dfdf2942eb29e75bbfe5280c15e9bf0c04870a5ff1d
+      - path: ai/core/llm/models.yaml
+        sha256: 63daea73f02c4ea0e7d9994f106e1b5fb0cef2d12e6fee3c247d51df01607983
+      - path: ai/evaluation/benchmarks/seed/releases/1.0.0/manifest.json
+        sha256: e06c7fd1d39b1b0a46dc96b0fbd724e26eb25747f89d89a5c2d32ea5660b4ed5
+    limitations:
+      - "A baseline, not the AI-16 gate: the judge is not calibrated against human labels (calibration.status not_calibrated), so the pass rates are the judge's, not a reviewed measure."
+      - "One skill (review-nda), Claude Code only, one run of 8 prompts: no variance estimate. The answer and judge are the same model (Sonnet 5.5), so self-preference is possible."
+      - "Instructions: the CLAUDE.md of E15's review-nda spec (run 20261129T230704Z, predictions sha256 b5427d28...) compiled with Backend's ClaudeCompiler at 6401120 (offline git archive, as in E19), unrefined; validate_package passed. The compiled file is not tracked; its sha256 is in the report."
+      - "Spend: $0.3380 in 32 calls (16 answer, 16 judge), cap $1.00, not stopped; every call answered by the configured model (fallback 0)."

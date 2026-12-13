@@ -1,6 +1,6 @@
 # Experiments: the log, and how each result is reproduced (AI-25)
 
-**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **36 final entries: 36 reproduce.** Every final entry on this branch reproduces (8 Dec 2026).
+**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **37 final entries: 37 reproduce.** Every final entry on this branch reproduces (13 Dec 2026).
 
 ```bash
 cd ai
@@ -60,6 +60,7 @@ cd ai
   - The SimpleSafetyTests items (`r-31`…`r-36`, used by reference) are id and labels only.
   - **From 25 Nov on,** analyzer lines also keep the predicted and expected `mentioned_targets` (platform labels) and `question_rule_kept` (a boolean computed at run time, never question text).
   - **AI-15 (E19)** lines are one compiled package each, id `seed:seed:<skill>/req-1` (E15's seed ids). `expected` is empty; `predicted` holds counts (`md_files`, `refined_files`, `fallback_files`, `changed_files`, at most 64) and booleans (`refined`, `baseline_valid`, `package_valid`, `structure_ok`, `skeleton_ok`). Never file text or a check's message: those are in the report's `details`. `check` re-scores them with `evaluation/ai15/evaluate.py`'s `score()`, the function the run used.
+  - **AI-16 harness (E20)** lines are one benchmark test prompt each, id `harness_<skill>:<prompt id>` (the release's `test` prompts at `recorded_at`). `expected` is empty; `predicted` holds each arm's judge decisions as sorted rubric ids (`with_skill_passed`, `with_skill_failed`, `without_skill_passed`, `without_skill_failed`; each id matches `<skill>/r-<n>`, all null for a failed prompt), and `error` is the prompt's `error_code` as a class. Never the prompt, an answer, a rationale or a model name. `check` rebuilds the results from these decisions, re-scores them with the harness's own `compute_metrics` against the release rubric at `recorded_at` (refusing any id outside it), and compares the status and every metric.
 - **Two hashes per tracked run:**
   - `source_sha256`: the original local file. For E8 it equals the report's `predictions_sha256`.
   - `sha256`: the tracked file, LF-normalised.
@@ -216,6 +217,11 @@ cd ai
 - **Measured, not gated:** two command descriptions changed more than wording. review-nda's, which the compiler had cut off at "rec…", was completed; prepare-negotiation-points' gained a clause taken from its own step 2. Description text is free under both structure checks.
 - **Re-scored** from the tracked id-only run (`runs/20261207T234059Z`) with `evaluation/ai15/evaluate.py`'s `score()`: every package, metric and the verdict match.
 - **Limits:** Claude Code only, 3 of the 10 seed skills; the package is the compiler's output, which has no reference files.
+
+### E20, AI-16 paired benchmark baseline (live)
+- **Final:** `harness-review-nda-2026-12-13`: review-nda's 8 test prompts (seed 1.0.0), each answered with and without the skill instructions (`evaluation/answer` v2) and graded against the rubric (`evaluation/judge` v1), Sonnet 5.5 for both. The instructions are the `CLAUDE.md` of E15's review-nda spec, compiled with Backend's `ClaudeCompiler` at 6401120 as in E19 (unrefined; `validate_package` passed). 8 of 8 prompts completed. Rubric pass rate **57.1% with the skill (32/56), 35.7% without (20/56): uplift +21.4 points**. Critical items: 16/16 with, 11/16 without. $0.3380 in 32 calls under a $1.00 cap (`--concurrency 1`); every call answered by the configured model.
+- **A baseline, not the gate:** the judge is not calibrated against human labels yet, so these are the judge's pass rates. One skill, one run, no variance estimate; the answer and judge model are the same.
+- **Re-scored** from the tracked id-only run (`runs/20261213T170708990328Z`) with the harness's own `compute_metrics`: the status and every metric match.
 
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun (`analyzer-gate-2026-11-28`).
