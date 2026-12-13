@@ -368,9 +368,9 @@ services:
       start_period: 20s
 
   # One-shot: creates skillforge-raw, skillforge-clean, skillforge-packages and skillforge-ledger, sets the raw
-  # bucket's 35-day expiry and the ledger's no-delete policy, reads both back, and checks with the ledger key that
-  # it can read the ledger but not delete there or touch another bucket (devops/objectstore/s3tool.py). It writes no
-  # object. Idempotent: safe on every `up`.
+  # bucket's 35-day expiry, the ledger's no-delete policy and its versioning, reads them back, and checks with the
+  # ledger key that it can read the ledger but not delete there or touch another bucket (devops/objectstore/s3tool.py).
+  # It writes no object. Idempotent: safe on every `up`.
   objectstore-init:
     profiles: [objectstore]
     build:

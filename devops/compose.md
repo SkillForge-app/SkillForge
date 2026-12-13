@@ -336,9 +336,9 @@ docker compose --profile objectstore run --rm objectstore-init smoke   # the bot
   - it sets one lifecycle rule on `skillforge-raw`: objects expire **35 days** after upload. That's the safety net
     behind Data Engineering's daily job, which deletes raw pages at 30 days and clears their database rows first
     (`data/docs/object-storage.md`, section 4);
-  - it sets the ledger's no-delete policy;
-  - it reads the rule and the policy back from the store, and fails if either isn't the one it set, or if any
-    other bucket has a lifecycle rule;
+  - it sets the ledger's no-delete policy, then turns on versioning there;
+  - it reads the rule, the policy and the versioning back from the store, and fails if one isn't what it set, or
+    if any other bucket has a lifecycle rule;
   - it checks what the ledger key may do (below).
 - **Expiry is not on time.** The store's maintenance worker runs the lifecycle job once a day, so an object can
   outlive its 35 days by up to a day. To run it now:
@@ -351,10 +351,11 @@ docker compose --profile objectstore run --rm objectstore-init smoke   # the bot
 
 ### The ledger bucket
 `skillforge-ledger` holds one JSON file per event, `ledger/<yyyy>/<mm>/<event_id>.json`, and is **write-once**: a
-file, once written, is never replaced or deleted.
+file, once written, is never deleted, and the bytes first written under a key are never lost. A versioned bucket.
 
 - **Its own key**, `S3_LEDGER_ACCESS_KEY` and `S3_LEDGER_SECRET_KEY` (`.env.example`). It may put and get in this
-  bucket and nothing else: no list, no delete, no other bucket, no change to the bucket's policy or settings. The
+  bucket and nothing else: no list (of objects or versions), no delete, no other bucket, no change to the bucket's
+  policy, versioning or settings. It can get an old version by its `VersionId`. The
   `objectstore` service gives it to SeaweedFS as a second identity (`ledger-writer`, in an identity file it writes
   at every start). The store refuses to start while either value is empty, equal to `S3_ACCESS_KEY`, or holds a
   character other than letters, digits and `_+/=.-`. An `.env` made before the ledger lacks them; copy the two
@@ -366,21 +367,28 @@ file, once written, is never replaced or deleted.
   events claimed one `event_id`, which is a bug to report, never to overwrite. Tested with 32 writers putting the
   same new key at once, 200 rounds: exactly one 200 per key, every time.
 - **What the store enforces, and what it doesn't:**
-  - **Delete: refused**, for every key and to the admin key too, single and batch deletes alike. It's a bucket
-    policy (`LedgerNoDelete`), because SeaweedFS's `Write` permission includes delete. Only the admin key can remove
-    the policy, and the next `objectstore-init` puts it back.
-  - **Overwrite: refused only when the writer sends `If-None-Match: *`.** A PUT or a copy without the header
-    replaces the file. SeaweedFS 4.53 can't be made to require the header: it stores a policy condition on
-    `s3:if-none-match` but doesn't evaluate it (such a policy refused every put, with the header or without). So
-    the rule lives in the writer's code, and review has to check it.
-  - **Expiry: none.** `objectstore-init` fails if the ledger gets a lifecycle rule, which would delete past the
-    policy.
+  - **Delete: refused**, for every key and to the admin key too: single and batch deletes, deletes of a version
+    (`?versionId=`), and a plain delete, which in a versioned bucket would add a delete marker. It's a bucket
+    policy (`LedgerNoDelete`: `s3:DeleteObject`, `s3:DeleteObjectVersion`), because SeaweedFS's `Write` permission
+    includes delete. Only the admin key can remove the policy, and the next `objectstore-init` puts it back.
+  - **Overwrite: refused (412) when the writer sends `If-None-Match: *`; kept as history when it doesn't.**
+    SeaweedFS 4.53 can't be made to require the header: it stores a policy condition on `s3:if-none-match` but
+    doesn't evaluate it (such a policy refused every put, with the header or without). So a PUT or a copy without
+    the header still succeeds and becomes the **current** version. Versioning keeps the original as a prior version,
+    which the policy keeps anyone from deleting. Nothing is lost, but a reader that gets the key without a
+    `VersionId` sees the newer bytes. The rule for the writer stands: always send the header, and review has to
+    check it. To see a key's history, the admin key lists its versions (`list_object_versions(Prefix=key)`, oldest
+    last). A key with more than one version means someone wrote without the header.
+  - **Expiry: none.** `objectstore-init` fails if the ledger gets a lifecycle rule, which could expire current or
+    old versions past the policy.
 - **`objectstore-init` checks the key on every `up`**, without writing an object: it can get from the ledger (a
   missing key answers NoSuchKey), it can start a multipart upload there (aborted at once), and it is refused a
-  delete, a list, a policy change, and any read or write in the other three buckets.
+  delete, a list, a list of versions, a policy or versioning change, and any read or write in the other three
+  buckets.
 - **Evidence:** [devops/objectstore/evidence/2026-12-12-ledger/](objectstore/evidence/2026-12-12-ledger/README.md).
   To check a new SeaweedFS version, run `objectstore-init ledger-check 16 50` against a **scratch** project, never
-  the main one: it writes files that can't be deleted.
+  the main one: it writes files that can't be deleted. Backup and restore keep every version
+  ([backup-restore.md](runbooks/backup-restore.md#the-ledger-bucket-12-december-2026)).
 
 **Why SeaweedFS, not MinIO** (OPS-12, 28 November 2026): MinIO's community edition has been source-only since
 October 2025: no binaries, no images. Its repository was archived on 25 April 2026, and its last release

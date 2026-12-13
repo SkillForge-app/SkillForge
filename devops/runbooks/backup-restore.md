@@ -11,7 +11,7 @@ Staging and production backups are still open (see [Open for production](#open-f
 | The database `skillforge`: every schema (Data Engineering's `knowledge`, Backend's `public`), data, indexes, views, functions, grants, the `vector` extension | `pg_dump -Fc` | `postgres/skillforge.dump` |
 | Roles, memberships, password hashes (`skillforge`, `skillforge_ai_reader`) | `pg_dumpall --globals-only` | `postgres/globals.sql` |
 | What a correct restore must reproduce: row count and checksum of every table, and the definitions | `devops/backup/fingerprint.sql` | `postgres/fingerprint.tsv` |
-| Every bucket (only when the `objectstore` profile is running), `skillforge-ledger` included: objects, content types, user metadata, lifecycle rules, bucket policies (the ledger's no-delete rule), and each object's original `LastModified` | `devops/objectstore/s3tool.py backup` | `objects/objects.tar`, `objects/fingerprint.tsv` |
+| Every bucket (only when the `objectstore` profile is running), `skillforge-ledger` included: objects, content types, user metadata, lifecycle rules, bucket policies (the ledger's no-delete rule), versioning, every version of a versioned bucket's keys (the ledger), and each object's original `LastModified` | `devops/objectstore/s3tool.py backup` | `objects/objects.tar`, `objects/fingerprint.tsv` |
 | Versions, timings, and a sha256 of every file | | `postgres/versions.txt`, `timings.tsv`, `SHA256SUMS` |
 
 **Not in it:**
@@ -177,7 +177,8 @@ bash devops/backup/drill.sh seeded [CHUNKS] [OBJECTS] # source: a new seeded pro
 - **Checks:**
   - the Postgres fingerprint: row count and checksum of every table, columns, constraints, indexes (the HNSW
     one valid), views, functions, sequences, grants, extensions, roles with their password hashes;
-  - the objects fingerprint: keys, sizes, sha256, content types, metadata, lifecycle rules, bucket policies;
+  - the objects fingerprint: keys, sizes, sha256, content types, metadata, lifecycle rules, bucket policies,
+    versioning, and each version of a versioned bucket in its order;
   - when there are embeddings: the exact top-10 of a stored vector is identical in source and restore, and
     the planner uses the restored HNSW index.
 - **Output:** the report, with timings, goes to `backups/drill-<kind>-<id>/drill-report.md`. Copy its tables
@@ -251,23 +252,39 @@ leave the database and the files out of step. Both are now refused before anythi
 
 ### The ledger bucket, 12 December 2026
 
-`skillforge-ledger` is write-once ([compose.md, "The ledger bucket"](../compose.md#the-ledger-bucket)). Its
-no-delete rule is a **bucket policy**, so the backup has to carry it: a restore target runs no
-`objectstore-init`, and without the policy a restored ledger could be deleted from.
+`skillforge-ledger` is write-once and versioned ([compose.md, "The ledger bucket"](../compose.md#the-ledger-bucket)).
+Its no-delete rule is a **bucket policy**, and its history is in **old versions**, so the backup has to carry both:
+a restore target runs no `objectstore-init`, and without them a restored ledger could be deleted from, or would
+have lost the bytes a header-less overwrite replaced.
 
-- **What changed:** `s3tool.py backup` writes each bucket's policy into the manifest (format 2). `restore` sets the
-  policy **before** the objects, so the ledger is never without it, even if the restore stops halfway. It also
-  puts every object with `If-None-Match: *`, so the store itself refuses to overwrite one. `fingerprint` adds
-  `policy=` to a bucket's line when the bucket has one; a bucket without a policy prints as before, so older
-  backups' fingerprints still compare.
-- **Older backups:** `restore` reads format 1 and 2. A format-1 backup has no policies, so its ledger comes back
-  without the rule until the next `objectstore-init` sets it (tested: restored 300 objects, then init said
-  `policy set`). An S3 tools image from before this change refuses a format-2 backup ("another format") without
-  writing anything: rebuild it (`docker compose --profile objectstore build objectstore-init`).
-- **`drill.sh seeded 2000 300`:** pass. The sample now spreads its objects over the four buckets: 75 of the 300 are
-  in the ledger. The objects fingerprint, the ledger's policy line included, was equal. On the restored target, the
-  ledger key and the admin key were both refused a delete, a re-put with `If-None-Match: *` got 412, and the
-  object was unchanged. Whole drill 119.9 s; buckets backup 7.2 s, buckets restore 9.8 s.
+- **What changed:** `s3tool.py backup` writes each bucket's policy and versioning status into the manifest
+  (format 2). For a versioned bucket it copies **every version of every key**, each key's oldest first (`version`
+  0, 1, ...), with a note of which one is current. `restore` sets the policy **before** anything else, so the
+  ledger is never without it even if the restore stops halfway. It then turns versioning on, and puts each key's
+  versions oldest first, so the newest is current again. The first version of a key goes in with
+  `If-None-Match: *` (the buckets were checked empty), and later versions without it, since adding them is the
+  point. Every other object also goes in with `If-None-Match: *`. `fingerprint` adds `policy=` and `versioning=`
+  to a bucket's line when they are set, and to each version's line its place in the key's history and
+  `latest`/`noncurrent`. A bucket with neither prints as before, so older backups' fingerprints still compare.
+- **What a restore keeps, and what it can't:** every version's bytes, content type and metadata, their order, and
+  which one is current. **Not** the `VersionId`s (the store makes new ones; the old ones are in the manifest as
+  `version_id`) and not `LastModified`, as for every object.
+- **Refused: a ledger with a delete marker.** Under the policy there can be none, so one means someone removed the
+  policy and deleted. `backup` stops (exit 1) and names the key, rather than make a backup that hides it: find out
+  what happened first. Tested by removing the policy in a scratch project and deleting a key with the admin key.
+- **Older backups:** `restore` reads format 1 and 2. A format-1 backup has no policies, no versioning and only
+  current objects, so its ledger comes back with one version per key and without the rule, until the next
+  `objectstore-init` sets the policy and turns on versioning (tested: 75 ledger objects restored, then init said
+  `policy set` and `versioning enabled`). An old image backing up a versioned ledger also copies the current versions
+  only. An S3 tools image from before this change refuses a format-2 backup ("another format") without writing
+  anything: rebuild it (`docker compose --profile objectstore build objectstore-init`).
+- **`drill.sh seeded 2000 300`:** pass. The sample spreads its objects over the four buckets (75 of the 300 in the
+  ledger), and every other ledger key gets a second version written without the header: 37 keys, 337 versions and
+  objects in all. The objects fingerprint was equal, including the ledger's policy and versioning, and all 112 ledger
+  versions with their order. On the restored target, one of those keys had 2 versions, the newest current. The
+  first body came back by its new `VersionId`. Deleting that version (ledger key, admin key) and a plain delete were
+  all refused, and a re-put with `If-None-Match: *` got 412. Whole drill 50.2 s; buckets backup 2.5 s, buckets
+  restore 4.9 s.
 
 ## Open for production
 
@@ -280,7 +297,7 @@ stack. Production waits for the staging environment (OPS-06).
 | 2. How often, how long, where | By hand, to the gitignored `backups/` | Open |
 | 3. RPO and RTO | None set. Measured restore: 9 s for 20,000 chunks | Open. With logical dumps, the RTO of a large database is hours (index rebuild) |
 | 4. A staging database for the drill | The drill makes its own scratch project | OPS-06 |
-| 5. Object storage | A full copy of every bucket (`objects.tar`), the ledger and its policy included, restored and compared by the drill | Open: versioning or replication |
+| 5. Object storage | A full copy of every bucket (`objects.tar`), the ledger with its policy and every version included, restored and compared by the drill | Open: versioning (beyond the ledger) or replication |
 | 6. Roles and grants | In the backup (`globals.sql`), restored and compared | Open: from the secret store, not from a dump |
 | 7. Who runs the drill, how often | DevOps, as listed under [The restore drill](#the-restore-drill); results in this file | The same, on staging |
 | 8. Scheduled backups and alerts | None (local) | Open: a missing or failed backup should alert through OPS-10's Alertmanager |

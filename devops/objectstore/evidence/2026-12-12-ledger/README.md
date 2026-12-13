@@ -6,7 +6,10 @@ object. Under concurrent writers it is atomic: exactly one `PUT` wins. Two limit
 1. SeaweedFS's `Write` permission includes `DeleteObject`, so a key scoped to `Read`+`Write` on one bucket can still
    delete. A **bucket policy** that denies `s3:DeleteObject` closes that, for every key, the admin key included.
 2. SeaweedFS **does not evaluate** the `s3:if-none-match` policy condition key. A policy can't make the header
-   mandatory, so a `PUT` or `CopyObject` **without** the header still overwrites. The writer must always send it.
+   mandatory, so a `PUT` or `CopyObject` **without** the header still succeeds. The writer must always send it.
+   The fallback, added on 13 December: **versioning** on the ledger. A header-less overwrite then becomes a new
+   current version, and the original stays as a prior version that nobody can delete
+   ([Versioning](#versioning-13-december-2026)).
 
 ## Setup
 
@@ -62,8 +65,9 @@ stack we run, not for every SeaweedFS layout.
   (it can read the ledger and start a write there; it is refused a delete, a list, a policy change, and any read or
   write in the three other buckets). A second run changed nothing. `smoke` passed; `check-empty` said
   `4 buckets, no objects` after init: init writes no object.
-- `s3tool.py ledger-check 16 50`: every check passed ([ledger-check.txt](ledger-check.txt)). Its `note` line records
-  the overwrite without the header.
+- `s3tool.py ledger-check 16 50`: every check passed ([ledger-check.txt](ledger-check.txt), rerun on 13 December
+  with versioning). Its `note` line records the overwrite without the header, and the checks after it record what
+  versioning kept.
 - Key rotation: with a new `S3_LEDGER_ACCESS_KEY`, `up -d` recreated the store. The new key worked, and the old one
   got `InvalidAccessKeyId`. A base64 secret (with `+`, `/`, `=`) worked.
 - The start guards: an empty key or secret, a key equal to `S3_ACCESS_KEY`, a `"` or a space in either: the store
@@ -75,15 +79,41 @@ stack we run, not for every SeaweedFS layout.
   previous S3 tools image) restored with the new tool; the previous tool refused a format-2 backup. Details:
   `devops/runbooks/backup-restore.md`, "The ledger bucket".
 
+## Versioning, 13 December 2026
+
+The same pinned image. A scratch container first (curl and boto3), then the compose wiring.
+
+| Step | Answer |
+|---|---|
+| `PUT ?versioning` `Enabled` (admin), then `GET ?versioning` | 200, `Enabled` |
+| `PUT` new key, `If-None-Match: *` | 200 |
+| `PUT` same key, `If-None-Match: *` | **412**: still enforced with versioning on |
+| `PUT` same key, **no header** | 200: the new bytes are current |
+| `ListObjectVersions` (admin) | 2 versions, newest `IsLatest`, no delete marker |
+| `GET ?versionId=<the first>` (ledger key) | 200, **the original body** |
+| `DELETE ?versionId=<the first>`, ledger key / admin key | 403 / 403 |
+| `DeleteObjects` of that version, ledger key / admin key | `AccessDenied` / `AccessDenied` |
+| `DELETE` without a version (would add a delete marker), ledger key / admin key | 403 / 403; still 2 versions, no marker |
+| `CopyObject` onto the key, no header | 200: a third version, the others kept |
+| `ListObjectVersions`, `PUT ?versioning` `Suspended` (ledger key) | 403, 403; versioning still `Enabled` |
+| Race, 16 writers x 30 rounds, `If-None-Match: *` | one 200 per key, **one version per key**, every round |
+| An object written **before** versioning was enabled, then overwritten without the header | kept as version `null`, body intact |
+| `docker restart`, then all of the above read again | versioning `Enabled`, every version and body unchanged |
+
+Then through `compose.yaml` on this branch: `objectstore-init` turned versioning on after the policy and read it
+back (a second run: `already enabled`), and checked that the ledger key can't change versioning or list versions.
+`s3tool.py ledger-check 16 50` ran its versioning checks too: the overwrite kept the original as version 0, its
+deletes were refused, and there was one version per race key ([ledger-check.txt](ledger-check.txt)).
+Backup and restore of every version: `devops/runbooks/backup-restore.md`, "The ledger bucket". A backup refuses
+a ledger with a delete marker (tested), because there can be one only if someone removed the policy.
+
 ## Why not more
 
-What we could add if writer discipline isn't enough. Nothing here is built.
+Not built.
 
-- **Versioning plus no `DeleteObjectVersion`:** an overwrite would then add a version instead of replacing the
-  file, so nothing is lost. The cost: `s3tool.py backup` copies only current versions, so backup and restore would
-  have to learn versions. Not tested on SeaweedFS 4.53.
 - **A small ledger-writer service** holding the only key, with one call (`append(event)`) that always sends
-  `If-None-Match: *`. It makes the rule structural instead of a review item. Worth it once more than one component
-  writes to the ledger.
+  `If-None-Match: *`. It makes the rule structural instead of a review item. With versioning, a missed header
+  loses nothing but leaves a key with two versions; the service would keep that from happening at all. Not
+  wanted for now (decision of 13 December).
 - **Re-test the condition key on each SeaweedFS upgrade:** if `s3:if-none-match` starts being evaluated, add the
   `Deny PutObject` rule above to `LEDGER_POLICY`.
