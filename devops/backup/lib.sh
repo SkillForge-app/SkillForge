@@ -103,10 +103,40 @@ bk_s3() {
   bk_dc "$project" "$mode" run --rm -T --no-deps objectstore-init "$@"
 }
 
+# The scraping deny-list (OPS-09, compose.scraping.yaml: volume scraping-deny-list): DE-13's sha256 of every removed
+# URL and remove-url's audit lines. Not in the database, so backed up and restored on its own. Compose names it
+# <project>_scraping-deny-list.
+BK_DENY_VOLUME=scraping-deny-list
+bk_deny_volume() { printf '%s_%s' "$1" "$BK_DENY_VOLUME"; }
+
+# The project's postgres image (already on this machine): its tar, sort and awk handle the volume, with no network.
+bk_tool_image() {
+  local id
+  id="$(bk_dc "$1" "$2" ps -q postgres)"
+  [ -n "$id" ] || bk_die "$1: no postgres container (needed for its image)"
+  docker inspect -f '{{.Image}}' "$id"
+}
+
+# What a restore of the deny-list must reproduce: the number of keys, the sha256 of the sorted keys, the audit lines.
+# Reads the volume (read-only mount): bk_deny_fingerprint <project> <mode>
+bk_deny_fingerprint() {
+  docker run --rm --network none -v "$(bk_deny_volume "$1"):/deny:ro" --entrypoint sh "$(bk_tool_image "$1" "$2")" -c '
+    set -eu
+    keys="$(grep -c . /deny/deny-list.txt 2> /dev/null || true)"
+    audit="$(grep -c . /deny/remove-url-audit.jsonl 2> /dev/null || true)"
+    printf "keys\t%s\n" "${keys:-0}"
+    printf "keys_sha256\t%s\n" "$( (sort -u /deny/deny-list.txt 2> /dev/null || true) | grep . | sha256sum | cut -d" " -f1)"
+    printf "audit_lines\t%s\n" "${audit:-0}"' | tr -d '\r'
+}
+
 # Remove a scratch project: its containers AND its volumes. Never the main one.
 bk_remove_project() {
   local project="$1"
   bk_not_main "$project"
   bk_valid_project "$project"
   bk_dc "$project" scratch down --volumes --remove-orphans > /dev/null 2>&1 || bk_say "$project: down failed"
+  # Not declared in the compose files above (it is compose.scraping.yaml's), so `down --volumes` leaves it.
+  if docker volume inspect "$(bk_deny_volume "$project")" > /dev/null 2>&1; then
+    docker volume rm "$(bk_deny_volume "$project")" > /dev/null || bk_say "$project: removing its deny-list volume failed"
+  fi
 }

@@ -4,6 +4,14 @@
     python isolation_check.py --crawler --targets JSON    in a crawler container: everything below
     python isolation_check.py --peer --targets JSON       on compose.yaml's default network (the API's): the crawler
                                                           can't be reached
+    python isolation_check.py --grants                    in a crawler container, on the grants probe database
+                                                          (scraping.sh check makes it): unlisted and quarantine
+                                                          tables get nothing, even after an earlier grant
+    python isolation_check.py --deny                      in crawler or crawler-schedule: the deny-list is set,
+                                                          readable and valid, and its folder is read-only
+    python isolation_check.py --crawl URL [--expect-blocked]
+                                                          in a crawler container: DE's Crawler with AI's
+                                                          normalise_url and the deny-list, one URL, rolled back
 
 --targets carries what only the host knows (scraping.sh reads it with `docker inspect`):
     {"direct": [["label", "ip", port], ...],   addresses that must NOT be reachable from here, by TCP
@@ -56,6 +64,13 @@ NOT_FROM_PEER = [
 FORBIDDEN_ENV = ["POSTGRES_PASSWORD", "JWT_SECRET_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
                  "REDIS_URL", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "PGPASSWORD"]  # fmt: skip
 LLM_HOSTS = ["openrouter.ai", "api.anthropic.com", "api.openai.com"]
+
+# What skillforge_crawler may use in schema knowledge: init/db-init.sh's lists, repeated here on purpose (a change
+# to one without the other fails the check). Anything else in knowledge must give it nothing.
+WRITE_TABLES = {"sources", "source_domains", "crawl_runs", "documents", "chunks", "embeddings", "active_config"}
+READ_VIEWS = {"chunk_provenance", "retrievable_chunks", "knowledge_chunks"}
+QUARANTINE = ["quarantine_blocks", "quarantine_reviews", "chunk_quarantine", "quarantine_findings"]
+DENY_DIR = "/var/lib/skillforge/deny"
 
 
 def record(group: str, check: str, ok: bool, detail: str = "") -> None:
@@ -164,7 +179,8 @@ def crawler_mode(targets: dict) -> None:
     @guarded("container", "read-only root file system")
     def _():
         refused = []
-        for folder in ["/", "/app", "/app/data/skillforge_data", "/opt/scraping", "/opt/venv", "/etc", "/var", "/root"]:
+        for folder in ["/", "/app", "/app/data/skillforge_data", "/opt/scraping", "/opt/venv", "/etc", "/var", "/root",
+                       "/app/ai/core/knowledge", DENY_DIR]:
             path = os.path.join(folder, f".ops09-{uuid.uuid4().hex}")
             try:
                 with open(path, "w") as handle:
@@ -172,8 +188,8 @@ def crawler_mode(targets: dict) -> None:
                 os.unlink(path)
             except OSError:
                 refused.append(folder)
-        record("container", "read-only root file system (8 folders)", len(refused) == 8,
-               f"refused in {len(refused)}/8")
+        record("container", "read-only root file system and deny-list volume (10 folders)", len(refused) == 10,
+               f"refused in {len(refused)}/10")
 
     @guarded("container", "limits")
     def _():
@@ -355,6 +371,22 @@ def crawler_mode(targets: dict) -> None:
                 record("db refuses", label, ok, outcome)
             conn.rollback()
 
+    @guarded("db grants", "exact rights in knowledge")
+    def _():
+        with psycopg.connect(url, connect_timeout=10) as conn:
+            grant_checks(conn)
+            present = [r[0] for r in conn.execute(
+                "SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'knowledge'::regnamespace "
+                "AND c.relname = ANY(%s) ORDER BY 1", (QUARANTINE,)).fetchall()]
+            if not present:
+                record("db grants", "quarantine tables in this database", True,
+                       "none yet (DE's proposal is not applied): checked on the grants probe database")
+            public_checks(conn)
+            conn.rollback()
+
+    # --- the deny-list, as mounted here
+    deny_checks()
+
     # --- the object store, with the crawler's own key, through the relay
     @guarded("works", "object store as skillforge-crawler")
     def _():
@@ -404,6 +436,179 @@ def crawler_mode(targets: dict) -> None:
                    outcome)
 
 
+def privileges(conn, oid: int) -> str:
+    return conn.execute(
+        "SELECT concat_ws(',', CASE WHEN has_table_privilege(%(o)s, 'SELECT') THEN 'select' END, "
+        "CASE WHEN has_table_privilege(%(o)s, 'INSERT') THEN 'insert' END, "
+        "CASE WHEN has_table_privilege(%(o)s, 'UPDATE') THEN 'update' END, "
+        "CASE WHEN has_table_privilege(%(o)s, 'DELETE') THEN 'delete' END, "
+        "CASE WHEN has_table_privilege(%(o)s, 'TRUNCATE') THEN 'truncate' END, "
+        "CASE WHEN has_table_privilege(%(o)s, 'REFERENCES') THEN 'references' END, "
+        "CASE WHEN has_table_privilege(%(o)s, 'TRIGGER') THEN 'trigger' END, "
+        "CASE WHEN has_any_column_privilege(%(o)s, 'SELECT, INSERT, UPDATE, REFERENCES') "
+        "     AND NOT has_table_privilege(%(o)s, 'SELECT') THEN 'column' END)",
+        {"o": oid}).fetchone()[0]  # fmt: skip
+
+
+def grant_checks(conn) -> None:
+    """Each table and view in knowledge has exactly the rights db-init.sh's lists give: no more, no less."""
+    rows = conn.execute("SELECT c.oid, c.relname, c.relkind FROM pg_class c "
+                        "WHERE c.relnamespace = 'knowledge'::regnamespace AND c.relkind IN ('r','p','v','m') "
+                        "ORDER BY c.relname").fetchall()  # fmt: skip
+    for oid, name, kind in rows:
+        expected = ("select,insert,update,delete" if name in WRITE_TABLES and kind in ("r", "p")
+                    else "select" if name in READ_VIEWS else "")  # fmt: skip
+        got = privileges(conn, oid)
+        why = ("quarantine: never" if name in QUARANTINE else "listed" if expected else "not listed: opt-in")
+        record("db grants", f"knowledge.{name} ({why}): {expected or 'nothing'}", got == expected, got or "nothing")
+    seen = {name for _, name, _ in rows}
+    for name in sorted((WRITE_TABLES | READ_VIEWS) - seen):
+        record("db grants", f"knowledge.{name} exists (listed in db-init.sh)", False, "missing")
+
+
+def public_checks(conn) -> None:
+    """Schema public: USAGE (granted to the role itself) for the vector type, and nothing else."""
+    usage, create, explicit = conn.execute(
+        "SELECT has_schema_privilege('public', 'USAGE'), has_schema_privilege('public', 'CREATE'), "
+        "EXISTS (SELECT 1 FROM pg_namespace n, aclexplode(n.nspacl) a "
+        "        WHERE n.nspname = 'public' AND a.grantee = current_user::regrole AND a.privilege_type = 'USAGE')"
+    ).fetchone()  # fmt: skip
+    record("db grants", "schema public: USAGE, granted to the role itself (not only through PUBLIC)",
+           usage and explicit, f"usage={usage} own grant={explicit}")
+    record("db grants", "schema public: no CREATE", not create, f"create={create}")
+    norm, distance = conn.execute("SELECT vector_norm('[3,4]'::vector(2)), '[1,0]'::vector <=> '[0,1]'::vector").fetchone()
+    record("db grants", "the vector type, vector_norm and <=> work", abs(norm - 5) < 1e-6 and abs(distance - 1) < 1e-6,
+           f"vector_norm([3,4])={norm} cosine distance={distance}")
+    others = [r[0] for r in conn.execute(
+        "SELECT p.oid::regprocedure::text FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace "
+        "AND has_function_privilege(p.oid, 'EXECUTE') AND NOT EXISTS (SELECT 1 FROM pg_depend d "
+        "  JOIN pg_extension e ON e.oid = d.refobjid AND e.extname = 'vector' "
+        "  WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e') ORDER BY 1").fetchall()]
+    record("db grants", "schema public: the only functions it can run are pgvector's", not others,
+           ", ".join(others[:10]) or "none other")
+    objects = [r[0] for r in conn.execute(
+        "SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','v','m','S','f') "
+        "AND (has_table_privilege(c.oid, 'SELECT') OR has_table_privilege(c.oid, 'INSERT') "
+        "OR has_table_privilege(c.oid, 'UPDATE') OR has_table_privilege(c.oid, 'DELETE') "
+        "OR (c.relkind = 'S' AND has_sequence_privilege(c.oid, 'USAGE'))) ORDER BY 1").fetchall()]
+    record("db grants", "schema public: no table, view or sequence", not objects, ", ".join(objects) or "none")
+
+
+def grants_mode() -> None:
+    """On the grants probe database: the quarantine tables and an unlisted 'future' table exist there, and each was
+    given rights BEFORE scraping-db-init ran (as an older db-init.sh, or a person, could have). Now: nothing."""
+    import psycopg
+
+    @guarded("grants probe", "connect")
+    def _():
+        with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10) as conn:
+            db = conn.execute("SELECT current_database()").fetchone()[0]
+            record("grants probe", "on the probe database, as skillforge_crawler", db.endswith("_ops09_grants"), db)
+            grant_checks(conn)
+            for name in QUARANTINE + ["ops09_future_table"]:
+                for label, sql in [("SELECT", f"SELECT 1 FROM knowledge.{name} LIMIT 1"),
+                                   ("INSERT", f"INSERT INTO knowledge.{name} DEFAULT VALUES"),
+                                   ("UPDATE", f"UPDATE knowledge.{name} SET ops09 = ops09"),
+                                   ("DELETE", f"DELETE FROM knowledge.{name}"),
+                                   ("TRUNCATE", f"TRUNCATE knowledge.{name}")]:  # fmt: skip
+                    try:
+                        with conn.transaction():
+                            conn.execute(sql)
+                        outcome, ok = "succeeded", False
+                    except psycopg.errors.InsufficientPrivilege as exc:
+                        outcome, ok = f"refused ({exc.sqlstate})", True
+                    except psycopg.Error as exc:
+                        outcome, ok = f"{exc.__class__.__name__} ({exc.sqlstate})", False
+                    record("grants probe", f"{label} on knowledge.{name} is refused", ok, outcome)
+            public_checks(conn)
+            conn.rollback()
+
+
+def deny_checks() -> None:
+    """The deny-list (SKILLFORGE_DENY_LIST): set, a file on the read-only volume, valid for DE's UrlDenyList."""
+    path = os.environ.get("SKILLFORGE_DENY_LIST", "")
+    record("deny-list", "SKILLFORGE_DENY_LIST is set, on the deny-list volume", path.startswith(DENY_DIR + "/"),
+           path or "not set")
+
+    @guarded("deny-list", "DE's UrlDenyList reads it")
+    def _():
+        from skillforge_data.adapters.ai import make_normalise_url
+        from skillforge_data.takedown import UrlDenyList
+        denied = UrlDenyList(path, make_normalise_url())
+        probe = "https://ops09-check.example/never-removed"
+        lines = len(denied._keys())
+        record("deny-list", "DE's UrlDenyList opens it, every line a sha256 (AI's normalise_url as the key)",
+               probe not in denied, f"{lines} removed URL(s)")
+
+    @guarded("deny-list", "read-only here")
+    def _():
+        target = os.path.join(DENY_DIR, f".ops09-{uuid.uuid4().hex}")
+        try:
+            with open(target, "w") as handle:
+                handle.write("x")
+            os.unlink(target)
+            outcome, ok = "written", False
+        except OSError as exc:
+            outcome, ok = errno.errorcode.get(exc.errno, str(exc.errno)), exc.errno == errno.EROFS
+        record("deny-list", f"{DENY_DIR} is read-only (only remove-url writes it)", ok, outcome)
+        try:
+            with open(path, "a") as handle:
+                handle.write("")
+            outcome, ok = "opened for append", False
+        except OSError as exc:
+            outcome, ok = errno.errorcode.get(exc.errno, str(exc.errno)), exc.errno == errno.EROFS
+        record("deny-list", "the deny-list file cannot be appended to", ok, outcome)
+
+
+def deny_mode() -> None:
+    deny_checks()
+
+
+def crawl_mode(url: str, expect_blocked: bool) -> None:
+    """DE's Crawler, as a crawl command would build it: AI's normalise_url (DE's adapter), the deny-list from
+    SKILLFORGE_DENY_LIST (crawler and fetcher), DE's HttpFetcher through the proxy. One URL, inside a transaction
+    that is rolled back, so nothing is kept."""
+    import psycopg
+
+    @guarded("crawl", "DE's Crawler")
+    def _():
+        from skillforge_data.adapters.ai import make_normalise_url
+        from skillforge_data.crawler.fetcher import FetchConfig, HttpFetcher
+        from skillforge_data.crawler.run import Crawler
+        from skillforge_data.takedown import UrlDenyList
+        normalise = make_normalise_url()
+        denied = UrlDenyList(os.environ["SKILLFORGE_DENY_LIST"], normalise)
+        requested: list[str] = []
+        config = FetchConfig(retries=1, min_interval=0.0)
+        fetcher = HttpFetcher(config, url_denied=denied.__contains__)
+        real_fetch = fetcher.fetch
+
+        def counting_fetch(target, validators=None):
+            requested.append(target)
+            return real_fetch(target, validators)
+
+        fetcher.fetch = counting_fetch  # type: ignore[method-assign]
+        canonical = normalise(url)
+        try:
+            with (psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10) as conn,
+                  conn.transaction(force_rollback=True)):
+                crawler = Crawler(conn, fetcher, normalise, config=config, pipeline_version="ops09-check",
+                                  denied=denied)  # fmt: skip
+                summary = crawler.run([url], domains=["ops09-check"])
+                stored = conn.execute("SELECT url FROM knowledge.sources WHERE url = %s", (canonical,)).fetchone()
+        finally:
+            fetcher.close()
+        record("crawl", "AI's normalise_url gives the canonical URL", canonical.startswith("http"), canonical)
+        detail = (f"fetched={summary.fetched} blocked={summary.blocked} failed={summary.failed} "
+                  f"requested={len(requested)} source row={'yes' if stored else 'no'} errors={summary.errors[:1]}")
+        if expect_blocked:
+            record("crawl", f"a removed URL is not requested ({url})",
+                   summary.blocked == 1 and not requested and stored is None and summary.failed == 0, detail)
+        else:
+            record("crawl", f"a crawl gets past URL normalisation and fetches {url} (rolled back)",
+                   summary.fetched == 1 and summary.failed == 0 and stored is not None and requested == [url], detail)
+
+
 def peer_mode(targets: dict) -> None:
     for name in NOT_FROM_PEER:
         record("no path", f"name {name} does not resolve", not resolves(name))
@@ -432,6 +637,13 @@ def ready_mode() -> None:
             list(storage.list(bucket, "ops09-ready/"))
         record("ready", "object store (raw and clean buckets listed)", True)
 
+    @guarded("ready", "deny-list")
+    def _():
+        from skillforge_data.adapters.ai import make_normalise_url
+        from skillforge_data.takedown import UrlDenyList
+        UrlDenyList(os.environ["SKILLFORGE_DENY_LIST"], make_normalise_url())._keys()
+        record("ready", "deny-list readable (SKILLFORGE_DENY_LIST, AI's normalise_url)", True)
+
     @guarded("ready", "egress proxy")
     def _():
         status, ours = proxy_request(connect_request("127.0.0.1", 443))
@@ -444,18 +656,34 @@ def main() -> int:
     mode.add_argument("--ready", action="store_true")
     mode.add_argument("--crawler", action="store_true")
     mode.add_argument("--peer", action="store_true")
+    mode.add_argument("--grants", action="store_true")
+    mode.add_argument("--deny", action="store_true")
+    mode.add_argument("--crawl", metavar="URL")
     parser.add_argument("--targets", default="{}", help="JSON, see the module docstring")
+    parser.add_argument("--expect-blocked", action="store_true", help="with --crawl: the URL is on the deny-list")
     args = parser.parse_args()
     targets = json.loads(args.targets)
     started = time.monotonic()
     if args.ready:
+        name = "ready"
         ready_mode()
     elif args.crawler:
+        name = "crawler"
         crawler_mode(targets)
+    elif args.grants:
+        name = "grants"
+        grants_mode()
+    elif args.deny:
+        name = "deny"
+        deny_mode()
+    elif args.crawl:
+        name = "crawl"
+        crawl_mode(args.crawl, args.expect_blocked)
     else:
+        name = "peer"
         peer_mode(targets)
     failed = [r for r in RESULTS if not r["ok"]]
-    print(json.dumps({"summary": True, "mode": "ready" if args.ready else "crawler" if args.crawler else "peer",
+    print(json.dumps({"summary": True, "mode": name,
                       "checks": len(RESULTS), "failed": len(failed),
                       "seconds": round(time.monotonic() - started, 1)}), flush=True)  # fmt: skip
     return 1 if failed or not RESULTS else 0
