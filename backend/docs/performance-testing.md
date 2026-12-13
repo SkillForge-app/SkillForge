@@ -182,6 +182,36 @@ These are provisional local checks, not official performance SLOs.
   the AI lockfile.
 - Raw reports and temporary test data must not be committed.
 
+## Approved BE-19 Acceptance Targets
+
+Approved on December 13, 2026, in coordination with AI.
+
+| Metric | Acceptance target |
+|---|---|
+| Concurrent users | 10 |
+| Test duration | 5 minutes |
+| API response time P95 | <= 500 ms |
+| End-to-end generation P95 | <= 30 seconds |
+| Error rate | < 1% |
+| SSE failure rate | 0% |
+| Failed background jobs | 0 |
+| AI backend | Fake AI |
+
+Polling and SSE must be tested and reported separately.
+
+The end-to-end target applies only to Fake AI and measures
+queue and pipeline execution. It is not a latency guarantee
+for real AI providers.
+
+The 240-second migration rehearsal metric is unrelated
+to BE-19 performance acceptance.
+
+Official acceptance remains pending execution and
+verification in the OPS-13 performance environment.
+
+Historical local test results are retained below and
+must not be interpreted as official acceptance results.
+
 ## Dependency: OPS-13
 
 DevOps must provide:
