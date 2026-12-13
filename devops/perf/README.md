@@ -21,8 +21,8 @@ never the acceptance result.
 | `fake_check.py` | The fake-mode check. It runs inside the api, worker and compile-worker containers |
 | `sources.env` | The pinned `backend/` commit (full SHA), pinned the same way as `devops/release/sources.env` |
 | `locust.Dockerfile` | Locust from Backend's lock (the `performance` group, hash-checked), plus the pinned locustfile |
-| `locust/perf_listener.py` | Loaded next to the locustfile. It counts HTTP requests apart from the locustfile's synthetic `FLOW` events |
-| `locust/summarize.py` | After each mode's load: saves Prometheus query results, writes the mode's summary, checks BE-19's targets (`TARGETS`) |
+| `locust/perf_listener.py` | Loaded next to the locustfile. It counts HTTP requests apart from the locustfile's synthetic `FLOW` events, and keeps a timeline of each generation for the phase breakdown |
+| `locust/summarize.py` | After each mode's load: saves Prometheus query results, writes the mode's summary with the phase breakdown, checks BE-19's targets (`TARGETS`). `--compare` sets SSE against polling |
 | `prometheus.yml`, `grafana/` | 5-second scrapes of the api's `/metrics` and the RQ queue; the "SkillForge performance" dashboard |
 | `perf.env` | Compose settings, used **instead of** your `.env`, so a local `.env` never changes a perf run |
 | `.github/workflows/perf.yml` | The same run on a GitHub runner, started by hand |
@@ -47,14 +47,16 @@ git). The run's own files are at the top; each mode has a folder of its own (`ss
 
 | File | Contents |
 |---|---|
-| `summary.md` | Both modes' summaries, one after the other, under the run's verdict. Copy from here into the baseline table |
+| `summary.md` | The run's verdict, then SSE against polling phase by phase (when both modes ran), then both modes' summaries. Copy from here into the baseline table |
 | `verdict.txt` | `PASSED` or `FAILED`, whether it was BE-19 acceptance, and each mode's conditions |
 | `environment.txt` | Profile, modes, DevOps commit, backend ref, `ai/` tree, host CPUs and memory, Docker version |
 | `fake-check.txt` | The fake-mode check, before the load and after each mode |
 | `<mode>/contention.txt` | Other containers on the Docker host, their CPU, and the host's load average, before and after the mode's load. Any other container marks the run "not official, rerun alone" in `verdict.txt` and `summary.md` |
 | `<mode>/summary.md`, `<mode>/summary.json` | That mode's targets (required, measured, met) and numbers |
 | `<mode>/locust_stats.csv`, `locust_stats_history.csv`, `locust_failures.csv`, `locust_exceptions.csv`, `locust.html`, `locust.log` | Locust's own reports |
-| `<mode>/run.json` | HTTP-only, per-request, per-flow and SSE statistics, plus the run window |
+| `<mode>/run.json` | HTTP-only, per-request (with mean response size), per-flow and SSE statistics, the run window, and one timeline per generation (`generations`) |
+| `<mode>/rq-jobs.txt` | RQ's `enqueued_at`/`started_at`/`ended_at` for each job in Redis, sampled every 20 s during the load and once after it (RQ deletes a finished job 500 s after it ends) |
+| `<mode>/design-runs.txt`, `<mode>/compilations.txt` | The mode's design runs (RQ job id, created, completed) and compilations (created, completed, their job rows' created/started/completed), epoch seconds |
 | `<mode>/prometheus/*.json` | Raw query results for the mode's window: requests by status, server p50/p95 (overall and per route), RPS and p95 over time, queue depth |
 | `<mode>/docker-stats.csv` | CPU and memory of every container (every worker replica), every 5 s during the mode's load |
 | `<mode>/autoscaler.log` | The autoscaler's decisions during the mode (JSON lines): scale-ups and scale-downs, configuration checks, errors |
@@ -153,6 +155,40 @@ endpoints instead. `PERF_MODE` (one mode only), `PERF_USERS`, `PERF_SPAWN_RATE`,
 `PERF_BACKEND_REF` override a profile, and the run is then labelled `custom`: not acceptance, and not
 compared with the baseline by mistake.
 
+## Where the time goes (phase breakdown)
+
+Each mode's `summary.md` splits the end-to-end time into phases, so a slow mode can be explained, not
+only measured. **How end-to-end is measured:** the locustfile's `Generation / End-to-End` flow is
+client-side time from just before `POST /projects` to after the downloaded ZIP is checked, in one
+Locust task. The 1 to 3 s wait between tasks is not in it. In SSE mode the client learns that design
+finished from the stream's `done` event (the server checks the database every 0.5 s,
+`progress_events.POLL_INTERVAL`). In polling mode it polls `GET /design-runs/{id}` every 1 s. In both
+modes the compilation is polled every 1 s.
+
+Each generation is cut at points in time that follow one another. Each phase runs from the previous
+point to its own, so a generation's phases add up to its end-to-end time exactly. Means add up across
+phases; p95s do not:
+
+| Phase | From → to | Source of the second point |
+|---|---|---|
+| Project / Create, then the design request is sent | task start → `POST /design-runs` sent | Locust |
+| Design / Create (API: request analysis), only when it asks questions | → its response | Locust |
+| needs_input reaches the client, answers sent, only when it asks questions | → `POST .../answers` sent | Locust |
+| Design request until its job is enqueued: Answers' screening, or, with no questions, all of Create (it enqueues before it responds) | → RQ `enqueued_at` | Redis |
+| **Design queue wait** | → RQ `started_at` (a design worker took it) | Redis |
+| **Design worker execution** | → `design_runs.completed_at` | Postgres |
+| **Design completion until the client sees it** | → the locustfile's `Design / Completion` event | Locust |
+| Compilation / Create until its job row exists | → `jobs.created_at` | Postgres |
+| **Compilation queue wait** | → `jobs.started_at` (the compile-worker claimed it) | Postgres |
+| **Compilation worker execution** | → `compilations.completed_at` | Postgres |
+| **Compilation completion until the client sees it** | → `Compilation / Completion` event | Locust |
+| Download and ZIP check | → end of the task | Locust |
+
+The client, Postgres, Redis and the workers run on one Docker host and read one clock. A generation
+counts only if it succeeded and every point was found. `summary.md` says how many were left out and
+which point they were missing. RQ deletes a finished job's hash 500 s after the job ends, so
+`run.sh` samples Redis every 20 s.
+
 ## Pass criteria
 
 BE-19's targets, agreed between Backend and DevOps. `summarize.py` checks them for each mode
@@ -186,6 +222,62 @@ live run.
 
 These targets replaced the interim 240-request floor (from Backend's migration test, never a load
 target), and `PERF_MIN_REQUESTS` with it: `run.sh` now refuses that variable.
+
+## Pin moved to Backend `dbd16aa`, and the first phase breakdown (13 Dec 2026)
+
+`sources.env` now pins Backend `dbd16aa`: #126's merge, on top of #105 (`c76042f`) and #117
+(`43b8579`). The release pin (`devops/release/sources.env`) is unchanged. The official baseline at
+this pin is `perf.yml`'s `full` run on a GitHub runner (see "Official acceptance run"), not recorded yet.
+
+**DevOps's `ai/` tree (`6c6947f`) still has no `screen_spec`.** So at this pin every compilation gets a
+503 (run 1 below) until AI's tree arrives through main (#96). The smoke run below used origin/AI's
+`ai/` tree (`56ff55e`), put in a throwaway worktree for this one run (`environment.txt`: "with local
+changes").
+
+**`20261213T165900Z-short`: a smoke run on a laptop, not official and not acceptance: PASSED.** Contention
+check on: no other container on the Docker host before or after either mode (12 CPUs, load average
+2.5 to 5.7). 3 users, 120 s per mode, the autoscaler reached 2 workers of each kind in both modes.
+
+| | SSE | Polling |
+|---|---:|---:|
+| API p95 (≤ 500 ms) | 116 ms | 84 ms |
+| End-to-end p50 / p95 (≤ 30 s) | 11.78 s / 17.99 s | 10.48 s / 16.97 s |
+| Errors | 0 of 325 | 0 of 475 |
+| SSE | 52 streams, 26 completions, 0 failed, 26 reconnects verified | n/a |
+| Generations completed, failed jobs | 26, 0 | 28, 0 |
+
+Where the time goes (means; all 26 and 28 generations had every timestamp). The fake pipeline asks no
+questions at this pin, so `Design / Create` enqueues the design job itself. The run's own `summary.md`
+was written before the fix for that case, which showed a −7 ms "Answers" phase. This table is the fixed
+`summarize.py` on the same files:
+
+| Phase | SSE | Polling | SSE − polling |
+|---|---:|---:|---:|
+| Project / Create, then the design request is sent | 42 ms | 44 ms | −1 ms |
+| Design / Create until its job is enqueued | 378 ms | 57 ms | +321 ms |
+| Design queue wait | 895 ms | 594 ms | +302 ms |
+| Design worker execution | 5.91 s | 5.30 s | +611 ms |
+| Design completion until the client sees it | 316 ms | 463 ms | **−147 ms** |
+| Compilation / Create until its job row exists | 11 ms | 9 ms | +1 ms |
+| Compilation queue wait | 1.38 s | 1.25 s | +130 ms |
+| Compilation worker execution | 3.41 s | 2.98 s | +429 ms |
+| Compilation completion until the client sees it (polled) | 577 ms | 473 ms | +104 ms |
+| Download and ZIP check | 65 ms | 43 ms | +22 ms |
+| **End-to-end** | **12.99 s** | **11.22 s** | **+1.77 s** |
+
+What this smoke run says about the gap, at 3 users only:
+
+- **Delivery is not the cause.** SSE shows a finished design to the client 147 ms sooner than polling
+  (316 ms against 463 ms). That matches the server's 0.5 s check against the client's 1 s poll.
+- **Part of the gap is run order.** SSE runs first, on a stack that has just started. Its generations
+  that started in the first 30 s averaged 18.58 s end to end against 11.66 s for the rest. For polling
+  it was 12.34 s against 10.85 s. `Design / Create`'s p95 was 3.00 s in SSE mode against 126 ms in
+  polling, and the api peaked at 103% CPU in SSE mode against 46% in polling. Leaving out the first 30 s
+  of each mode, SSE is about 0.8 s slower than polling, not 1.8 s.
+- **The rest is server-side execution, not the client.** Worker execution and queue waits are longer in
+  SSE mode, and the api's mean CPU was 34% in SSE mode against 14% in polling (it re-reads each open
+  stream's run every 0.5 s). Whether this is what made the 12 Dec gap about 4 s at 10 users needs the
+  `full` load on a runner. Its `summary.md` now carries the same table.
 
 ## Runs with BE-19's targets (12 Dec 2026)
 
@@ -254,13 +346,16 @@ each kind, the same load), design took 23.5 s p50 in SSE mode against 19.3 s in 
 end-to-end p95 was 31.13 s against 26.55 s. The design worker was saturated in both modes, so the extra
 time may be what serving the streams costs the worker or the api, or how the locustfile times an SSE
 completion against a polled one. Run 3 doesn't settle it (the host was shared). Backend: is this
-expected, and is it in the server or in the measurement?
+expected, and is it in the server or in the measurement? **13 Dec:** each summary now has a phase
+breakdown ("Where the time goes"). The first smoke run with it (above) puts the difference in server-side
+execution and in SSE running first on a cold stack, not in delivery. The `full` run on a runner is
+what can confirm this at 10 users.
 
 ## Baseline (done-when evidence, the 5-user profile before the targets)
 
 This is the evidence for "BE-19 runs against it". Its profile (SSE, 5 users, 180 s, the 240-request
-floor) is no longer `full`, so later runs are not compared with it. The new baseline is recorded when
-`sources.env` moves past #105.
+floor) is no longer `full`, so later runs are not compared with it. `sources.env` moved past #105 on
+13 Dec (`dbd16aa`). The new baseline is `perf.yml`'s first `full` run at that pin.
 
 Run `20261208T170158Z-full`, 8 Dec 2026:
 

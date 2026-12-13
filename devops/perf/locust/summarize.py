@@ -90,10 +90,13 @@ def mem_mib(text: str) -> float:
 # Means add up across phases; percentiles do not.
 PHASES = [
     ("client", "Project / Create, then the design request is sent", "design_create_start"),
-    ("api", "Design / Create (API: request analysis, synchronous)", "design_create_end"),
+    # When the API asks no questions, Design / Create enqueues the design job itself, before it answers:
+    # the next two points are then absent and the phase after them runs from the request to the enqueue.
+    ("api", "Design / Create (API: request analysis; only when it asks questions)", "design_create_end"),
     ("client", "needs_input reaches the client, answers sent (SSE: first stream; polling: first poll)",
      "answers_start"),
-    ("api", "Design / Answers until the design job is enqueued (screening)", "design_enqueued"),
+    ("api", "Design request until its job is enqueued (Answers' screening, or all of Create's analysis "
+     "when no questions)", "design_enqueued"),
     ("queue", "Design queue wait (RQ: enqueued until a worker starts it)", "design_started"),
     ("worker", "Design worker execution (until `completed` is committed)", "design_completed"),
     ("notify", "Design completion until the client sees it (SSE `done` event / a status poll)",
@@ -170,7 +173,9 @@ def breakdown(out: str, generations: list[dict]) -> dict:
             "e2e_end": gen.get("e2e_ended_at"),
         }
         # A run the API answered without questions has no answers step: that phase is simply absent.
-        optional = {"answers_start"} if gen.get("design_answers") is None else set()
+        optional = {"design_create_end", "answers_start"} if gen.get("design_answers") is None else set()
+        if optional:
+            points["design_create_end"] = points["answers_start"] = None
         absent = [k for k, v in points.items() if v is None and k not in optional]
         if absent:
             for k in absent:
