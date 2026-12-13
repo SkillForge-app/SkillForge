@@ -32,6 +32,11 @@ from backend.app.pipeline.prequeue_analysis import prequeue_analysis
 from backend.app.queues import skills_queue
 from backend.app.core.config import settings
 from backend.app.core.trace_context import capture_trace_context
+from backend.app.core.load_test_safety import (
+    UnsafeLoadTestEnvironment,
+    load_test_metadata,
+)
+
 from backend.app.services.queue_failure import handle_queue_failure
 from backend.app.schemas.design_runs import (
     DesignRunAnswers,
@@ -153,12 +158,20 @@ def create_design_run(
     payload: DesignRunCreate,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    pipeline: DesignPipeline = Depends(pipeline_dependency),
 ):
     """Create a design run and enqueue its execution in RQ."""
     require_project_access(db, payload.project_id, user)
 
+    try:
+        safety_metadata = load_test_metadata()
+    except UnsafeLoadTestEnvironment:
+        raise HTTPException(
+            status_code=503,
+            detail="Unsafe load testing configuration",
+        ) from None
+
     enforce_user_quota(user.id)
+    pipeline = pipeline_dependency()
 
     outcome = prequeue_analysis(
         pipeline,
@@ -197,7 +210,10 @@ def create_design_run(
             str(run.id),
             job_id=run.queue_job_id,
             job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
-            meta={"trace_context": capture_trace_context()},
+            meta={
+                "trace_context": capture_trace_context(),
+                **safety_metadata,
+            },
             on_failure=handle_queue_failure,
         )
     except Exception:
@@ -291,7 +307,6 @@ def answer_design_run(
     payload: DesignRunAnswers,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    pipeline: DesignPipeline = Depends(pipeline_dependency),
 ):
     """Submit answers and enqueue continuation of the design run in RQ."""
     run = _get_run(db, run_id, user)
@@ -319,7 +334,16 @@ def answer_design_run(
             detail=f"Answers to questions that were not asked: {', '.join(unknown)}",
         )
 
+    try:
+        safety_metadata = load_test_metadata()
+    except UnsafeLoadTestEnvironment:
+        raise HTTPException(
+            status_code=503,
+            detail="Unsafe load testing configuration",
+        ) from None
+
     enforce_user_quota(user.id)
+    pipeline = pipeline_dependency()
 
     previous_analysis = run.analyzed
     previous_conditions = list(run.safety_conditions or [])
@@ -409,7 +433,10 @@ def answer_design_run(
             [],
             job_id=queue_job_id,
             job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
-            meta={"trace_context": capture_trace_context()},
+            meta={
+                "trace_context": capture_trace_context(),
+                **safety_metadata,
+            },
             on_failure=handle_queue_failure,
         )
     except Exception:
