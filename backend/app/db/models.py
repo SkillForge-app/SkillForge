@@ -688,6 +688,13 @@ class SkillVersion(Base):
         server_default=text("CURRENT_TIMESTAMP"),
     )
 
+    retention_successful: Mapped[bool | None] = mapped_column(
+        nullable=True,
+    )
+    retention_in_use: Mapped[bool | None] = mapped_column(
+        nullable=True,
+    )
+
     __table_args__ = (
         UniqueConstraint(
             "skill_id", "version_number",
@@ -720,7 +727,43 @@ class Package(Base):
         server_default=text("CURRENT_TIMESTAMP"),
     )
 
+    deletion_status: Mapped[str] = mapped_column(
+        String(30), nullable=False,
+        server_default=text("'active'"),
+    )
+    pending_deletion_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+    )
+    deletion_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"),
+    )
+
     __table_args__ = (
+        CheckConstraint(
+            "deletion_status IN ('active', 'pending_deletion', 'deleted')",
+            name="chk_registry_package_deletion_status",
+        ),
+        CheckConstraint(
+            "deletion_attempts >= 0",
+            name="chk_registry_package_deletion_attempts",
+        ),
+        CheckConstraint(
+            "(deletion_status = 'active' AND pending_deletion_at IS NULL "
+            "AND deleted_at IS NULL) OR "
+            "(deletion_status = 'pending_deletion' "
+            "AND pending_deletion_at IS NOT NULL AND deleted_at IS NULL) OR "
+            "(deletion_status = 'deleted' "
+            "AND pending_deletion_at IS NOT NULL "
+            "AND deleted_at >= pending_deletion_at AND deleted_at IS NOT NULL)",
+            name="chk_registry_package_deletion_dates",
+        ),
+        Index(
+            "idx_registry_package_deletion_status",
+            "deletion_status",
+        ),
         UniqueConstraint(
             "skill_version_id", "target_platform",
             name="uq_package_version_platform",
