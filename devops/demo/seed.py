@@ -13,11 +13,15 @@ MODE:
           ai-engineer, marketing-strategist) gets that SkillSpec as version 1, checked by
           Backend's own validator (a 422 is reported, not hidden)
   check   (demo.sh status) exit 0 if "SkillForge demo" is there, 1 if not; creates nothing
+  token   (devops/compose/integration-check.sh) signs in as the account and prints only its access
+          token on stdout, for a caller that talks to the API itself; creates no project
 
 Account: SEED_DEMO_EMAIL (default demo@example.com) with SEED_DEMO_PASSWORD, logged in, or
 registered on the first run. A Backend with login keeps projects private to their owner, so the
 seed belongs to the demo account: sign in to the web app as it. Without SEED_DEMO_PASSWORD (check
 only) it asks without a token, which only a Backend without login answers.
+
+Messages go to stderr, so stdout carries only what a mode returns (token's token).
 
 Idempotent: a project with the same name is not created again, and a project that already has a
 version gets no new one. Exit 0 when everything is there, 1 when anything could not be loaded.
@@ -41,7 +45,7 @@ TOKEN = ""
 
 
 def say(message: str) -> None:
-    print(f"seed: {message}", flush=True)
+    print(f"seed: {message}", file=sys.stderr, flush=True)
 
 
 def call(method: str, path: str, body: dict | None = None) -> object:
@@ -134,8 +138,8 @@ def seed_skills(existing: dict[str, dict]) -> int:
 
 def main(mode: str) -> int:
     global TOKEN
-    if mode not in ("base", "skills", "check"):
-        raise SystemExit(f"seed: ERROR: unknown mode {mode!r} (base, skills, check)")
+    if mode not in ("base", "skills", "check", "token"):
+        raise SystemExit(f"seed: ERROR: unknown mode {mode!r} (base, skills, check, token)")
     email = os.environ.get("SEED_DEMO_EMAIL") or "demo@example.com"
     password = os.environ.get("SEED_DEMO_PASSWORD", "")
     if password:
@@ -144,6 +148,9 @@ def main(mode: str) -> int:
         TOKEN = sign_in(email, password)
     elif mode != "check":
         raise SystemExit("seed: ERROR: SEED_DEMO_PASSWORD is not set (demo.sh sets it)")
+    if mode == "token":
+        print(TOKEN)
+        return 0
 
     existing = projects()
     if mode == "check":
