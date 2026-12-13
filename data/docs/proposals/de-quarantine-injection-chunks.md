@@ -119,6 +119,18 @@ Both views stop showing the page at once and its chunks stay in the table. But i
 - **For Backend to know:** the functions run with the rights of whoever **owns** them, so the migration should give them an owner that is **not a
   superuser** and can only write these tables. `decided_by` is text the caller writes: the audit does not record which database login made the call.
 
+## The trigger on `chunks` (DevOps, 13 December 2026, request #118)
+
+- **Decision (DevOps, 13 December):** the trigger function `knowledge.refuse_quarantined_chunk()` is **`SECURITY DEFINER`**, with `SET search_path = knowledge, pg_temp`,
+  and `PUBLIC` cannot execute it. **No role gets `SELECT` on `quarantine_blocks`.** Why: the crawler's role writes `knowledge.chunks`, and the trigger
+  reads `quarantine_blocks` when that role inserts. Without this, the insert of an ordinary chunk fails with "permission denied for table quarantine_blocks", or the
+  crawler would need a right on a table that holds the block list.
+- **Owner:** the function has the **same owner as the tables** (the migration's role, not a superuser). It runs with that role's rights, so that role is the only one
+  that needs to read `quarantine_blocks` for it.
+- **The four quarantine tables, by name** (for DevOps to leave out of the grants in `db-init.sh`): `knowledge.quarantine_blocks`, `knowledge.quarantine_reviews`,
+  `knowledge.chunk_quarantine`, `knowledge.quarantine_findings`. A role that may write `chunks` must have no right on any of them.
+- **Tested:** see the end of "Tested" below: written on 13 December **without PostgreSQL** (not tried yet).
+
 ## Proposed SQL
 
 ```sql
@@ -370,7 +382,8 @@ RETURNS SETOF knowledge.quarantine_blocks LANGUAGE sql STABLE AS $$
            WHERE extract(isodow FROM day) NOT IN (5, 6)) > 2
 $$;
 
-CREATE FUNCTION knowledge.refuse_quarantined_chunk() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION knowledge.refuse_quarantined_chunk() RETURNS trigger LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = knowledge, pg_temp AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM knowledge.quarantine_blocks b
                WHERE b.content_hash = NEW.content_hash AND b.status <> 'false_positive') THEN
@@ -381,6 +394,9 @@ END
 $$;
 CREATE TRIGGER chunks_refuse_quarantined BEFORE INSERT OR UPDATE OF content_hash, text ON knowledge.chunks
     FOR EACH ROW EXECUTE FUNCTION knowledge.refuse_quarantined_chunk();
+-- DevOps, 13 December: a role that writes `chunks` (the crawler) has no right on the quarantine tables, so the trigger reads
+-- `quarantine_blocks` with its owner's rights. A trigger function needs no EXECUTE right at firing time, so this does not stop the trigger.
+REVOKE EXECUTE ON FUNCTION knowledge.refuse_quarantined_chunk() FROM PUBLIC;
 
 REVOKE ALL ON knowledge.quarantine_findings FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION knowledge.quarantine_content(text, jsonb, text), knowledge.confirm_quarantined(text, text, text),
@@ -441,6 +457,14 @@ PostgreSQL 18 locally, on temporary databases created and dropped by the tests; 
 - **What changed in the 60 checks:** the form of the calls (new signatures), and a "refused" check no longer accepts "no such function" or a syntax error as a
   refusal. The labels and conditions are the same.
 - **Not tried:** a role that is granted the rights; more than two sessions; the real screening job (not written), so the findings come from the tests.
+
+### The trigger as `SECURITY DEFINER` (13 December 2026)
+
+Tests added to `data/tests/test_quarantine_concurrency.py`: a role like the crawler's (`SELECT, INSERT, UPDATE, DELETE` on `chunks` and `documents`, nothing on the
+quarantine tables) inserts an ordinary chunk, is refused a blocked one with the trigger's own message (`chunk text ... is quarantined`), and cannot read
+`quarantine_blocks`; `PUBLIC` cannot execute the trigger function; its owner is the owner of `chunks`. One old test changed: the one that listed the
+`SECURITY DEFINER` functions now lists three (with the search path of each). **Not tried:** none of this has been run on PostgreSQL yet (the machine had too little
+memory for Docker), so it is **not known** that the new tests fail on the old SQL or pass on the new one, nor that the old tests still pass.
 
 **The sections below are the record of versions 5 and 3**; where they say a test or the table is missing, version 6 above counts.
 

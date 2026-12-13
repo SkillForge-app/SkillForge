@@ -459,12 +459,69 @@ def test_another_role_cannot_call_the_two_decisions(connect, call):
     assert state(observer)["status"] == ["pending"] and state(observer)["decisions"] == []
 
 
-def test_only_the_two_decisions_run_with_the_owners_rights_and_their_search_path_is_fixed(connect):
+def test_only_the_two_decisions_and_the_chunk_trigger_run_with_the_owners_rights_and_their_search_path_is_fixed(connect):
     observer = connect(autocommit=True)
     rows = observer.execute("SELECT p.proname, p.prosecdef, p.proconfig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
                             "WHERE n.nspname = 'knowledge' AND p.proname LIKE '%quarantine%' ORDER BY p.proname").fetchall()
     definer = {name: config for name, is_definer, config in rows if is_definer}
-    assert definer == {name: ["search_path=pg_catalog, knowledge, pg_temp"] for name in ("confirm_quarantined", "release_quarantined")}
+    assert definer == {
+        "confirm_quarantined": ["search_path=pg_catalog, knowledge, pg_temp"],
+        "release_quarantined": ["search_path=pg_catalog, knowledge, pg_temp"],
+        "refuse_quarantined_chunk": ["search_path=knowledge, pg_temp"],       # DevOps, 13 December (#118)
+    }
+
+
+# ------------------------------------------------------------------ (g) a role that writes chunks and has no right on the quarantine tables
+TRIGGER = "knowledge.refuse_quarantined_chunk()"
+NEW_CHUNK = ("INSERT INTO knowledge.chunks (chunk_id, document_id, chunk_index, text, content_hash, chunk_config, chunk_config_hash) "
+             "VALUES (%s, (SELECT id FROM knowledge.documents ORDER BY title LIMIT 1), 5, %s, %s, jsonb_build_object('size', 180, "
+             "'overlap', 20, 'splitter', 's', 'pipeline_version', 'test', 'extract_fingerprint', repeat('0', 64)), 'config')")
+
+
+def as_crawler_like(connect) -> psycopg.Connection:
+    """A role like skillforge_crawler: DML on chunks (and SELECT on documents for the key), nothing on the quarantine tables.
+    Made inside the session's transaction (and the grants too), so it is gone at the rollback and the cluster keeps no role."""
+    session = connect()
+    role = f"q_crawler_{uuid.uuid4().hex[:8]}"
+    session.execute(f"CREATE ROLE {role} NOLOGIN")
+    session.execute(f"GRANT USAGE ON SCHEMA knowledge TO {role}")
+    session.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge.chunks TO {role}")
+    session.execute(f"GRANT SELECT ON knowledge.documents TO {role}")
+    session.execute(f"SET LOCAL ROLE {role}")
+    return session
+
+
+def test_a_role_with_no_right_on_the_quarantine_tables_can_insert_an_ordinary_chunk(connect):
+    quarantined(connect)
+    session = as_crawler_like(connect)
+    session.execute(NEW_CHUNK, ("example.org-new", "an ordinary sentence", "c" * 64))
+    assert one(session, "SELECT count(*) FROM knowledge.chunks WHERE content_hash = '" + "c" * 64 + "'") == 1
+    session.rollback()
+
+
+def test_the_same_role_is_refused_a_quarantined_chunk_with_the_triggers_own_message(connect):
+    quarantined(connect)
+    session = as_crawler_like(connect)
+    with pytest.raises(psycopg.Error, match="is quarantined") as refused:
+        session.execute(NEW_CHUNK, ("example.org-blocked", "a flagged sentence", HASH))
+    assert refused.value.sqlstate == "P0001", "the trigger's RAISE EXCEPTION, not a missing right"
+    session.rollback()
+
+
+def test_the_same_role_cannot_read_the_block_list_directly(connect):
+    quarantined(connect)
+    session = as_crawler_like(connect)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        session.execute("SELECT * FROM knowledge.quarantine_blocks")
+    session.rollback()
+
+
+def test_public_cannot_execute_the_chunk_trigger_and_its_owner_owns_the_chunks_table(connect):
+    observer = connect(autocommit=True)
+    assert one(observer, f"SELECT NOT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a "
+                         f"WHERE p.oid = '{TRIGGER}'::regprocedure AND a.grantee = 0)"), "PUBLIC can execute it"
+    assert one(observer, f"SELECT (SELECT proowner FROM pg_proc WHERE oid = '{TRIGGER}'::regprocedure) = "
+                         "(SELECT relowner FROM pg_class WHERE oid = 'knowledge.chunks'::regclass)")
 
 
 def test_two_reviewer_sessions_releasing_at_once_still_only_one_succeeds(connect):
