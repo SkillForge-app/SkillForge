@@ -4,17 +4,25 @@ This is where Backend's BE-19 load test (Locust and SSE, `backend/performance/`)
 sized for load. The stack runs in fake LLM mode, with Prometheus and Grafana. It uses Docker on a laptop
 or on a GitHub runner, and needs no cloud.
 
-**Done when: BE-19 runs against it.** It did, on 8 Dec 2026. The baseline is below.
+**Done when: BE-19 runs against it.** It did, on 8 Dec 2026. Since then the run also checks **BE-19's
+agreed targets** (10 users for 5 minutes, API p95 ≤ 500 ms, end-to-end p95 ≤ 30 s, errors < 1%, no SSE
+failures, no failed jobs; see "Pass criteria") and exits non-zero when any is missed. **All numbers here
+are with Fake AI only.**
+
+**The official BE-19 acceptance run is `perf.yml`'s `full` on a GitHub runner**, not a laptop run (see
+"Official acceptance run"). A laptop runs the same load to find problems early, but its numbers are
+never the acceptance result.
 
 | File | What it is |
 |---|---|
-| `compose.perf.yaml` | An overlay on the root `compose.yaml`, which it never edits. It sets resource limits, forces fake mode, isolates the network, and adds Prometheus, Grafana and Locust |
-| `run.sh` | One run, start to finish: build, start, wait until healthy, check fake mode, run the load, check again, summarize, tear down |
+| `compose.perf.yaml` | An overlay on the root `compose.yaml`, which it never edits. It sets resource limits, forces fake mode, switches on BE-19's server-side load-test guard, isolates the network, and adds Prometheus, Grafana and Locust |
+| `compose.perf-autoscale.yaml` | Lets OPS-20's autoscaler (`devops/autoscale/`, unchanged) scale this stack's two workers, with OPS-20's limits. See "How it is sized" |
+| `run.sh` | One run, start to finish: build, start, wait until healthy, check fake mode, then per mode (SSE, then polling) run the load, check jobs and fake mode, summarize; tear down |
 | `fake_check.py` | The fake-mode check. It runs inside the api, worker and compile-worker containers |
 | `sources.env` | The pinned `backend/` commit (full SHA), pinned the same way as `devops/release/sources.env` |
 | `locust.Dockerfile` | Locust from Backend's lock (the `performance` group, hash-checked), plus the pinned locustfile |
 | `locust/perf_listener.py` | Loaded next to the locustfile. It counts HTTP requests apart from the locustfile's synthetic `FLOW` events |
-| `locust/summarize.py` | After the load: saves Prometheus query results, writes the summary, gives the verdict |
+| `locust/summarize.py` | After each mode's load: saves Prometheus query results, writes the mode's summary, checks BE-19's targets (`TARGETS`) |
 | `prometheus.yml`, `grafana/` | 5-second scrapes of the api's `/metrics` and the RQ queue; the "SkillForge performance" dashboard |
 | `perf.env` | Compose settings, used **instead of** your `.env`, so a local `.env` never changes a perf run |
 | `.github/workflows/perf.yml` | The same run on a GitHub runner, started by hand |
@@ -22,8 +30,8 @@ or on a GitHub runner, and needs no cloud.
 ## Run it
 
 ```bash
-bash devops/perf/run.sh            # full profile (the baseline's), about 8 minutes with built images
-bash devops/perf/run.sh short      # short profile (the one CI runs)
+bash devops/perf/run.sh            # full: BE-19's load, ~20 min built; official only on a runner (perf.yml)
+bash devops/perf/run.sh short      # short profile: a smoke run (the one CI runs by default)
 PERF_KEEP=1 bash devops/perf/run.sh   # leave the stack up afterwards; Grafana: http://127.0.0.1:3002
 bash devops/perf/run.sh down       # stop a kept stack and delete its data volumes
 ```
@@ -33,20 +41,24 @@ is installed on the host. The first run builds the images and downloads the embe
 66 MB, sha256-checked), which takes about 10 more minutes. After that the images and the model are
 cached.
 
-`run.sh` exits 0 only when the run met the **pass criteria** below. Each run's files go to
-`devops/perf/results/<UTC time>-<profile>/`, which git ignores (BE-19 says raw reports stay out of git):
+`run.sh` exits 0 only when **every mode met every target** in "Pass criteria" below. Each run's files go
+to `devops/perf/results/<UTC time>-<profile>/`, which git ignores (BE-19 says raw reports stay out of
+git). The run's own files are at the top; each mode has a folder of its own (`sse/`, `polling/`):
 
 | File | Contents |
 |---|---|
-| `summary.md`, `summary.json` | The numbers and the checks. Copy from here into the baseline table |
-| `verdict.txt` | `PASSED` or `FAILED`, with each condition |
-| `environment.txt` | Profile, DevOps commit, backend ref, `ai/` tree, host CPUs and memory, Docker version |
-| `fake-check.txt` | The fake-mode check, before and after the load |
-| `locust_stats.csv`, `locust_stats_history.csv`, `locust_failures.csv`, `locust_exceptions.csv`, `locust.html`, `locust.log` | Locust's own reports |
-| `run.json` | HTTP-only, per-request, per-flow and SSE statistics, plus the run window |
-| `prometheus/*.json` | Raw query results for the run window: requests by status, server p50/p95 (overall and per route), RPS and p95 over time, queue depth |
-| `docker-stats.csv` | CPU and memory of every container, every 5 s during the load |
-| `job-integrity.txt` | Design runs, compilations and jobs by status after the queues drained |
+| `summary.md` | Both modes' summaries, one after the other, under the run's verdict. Copy from here into the baseline table |
+| `verdict.txt` | `PASSED` or `FAILED`, whether it was BE-19 acceptance, and each mode's conditions |
+| `environment.txt` | Profile, modes, DevOps commit, backend ref, `ai/` tree, host CPUs and memory, Docker version |
+| `fake-check.txt` | The fake-mode check, before the load and after each mode |
+| `<mode>/contention.txt` | Other containers on the Docker host, their CPU, and the host's load average, before and after the mode's load. Any other container marks the run "not official, rerun alone" in `verdict.txt` and `summary.md` |
+| `<mode>/summary.md`, `<mode>/summary.json` | That mode's targets (required, measured, met) and numbers |
+| `<mode>/locust_stats.csv`, `locust_stats_history.csv`, `locust_failures.csv`, `locust_exceptions.csv`, `locust.html`, `locust.log` | Locust's own reports |
+| `<mode>/run.json` | HTTP-only, per-request, per-flow and SSE statistics, plus the run window |
+| `<mode>/prometheus/*.json` | Raw query results for the mode's window: requests by status, server p50/p95 (overall and per route), RPS and p95 over time, queue depth |
+| `<mode>/docker-stats.csv` | CPU and memory of every container (every worker replica), every 5 s during the mode's load |
+| `<mode>/autoscaler.log` | The autoscaler's decisions during the mode (JSON lines): scale-ups and scale-downs, configuration checks, errors |
+| `<mode>/job-integrity.txt` | The mode's design runs, compilations and jobs (created during it) by status, after the queues drained |
 
 ## How it is isolated
 
@@ -55,10 +67,12 @@ cached.
     `PACKAGE_STORAGE_ENABLED=false` as literal values on `migrate`, `api`, `worker` and `compile-worker`.
     No shell variable and no `.env` can change them. The worker gets no OpenRouter secret at all
     (`secrets: !reset []`), and `run.sh` drops any `*_API_KEY` from its own environment.
-  - **Verified.** Before Locust starts, and again after it, `fake_check.py` runs inside the api, the
-    worker and the compile-worker. It checks the settings in every process of the container, including
-    what the image entrypoint exported. It checks that no `*_API_KEY` is set anywhere and that no secret
-    file is non-empty. It checks the objects Backend and AI actually build:
+  - **Verified.** Before Locust starts, and again after it, `fake_check.py` runs inside the api and every
+    running worker and compile-worker replica. A replica the autoscaler starts and stops within a mode is
+    not checked itself, but it has the checked replicas' configuration: the autoscaler only scales when
+    the configuration hashes match. `fake_check.py` checks the settings in every process of the
+    container, including what the image entrypoint exported. It checks that no `*_API_KEY` is set
+    anywhere and that no secret file is non-empty. It checks the objects Backend and AI actually build:
     `core_adapter.get_pipeline()` must be `FakePipeline` and `core.llm.gateway.get_gateway()` must be
     `FakeGateway`. It also checks the worker's startup line, `LLM mode FAKE`.
   - **Refuses.** If any check fails, `run.sh` stops and starts no load. There is no live mode and no
@@ -77,17 +91,41 @@ cached.
 - **BE-19's own target guard is kept as written.** The locustfile accepts only `http://127.0.0.1:8019`.
   The perf api listens on port 8019, and Locust shares the api's network namespace, so `127.0.0.1:8019`
   is the api itself: no proxy and no extra hop. None of Backend's code is changed.
+- **BE-19's server-side guard is switched on.** Since Backend #105, Locust first asks the api's
+  `/internal/load-test-safety` and stops (exit 1) unless the api has `APP_ENV=test`,
+  `SKILLFORGE_LOAD_TEST=1` and fake mode. The api then refuses (503) any request marked
+  `X-SkillForge-Load-Test` without them, and the design worker re-checks them before running a job
+  queued in load-test mode. `compose.perf.yaml` sets `APP_ENV=test` and `SKILLFORGE_LOAD_TEST=1` as
+  literal values on the api, the worker and the compile-worker (`x-load-test`), on this stack only. A
+  `backend/` pinned before #105 ignores them; in Backend, `APP_ENV=test` changes nothing else (only
+  `production` does).
+- **Tracing is set, not defaulted.** Backend #105 turned tracing off unless `OTEL_ENABLED=true`. The
+  stack sets `OTEL_ENABLED=false` on the api and both workers, the same as `compose.yaml` today (which
+  does not set it). `compose.yaml` stays at false until there is a collector to send spans to. When it
+  changes, change it here in the same PR and record a new baseline: spans cost CPU on the api and
+  workers.
+- **The autoscaler has the Docker socket.** That is OPS-20's trust boundary, unchanged
+  (`devops/autoscale/README.md`): it runs none of Backend's or AI's code, publishes no port, and only
+  runs `docker compose up --scale` for the two worker services. On this stack it reads `perf.env` and
+  the repo read-only, and gets no provider key (its compose secret is empty).
 
 ## How it is sized
 
 These are fixed limits, with no swap, so runs are comparable. Change them only in a PR that also
 records a new baseline.
 
+The two workers are scaled the way production is designed: OPS-20's autoscaler (`devops/autoscale/`)
+runs in the stack with OPS-20's own limits, and BE-19's 30 s end-to-end target was set with it. Each
+mode starts at one replica of each (`run.sh` scales them back down before the mode). Each mode's
+summary says the most replicas reached, and fails if the autoscaler logged a scale error or a
+configuration mismatch.
+
 | Service | CPUs | Memory | Note |
 |---|---:|---:|---|
 | api | 1.0 | 1 GiB | one uvicorn process, port 8019 |
-| worker (RQ: design runs) | 1.0 | 2 GiB | one worker |
-| compile-worker | 1.0 | 1 GiB | one worker |
+| worker (RQ: design runs) | 1.0 per replica | 2 GiB per replica | 1 to 6 replicas (autoscaler) |
+| compile-worker | 1.0 per replica | 1 GiB per replica | 1 to 5 replicas (autoscaler) |
+| autoscaler | 0.5 | 128 MiB | OPS-20's, scaling every 5 s from queue wait |
 | postgres | 1.0 | 1 GiB | |
 | redis | 0.5 | 256 MiB | |
 | locust | 1.0 | 512 MiB | |
@@ -95,48 +133,134 @@ records a new baseline.
 | grafana | 1.0 | 512 MiB | its first start takes about 95 s; idle afterwards |
 | redis-exporter | 0.25 | 32 MiB | |
 
-All the limits add up to 7.25 CPUs, but they are caps, not reservations: during the load the containers
-used about 2.4 CPUs between them. The api and both workers fit on a 4-vCPU GitHub runner
-(`ubuntu-24.04`) without contention.
+The limits are caps, not reservations. With one replica of each worker they add up to 7.75 CPUs, and
+with the autoscaler's maximum (6 + 5 replicas) to 16.75. What a run actually reached is in its
+summary. On a 4-vCPU GitHub runner (`ubuntu-24.04`) more than a few replicas compete for CPU, so a
+runner's numbers are its own baseline, not the laptop's.
 
 ## Profiles
 
-| Profile | Mode | Users | Spawn rate | Run time | Stop timeout | Used for |
+| Profile | Modes, one after the other | Users | Spawn rate | Run time per mode | Stop timeout | Used for |
 |---|---|---:|---:|---:|---:|---|
-| `full` | SSE | 5 | 1/s | 180 s | 150 s | The baseline; Backend's "SSE 5 users" run, same settings |
-| `short` | SSE | 3 | 1/s | 120 s | 150 s | CI (`perf.yml`); 120 s leaves margin over the 240-request floor on a slower runner (90 s gave 281 here) |
+| `full` | SSE, then polling | 10 | 1/s | 300 s | 150 s | **BE-19 acceptance**: the agreed load, 10 users for 5 minutes |
+| `short` | SSE, then polling | 3 | 1/s | 120 s | 150 s | A smoke run (CI's default input): the same targets on a smaller load, **not** acceptance |
 
-SSE mode is the default because it covers more than polling: the locustfile drops every stream after
-its first event and resumes with `Last-Event-ID`. It then checks that the streamed progress equals the
-final snapshot. `PERF_MODE=polling`, `PERF_USERS`, `PERF_SPAWN_RATE`, `PERF_RUN_TIME` and
-`PERF_BACKEND_REF` override a profile, and the run is then labelled `custom`, so it is not compared
-with the baseline by mistake.
+**SSE and polling are measured separately.** Each mode is its own Locust run, with its own results
+folder, Prometheus window, failed-job count and verdict; the queues drain between them. SSE mode covers
+the streams: the locustfile drops every stream after its first event and resumes with `Last-Event-ID`,
+then checks that the streamed progress equals the final snapshot. Polling mode covers the status
+endpoints instead. `PERF_MODE` (one mode only), `PERF_USERS`, `PERF_SPAWN_RATE`, `PERF_RUN_TIME` and
+`PERF_BACKEND_REF` override a profile, and the run is then labelled `custom`: not acceptance, and not
+compared with the baseline by mistake.
 
 ## Pass criteria
 
-This is what `run.sh` checks (exit 0 only if all hold):
+BE-19's targets, agreed between Backend and DevOps. `summarize.py` checks them for each mode
+(`TARGETS`), and `run.sh` exits 0 only if every mode met all of them and fake mode was verified after
+each mode.
 
-- **At least 240 HTTP requests and no failures.** This is an interim floor, not a load target (see
-  the note below). Only real HTTP requests count. The locustfile's `FLOW` events (end-to-end, design and compilation
-  completions) are synthetic and are not counted (BE-19, "Limitations").
-- No failed flows and no Locust exceptions; Locust itself exits 0.
-- In SSE mode, no failed streams, and every completed generation verified its reconnect.
-- At least one generation completed end to end, including a valid ZIP with `CLAUDE.md`.
-- Afterwards, the queues drained within 2 minutes, with no failed design runs, compilations or jobs.
-- Fake mode is verified again after the load.
+| Target | Required | How it is measured |
+|---|---|---|
+| Load | 10 users for 5 minutes, per mode | Locust's user count, and the time from the test's start to its stop (`run.json`) |
+| API p95 | ≤ 500 ms | Locust's client-side p95 over every real HTTP request of the mode. The locustfile's `FLOW` events (end-to-end, design and compilation completions) are synthetic and not counted (BE-19, "Limitations") |
+| End-to-end p95 | ≤ 30 s, **with Fake AI only** | The `Generation / End-to-End` flow: request, design, compilation and a valid ZIP. At least one generation must complete |
+| Errors | < 1% | Failed HTTP requests over all HTTP requests of the mode |
+| SSE failures | 0 (SSE mode) | Failed streams plus failed SSE completions; every completion must also have verified its `Last-Event-ID` reconnect |
+| Failed jobs | 0 | Design runs, compilations and jobs created during the mode with status `failed`, after the queues drained |
 
-> **Where 240 comes from.** The 240 requests with no failures came from Backend's migration test, not
-> from a load target. Nobody chose it as the load this environment must carry. `run.sh` uses it only as
-> an interim floor, so a run that did too little work can't pass. **Backend will confirm the real
-> target**, along with the latency and throughput thresholds BE-19's "Dependency: OPS-13" asks for.
-> When they do:
->
-> - change `PERF_MIN_REQUESTS`'s default in `run.sh`, and the other checks if needed;
-> - update this section in the same PR.
->
-> The baseline below gives the numbers to set the thresholds from.
+Kept from before, also required: the queues drain within 2 minutes after each mode's load; no failed
+generation flows; no Locust exceptions; Locust exits 0. Locust runs with `--exit-code-on-error 0`, so
+a failed request counts against the error-rate target rather than failing the run on its own, but
+Locust still exits non-zero on its own errors and when BE-19's safety preflight refuses to start.
 
-## Baseline (done-when evidence)
+**Only `full`, unchanged, at `sources.env`'s commit, on a GitHub runner, with no other container on
+the host, is the official BE-19 acceptance run** (`verdict.txt`: `official=1`). `full` on a laptop runs
+the same load and checks it the same way, but says "not official". Every other run (`short`, or any
+override, including `PERF_BACKEND_REF`) checks the same latency, error, SSE and job targets, but the
+load it must show is the one it asked for, and `summary.md` and `verdict.txt` say "not BE-19
+acceptance".
+
+**Fake AI only.** The end-to-end target and every number in this file are with Fake AI: they measure
+the API, the queue, the workers and SSE, never a model's latency or cost. They say nothing about a
+live run.
+
+These targets replaced the interim 240-request floor (from Backend's migration test, never a load
+target), and `PERF_MIN_REQUESTS` with it: `run.sh` now refuses that variable.
+
+## Runs with BE-19's targets (12 Dec 2026)
+
+Laptop runs, so none is official (see "Official acceptance run"). Also, `sources.env` still pins
+Backend `cb91c5e`, from before #105. These runs used
+`PERF_BACKEND_REF` set to #105's head, `e8cae4c`, with the `full` load (10 users, 300 s per mode), so they
+are labelled `custom`. Same laptop as the baseline below; Docker Desktop on WSL2, 12 CPUs, 7.6 GiB.
+
+1. **`20261212T021826Z-custom`, with this branch's `ai/` tree (`6c6947f`): FAILED, as it should.**
+   Every `POST /api/v1/compilations` returned 503 (128 of 128 in SSE mode, 162 of 162 in polling).
+   Backend at `e8cae4c` screens every spec before compiling (BE-14, AI-06's `screen_spec`), and this
+   `ai/` tree predates `screen_spec` (AI #95), so the screen is unavailable and Backend fails closed.
+   So a Backend past #105 needs an `ai/` tree from AI `fb02e0d` or later, which arrives here through
+   main (#96, #97). What did work: all 10 users passed #105's safety preflight in both modes, marked
+   requests were accepted, and design runs and SSE streams had no failures.
+2. **`20261212T023417Z-custom`, with AI's `ai/` tree (`6cca453`, origin/AI), put in the working tree
+   for this one local run only (`environment.txt` says "with local changes" and names the committed
+   tree): FAILED, on one target.**
+
+   | Target | SSE | Polling |
+   |---|---:|---:|
+   | Load | 10 users, 324 s | 10 users, 321 s |
+   | API p95 (≤ 500 ms) | 91 ms | 39 ms |
+   | End-to-end p95 (≤ 30 s) | **31.13 s: missed** | 26.55 s |
+   | Errors (< 1%) | 0 of 1,171 | 0 of 3,533 |
+   | SSE failures (0) | 0 of 212 streams and 106 completions; 106 of 106 reconnects verified | n/a |
+   | Failed jobs (0) | 0 | 0 |
+   | Generations completed | 106 | 124 |
+   | Verdict | FAILED | PASSED |
+
+   Where the time goes: the design worker averaged 93% (SSE) and 96% (polling) of its 1-CPU cap, with
+   up to 8 design runs waiting, and design took 23.5 s p50 in SSE mode against 19.3 s in polling. So the
+   queue in front of the single design worker is what pushes SSE's end-to-end p95 past 30 s. The API is
+   far inside its target (server-side p95 63 ms and 39 ms). This run had one fixed worker of each
+   kind. The decision since: no fixed second design worker; the stack runs OPS-20's autoscaler instead,
+   as production is designed (run 3).
+3. **`20261212T212834Z-custom`, with the autoscaler, `e8cae4c` and AI's `ai/` tree (`a60bc18`, origin/AI
+   that day, in the working tree for this run only): FAILED. Not official (shared host); no local rerun:
+   the official run is `perf.yml`'s.** Other sessions' containers shared the Docker host during the whole
+   run. Five were running during the polling load (21:42 UTC), one of them at 134% CPU. Windows' CPU load
+   was 100%, and the Docker VM's 5-minute load average just after the run was 10.6 on 12 CPUs. There was
+   no record at the start of the SSE load; `run.sh` now writes one before and after each mode
+   (`contention.txt`). This table records what happened. It is not a conclusion about the autoscaler:
+
+   | Target | SSE | Polling |
+   |---|---:|---:|
+   | Load | 10 users, 316 s | 10 users, 329 s |
+   | API p95 (≤ 500 ms) | **888 ms: missed** | **1.31 s: missed** |
+   | End-to-end p95 (≤ 30 s) | **80.11 s: missed** | **51.06 s: missed** |
+   | Errors (< 1%) | 0 of 1,514 | 1 of 2,551 (a dropped connection) |
+   | SSE failures (0) | 0 of 182 streams and 91 completions; 91 of 91 reconnects verified | n/a |
+   | Failed jobs (0) | 0 | 0 (1 failed generation flow: the dropped connection) |
+   | Generations completed | 91 | 89 |
+   | Max workers reached (worker / compile-worker) | 6 / 5 | 6 / 5 |
+   | Autoscaler: scale errors, configuration mismatches | none | none |
+   | Verdict | FAILED | FAILED |
+
+   What did work: the autoscaler scaled this stack. Its configuration hashes matched every time, and it
+   went from 1 to 6 design workers and from 1 to 5 compile workers in both modes. It reached 6 design
+   workers within 40 s of the load starting and 5 compile workers within 80 s. Fake mode was verified on
+   every replica after each mode. What it means for the 30 s target is for the official run on a GitHub
+   runner.
+
+**Open question for Backend: SSE design is about 4 s slower than polling.** In run 2 (one worker of
+each kind, the same load), design took 23.5 s p50 in SSE mode against 19.3 s in polling, and
+end-to-end p95 was 31.13 s against 26.55 s. The design worker was saturated in both modes, so the extra
+time may be what serving the streams costs the worker or the api, or how the locustfile times an SSE
+completion against a polled one. Run 3 doesn't settle it (the host was shared). Backend: is this
+expected, and is it in the server or in the measurement?
+
+## Baseline (done-when evidence, the 5-user profile before the targets)
+
+This is the evidence for "BE-19 runs against it". Its profile (SSE, 5 users, 180 s, the 240-request
+floor) is no longer `full`, so later runs are not compared with it. The new baseline is recorded when
+`sources.env` moves past #105.
 
 Run `20261208T170158Z-full`, 8 Dec 2026:
 
@@ -151,7 +275,7 @@ Result: **PASSED.**
 | Measure | Value |
 |---|---:|
 | Load | SSE, 5 users, spawn 1/s, 180 s (195 s with the graceful stop) |
-| HTTP requests | **573** (interim floor ≥ 240) |
+| HTTP requests | **573** (the interim floor then: ≥ 240) |
 | HTTP failures / error rate | **0 / 0.00%** |
 | HTTP throughput | **2.94 req/s** |
 | HTTP latency p50 / p95 / p99 (client) | **34 ms / 129 ms / 760 ms** |
@@ -214,15 +338,13 @@ The next lever is more workers, not a faster API: `docker compose ... up --scale
    compares with CI runs, so keep the first green `perf.yml` run of each profile as the runner
    baseline. The `environment.txt` of the two runs must agree on profile, host CPUs and memory.
    Different code (backend ref, `ai/` tree) is what you are measuring.
-2. **The pass criteria are the gate.** A run that fails them is a regression, whatever its latency.
-3. **Then compare `summary.json`** with the baseline. These are signals to investigate. They are
-   starting values set from one baseline run, so tighten them once a few runs show the run-to-run
-   noise:
-   - HTTP p95 more than 1.5 times the baseline's (here above 195 ms);
-   - throughput or completed generations below 0.8 times the baseline's (here below 2.35 req/s or 38
-     generations);
-   - end-to-end p95 more than 1.25 times the baseline's (here above 34 s);
-   - any SSE stream failure;
+2. **The pass criteria are the gate.** A run that misses a BE-19 target fails, whatever else it shows.
+3. **Then compare each mode's `summary.json`** with the same mode of the baseline. These are signals to
+   investigate below the targets. Start from these ratios and tighten them once a few runs show the
+   run-to-run noise:
+   - HTTP p95 more than 1.5 times the baseline's;
+   - throughput or completed generations below 0.8 times the baseline's;
+   - end-to-end p95 more than 1.25 times the baseline's;
    - worker memory more than 1.5 times the baseline's.
 4. **Look at where the change is.** Use `prometheus/p95_by_route_s.range.json` (or Grafana, with
    `PERF_KEEP=1`) for a route, `docker-stats.csv` for a container, and `queue_depth.range.json` for the
@@ -230,18 +352,52 @@ The next lever is more workers, not a faster API: `docker compose ... up --scale
 5. **Record a new baseline** in this file, in the same PR, when you move `sources.env`, the limits, the
    worker count or a profile.
 
-## CI
+## CI: the official acceptance run
 
-`.github/workflows/perf.yml` runs `run.sh` by hand only (`workflow_dispatch`, input `short` or `full`) on
-`ubuntu-24.04`:
+`.github/workflows/perf.yml` runs `run.sh` by hand only (`workflow_dispatch`, input `full` or `short`,
+default `short`) on `ubuntu-24.04`:
 
-- It writes the environment, the fake-mode check and the summary to the job summary.
+- It checks that `compose.perf.yaml` is valid both alone (what the autoscaler computes its hashes from)
+  and with the autoscale overlays (as `run.sh` starts it).
+- It runs the whole stack, the autoscaler included, exactly as on a laptop.
+- It writes the environment, the verdict, the fake-mode check, the other containers on the host
+  (`contention.txt`) and the summary to the job summary.
 - It uploads the results folder as an artifact, kept for 30 days.
 - It always tears the stack down.
 
-It is not a PR check, because a run takes about 15 minutes and is for measuring, not for gating.
-GitHub only offers `workflow_dispatch` for a workflow that is on the default branch. So the first CI
-run is possible once this file reaches `main`. Until then, `run.sh short` locally is the same run.
+It is not a PR check: it is for measuring, not for gating. `full` takes about 45 minutes on a fresh
+runner (15 to 20 to build the images and download the model, then about 10 per mode), and the job's
+timeout is 90 minutes.
+
+### Official acceptance run
+
+**BE-19's acceptance result is `perf.yml` with `full`**, because a GitHub-hosted runner is a fresh VM
+with nothing else on its Docker host, so runs are comparable and nobody's other work skews them. A
+laptop run on 12 Dec showed why this matters: other sessions' containers shared the host, and every
+latency target was missed (run 3 above). `run.sh` marks the run official (`verdict.txt`: `official=1`,
+and the summary's heading) only when all of these hold:
+
+- the `full` profile with no override, so the backend is `sources.env`'s commit;
+- `GITHUB_ACTIONS=true` (a GitHub runner);
+- no container outside the `skillforge-perf` project, before or after either mode (`contention.txt`).
+
+Before it can run:
+
+1. **`perf.yml` on `main`.** GitHub only offers `workflow_dispatch` for a workflow on the default
+   branch. Once there, dispatch it on the branch to measure (`gh workflow run perf.yml --ref <branch>
+   -f profile=full`); the run uses that branch's files.
+2. **`sources.env` past Backend #105**, once #105 is merged into Backend. That PR records the result here
+   as the new baseline.
+3. **An `ai/` tree with `screen_spec`** (AI `fb02e0d` or later) on the branch measured. Backend past #105
+   fails closed without it (run 1 above).
+
+**The runner's size.** The repository is public, so `ubuntu-24.04` is a 4-vCPU, 16 GB VM. The
+autoscaler can start up to 6 design and 5 compile workers, each capped at 1 CPU, so a full scale-out
+asks for more CPU than the runner has, and the replicas share it with the api and PostgreSQL. That is
+part of what is measured. `contention.txt` only counts other containers, so look at the mode's
+`docker-stats.csv` for how far the stack scaled. If the official run misses a latency target while
+the stack is at its maximum replicas, the next question is the runner's size against the autoscaler's
+maximum, and that is a decision, not a tuning change.
 
 ## Not covered (yet)
 
