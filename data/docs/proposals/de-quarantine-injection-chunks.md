@@ -129,7 +129,7 @@ Both views stop showing the page at once and its chunks stay in the table. But i
   that needs to read `quarantine_blocks` for it.
 - **The four quarantine tables, by name** (for DevOps to leave out of the grants in `db-init.sh`): `knowledge.quarantine_blocks`, `knowledge.quarantine_reviews`,
   `knowledge.chunk_quarantine`, `knowledge.quarantine_findings`. A role that may write `chunks` must have no right on any of them.
-- **Tested:** see the end of "Tested" below: written on 13 December **without PostgreSQL** (not tried yet).
+- **Tested:** see the end of "Tested" below: tried on PostgreSQL 18 on 13 December (see there).
 
 ## Proposed SQL
 
@@ -463,8 +463,8 @@ PostgreSQL 18 locally, on temporary databases created and dropped by the tests; 
 Tests added to `data/tests/test_quarantine_concurrency.py`: a role like the crawler's (`SELECT, INSERT, UPDATE, DELETE` on `chunks` and `documents`, nothing on the
 quarantine tables) inserts an ordinary chunk, is refused a blocked one with the trigger's own message (`chunk text ... is quarantined`), and cannot read
 `quarantine_blocks`; `PUBLIC` cannot execute the trigger function; its owner is the owner of `chunks`. One old test changed: the one that listed the
-`SECURITY DEFINER` functions now lists three (with the search path of each). **Not tried:** none of this has been run on PostgreSQL yet (the machine had too little
-memory for Docker), so it is **not known** that the new tests fail on the old SQL or pass on the new one, nor that the old tests still pass.
+`SECURITY DEFINER` functions now lists three (with the search path of each). **Tried (PostgreSQL 18, 13 December):** on the version 6 SQL **without** this change, the four new or changed tests failed (the ordinary insert, the blocked insert, `PUBLIC` can execute the trigger function, and the list of `SECURITY DEFINER` functions) and the fifth, the direct read of `quarantine_blocks`, passed (it was already refused). With the change, all five pass, and the whole suite of the batch passed (666 tests, the 60 checks and the two-session tests included).
+**Not tried:** an owner that is not a superuser (the tests apply the SQL as a superuser, so the function's owner is a superuser there); a real login of the crawler's role; `db-init.sh` itself.
 
 **The sections below are the record of versions 5 and 3**; where they say a test or the table is missing, version 6 above counts.
 
