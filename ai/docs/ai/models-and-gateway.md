@@ -442,6 +442,17 @@ with track_usage() as usage:
 print(usage.calls, usage.input_tokens, usage.output_tokens, usage.cost_usd)
 ```
 
+To see which model answered one call (a fallback such as Opus, or the configured model), wrap it in `record_calls()`: it collects the `CallRecord` of every attempt in the block, and the one with `status == "ok"` names the `model` and its `fallback` position (0 = the configured model). Calls made by concurrent sibling tasks are not collected, so open the block in the task that makes the call. The AI-16 harness uses it for its reports (`evaluation/harness/ledger.py`).
+
+```python
+from core.llm import complete, record_calls
+
+with record_calls() as records:
+    answer = await complete("evaluation/answer", inputs, GeneratedAnswer)
+answered = next(r for r in records if r.status == "ok")
+print(answered.model, answered.fallback)
+```
+
 **A cost budget for a whole skill (AI-21):** `skill_run`. It is built on `track_usage`, and it also puts the id on every `CallRecord` in the block.
 
 ```python

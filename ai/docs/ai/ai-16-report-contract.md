@@ -20,12 +20,27 @@ when the raw agreement gate passes and `failed` when the gate fails or judge cal
 calibration CLI requires a non-empty labels file; if labels are unavailable, it exits before
 writing `calibration.json`.
 
+Both reports record `spend` and `models_answered`:
+
+- `spend.max_cost_usd` is the `--max-cost` cap (required for live runs; `null` only in fake
+  runs), `spend.spent_usd` what the run's model calls cost, and `spend.stopped_at_cap` whether the
+  cap stopped the run before its next call (`stop_reason` says why). The calls not made fail
+  with `budget_exceeded`.
+- `models_answered` counts successful calls per model that actually answered them, under
+  `answer` and `judge`. `models` / `judge_model` stay the configured models; when a fallback
+  model answered, it appears here by name.
+
+Each prediction arm has `answered_by` (`{"answer": {"model", "fallback"}, "judge": {...}}`) and
+each calibration decision has `judge_model` and `judge_fallback`. `fallback` is the model's
+position in the role's chain: 0 is the configured model, 1 or more a fallback. They are `null`
+when no model answered.
+
 Each error record retains `error` as the Python exception class for diagnostics and adds
 `error_code` for programmatic handling. `metrics.errors` is keyed by these stable codes.
 
 | Error code | Meaning |
 |---|---|
-| `budget_exceeded` | The model-call budget was exhausted. |
+| `budget_exceeded` | The model-call budget or the run's `--max-cost` cap stopped the call before it was made. |
 | `configuration_error` | LLM configuration is missing or invalid. |
 | `invalid_input` | Prompt inputs were rejected. |
 | `invalid_model_output` | Model output or its rubric IDs failed validation. |
@@ -106,9 +121,27 @@ calibration. Human labels are still required.
     "input_tokens": 12000,
     "output_tokens": 4000,
     "cost_usd": 0.1234
+  },
+  "spend": {
+    "max_cost_usd": 2.0,
+    "spent_usd": 0.1234,
+    "stopped_at_cap": false,
+    "stop_reason": null
+  },
+  "models_answered": {
+    "answer": {
+      "openrouter/anthropic/claude-opus-5.5": 1,
+      "openrouter/anthropic/claude-sonnet-5.5": 15
+    },
+    "judge": {
+      "openrouter/anthropic/claude-sonnet-5.5": 16
+    }
   }
 }
 ```
+
+Here one answer call fell back to Opus: its prediction arm shows
+`"answered_by": {"answer": {"model": "openrouter/anthropic/claude-opus-5.5", "fallback": 1}, ...}`.
 
 ## Run with a failed prompt
 
@@ -154,6 +187,17 @@ successful decision and one failed judge call:
     "input_tokens": 800,
     "output_tokens": 200,
     "cost_usd": 0.0123
+  },
+  "spend": {
+    "max_cost_usd": 1.0,
+    "spent_usd": 0.0123,
+    "stopped_at_cap": false,
+    "stop_reason": null
+  },
+  "models_answered": {
+    "judge": {
+      "openrouter/anthropic/claude-sonnet-5.5": 1
+    }
   },
   "result": {
     "n": 2,

@@ -34,9 +34,10 @@ from core.analysis.gap_checker import (
 from core.knowledge import FakeRetriever, Passage, extract, set_retriever
 from core.knowledge.real import EMPTY_INDEX, EmptyIndexError
 from core.knowledge.retrieval import Retriever
-from core.llm import FakeGateway, LLMUnavailable, load_prompt, use_fake
+from core.llm import CallRecord, FakeGateway, LLMUnavailable, load_config, load_prompt, use_fake
 from core.llm.errors import ConfigError, DeadlineExceeded, LLMRefused
 from core.llm.gateway import BACKEND_ENV
+from core.llm.usage import log_call, new_call_id
 from core.pipeline import (
     ProgressEvent,
     RealPipeline,
@@ -255,7 +256,8 @@ async def pipeline_examples() -> Files:
 class _HarnessGateway:
     """Fake answer and judge models: the with-skill answer passes every rubric item, the
     without-skill answer only the non-critical ones. `fail_request` makes the with-skill answer
-    for that request raise LLMUnavailable (a provider outage)."""
+    for that request raise LLMUnavailable (a provider outage). Each answer is logged as answered
+    by the role's configured model, so the examples show `answered_by` as a real run does."""
 
     def __init__(self, benchmark: SkillBenchmark, fail_request: str | None = None) -> None:
         self.critical = {item.id for item in benchmark.rubric if item.critical}
@@ -291,6 +293,21 @@ class _HarnessGateway:
                     ]
                 }
             )
+        prompt = load_prompt(prompt_id)
+        role = model_role or prompt.meta.model_role
+        log_call(
+            CallRecord(
+                call_id=new_call_id(),
+                kind="complete",
+                prompt_id=prompt_id,
+                prompt_version=prompt.version,
+                model_role=role,
+                model=load_config().role(role).model,
+                cost_usd=0.0,
+                latency_ms=0.0,
+                status="ok",
+            )
+        )
         return output_model.model_validate_json(result.model_dump_json())
 
     async def embed(

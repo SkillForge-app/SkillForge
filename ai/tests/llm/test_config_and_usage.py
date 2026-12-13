@@ -1,3 +1,4 @@
+import asyncio
 import os
 import subprocess
 import sys
@@ -9,8 +10,10 @@ from core.llm import (
     ConfigError,
     FakeGateway,
     LLMUnavailable,
+    complete,
     complete_sync,
     load_config,
+    record_calls,
     track_usage,
 )
 from core.llm.usage import CallRecord, log_call
@@ -137,3 +140,21 @@ def test_track_usage_adds_up_nested_blocks(fake: FakeGateway) -> None:
                 complete_sync("demo/greet", INPUTS, Greeting)
     assert (skill.calls, skill.errors, skill.input_tokens, skill.cost_usd) == (2, 1, 100, 0.5)
     assert (run.calls, run.errors, run.output_tokens, run.cost_usd) == (3, 1, 20, 0.5)
+
+
+async def test_record_calls_keeps_each_tasks_calls_apart(fake: FakeGateway) -> None:
+    """Two concurrent calls, each in its own block: each block sees only its own call; an
+    enclosing block (whose context both tasks copied) sees both."""
+    fake.register("demo/greet", {"greeting": "Hi", "tone": "warm"})
+
+    async def one() -> list[CallRecord]:
+        with record_calls() as records:
+            await complete("demo/greet", INPUTS, Greeting)
+        return records
+
+    with record_calls() as outer:
+        first, second = await asyncio.gather(one(), one())
+    assert [len(first), len(second), len(outer)] == [1, 1, 2]
+    assert first[0].call_id != second[0].call_id
+    assert {r.call_id for r in outer} == {first[0].call_id, second[0].call_id}
+    assert first[0].status == "ok" and first[0].fallback == 0

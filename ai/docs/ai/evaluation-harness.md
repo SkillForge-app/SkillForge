@@ -17,14 +17,17 @@ cd ai
   --release .\evaluation\benchmarks\seed\releases\1.0.0 `
   --skill ai-engineer `
   --instructions C:\path\to\compiled\CLAUDE.md `
+  --max-cost 2.00 `
   --live
 ```
 
-`--live` is required for real provider calls. The command reports its planned answer/judge call
-count before making calls. Live runs require a reviewed skill record in the release, a configured
+`--live` is required for real provider calls, and a live run also requires `--max-cost` (see
+[Spend cap](#spend-cap)). The command reports its planned answer/judge call count and the cap
+before making calls. Live runs require a reviewed skill record in the release, a configured
 provider key, and a new output directory. Reports record the dataset name, version and
 `dataset_sha256`, the compiled-instruction SHA-256, prompt versions, model roles, per-arm rubric
-scores and LLM usage. Do not edit or replace an existing report directory.
+scores, LLM usage, the spend cap with the actual spend, and the model that answered each call.
+Do not edit or replace an existing report directory.
 
 For code-level smoke tests, inject a fake gateway in tests. Fake model output is not evaluation
 evidence and cannot satisfy AI-16.
@@ -57,6 +60,7 @@ prompt must match the pinned release, and rubric IDs must exist in that release.
   --release .\evaluation\benchmarks\seed\releases\1.0.0 `
   --skill ai-engineer `
   --labels .\human-labels.jsonl `
+  --max-cost 1.00 `
   --live
 ```
 
@@ -73,6 +77,45 @@ still make the calibration fail. Judge inputs contain the request, exact answer,
 they do not include the `with_skill`/`without_skill` condition or the original skill instructions.
 
 See [AI-16 human-labeling instructions](ai-16-human-labeling.md) before preparing labels.
+
+## Spend cap
+
+`run` and `calibrate` take `--max-cost <USD>`, a hard cap on the run's model spend, like
+`evaluation.trigger`'s. A live run refuses to start without it (exit 2, nothing written); a fake
+run may omit it. The cap is enforced in `evaluation/harness/ledger.py`:
+
+- Before each model call, the call is not made when the spend so far plus the projected cost of
+  the calls in flight and this one would pass the cap. A call's projected cost is the most
+  expensive call of the run so far (all its attempts: retries, repairs and fallbacks).
+- Once a call is refused, every later call is refused too: the run stops cleanly. The calls made
+  are kept and scored, and the rest fail with `budget_exceeded`. The benchmark status is then
+  `completed_with_errors` or `failed`; a calibration fails with reason "stopped at the spend cap".
+- While a call runs, the gateway's skill budget (same cap) is checked before every retry or
+  fallback attempt.
+- A call whose cost is unknown (an unpriced model) stops a capped run: the cap can no longer be
+  held.
+
+Limits: the first calls of a run have nothing to project from, and a call can cost more than any
+before it, so the spend can pass the cap by at most the calls in flight at that moment. With
+`--concurrency N` a benchmark has up to 2N calls in flight (both arms of each prompt run
+together); use `--concurrency 1` for the tightest bound.
+
+Both reports record `spend`: `max_cost_usd`, `spent_usd` (every attempt of every call),
+`stopped_at_cap` and `stop_reason`. The Markdown report prints it as "Spend cap".
+
+## Which model answered
+
+`models` (benchmark) and `judge_model` (calibration) are the configured models. A role can fall
+back to another model (for `default` and `judge`: Opus, then direct Sonnet) when the configured
+one is down, so the reports also record the model that actually answered:
+
+- `models_answered`: successful calls per model, by `answer` and `judge`;
+- each prediction arm's `answered_by`: `{"answer": {"model", "fallback"}, "judge": {...}}`, where
+  `fallback` is the model's position in the role's chain (0: the configured model);
+- each calibration decision's `judge_model` and `judge_fallback` (null when the call failed).
+
+A run with any `fallback` above 0 was not answered by the configured model alone; say so when
+reporting its results.
 
 ## Model limitation
 

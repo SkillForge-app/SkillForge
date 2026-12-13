@@ -13,11 +13,12 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from core.llm import complete, load_prompt, track_usage
+from core.llm import load_prompt, track_usage
 from core.llm.gateway import BACKEND_ENV
 from evaluation.benchmarks.dataset import RubricRecord
 from evaluation.common import live_guard, model_for, run_all
 from evaluation.harness.data import Condition, HumanLabel, SkillBenchmark
+from evaluation.harness.ledger import CallLedger, CallTrace, check_max_cost
 
 ANSWER_PROMPT = "evaluation/answer"
 JUDGE_PROMPT = "evaluation/judge"
@@ -57,6 +58,8 @@ class ArmResult:
     answer: str
     answer_sha256: str
     judgement: JudgeResult
+    answer_call: CallTrace  # the model that actually answered (a fallback shows here)
+    judge_call: CallTrace
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,8 @@ class HarnessReport:
     metrics: dict[str, Any]
     calibration: dict[str, Any]
     usage: dict[str, Any]
+    spend: dict[str, Any]  # the --max-cost cap, what was spent, and whether the cap stopped it
+    models_answered: dict[str, dict[str, int]]  # {"answer"|"judge": {model: calls}}
 
 
 _ERROR_CODES = {
@@ -154,8 +159,10 @@ async def _run_arm(
     skill_instructions: str,
     condition: Condition,
     benchmark: SkillBenchmark,
+    ledger: CallLedger,
 ) -> ArmResult:
-    answer = await complete(
+    answer, answer_call = await ledger.complete(
+        "answer",
         ANSWER_PROMPT,
         {"request": text, "skill_instructions": skill_instructions},
         GeneratedAnswer,
@@ -163,7 +170,8 @@ async def _run_arm(
     rubric = [
         {"id": item.id, "text": item.text, "critical": item.critical} for item in benchmark.rubric
     ]
-    judgement = await complete(
+    judgement, judge_call = await ledger.complete(
+        "judge",
         JUDGE_PROMPT,
         {
             "request": text,
@@ -180,16 +188,24 @@ async def _run_arm(
             f"missing={sorted(expected_ids - actual_ids)}, "
             f"unknown={sorted(actual_ids - expected_ids)}"
         )
-    return ArmResult(condition, answer.answer, _answer_hash(answer.answer), judgement)
+    return ArmResult(
+        condition, answer.answer, _answer_hash(answer.answer), judgement, answer_call, judge_call
+    )
 
 
 async def _run_prompt(
-    text: str, prompt_id: str, benchmark: SkillBenchmark, instructions: str
+    text: str, prompt_id: str, benchmark: SkillBenchmark, instructions: str, ledger: CallLedger
 ) -> PromptResult:
+    # Both arms finish before a failure is raised, so no call outlives the run's spend totals.
     with_skill, without_skill = await asyncio.gather(
-        _run_arm(prompt_id, text, instructions, "with_skill", benchmark),
-        _run_arm(prompt_id, text, "", "without_skill", benchmark),
+        _run_arm(prompt_id, text, instructions, "with_skill", benchmark, ledger),
+        _run_arm(prompt_id, text, "", "without_skill", benchmark, ledger),
+        return_exceptions=True,
     )
+    if isinstance(with_skill, BaseException):
+        raise with_skill
+    if isinstance(without_skill, BaseException):
+        raise without_skill
     return PromptResult(prompt_id, with_skill, without_skill)
 
 
@@ -259,12 +275,17 @@ async def calibrate_judge(
     *,
     live: bool,
     concurrency: int = 2,
+    ledger: CallLedger | None = None,
 ) -> tuple[CalibrationResult, list[dict[str, Any]]]:
+    """`ledger` carries the spend cap (required live) and collects the spend and the models
+    that answered, for the calibration report."""
     if concurrency < 1:
         raise ValueError("concurrency must be at least 1")
     if benchmark.skill.review_status != "reviewed" and live:
         raise ValueError("live calibration requires a reviewed skill in the immutable release")
     _check_model_mode(live)
+    ledger = ledger if ledger is not None else CallLedger()
+    check_max_cost(ledger.max_cost_usd, live=live)
     if live:
         refused = live_guard(True, JUDGE_PROMPT)
         if refused is not None:
@@ -302,8 +323,9 @@ async def calibrate_judge(
                 f"human label has unknown rubric ids for {label.prompt_id}: {sorted(unknown)}"
             )
 
-    async def judge(label: HumanLabel) -> tuple[HumanLabel, JudgeResult]:
-        result = await complete(
+    async def judge(label: HumanLabel) -> tuple[HumanLabel, JudgeResult, CallTrace]:
+        result, call = await ledger.complete(
+            "judge",
             JUDGE_PROMPT,
             {
                 "request": label.prompt,
@@ -324,9 +346,10 @@ async def calibrate_judge(
                 f"judge rubric ids differ for calibration prompt {label.prompt_id}: "
                 f"missing={sorted(rubric - actual)}, unknown={sorted(actual - rubric)}"
             )
-        return label, result
+        return label, result, call
 
-    outcomes = await run_all(labels, judge, concurrency=concurrency)
+    with ledger.capped():
+        outcomes = await run_all(labels, judge, concurrency=concurrency)
     rows: list[dict[str, Any]] = []
     for outcome in outcomes:
         if outcome.result is None:
@@ -342,13 +365,15 @@ async def calibrate_judge(
                         "human_passed": human_passed,
                         "judge_passed": None,
                         "match": False,
+                        "judge_model": None,
+                        "judge_fallback": None,
                         "answer_sha256": _answer_hash(outcome.item.answer),
                         "error": outcome.error,
                         "error_code": error_code_for(outcome.error),
                     }
                 )
             continue
-        label, judgement = outcome.result
+        label, judgement, call = outcome.result
         predictions = {score.rubric_id: score.passed for score in judgement.scores}
         rationales = {score.rubric_id: score.rationale for score in judgement.scores}
         for rubric_id, human_passed in label.rubric_scores.items():
@@ -363,6 +388,8 @@ async def calibrate_judge(
                     "human_passed": human_passed,
                     "judge_passed": predictions[rubric_id],
                     "match": predictions[rubric_id] == human_passed,
+                    "judge_model": call.model,
+                    "judge_fallback": call.fallback,
                     "judge_rationale": rationales[rubric_id],
                     "answer_sha256": _answer_hash(label.answer),
                     "error": None,
@@ -381,9 +408,13 @@ async def calibrate_judge(
             agreement=agreement if labeled_rows else None,
             threshold=CALIBRATION_THRESHOLD,
             passed=passed,
-            reason="judge calls failed"
-            if failed_calls
-            else (None if passed else "agreement is below 80%"),
+            reason=f"stopped at the spend cap: {ledger.stop_reason}"
+            if ledger.stopped
+            else (
+                "judge calls failed"
+                if failed_calls
+                else (None if passed else "agreement is below 80%")
+            ),
             cohen_kappa=_cohen_kappa(labeled_rows),
         ),
         rows,
@@ -396,22 +427,29 @@ async def run_benchmark(
     *,
     live: bool,
     concurrency: int = 2,
+    max_cost_usd: float | None = None,
 ) -> tuple[HarnessReport, list[RunResult]]:
-    """Evaluate every test prompt twice; skill instructions are compiler-generated text."""
+    """Evaluate every test prompt twice; skill instructions are compiler-generated text.
+
+    `max_cost_usd` is the run's hard spend cap (evaluation.harness.ledger); live runs need it."""
     if concurrency < 1:
         raise ValueError("concurrency must be at least 1")
     if benchmark.skill.review_status != "reviewed" and live:
         raise ValueError("live evaluation requires a reviewed skill in the immutable release")
     _check_model_mode(live)
+    check_max_cost(max_cost_usd, live=live)
+    ledger = CallLedger(max_cost_usd)
     if live:
         for prompt_id in (ANSWER_PROMPT, JUDGE_PROMPT):
             refused = live_guard(True, prompt_id)
             if refused is not None:
                 raise RuntimeError(f"live evaluation refused for {prompt_id} (code {refused})")
-    with track_usage() as usage:
+    with track_usage() as usage, ledger.capped():
         outcomes = await run_all(
             benchmark.prompts,
-            lambda prompt: _run_prompt(prompt.text, prompt.id, benchmark, skill_instructions),
+            lambda prompt: _run_prompt(
+                prompt.text, prompt.id, benchmark, skill_instructions, ledger
+            ),
             concurrency=concurrency,
         )
 
@@ -466,6 +504,8 @@ async def run_benchmark(
             "output_tokens": usage.output_tokens,
             "cost_usd": round(usage.cost_usd, 4),
         },
+        spend=ledger.spend(),
+        models_answered=ledger.models_answered(),
     )
     return report, results
 
@@ -500,6 +540,10 @@ def write_report(
                         "answer": arm.answer,
                         "answer_sha256": arm.answer_sha256,
                         "scores": [score.model_dump() for score in arm.judgement.scores],
+                        "answered_by": {
+                            "answer": arm.answer_call.as_json(),
+                            "judge": arm.judge_call.as_json(),
+                        },
                     }
                     for arm in _arm_rows(row.result)
                 }
@@ -507,6 +551,25 @@ def write_report(
     with (out_dir / "report.md").open("x", encoding="utf-8", newline="\n") as file:
         file.write(render_markdown(report))
     return out_dir
+
+
+def spend_cap_text(spend: dict[str, Any]) -> str:
+    cap = spend["max_cost_usd"]
+    text = "none (fake run)" if cap is None else f"${cap:.2f}"
+    text += f"; spent ${spend['spent_usd']:.4f}"
+    if spend["stopped_at_cap"]:
+        text += f"; STOPPED: {spend['stop_reason']}"
+    return text
+
+
+def answered_by_text(models: dict[str, dict[str, int]]) -> str:
+    """e.g. 'answer: model-a x7, model-b x1; judge: model-a x8' (a fallback shows by name)."""
+    parts = [
+        f"{label}: " + ", ".join(f"{model} x{n}" for model, n in counts.items())
+        for label, counts in models.items()
+        if counts
+    ]
+    return "; ".join(parts) or "not recorded"
 
 
 def render_markdown(report: HarnessReport) -> str:
@@ -554,6 +617,8 @@ def render_markdown(report: HarnessReport) -> str:
             f"(threshold {calibration['threshold']:.0%})",
             f"- Cohen's kappa (informational): {kappa}",
             f"- LLM usage: {report.usage['calls']} calls, ${report.usage['cost_usd']:.4f}",
+            f"- Spend cap: {spend_cap_text(report.spend)}",
+            f"- Answered by: {answered_by_text(report.models_answered)}",
             "",
             "Fake runs and runs against draft benchmark data are smoke checks only; they do not "
             "satisfy AI-16.",
