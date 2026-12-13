@@ -32,8 +32,14 @@
 # In a codespace (links signed for its forwarded port 9000, which is Private), step 4 sends the
 # codespace's GITHUB_TOKEN as X-Github-Token, from a file, never on a command line.
 # The web app's and the API's addresses are read from the running stack (docker compose port).
-# What it leaves behind: its projects, runs and package (in the stack's database and object store).
-# The admin user it makes for the download link is deleted at the end. It never prints a secret.
+# Login: a Backend with login (the Backend branch head) keeps projects to their owner, so every API
+# call carries a token. The check signs in through devops/demo/seed.py's demo-account flow (mode
+# token: login, or register the first time) as its own account, integration-check-...@example.com,
+# with a random password that is never stored. A Backend without login (the release pin) ignores it.
+# What it leaves behind: its projects, runs and package (in the stack's database and object store),
+# and that account, which owns them (projects keep their owner: ON DELETE RESTRICT); it has no
+# privileges and its password is gone. The admin user it makes for the download link owns nothing
+# and is deleted at the end. It never prints a secret; tokens travel in a header file, not argv.
 # It refuses to run unless the worker logs LLM mode FAKE: no model is ever called.
 set -euo pipefail
 
@@ -73,8 +79,30 @@ v = json.load(sys.stdin)
 for k in sys.argv[1:]:
     v = v[k]
 print("" if v is None else v)' "$@"; }
-post() { curl -fsS --max-time 20 -X POST -H 'Content-Type: application/json' --data "$2" "${WEB}$1"; }
-get() { curl -fsS --max-time 20 "${WEB}$1"; }
+# The check account's "Authorization: Bearer ..." header, from a file (empty until it signs in).
+AUTH_HEADERS="${WORK}/auth-headers"
+: > "${AUTH_HEADERS}"
+chmod 600 "${AUTH_HEADERS}"
+post() { curl -fsS --max-time 20 -X POST -H "@${AUTH_HEADERS}" -H 'Content-Type: application/json' --data "$2" "${WEB}$1"; }
+get() { curl -fsS --max-time 20 -H "@${AUTH_HEADERS}" "${WEB}$1"; }
+# design_body PROJECT: a design run's JSON body. The request is the one AI's FakePipeline answers
+# with (it ignores its input and returns ai/examples/analyzed-request/ai-engineer.json): the Backend
+# head checks that the analysis echoes the request ("Analysis request mismatch", 503 otherwise),
+# the release pin does not. Read from the file, so it follows AI's example.
+design_body() {
+  "${PY}" -c 'import json, sys
+example = json.load(open("ai/examples/analyzed-request/ai-engineer.json", encoding="utf-8"))
+print(json.dumps({"project_id": sys.argv[1], "request": example["request"], "targets": ["claude"]}))' "$1"
+}
+# api_token EMAIL PASSWORD: the account's access token, from seed.py's demo-account flow in the api
+# container (registers the account the first time). The password reaches it through the
+# environment (-e NAME), never a command line.
+api_token() {
+  (
+    export SEED_DEMO_EMAIL="$1" SEED_DEMO_PASSWORD="$2"
+    dc exec -T -e SEED_DEMO_EMAIL -e SEED_DEMO_PASSWORD api python - token < devops/demo/seed.py | tr -d '\r'
+  )
+}
 
 # wait_for SECONDS WHAT COMMAND...: runs COMMAND every 3 s until it succeeds
 wait_for() {
@@ -131,7 +159,7 @@ for pid in [p for p in os.listdir("/proc") if p.isdigit() and int(p) not in (1, 
 
 ADMIN_EMAIL=""
 cleanup() {
-  rm -f "${WORK}/s3-headers"  # a codespace token, if step 4 stopped half-way
+  rm -f "${WORK}/s3-headers" "${AUTH_HEADERS}"  # a codespace token, the check account's token
   release_lock
   if [ -n "${ADMIN_EMAIL}" ]; then
     sql "DELETE FROM users WHERE email = '${ADMIN_EMAIL}'" > /dev/null 2>&1 || true
@@ -160,19 +188,27 @@ dc logs --no-log-prefix worker 2> /dev/null | grep -q 'worker: LLM mode FAKE' \
 S3_PUBLIC="$(dc exec -T api printenv S3_PUBLIC_ENDPOINT < /dev/null | tr -d '\r')"
 pass "api, worker, compile-worker, web and objectstore healthy; LLM mode FAKE; storage on; links signed for ${S3_PUBLIC}"
 
+# The check's own account (see the top): every call below carries its token.
+CHECK_EMAIL="integration-check-$(date +%s)-$$-user@example.com"
+token="$(api_token "${CHECK_EMAIL}" "check-user-$(date +%s)-$$-$RANDOM$RANDOM")"
+[ -n "${token}" ] || fail "could not sign in as ${CHECK_EMAIL} (devops/demo/seed.py token)"
+printf 'Authorization: Bearer %s\n' "${token}" > "${AUTH_HEADERS}"
+unset token
+echo "signed in as ${CHECK_EMAIL}"
+
 # ---------------------------------------------------------------- 1. web -> /api -> api
 step "1. the browser's path: web (${WEB}) -> /api rewrite -> api"
-headers="$(curl -fsS --max-time 20 -D - -o "${WORK}/projects.json" "${WEB}/api/v1/projects" | tr -d '\r')"
+headers="$(curl -fsS --max-time 20 -H "@${AUTH_HEADERS}" -D - -o "${WORK}/projects.json" "${WEB}/api/v1/projects" | tr -d '\r')"
 printf '%s\n' "${headers}" | grep -iE '^(HTTP/|content-type:|content-security-policy:)' | cut -c1-110
 printf '%s\n' "${headers}" | grep -qi '^content-type: application/json' || fail "/api/v1/projects through web is not JSON"
 PROJECT="$(post /api/v1/projects "{\"name\": \"integration check $(date +%s)\", \"description\": \"devops/compose/integration-check.sh\"}" | field id)"
-[ "$(curl -fsS --max-time 10 "${API}/api/v1/projects/${PROJECT}" | field id)" = "${PROJECT}" ] \
+[ "$(curl -fsS --max-time 10 -H "@${AUTH_HEADERS}" "${API}/api/v1/projects/${PROJECT}" | field id)" = "${PROJECT}" ] \
   || fail "the project created through web is not in the API"
 pass "project ${PROJECT} created through ${WEB}/api, read back from the API at ${API}"
 
 # ---------------------------------------------------------------- 2. design run (RQ)
 step "2. a design run through RQ (queue skills) and the worker"
-DESIGN="$(post /api/v1/design-runs "{\"project_id\": \"${PROJECT}\", \"request\": \"A skill that writes press releases for product launches\", \"targets\": [\"claude\"]}" | field id)"
+DESIGN="$(post /api/v1/design-runs "$(design_body "${PROJECT}")" | field id)"
 echo "design run ${DESIGN}: queued"
 wait_for 120 "design run ${DESIGN} completed" design_is "${DESIGN}" completed
 get "/api/v1/design-runs/${DESIGN}" > "${WORK}/design.json"
@@ -202,9 +238,10 @@ echo "stored: skillforge-packages/${KEY} (${SIZE} bytes)"
 # Backend has no admin bootstrap: the check registers a user and promotes it in SQL, then deletes it.
 ADMIN_EMAIL="integration-check-$(date +%s)-$$@example.com"
 PASSWORD="check-$(date +%s)-$$-$RANDOM$RANDOM"
-post /api/v1/auth/register "{\"email\": \"${ADMIN_EMAIL}\", \"password\": \"${PASSWORD}\", \"full_name\": \"Integration check\"}" > /dev/null
+api_token "${ADMIN_EMAIL}" "${PASSWORD}" > /dev/null  # registers it
 sql "UPDATE users SET role = 'admin' WHERE email = '${ADMIN_EMAIL}'" > /dev/null
-TOKEN="$(post /api/v1/auth/login "{\"email\": \"${ADMIN_EMAIL}\", \"password\": \"${PASSWORD}\"}" | field token access_token)"
+TOKEN="$(api_token "${ADMIN_EMAIL}" "${PASSWORD}")"
+[ -n "${TOKEN}" ] || fail "could not sign in as the admin ${ADMIN_EMAIL}"
 code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST "${WEB}/api/v1/runs/${COMPILE}/download-link")"
 [ "${code}" = 401 ] || fail "a download link without a token answered ${code}, not 401"
 curl -fsS --max-time 10 -X POST -H "Authorization: Bearer ${TOKEN}" "${WEB}/api/v1/runs/${COMPILE}/download-link" > "${WORK}/link.json"
@@ -281,7 +318,7 @@ step "5. the RQ worker is killed mid-job"
 # The job locks its project's row (FOR UPDATE) before it writes the spec version. FOR NO KEY UPDATE
 # blocks that, but not the API's insert of the run (its foreign-key check needs only KEY SHARE).
 hold_lock "SELECT 1 FROM projects WHERE id = '${PROJECT}' FOR NO KEY UPDATE"
-DESIGN2="$(post /api/v1/design-runs "{\"project_id\": \"${PROJECT}\", \"request\": \"A skill that reviews pull requests for security issues\", \"targets\": [\"claude\"]}" | field id)"
+DESIGN2="$(post /api/v1/design-runs "$(design_body "${PROJECT}")" | field id)"
 wait_for 60 "design run ${DESIGN2} running" design_is "${DESIGN2}" running
 wait_for 60 "the job waiting on the lock" blocked_on_lock
 echo "design run ${DESIGN2}: $(design_status "${DESIGN2}"), its job waiting on the project row's lock (pipeline done, spec not yet saved)"
