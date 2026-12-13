@@ -6,3 +6,6 @@
 httpx>=0.27
 psycopg[binary]>=3.2
 boto3>=1.34
+# AI's normalise_url (ai/core/knowledge/urls.py, copied into the image) uses pydantic's HttpUrl. The same version as
+# ai/uv.lock, so the canonical URL is spelled exactly as AI's code spells it. Nothing else of ai/ is installed.
+pydantic==2.14.0

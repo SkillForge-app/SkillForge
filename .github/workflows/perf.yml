@@ -1,5 +1,9 @@
 # The performance environment (OPS-13, devops/perf/README.md): BE-19's load test on a runner, fake LLM
-# mode, by hand only (it takes about 15 minutes and its numbers are for comparing, not for gating PRs).
+# mode, by hand only (`full` takes about 45 minutes on a fresh runner; not a PR gate).
+# `full` here, at devops/perf/sources.env's commit, is THE OFFICIAL BE-19 ACCEPTANCE RUN: a fresh VM with
+# nothing else on its Docker host. A laptop `full` runs the same load but is not official.
+# The stack includes OPS-20's autoscaler (devops/perf/compose.perf-autoscale.yaml), which scales the two
+# workers (1-6 and 1-5 replicas) through the runner's Docker socket.
 # No secret and no model call: run.sh drops any provider key, compose.perf.yaml fixes fake mode and puts
 # the api and workers on a network with no way out, and run.sh checks both inside the containers before
 # any load starts. backend/ is not this checkout's: devops/perf/sources.env pins it.
@@ -9,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: "short (3 users, 120 s) or full (5 users, 180 s: the baseline's profile)"
+        description: "full (10 users x 300 s, SSE then polling: the official BE-19 acceptance run) or short (3 users x 120 s per mode: a smoke run)"
         type: choice
         options: [short, full]
         default: short
@@ -25,20 +29,30 @@ jobs:
   perf:
     name: BE-19 load test (${{ inputs.profile }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # full: build on a fresh runner (images and the embedding model, ~15-20 min), start (~3 min), then per
+    # mode 300 s of load, up to 150 s stop, up to 2 min drain and the checks (~10 min each). About 45
+    # minutes; the rest is margin for a slow runner.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: compose.perf.yaml is valid
+      - name: compose.perf.yaml is valid, alone and with the autoscale overlays
         env:
           JWT_SECRET_KEY: check-only
           SESSION_SECRET_KEY: check-only
           POSTGRES_PASSWORD: check-only
+          SKILLFORGE_BACKEND_SRC: ./backend
         run: |
+          # Alone: what the autoscaler computes its hashes from (AUTOSCALE_COMPOSE_FILES).
           docker compose -p skillforge-perf --env-file devops/perf/perf.env \
             -f compose.yaml -f devops/perf/compose.perf.yaml \
             --profile api --profile worker --profile perf --profile perf-load config --quiet
+          # As run.sh starts it.
+          docker compose -p skillforge-perf --env-file devops/perf/perf.env \
+            -f compose.yaml -f devops/autoscale/compose.autoscale.yaml \
+            -f devops/perf/compose.perf.yaml -f devops/perf/compose.perf-autoscale.yaml \
+            --profile api --profile worker --profile autoscale --profile perf --profile perf-load config --quiet
       - name: Run (build, fake-mode check, load, teardown)
         env:
           PROFILE: ${{ inputs.profile }}
@@ -56,6 +70,10 @@ jobs:
             echo '### Fake-mode check'
             echo '```'
             cat "$dir/fake-check.txt" 2> /dev/null || echo "(no output)"
+            echo '```'
+            echo '### Other containers on the host (none for an official run)'
+            echo '```'
+            cat "$dir"/*/contention.txt 2> /dev/null || echo "(no record)"
             echo '```'
             cat "$dir/summary.md" 2> /dev/null || echo "No summary (the run stopped before the load)."
           } >> "$GITHUB_STEP_SUMMARY"

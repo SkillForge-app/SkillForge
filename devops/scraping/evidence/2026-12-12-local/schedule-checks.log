@@ -1,0 +1,14 @@
+ Container skillforge-ops09-crawler-schedule-run-fef220f96b36 Creating 
+ Container skillforge-ops09-crawler-schedule-run-fef220f96b36 Created 
+{"command": "-m skillforge_data.daily --checks", "event": "scraping.schedule", "job": "checks", "mode": "read-only", "ts": "2026-12-12T21:55:53+00:00", "what": "run"}
+2026-12-12 21:55:54,359 INFO skillforge.data.monitoring {"alerts": 0, "check": "failed_runs", "event": "monitoring.check"}
+2026-12-12 21:55:54,362 INFO skillforge.data.monitoring {"alerts": 0, "check": "empty_runs", "event": "monitoring.check"}
+2026-12-12 21:55:54,364 INFO skillforge.data.monitoring {"alerts": 0, "check": "stuck_runs", "event": "monitoring.check"}
+2026-12-12 21:55:54,366 INFO skillforge.data.monitoring {"alerts": 1, "check": "no_recent_success", "event": "monitoring.check"}
+2026-12-12 21:55:54,368 INFO skillforge.data.monitoring {"alerts": 0, "check": "volume_drop", "event": "monitoring.check"}
+2026-12-12 21:55:54,371 INFO skillforge.data.monitoring {"alerts": 0, "check": "unprocessed_documents", "event": "monitoring.check"}
+2026-12-12 21:55:54,372 INFO skillforge.data.monitoring {"alerts": 0, "check": "no_new_data", "event": "monitoring.check"}
+2026-12-12 21:55:54,372 ERROR skillforge.data.monitoring {"check": "no_recent_success", "details": {"days": 3, "last_success": null}, "event": "monitoring.alert", "key": "no_recent_success", "message": "no successful crawl run in 3 days: there has never been one", "raised_at": "2026-12-12T21:55:54.332267+00:00", "severity": "critical"}
+2026-12-12 21:55:54,372 INFO skillforge.data.monitoring {"alerts": 1, "checks": 7, "critical": 1, "event": "monitoring.run", "notify_errors": 0}
+2026-12-12 21:55:54,373 INFO skillforge.data.daily {"alerts": 1, "checks_run": 7, "crashed_checks": 0, "critical": 1, "error_count": 0, "errors": [], "event": "daily.step", "notify_errors": 0, "ok": true, "seconds": 0.041, "started_at": "2026-12-12T21:55:54.332276+00:00", "step": "checks"}
+{"event": "scraping.schedule", "exit_code": 0, "job": "checks", "mode": "read-only", "seconds": 0.718, "ts": "2026-12-12T21:55:54+00:00", "what": "done"}
