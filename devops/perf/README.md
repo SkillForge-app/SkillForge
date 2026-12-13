@@ -48,7 +48,8 @@ git). The run's own files are at the top; each mode has a folder of its own (`ss
 | File | Contents |
 |---|---|
 | `summary.md` | The run's verdict, then SSE against polling phase by phase (when both modes ran), then both modes' summaries. Copy from here into the baseline table |
-| `verdict.txt` | `PASSED` or `FAILED`, whether it was BE-19 acceptance, and each mode's conditions |
+| `verdict.txt` | `PASSED` or `FAILED`, whether it was BE-19 acceptance, each mode's conditions, and the warm-up's outcome |
+| `warmup/locust.out`, `warmup/locust.log`, `warmup/run.json` | The unmeasured warm-up's Locust output, kept for debugging and never summarized |
 | `environment.txt` | Profile, modes, DevOps commit, backend ref, `ai/` tree, host CPUs and memory, Docker version |
 | `fake-check.txt` | The fake-mode check, before the load and after each mode |
 | `<mode>/contention.txt` | Other containers on the Docker host, their CPU, and the host's load average, before and after the mode's load. Any other container marks the run "not official, rerun alone" in `verdict.txt` and `summary.md` |
@@ -142,17 +143,28 @@ runner's numbers are its own baseline, not the laptop's.
 
 ## Profiles
 
-| Profile | Modes, one after the other | Users | Spawn rate | Run time per mode | Stop timeout | Used for |
-|---|---|---:|---:|---:|---:|---|
-| `full` | SSE, then polling | 10 | 1/s | 300 s | 150 s | **BE-19 acceptance**: the agreed load, 10 users for 5 minutes |
-| `short` | SSE, then polling | 3 | 1/s | 120 s | 150 s | A smoke run (CI's default input): the same targets on a smaller load, **not** acceptance |
+| Profile | Warm-up (not measured) | Modes, one after the other | Users | Spawn rate | Run time per mode | Stop timeout | Used for |
+|---|---:|---|---:|---:|---:|---:|---|
+| `full` | 60 s | SSE, then polling | 10 | 1/s | 300 s | 150 s | **BE-19 acceptance**: the agreed load, 10 users for 5 minutes |
+| `short` | 60 s | SSE, then polling | 3 | 1/s | 120 s | 150 s | A smoke run (CI's default input): the same targets on a smaller load, **not** acceptance |
+
+**A warm-up comes before the first mode, and nothing measures it.** It runs the profile's users in the
+first mode (SSE) for 60 s (`PERF_WARMUP`). Then the queues drain, and only then does the first mode
+start. Without it, SSE, which always runs first, was measured on a cold stack: on 13 Dec, SSE
+generations that started in its first 30 s averaged 18.6 s end to end, against 11.7 s for the rest. The
+warm-up is excluded from every metric. Its Locust output goes to `warmup/` and is never summarized.
+Each mode counts only the jobs created after it starts, starts again from 1 worker of each kind (the
+autoscaler's starting point), and has its own Prometheus and `docker stats` window. Its outcome (Locust's
+exit code, whether the queues drained) is recorded in `verdict.txt` and `summary.md`, never judged:
+a stack that can't take load fails the measured modes anyway.
 
 **SSE and polling are measured separately.** Each mode is its own Locust run, with its own results
 folder, Prometheus window, failed-job count and verdict; the queues drain between them. SSE mode covers
 the streams: the locustfile drops every stream after its first event and resumes with `Last-Event-ID`,
 then checks that the streamed progress equals the final snapshot. Polling mode covers the status
 endpoints instead. `PERF_MODE` (one mode only), `PERF_USERS`, `PERF_SPAWN_RATE`, `PERF_RUN_TIME` and
-`PERF_BACKEND_REF` override a profile, and the run is then labelled `custom`: not acceptance, and not
+`PERF_BACKEND_REF` override a profile, and so does `PERF_WARMUP` (seconds; `0` for no warm-up). The run
+is then labelled `custom`: not acceptance, and not
 compared with the baseline by mistake.
 
 ## Where the time goes (phase breakdown)
@@ -273,7 +285,8 @@ What this smoke run says about the gap, at 3 users only:
   that started in the first 30 s averaged 18.58 s end to end against 11.66 s for the rest. For polling
   it was 12.34 s against 10.85 s. `Design / Create`'s p95 was 3.00 s in SSE mode against 126 ms in
   polling, and the api peaked at 103% CPU in SSE mode against 46% in polling. Leaving out the first 30 s
-  of each mode, SSE is about 0.8 s slower than polling, not 1.8 s.
+  of each mode, SSE is about 0.8 s slower than polling, not 1.8 s. Since then, every run starts with a
+  60 s unmeasured warm-up (see "Profiles"), so SSE is no longer measured on a cold stack.
 - **The rest is server-side execution, not the client.** Worker execution and queue waits are longer in
   SSE mode, and the api's mean CPU was 34% in SSE mode against 14% in polling (it re-reads each open
   stream's run every 0.5 s). Whether this is what made the 12 Dec gap about 4 s at 10 users needs the
@@ -348,8 +361,9 @@ time may be what serving the streams costs the worker or the api, or how the loc
 completion against a polled one. Run 3 doesn't settle it (the host was shared). Backend: is this
 expected, and is it in the server or in the measurement? **13 Dec:** each summary now has a phase
 breakdown ("Where the time goes"). The first smoke run with it (above) puts the difference in server-side
-execution and in SSE running first on a cold stack, not in delivery. The `full` run on a runner is
-what can confirm this at 10 users.
+execution and in SSE running first on a cold stack, not in delivery. Runs now warm the stack up before
+the first mode, which removes the cold-stack part. The `full` run on a runner is what can confirm the
+rest at 10 users.
 
 ## Baseline (done-when evidence, the 5-user profile before the targets)
 
