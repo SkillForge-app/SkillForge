@@ -22,6 +22,10 @@ many the Architect was given, 0 to MAX_PASSAGES), has_sources and sources_traced
 valid specs); and with --writers (AI-13/AI-14), on valid specs: ref_files, ref_files_ok, claims,
 uncited, weak, descriptions and fallbacks (bounded counts), dropped (the drop reason codes, one
 per dropped claim, from a closed list) and writer_refused (a boolean). Never a claim's text.
+AI-15 (E19) keeps, per compiled package: expected = {} (the rule is the run's), predicted =
+md_files, refined_files, fallback_files, changed_files (bounded counts), refined,
+baseline_valid, package_valid, structure_ok and skeleton_ok (booleans). Never file text or a
+check's message.
 Its raw run can hold a first try and a retry for one request: the last line counts (as in the
 report), and the tracked lines follow the run manifest's order, so the metrics re-score in the
 same order.
@@ -116,6 +120,9 @@ DROP_CODES = frozenset(
 )
 MAX_REFERENCES = 30  # Knowledge.references max_length
 MAX_CLAIMS = MAX_REFERENCES * 6 * 12  # ReferenceDraft: 6 sections x 12 claims, per reference
+MAX_PACKAGE_FILES = 64  # AI-15: Markdown files in one compiled package (the seed ones have 5-6)
+AI15_COUNTS = ("md_files", "refined_files", "fallback_files", "changed_files")
+AI15_FLAGS = ("refined", "baseline_valid", "package_valid", "structure_ok", "skeleton_ok")
 VOCAB: dict[str, set[Any]] = {
     "kind": {*KINDS, ERROR},
     "domain_area": {*DOMAIN_AREAS, ERROR},
@@ -144,6 +151,9 @@ VOCAB: dict[str, set[Any]] = {
     "writer_refused": {True, False},
     # AI-17: trigger predictions are a single closed boolean label.
     "trigger": {True, False, None},
+    # AI-15 (E19): one compiled package per line
+    **{name: set(range(MAX_PACKAGE_FILES + 1)) for name in AI15_COUNTS},
+    **{name: {True, False, None} for name in AI15_FLAGS},
 }
 # Fields whose values must also have the exact type (in Python True == 1, so a set alone would
 # let 1 pass for True, or True for 1).
@@ -166,6 +176,8 @@ TYPES: dict[str, type | tuple[type, ...]] = {
     "fallbacks": int,
     "writer_refused": bool,
     "trigger": bool,
+    **dict.fromkeys(AI15_COUNTS, int),
+    **dict.fromkeys(AI15_FLAGS, bool),
 }
 LISTS: dict[str, set[str]] = {
     "conditions": set(get_args(SafetyCondition)),
@@ -317,6 +329,9 @@ def convert_line(row: dict[str, Any], known: Collection[str]) -> dict[str, Any]:
         expected = {"trigger": row.get("expected")}
         predicted = {"trigger": row.get("should_load")}
         tracked_error = trigger_error_class(row.get("error_code"))
+    elif row.get("record_type") == "ai15_package":  # AI-15 (E19): one compiled package
+        expected = {}
+        predicted = {name: row.get(name) for name in (*AI15_COUNTS, *AI15_FLAGS)}
     elif is_architect_row(row):  # AI-07: expected labels, then what the Architect returned
         expected = row["expected"]
         predicted = {

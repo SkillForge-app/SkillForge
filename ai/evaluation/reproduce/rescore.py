@@ -736,6 +736,16 @@ def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], li
     for r in rows:
         by_set[str(r["id"]).split(":", 1)[0]].append(r)
     got: dict[str, Any] = {}
+    if "/ai15/" in entry.report:  # AI-15 (E19): the same score() the live run used
+        from evaluation.ai15.evaluate import score  # here: evaluate imports this module
+
+        got = score(rows)
+        ai15_want = {k: report[k] for k in ("packages", "metrics", "verdict")}
+        ai15_diffs: list[str] = []
+        ai15_left: list[str] = []
+        allowed15 = {x.metric for x in entry.not_recomputable}
+        _compare(ai15_want, got, "", allowed15, ai15_diffs, ai15_left)
+        return ai15_diffs, ai15_left
     if "/trigger/" in entry.report:
         labels, metadata, near_miss = trigger_labels(repo, entry.recorded_at)
         got = _trigger_report(rows, labels, metadata, near_miss)

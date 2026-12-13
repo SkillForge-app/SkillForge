@@ -28,6 +28,10 @@ class LLMInputError(LLMError, ValueError):
     """The caller passed bad input (for example an empty text to embed)."""
 
 
+class LLMInputTooLong(LLMInputError):
+    """The rendered prompt is longer than the environment's max_input_chars (AI-21)."""
+
+
 class PromptInputError(LLMInputError):
     """Inputs do not match the prompt's declared inputs."""
 

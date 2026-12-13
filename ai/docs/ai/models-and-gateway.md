@@ -22,7 +22,7 @@ Experiment ids (E1, E2, ...) are the entries of `ai/evaluation/experiments.yaml`
 |------|-------|
 | `complete()` / `embed()` contract and `FakeGateway` | Ready (PR 1) |
 | Prompt file format, loader, version lock | Ready (PR 1) |
-| Real LiteLLM backend: retries, fallbacks, JSON repair, cost per call (AI-02) | Ready (PR 2). It is the default backend. Checked live through OpenRouter by the AI-05, AI-06, AI-07, AI-12/13, AI-20 and AI-17 evaluation runs (E7, E9, E12 to E15, E17, E18; reports in `ai/evaluation/*/reports/`) |
+| Real LiteLLM backend: retries, fallbacks, JSON repair, cost per call (AI-02) | Ready (PR 2). It is the default backend. Checked live through OpenRouter by the AI-05, AI-06, AI-07, AI-12/13, AI-20, AI-17 and AI-15 evaluation runs (E7, E9, E12 to E15, E17 to E19; reports in `ai/evaluation/*/reports/`) |
 | Production limits: fallbacks, budgets, rate limits, deadlines (AI-21) | Ready ([production-config.md](production-config.md)). Budgets measured by AI-20 (E17, #68) |
 | `writer` role and prompt caching (AI-20) | Ready (#68) |
 
@@ -83,7 +83,7 @@ Every error is a subclass of `LLMError`. Catch the most specific one you can han
 | `PromptNotFound` | No prompt file for that id, or the id is malformed |
 | `PromptFormatError` | The prompt file itself is broken. Tests catch this |
 | `PromptInputError` | `inputs` do not match the prompt's declared inputs |
-| `LLMInputError` | Other bad caller input, e.g. a blank text to embed, or a prompt longer than the environment's `max_input_chars` (AI-21) |
+| `LLMInputError` | Other bad caller input, e.g. a blank text to embed. Its subclass `LLMInputTooLong` is a prompt longer than the environment's `max_input_chars` (AI-21) |
 | `ConfigError` | Unknown model role, bad `models.yaml`, unknown backend |
 | `LLMOutputInvalid` | The output did not validate against `output_model`, even after one repair attempt. Also raised when the reply was cut off at `max_tokens` |
 | `LLMRefused` | A model declined the request (e.g. a safety refusal) and no other model in the chain answered, even if a later fallback failed or was skipped for a missing key. It is a subclass of `LLMOutputInvalid`, so existing handlers still catch it |
@@ -252,7 +252,7 @@ The environment profile sets most of these (`core/ops/environments.yaml`; how th
 | Limit | Value | What happens past it | Where |
 |---|---|---|---|
 | Output tokens | the role's `max_tokens` (16000; Architect 24000), capped at the environment's `max_output_tokens` (32,000 in every environment) | the reply is cut off and the call raises `LLMOutputInvalid` at once, with no repair | `models.yaml`, `environments.yaml`, `capped_max_tokens` |
-| Input size | `max_input_chars`: 200,000 in staging and production, 400,000 in dev | `LLMInputError` before any call | `environments.yaml` |
+| Input size | `max_input_chars`: 200,000 in staging and production, 400,000 in dev | `LLMInputTooLong` (an `LLMInputError`) before any call | `environments.yaml` |
 | Request text (`analyze`) | 1 to 4,000 characters after trimming | `failed` / `invalid_request`, no model call | [backend-integration.md](backend-integration.md) |
 | Time per attempt | the role's `timeout_s` (table in [Model roles](#model-roles)) | a timeout is transient: retried on the same model, then the next link | `models.yaml`, `_classify` in `core/llm/litellm_gateway.py` |
 | Retries | `num_retries` 2 per link for transient errors (timeouts, 429, connection errors, 5xx) | the next link of the chain; after the last, `LLMUnavailable` | same |
@@ -440,6 +440,17 @@ from core.llm import track_usage
 with track_usage() as usage:
     await generate_skill(...)
 print(usage.calls, usage.input_tokens, usage.output_tokens, usage.cost_usd)
+```
+
+To see which model answered one call (a fallback such as Opus, or the configured model), wrap it in `record_calls()`: it collects the `CallRecord` of every attempt in the block, and the one with `status == "ok"` names the `model` and its `fallback` position (0 = the configured model). Calls made by concurrent sibling tasks are not collected, so open the block in the task that makes the call. The AI-16 harness uses it for its reports (`evaluation/harness/ledger.py`).
+
+```python
+from core.llm import complete, record_calls
+
+with record_calls() as records:
+    answer = await complete("evaluation/answer", inputs, GeneratedAnswer)
+answered = next(r for r in records if r.status == "ok")
+print(answered.model, answered.fallback)
 ```
 
 **A cost budget for a whole skill (AI-21):** `skill_run`. It is built on `track_usage`, and it also puts the id on every `CallRecord` in the block.

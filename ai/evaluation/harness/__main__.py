@@ -1,15 +1,18 @@
 """AI-16 paired benchmark and judge-calibration commands.
 
-python -m evaluation.harness run --release <release-dir> --skill <name> --instructions <file> --live
+python -m evaluation.harness run --release <release-dir> --skill <name> --instructions <file> \
+  --max-cost 2.00 --live
 python -m evaluation.harness calibrate --release <release-dir> --skill <name> \
-  --labels <jsonl> --live
+  --labels <jsonl> --max-cost 1.00 --live
+
+--max-cost (USD) is required with --live: the run stops before the next model call that would
+pass it, and the report records the cap, the spend and the model that answered each call.
 """
 
 import argparse
 import asyncio
 import hashlib
 import json
-import math
 import sys
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
@@ -23,11 +26,18 @@ from evaluation.harness.evaluate import (
     calibrate_judge,
     calibration_status,
     run_benchmark,
+    spend_cap_text,
     validate_calibration_labels,
     write_report,
 )
+from evaluation.harness.ledger import CallLedger, check_max_cost
 
 RUNS_DIR = AI_ROOT / "evaluation" / "harness" / "runs"
+MAX_COST_HELP = (
+    "USD spend cap, required with --live: the run stops before the next model call that would "
+    "pass it (the first calls, and one costlier than any before, can overrun it by the calls in "
+    "flight)"
+)
 
 
 def _reserve_output_dir(requested: Path | None, *, suffix: str = "") -> Path:
@@ -42,11 +52,10 @@ def _run(args: argparse.Namespace) -> int:
     if args.limit < 0:
         print("--limit must be zero (all prompts) or a positive integer", file=sys.stderr)
         return 2
-    if args.max_cost is not None and (not math.isfinite(args.max_cost) or args.max_cost <= 0):
-        print("--max-cost must be finite and greater than zero", file=sys.stderr)
-        return 2
-    if args.live and args.max_cost is None:
-        print("--live requires --max-cost", file=sys.stderr)
+    try:
+        check_max_cost(args.max_cost, live=args.live)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
         return 2
     benchmark = load_skill(args.release, args.skill)
     if args.limit:
@@ -74,17 +83,17 @@ def _run(args: argparse.Namespace) -> int:
         )
     )
     write_report(report, results, out, reserved=True)
+    print(f"spend cap: {spend_cap_text(report.spend)}")
     print(f"report and answers written to {out}")
     print("judge-human agreement is pending calibration against reviewed human labels")
     return 0 if report.metrics["completed"] == report.metrics["n"] else 1
 
 
 def _calibrate(args: argparse.Namespace) -> int:
-    if args.max_cost is not None and (not math.isfinite(args.max_cost) or args.max_cost <= 0):
-        print("--max-cost must be finite and greater than zero", file=sys.stderr)
-        return 2
-    if args.live and args.max_cost is None:
-        print("--live requires --max-cost", file=sys.stderr)
+    try:
+        check_max_cost(args.max_cost, live=args.live)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
         return 2
     benchmark = load_skill(args.release, args.skill)
     labels = load_calibration(args.labels)
@@ -95,14 +104,11 @@ def _calibrate(args: argparse.Namespace) -> int:
         return 2
     provenance = git_provenance()
     out = _reserve_output_dir(args.out, suffix="-calibration")
+    ledger = CallLedger(args.max_cost)
     with track_usage() as usage:
         result, rows = asyncio.run(
             calibrate_judge(
-                benchmark,
-                labels,
-                live=args.live,
-                concurrency=args.concurrency,
-                max_cost_usd=args.max_cost,
+                benchmark, labels, live=args.live, concurrency=args.concurrency, ledger=ledger
             )
         )
     status = calibration_status(result)
@@ -128,6 +134,8 @@ def _calibrate(args: argparse.Namespace) -> int:
             "output_tokens": usage.output_tokens,
             "cost_usd": round(usage.cost_usd, 4),
         },
+        "spend": ledger.spend(),
+        "models_answered": ledger.models_answered(),
         "result": result_data,
     }
     with (out / "calibration.json").open("x", encoding="utf-8", newline="\n") as file:
@@ -143,6 +151,7 @@ def _calibrate(args: argparse.Namespace) -> int:
         f"Cohen's kappa: {kappa} (informational); "
         f"{'PASSED' if result.passed else 'NOT PASSED'}"
     )
+    print(f"spend cap: {spend_cap_text(report['spend'])}")
     print(f"calibration results written to {out}")
     return 0 if result.passed else 1
 
@@ -230,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     run.add_argument("--concurrency", type=int, default=2)
     run.add_argument("--live", action="store_true", help="make real model calls (costs money)")
-    run.add_argument("--max-cost", type=float, help="maximum model spend in USD for this run")
+    run.add_argument("--max-cost", type=float, help=MAX_COST_HELP)
     run.add_argument("--out", type=Path)
 
     calibration = commands.add_parser("calibrate", help="measure judge agreement with human labels")
@@ -243,9 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     calibration.add_argument(
         "--live", action="store_true", help="make real judge calls (costs money)"
     )
-    calibration.add_argument(
-        "--max-cost", type=float, help="maximum model spend in USD for calibration"
-    )
+    calibration.add_argument("--max-cost", type=float, help=MAX_COST_HELP)
     calibration.add_argument("--out", type=Path)
 
     compare = commands.add_parser(

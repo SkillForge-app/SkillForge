@@ -57,8 +57,11 @@
       "type": "object",
       "required": ["code_commit", "working_tree_dirty"],
       "properties": {
-        "code_commit": { "type": "string", "pattern": "^[a-f0-9]{40,64}$" },
-        "working_tree_dirty": { "type": "boolean" }
+        "code_commit": {
+          "type": "string",
+          "anyOf": [{ "pattern": "^[a-f0-9]{40,64}$" }, { "const": "unknown" }]
+        },
+        "working_tree_dirty": { "type": ["boolean", "string"], "enum": [true, false, "unknown"] }
       },
       "additionalProperties": false
     },
@@ -80,6 +83,37 @@
         "input_tokens": { "type": "integer", "minimum": 0 },
         "output_tokens": { "type": "integer", "minimum": 0 },
         "cost_usd": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "spend": {
+      "description": "The run's hard spend cap (--max-cost, required for live runs; null only in fake runs), what was spent, and whether the cap stopped the run before its next call.",
+      "type": "object",
+      "required": ["max_cost_usd", "spent_usd", "stopped_at_cap", "stop_reason"],
+      "properties": {
+        "max_cost_usd": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "spent_usd": { "type": "number", "minimum": 0 },
+        "stopped_at_cap": { "type": "boolean" },
+        "stop_reason": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "modelsAnswered": {
+      "description": "Successful calls per model that actually answered them, by call kind. A fallback model (e.g. Opus) appears here by name.",
+      "type": "object",
+      "propertyNames": { "enum": ["answer", "judge"] },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "answeredCall": {
+      "description": "The model that answered one call and its position in the role's chain (0: the configured model; 1+: a fallback). Null when the gateway recorded no successful attempt.",
+      "type": "object",
+      "required": ["model", "fallback"],
+      "properties": {
+        "model": { "type": ["string", "null"], "minLength": 1 },
+        "fallback": { "type": ["integer", "null"], "minimum": 0 }
       },
       "additionalProperties": false
     },
@@ -179,7 +213,9 @@
         "models",
         "metrics",
         "calibration",
-        "usage"
+        "usage",
+        "spend",
+        "models_answered"
       ],
       "properties": {
         "report_type": { "const": "benchmark" },
@@ -223,7 +259,9 @@
             }
           ]
         },
-        "usage": { "$ref": "#/$defs/usage" }
+        "usage": { "$ref": "#/$defs/usage" },
+        "spend": { "$ref": "#/$defs/spend" },
+        "models_answered": { "$ref": "#/$defs/modelsAnswered" }
       },
       "additionalProperties": false
     },
@@ -244,6 +282,8 @@
         "judge_prompt_version",
         "judge_model",
         "usage",
+        "spend",
+        "models_answered",
         "result"
       ],
       "properties": {
@@ -261,6 +301,8 @@
         "judge_prompt_version": { "type": "integer", "minimum": 1 },
         "judge_model": { "type": "string", "minLength": 1 },
         "usage": { "$ref": "#/$defs/usage" },
+        "spend": { "$ref": "#/$defs/spend" },
+        "models_answered": { "$ref": "#/$defs/modelsAnswered" },
         "result": { "$ref": "#/$defs/calibrationResult" }
       },
       "additionalProperties": false
@@ -306,11 +348,20 @@
     },
     "predictionArm": {
       "type": "object",
-      "required": ["answer", "answer_sha256", "scores"],
+      "required": ["answer", "answer_sha256", "scores", "answered_by"],
       "properties": {
         "answer": { "type": "string" },
         "answer_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-        "scores": { "type": "array", "items": { "$ref": "#/$defs/rubricScore" } }
+        "scores": { "type": "array", "items": { "$ref": "#/$defs/rubricScore" } },
+        "answered_by": {
+          "type": "object",
+          "required": ["answer", "judge"],
+          "properties": {
+            "answer": { "$ref": "#/$defs/answeredCall" },
+            "judge": { "$ref": "#/$defs/answeredCall" }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     },
@@ -326,6 +377,8 @@
         "human_passed",
         "judge_passed",
         "match",
+        "judge_model",
+        "judge_fallback",
         "answer_sha256",
         "error",
         "error_code"
@@ -340,6 +393,8 @@
         "human_passed": { "type": "boolean" },
         "judge_passed": { "type": ["boolean", "null"] },
         "match": { "type": "boolean" },
+        "judge_model": { "type": ["string", "null"], "minLength": 1 },
+        "judge_fallback": { "type": ["integer", "null"], "minimum": 0 },
         "judge_rationale": { "type": "string" },
         "answer_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "error": { "type": ["string", "null"] },
