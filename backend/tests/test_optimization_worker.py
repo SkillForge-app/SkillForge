@@ -17,7 +17,53 @@ def make_item(rank, needs_analysis=False):
     )
 
 
+
+def mock_candidate_ai_dependencies(monkeypatch):
+    from contextlib import nullcontext
+    from dataclasses import dataclass
+
+    from backend.app.pipeline import optimization_adapter
+
+    class SpecRejected(Exception):
+        pass
+
+    class RequestBlocked(Exception):
+        pass
+
+    class SafetyUnavailable(Exception):
+        pass
+
+    class BudgetExceeded(Exception):
+        pass
+
+    @dataclass
+    class Usage:
+        calls: int = 1
+        errors: int = 0
+        input_tokens: int = 0
+        output_tokens: int = 0
+        cost_usd: float = 0.0
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "candidate_safety_exceptions",
+        lambda: (
+            SpecRejected,
+            RequestBlocked,
+            SafetyUnavailable,
+            BudgetExceeded,
+        ),
+    )
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "candidate_usage_context",
+        lambda: nullcontext(Usage()),
+    )
+
+
 def test_generate_candidates_respects_limit(monkeypatch):
+    mock_candidate_ai_dependencies(monkeypatch)
     candidate = SimpleNamespace(
         spec=SimpleNamespace(
             model_dump=lambda **kwargs: {"skill": "test"}
@@ -48,6 +94,7 @@ def test_generate_candidates_respects_limit(monkeypatch):
 
 
 def test_generate_candidates_skips_missing_analysis(monkeypatch):
+    mock_candidate_ai_dependencies(monkeypatch)
     generator = AsyncMock()
 
     monkeypatch.setattr(
