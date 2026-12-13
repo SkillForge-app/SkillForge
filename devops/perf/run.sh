@@ -229,10 +229,27 @@ fake_check "before the load" || die "fake mode NOT verified: refusing to start t
 # ---------------------------------------------------------------- load, one mode at a time
 psql() { dc exec -T postgres psql -U skillforge -d skillforge -At -F ' ' -c "$1"; }
 
+# RQ's own timestamps for every job still in Redis, one line each: "<job id> <queue> <enqueued_at>
+# <started_at> <ended_at> <status>" ("-" when unset). The database keeps no start time for a design run,
+# and RQ deletes a finished job's hash after its result TTL (500 s by default), so run_mode samples this
+# during the load and once after it; summarize.py keeps each job's latest line. One EVAL, one round trip.
+RQ_JOBS_LUA="local out = {}
+for _, k in ipairs(redis.call('KEYS', 'rq:job:*')) do
+  if redis.call('TYPE', k)['ok'] == 'hash' then
+    local v = redis.call('HMGET', k, 'origin', 'enqueued_at', 'started_at', 'ended_at', 'status')
+    for i = 1, 5 do if not v[i] or v[i] == '' then v[i] = '-' end end
+    out[#out + 1] = string.sub(k, 8) .. ' ' .. table.concat(v, ' ')
+  end
+end
+return out"
+rq_jobs() { dc exec -T redis redis-cli --raw EVAL "${RQ_JOBS_LUA}" 0 2> /dev/null | tr -d '\r' || true; }
+
 sample_stats() {
-  local out="$1" ids now
+  local out="$1" ids now tick=0
   echo "time,name,cpu,mem"
   while [ ! -f "${out}/.stop-stats" ]; do
+    # Every 4th sample (20 s): RQ's job timestamps, before Redis expires them.
+    [ $((tick++ % 4)) != 0 ] || rq_jobs >> "${out}/rq-jobs.txt"
     ids="$(docker ps -q --filter "label=com.docker.compose.project=${PROJECT}")"
     now="$(date -u +%s)"
     # shellcheck disable=SC2086 # one argument per container id
@@ -319,6 +336,18 @@ run_mode() {
     UNION ALL SELECT 'jobs', status, count(*) FROM jobs WHERE created_at >= '${since}' GROUP BY status
     ORDER BY 1, 2" | tr -d '\r' > "${out}/job-integrity.txt"
   failed_jobs="$(awk '$2 == "failed" { n += $3 } END { print n + 0 }' "${out}/job-integrity.txt")"
+  # The server's side of the per-phase breakdown (summarize.py joins it with Locust's timelines): each
+  # design run's RQ job and completion, each compilation's job rows. Epoch seconds, "-" when unset.
+  rq_jobs >> "${out}/rq-jobs.txt"
+  psql "SELECT id, coalesce(queue_job_id, '-'), extract(epoch FROM created_at),
+      coalesce(extract(epoch FROM completed_at)::text, '-'), status
+    FROM design_runs WHERE created_at >= '${since}'" | tr -d '\r' > "${out}/design-runs.txt"
+  psql "SELECT c.id, extract(epoch FROM c.created_at), coalesce(extract(epoch FROM c.completed_at)::text, '-'),
+      c.status, count(j.id), coalesce(extract(epoch FROM min(j.created_at))::text, '-'),
+      coalesce(extract(epoch FROM min(j.started_at))::text, '-'),
+      coalesce(extract(epoch FROM max(j.completed_at))::text, '-'), coalesce(max(j.attempts), 0)
+    FROM compilations c LEFT JOIN jobs j ON j.compilation_id = c.id
+    WHERE c.created_at >= '${since}' GROUP BY c.id" | tr -d '\r' > "${out}/compilations.txt"
   say "after the ${mode} load: drained=${drained}, failed design runs/compilations/jobs=${failed_jobs}"
   cat "${out}/job-integrity.txt"
 
@@ -384,6 +413,13 @@ fi
   echo "Fake AI only: these numbers measure the platform, not a model. Fake mode after the load: $([ "${after_fake}" = 1 ] && echo verified || echo '**NOT verified**')."
   echo
   echo "Host: ${shared}."
+  # Both modes ran: where SSE and polling differ, phase by phase (summarize.py --compare).
+  if [ -f "${RESULTS}/sse/summary.json" ] && [ -f "${RESULTS}/polling/summary.json" ]; then
+    echo
+    PERF_RESULTS_DIR="./${RESULTS}" dc_load run --rm --no-deps -T --entrypoint python locust \
+      /app/perf/summarize.py --compare /results < /dev/null 2> /dev/null \
+      || echo "(the SSE vs polling comparison could not be written)"
+  fi
   for mode in ${modes}; do
     echo
     cat "${RESULTS}/${mode}/summary.md" 2> /dev/null || printf '## %s: no summary\n' "${mode}"
