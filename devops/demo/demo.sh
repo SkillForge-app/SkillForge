@@ -11,7 +11,7 @@
 #   bash devops/demo/demo.sh prepare    # sources, images, model cache, no start (post-create)
 #   bash devops/demo/demo.sh check      # sources + the compose files are valid (CI)
 #   bash devops/demo/demo.sh seed-demo  # AI's seed benchmark skills as projects, on a running stack
-#                                       # (devops/demo/seed_demo.py; integration-day.sh --seed-demo)
+#                                       # (devops/demo/seed.py skills; integration-day.sh --seed-demo)
 #
 # Settings, all optional, from your shell:
 #   OPENROUTER_API_KEY  the Codespaces secret. Set: live LLM mode. Not set: fake mode.
@@ -206,9 +206,33 @@ worker_ready() { healthy worker && healthy compile-worker; }
 # host:port that a service publishes (127.0.0.1 only, from compose.yaml), or empty.
 published() { dc port "$1" "$2" 2> /dev/null | head -n 1 | tr -d '\r' || true; }
 
-seed_present() {
-  dc exec -T api python -c "import json, sys, urllib.request; sys.exit(0 if any(p['name'] == sys.argv[1] for p in json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/v1/projects', timeout=5))) else 1)" "${SEED_PROJECT}"
+# The demo account that owns the seed (devops/demo/seed.py): a Backend with login keeps projects
+# private to their owner, so the seed logs in (registering the account the first time). Its password
+# comes from SEED_DEMO_PASSWORD in your shell, else from .demo/seed-demo.env (gitignored; made once,
+# random, and kept: `reset` deletes the account with the database, the file stays and the next seed
+# registers it again). Never printed. With make=no (status) a missing file is not created.
+SEED_DEMO_FILE=.demo/seed-demo.env
+seed_account() {
+  if [ -z "${SEED_DEMO_PASSWORD:-}" ]; then
+    if [ ! -s "${SEED_DEMO_FILE}" ]; then
+      [ "${1:-make}" = make ] || return 0
+      mkdir -p .demo
+      (umask 077 && printf 'SEED_DEMO_PASSWORD=%s\n' "$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')" > "${SEED_DEMO_FILE}")
+      say "made a password for the demo account in ${SEED_DEMO_FILE} (gitignored)"
+    fi
+    SEED_DEMO_PASSWORD="$(sed -n 's/^SEED_DEMO_PASSWORD=//p' "${SEED_DEMO_FILE}" | tr -d '\r')"
+  fi
+  export SEED_DEMO_EMAIL="${SEED_DEMO_EMAIL:-demo@example.com}" SEED_DEMO_PASSWORD
 }
+
+# seed MODE: devops/demo/seed.py in the api container (base, skills or check).
+# -e NAME with no value: compose copies it from this shell, so the password is not on a command line.
+seed() {
+  if [ "$1" = check ]; then seed_account no; else seed_account; fi
+  dc exec -T -e SEED_DEMO_EMAIL -e SEED_DEMO_PASSWORD api python - "$1" < devops/demo/seed.py
+}
+
+seed_present() { seed check; }
 
 # ---------------------------------------------------------------- commands
 
@@ -247,7 +271,7 @@ cmd_up() {
   wait_until 240 workers worker_ready || ok=0
   wait_until 240 web healthy web || ok=0
   if [ "${ok}" = 1 ]; then
-    dc exec -T api python - < devops/demo/seed.py
+    seed base
   else
     say "skipping the seed: the stack is not up (see the table below)"
   fi
@@ -422,27 +446,14 @@ cmd_check() {
   say "the compose files are valid, monitoring's too (api from ${DEMO_BACKEND_CONTEXT}, web from ${DEMO_FRONTEND_CONTEXT})"
 }
 
-# AI's seed benchmark skills as projects (devops/demo/seed_demo.py), owned by a demo account. Its
-# password comes from SEED_DEMO_PASSWORD in your shell, else from .demo/seed-demo.env (gitignored;
-# made once, random, and kept: `reset` deletes the account with the database, the file stays and
-# the next seed registers it again). The password is never printed. Idempotent.
+# AI's seed benchmark skills as projects (devops/demo/seed.py skills), owned by the demo account.
+# Idempotent.
 cmd_seed_demo() {
   need_docker
   contexts
   healthy api || die "the api is not healthy: start the stack first (bash devops/demo/demo.sh up)"
-  local file=.demo/seed-demo.env
-  if [ -z "${SEED_DEMO_PASSWORD:-}" ]; then
-    if [ ! -s "${file}" ]; then
-      mkdir -p .demo
-      (umask 077 && printf 'SEED_DEMO_PASSWORD=%s\n' "$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')" > "${file}")
-      say "made a password for the demo account in ${file} (gitignored)"
-    fi
-    SEED_DEMO_PASSWORD="$(sed -n 's/^SEED_DEMO_PASSWORD=//p' "${file}" | tr -d '\r')"
-  fi
-  export SEED_DEMO_EMAIL="${SEED_DEMO_EMAIL:-demo@example.com}" SEED_DEMO_PASSWORD
-  # -e NAME with no value: compose copies it from this shell, so the password is not on a command line.
-  dc exec -T -e SEED_DEMO_EMAIL -e SEED_DEMO_PASSWORD api python - < devops/demo/seed_demo.py
-  say "sign in to the web app as ${SEED_DEMO_EMAIL} (password: SEED_DEMO_PASSWORD, or ${file})"
+  seed skills
+  say "sign in to the web app as ${SEED_DEMO_EMAIL} (password: SEED_DEMO_PASSWORD, or ${SEED_DEMO_FILE})"
 }
 
 # The end-to-end check against this demo's stack (same files and profiles). It needs DEMO_STORAGE=1

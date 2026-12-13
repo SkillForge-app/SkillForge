@@ -24,7 +24,7 @@
 #
 # --seed-demo (with up; alone it means up): after the check, loads AI's seed benchmark skills as
 # projects, the three with a SkillSpec in ai/examples/skillspec/ (review-nda among them) with it as
-# version 1, through Backend's API (devops/demo/seed_demo.py; Backend has no seed command).
+# version 1, through Backend's API (devops/demo/seed.py skills; Backend has no seed command).
 # Idempotent: run it again and nothing is added twice.
 set -euo pipefail
 
@@ -71,7 +71,7 @@ case "${command}" in
     say "the stack is up; now the end-to-end check (about a minute)"
     bash devops/demo/demo.sh verify
     if [ "${SEED_DEMO}" = 1 ]; then
-      say "demo content: AI's seed benchmark skills (devops/demo/seed_demo.py)"
+      say "demo content: AI's seed benchmark skills (devops/demo/seed.py skills)"
       bash devops/demo/demo.sh seed-demo
     fi
     ;;

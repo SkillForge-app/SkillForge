@@ -106,11 +106,17 @@ redis → migrate → api; model-init → worker; web), seeds the database throu
   frontend  src   Frontend at e237e042d92b
 ```
 
+The seed belongs to a demo account, `demo@example.com` (`SEED_DEMO_EMAIL`), which `demo.sh` registers the first
+time: a Backend with login shows projects only to their owner, so sign in to the web app as it. Its password is
+`SEED_DEMO_PASSWORD` from your shell, else a random one made once in `.demo/seed-demo.env` (gitignored, never
+printed).
+
 It exits non-zero if anything is down. Other commands:
 
 | Command | What |
 |---|---|
 | `bash devops/demo/demo.sh status` | The table again |
+| `bash devops/demo/demo.sh seed-demo` | Demo content: AI's seed benchmark skills as projects (review-nda with its SkillSpec), for the demo account |
 | `bash devops/demo/demo.sh logs [service]` | The last 200 log lines (`TAIL=500` for more) |
 | `bash devops/demo/demo.sh stop` | Stops the containers; keeps the data and the model |
 | `bash devops/demo/demo.sh reset` | Deletes the containers **and volumes** (asks first); the next run downloads the model again |
