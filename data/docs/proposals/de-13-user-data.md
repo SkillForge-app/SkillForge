@@ -14,6 +14,8 @@ Updated 2 December 2026 with Backend's answers (next section); the questions bel
 
 **Still open:** question 3 (analytics: the key is now an HMAC of the internal user id, see `de-12-analytics-events.md`; **who runs the delete in `analytics.events`**, Backend or DE, is not decided), 4 (labelers), 5 (logs), 6 (how a deletion reaches DE), 8 (backups), 9 (takedown in scope?), 10 (the contact). No answer to these is recorded in what I was given.
 
+**8 December 2026:** question 9 is **closed**; for question 10 the way to ask is decided (below). See "Content removal requests" in `../privacy.md`.
+
 ## What Data Engineering holds today (checked in the schema and the code)
 
 The `knowledge` tables hold **public web content only**: `sources` (URL, host, licence), `documents`, `chunks`, `embeddings`, `crawl_runs`,
@@ -37,9 +39,9 @@ What is **not known** is what could reach us from Backend, so I wrote questions 
 7. **The agreed time:** the Done-when says "within the agreed time". **That time is written nowhere in the repo.** Which number is it (assumption for planning only: 30 days, the common
    legal maximum)? Who agreed it, and does it include backups (a backup older than the time still contains the user's data until it expires)?
 8. **Backups (DE-14):** if user data is ever in our database, deletion must also cover backups. Is "it expires with the backup retention" acceptable, or must backups be edited?
-9. **Pages that mention people:** crawled public pages can name private persons. Is a takedown request ("remove this URL") in scope? (5 December: built as `remove-url`, see [../remove-url.md](../remove-url.md); whether it is in scope is still open.) Proposed handling on 17 November: delete the
+9. **Pages that mention people:** crawled public pages can name private persons. Is a takedown request ("remove this URL") in scope? (5 December: built as `remove-url`, see [../remove-url.md](../remove-url.md); whether it is in scope is still open.) **CLOSED, 8 December (Zaid): in scope.** Requests come through the GitHub issue template "Content removal request"; answer within 7 days. Proposed handling on 17 November: delete the
    `sources` row (documents, chunks and embeddings cascade; raw and clean objects go through the orphan sweep) and add the URL to the crawler's deny-list so it is not fetched again.
-10. **Who is the contact** for privacy requests on the product side (the owner), so the process has a name on it?
+10. **Who is the contact** for privacy requests on the product side (the owner), so the process has a name on it? (8 December: the way to ask is that issue template, with no personal e-mail; no person is named.)
 
 ## What I can build now without any answer
 

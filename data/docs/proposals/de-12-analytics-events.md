@@ -8,6 +8,7 @@
 Status: proposal v4, 22 November 2026 (v1: 17 November, v2: 21 November, v3: Frontend's reply). **Frontend and Backend have answered about the events** (Backend: events come from both sides, see "Who writes"); the five events below come from Frontend's reply, as I understood it. Nothing is agreed until the pull request is approved by both.
 Updated 26 November 2026 with AI's reply of 25 November about the cost (see below the events table); who writes `skill_request_completed` and `skill_request_failed` is **open**.
 Updated 2 December 2026 with Backend's answers (next section). **Nothing in the SQL or in the JSON Schemas was changed or run by that update.**
+Updated 10 December 2026 with the replies of 8 December (section "Replies of 8 December"). **Nothing in the SQL was changed.**
 
 ## Backend's answers (2 December 2026)
 
@@ -24,6 +25,19 @@ Updated 2 December 2026 with Backend's answers (next section). **Nothing in the 
 
 **Still open in this file:** who writes `skill_request_completed` and `skill_request_failed`; the cost of a failed request; what to send when a model's price is unknown; retention; where the write goes (a role with `INSERT` only or a queue, question 3); Frontend's answers; the dashboard tool; the weekly review owner.
 DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboard is used in the weekly review.** Needs: BE-18.
+
+## Replies of 8 December 2026
+
+Where an older line below says Frontend's answer is missing, this section counts. The contract still needs its pull request, approved by Frontend and Backend.
+
+- **Decided: there is no `skill_taken_down` event.** It is not needed (Frontend).
+- **Frontend agreed to the five events and to the `cost_usd` rule** (model calls only, in USD with 6 decimals, once per request, in `skill_request_completed`).
+- **Open, not approved: `platforms[]` in the `skill_request_*` events** (Frontend's proposal: one request can ask for several platforms).
+  What follows if it is accepted:
+  - `cost_usd` stays once, on `skill_request_completed`: it is the total of the request, **not a cost per platform**, so the dashboard cannot split cost by platform;
+  - download and rating events keep **one** `platform`;
+  - not settled: what the required `platform` column of the table holds for a request event with several platforms, and how requests and success rate are
+    counted per platform.
 
 ## Design
 

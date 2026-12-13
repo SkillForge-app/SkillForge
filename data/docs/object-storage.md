@@ -29,11 +29,11 @@ AI never reads object storage. It reads `knowledge_chunks` only.
 | --- | --- | --- |
 | `skillforge-raw` | `<host>/<hash[0:2]>/<hash>.<ext>` | `docs.python.org/3f/3f9a....html` |
 | `skillforge-clean` | `<document_id>/<extract_fingerprint>.txt` | `3b9f2c1e-.../f33bf1b5...5483.txt` |
-| `skillforge-packages` | `<skill_id>/<version>/package.zip` | `pandas-groupby/1.2.0/package.zip` |
+| `skillforge-packages` | `<skill_id>/<version>/<platform>/package.zip` | `3f2b9c1e-8a4d-4e6f-9b2a-7c5d1e0f4a6b/3/claude_code/package.zip` |
 
-- **The packages key in the table is the final key** of a published skill, and **DE-03 agrees to it**: `<skill_id>/<version>/package.zip`. **BE-11 defines the
-  form of `skill_id` and `version`; DevOps defines the retention.** Until BE-11 uses it, Backend's code writes a **provisional key per compilation**: `<project_id>/<compilation_id>/<checksum>/package.zip` (Backend, PR #73, commit `40e89f3`; read, not run by DE;
-  not on `main`).
+- **The packages key in the table is the final key** of a published skill (decisions approved on 8 December 2026; details below).
+  Until BE-11 uses it, Backend's code writes a **provisional key per compilation**: `<project_id>/<compilation_id>/<checksum>/package.zip` (Backend, PR #73,
+  commit `40e89f3`; read, not run by DE; not on `main`). That key is not part of this decision.
 - The 2-character prefix of raw keys spreads objects across prefixes.
 - **Why the clean key has the document id.** Two documents can have the same `content_hash` (the same page text on two
   sources). With a hash-only key they would share one clean object, and deleting the old version of one document
@@ -48,6 +48,24 @@ AI never reads object storage. It reads `knowledge_chunks` only.
   `clean_object_key` (text, NULL until the object exists), with `raw_deleted_at` and `clean_deleted_at`
   set when the object is removed. `record_document_version()` takes the raw key as `p_raw_object_key`.
   No column needs to be added. The packages bucket is not referenced from the `knowledge` schema.
+
+### The final package key (approved 8 December 2026)
+
+`<skill_id>/<version>/<platform>/package.zip` (AI, Zaid: the compiler produces one package per platform).
+
+| Part | Rule |
+| --- | --- |
+| `skill_id` | a UUID, 36 characters, lower case: `0-9`, `a-f` and the hyphens in their standard places. No slug and no path separator (Backend, Abdo) |
+| `version` | a whole number from 1 to 2147483647, digits `0-9` only, no leading zeros. Versions are ordered **as numbers, not as text** (10 is after 9) |
+| `platform` | from the same closed list as DE-12: `claude_code`, `codex` |
+
+**Check a key before any use of it**, against the whole string (in Python `re.fullmatch`, not `re.match`):
+
+```
+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[1-9][0-9]{0,9}/(claude_code|codex)/package\.zip
+```
+
+The expression lets through numbers of ten digits above the maximum, so **also compare `int(version) <= 2147483647`**. No code does this check yet.
 
 ## 3. Write order and consistency
 
@@ -87,7 +105,7 @@ row gets the new key and `raw_deleted_at` is cleared.
 | Clean text | Until a newer clean text replaces it | DE-05, in the transaction that deletes the old chunks and sets `clean_deleted_at` |
 | Old chunks and embeddings | Deleted when newer clean text replaces it | DE-05 (`ON DELETE CASCADE` from chunks to embeddings) |
 | Old `documents` rows | 90 days | DE-05 retention job |
-| Packages | The last 5 successful versions of a skill are kept. The version currently in use is never deleted (agreed with Backend) | DevOps (the bucket's retention and deletion). Backend never deletes |
+| Packages | The last 5 versions of a skill are kept (successful ones: Backend, 5 November), **and every version in use**. All platforms of one version are kept or deleted **together**. **A takedown overrides this retention and covers all platforms** (8 December). **The job that does this is not written** | DevOps (the bucket's retention and deletion). Backend never deletes |
 | Orphans, `raw` and `clean` only | 24 hours | Daily sweep |
 | Compilation packages (provisional key): retention, orphans, and deletion when a project is deleted | **not decided** | Backend and DevOps decide. Not DE |
 
@@ -195,6 +213,6 @@ first upload. The original time is in the backup's manifest. No step uses it tod
   (it needs to know which version is in use, which is Backend's data).
 - ~~DevOps: approve MinIO in `compose.yaml`~~ **Answered:** SeaweedFS (OPS-12, section 6). Open: which provider is used for staging (OPS-06)?
 - DevOps: the 20 MB size limit and the 15-minute presigned URL time are proposals. Backend's 20 MiB package limit is not confirmed either.
-- Backend and DevOps: retention and clean-up of the compilation packages (section 4). BE-11: the form of `skill_id` and `version` in the final package key; DevOps: its retention (section 2).
+- Backend and DevOps: retention and clean-up of the compilation packages (section 4). ~~The form of the final package key and its retention rule~~ **Answered, 8 December** (section 2). The job is not written.
 - ~~DevOps: the 35-day safety-net rule on the raw bucket~~ **Set on the `DevOps` branch.** That `LastModified` is kept when the upload is skipped: step 3 of the test plan, not run.
 - DevOps and DE: the restore resets `LastModified` (section 6).

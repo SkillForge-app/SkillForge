@@ -224,6 +224,8 @@ AI's alerts link their runbook as a repository path with the alert name in lower
 Twenty short chunks about non-disclosure agreements, domain `legal/contracts`, on the made-up host `demo.skillforge.invalid`. The text was
 written for this demo; it is not legal advice. Licence recorded: `CC0-1.0`.
 
+Integration day (9 December): the seed is loaded by hand by Mohanad after the stack is up (python -m skillforge_data.seed_demo --apply). Zaid will add it as an optional step (--seed-demo) to devops/compose/integration-day.sh after it is tried. Demo only: never in production; docker compose down -v removes it.
+
 From `data/` (`pip install -e .` once), with `DATABASE_URL` set to the database to fill:
 
 ```

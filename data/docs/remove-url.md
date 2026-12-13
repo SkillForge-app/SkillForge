@@ -1,8 +1,8 @@
 # Remove one URL (takedown request)
 
 Status: **written on 1 December 2026, tested locally with fakes of AI's functions. Never used on real data.** DE-13, question 9 of
-[proposals/de-13-user-data.md](proposals/de-13-user-data.md). Whether takedown requests are in scope, who may ask and in what time is
-**still open (owner, Backend)**.
+[proposals/de-13-user-data.md](proposals/de-13-user-data.md). Decided on 8 December 2026 (Zaid): content removal requests are **in
+scope**, come through the GitHub issue template "Content removal request" and are answered within 7 days (`privacy.md`).
 
 ## Use
 

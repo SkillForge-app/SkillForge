@@ -2,6 +2,7 @@
 
 Status: **written on 2 December 2026 from the files of the branch `Data-Engineering` (commit `0c18b03`) and what the files say about other branches. Nothing was run to write it.**
 **Updated on 5 December 2026** for the command that runs the jobs (`python -m skillforge_data.daily`) and for `remove-url`; the rest was not checked again.
+**Updated on 10 December 2026** for the content removal decision of 8 December; the rest was not checked again.
 Every claim names its file. Where I found nothing, it says **unknown**. This is a map, not a legal opinion: whether any number below is enough is not decided here.
 
 ## How to read the table: four different things
@@ -52,11 +53,25 @@ Not covered because they are not DE's tables: the user's request, accounts and d
 - It sends `User-Agent: SkillForgeBot/0.1 (+https://github.com/SkillForge-app/SkillForge; knowledge collection for agent skills)` (`USER_AGENT` in `crawler/fetcher.py`; `data-architecture.md`, "Crawler identity").
 - It reads and obeys `robots.txt` for the product token `SkillForgeBot` (RFC 9309; `crawler/robots.py`). `tests/test_robots_rfc9309.py` exists. It waits `min_interval` = 1 second between two requests to one host (`FetchConfig`).
 - It has a **host** deny-list (`FetchConfig.denylist`, "terms of service review: manual decision"). Nothing in the repository fills it. A second list, of single removed URLs, is described below.
-- Public pages can name private persons. Whether a request to remove such a page is in scope is **open** (question 9 of `proposals/de-13-user-data.md`, owner and Backend).
+- Public pages can name private persons. A request to remove content is **in scope** since 8 December (below).
 
 ## Removing one URL
 
-`python -m skillforge_data.takedown URL --deny-list FILE --audit FILE` (`takedown.py`; `docs/remove-url.md`) removes one URL: with `--apply` it deletes the `sources` row and adds the sha256 of the URL to a deny-list file; without it it is a dry run. The raw and clean objects go later, at the orphan sweep, **if the job runs**. **It is not connected to the crawler by itself**: whoever builds the crawler and the fetcher has to hand them the deny-list file, and **nothing does that automatically**. It was tried only on throwaway databases, not on real data, a real store, or during a running crawl. Whether a takedown request is in scope is still **open** (above).
+`python -m skillforge_data.takedown URL --deny-list FILE --audit FILE` (`takedown.py`; `docs/remove-url.md`) removes one URL: with `--apply` it deletes the `sources` row and adds the sha256 of the URL to a deny-list file; without it it is a dry run. The raw and clean objects go later, at the orphan sweep, **if the job runs**. **It is not connected to the crawler by itself**: whoever builds the crawler and the fetcher has to hand them the deny-list file, and **nothing does that automatically**. It was tried only on throwaway databases, not on real data, a real store, or during a running crawl. Takedown requests are in scope since 8 December (next section).
+
+## Content removal requests (decision of 8 December 2026, Zaid)
+
+Question 9 of `proposals/de-13-user-data.md` is **closed**.
+
+| Point | Decision |
+|---|---|
+| What a content owner can ask | that their pages are removed from the knowledge index, and that any skill that copies from them is reviewed |
+| How they ask | the GitHub issue template **"Content removal request"**. No personal e-mail addresses |
+| Time to answer | **7 days** |
+| The page that explains it | written by Omar; DE links it to DE-13 |
+
+**On our side** a request is carried out with `remove-url` (above). **`remove-url` is still not connected to the crawler by itself.** On 10 December the
+issue template was not yet in `.github/ISSUE_TEMPLATE/` on `main`. Who reviews the skills is not said.
 
 ## What I could not find (unknown)
 
@@ -66,5 +81,5 @@ Not covered because they are not DE's tables: the user's request, accounts and d
 - Any retention period for backups, or a rule for deleting from backups.
 - Whether text can be recovered from an embedding.
 - Any schedule for `python -m skillforge_data.daily` (DE-14 says it waits for DevOps).
-- How a deletion request would reach DE, and the agreed time to answer it: both **open** in `proposals/de-13-user-data.md`. Backend's answers of 2 December (request text does not reach DE; their own deletion is not complete) are recorded in `proposals/de-13-user-data.md`.
+- How a **user data** deletion request would reach DE, and the agreed time for it: both **open** in `proposals/de-13-user-data.md` (content removal requests are answered above). Backend's answers of 2 December (request text does not reach DE; their own deletion is not complete) are recorded in `proposals/de-13-user-data.md`.
 - Whether a licence or legal review of storing page text was done: no file says so.
