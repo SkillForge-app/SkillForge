@@ -1,0 +1,4 @@
+docker 29.9.3 (linux/amd64), 6.18.58.1-microsoft-standard-WSL2
+Docker Compose version v5.7.0
+Windows 11, Docker Desktop; compose project skillforge-ops09 (started from nothing: no volumes, new secrets); api from the local skillforge-api:local image (built 2026-12-06), with Backend's migrations applied by migrate, published on 127.0.0.1:18009
+branch OPS-09-followups on origin/DevOps e98dc28, uncommitted tree at the time of the run; run 2026-12-12, ~21:50-22:05 UTC

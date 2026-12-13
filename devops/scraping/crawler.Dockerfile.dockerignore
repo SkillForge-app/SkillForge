@@ -5,11 +5,16 @@
 # Data Engineering's package (only the code: not its tests, docs, db/ or bench/).
 !data/skillforge_data/
 
+# AI's normalise_url, and only it (crawler.Dockerfile says why the rest of ai/core stays out).
+!ai/core/__init__.py
+!ai/core/knowledge/urls.py
+
 # DevOps's scraping files.
 !devops/scraping/requirements.txt
 !devops/scraping/crawler/
 !devops/scraping/proxy/
 !devops/scraping/checks/isolation_check.py
+!devops/scraping/checks/check_ai_urls.py
 
 # Never, even inside the folders above.
 **/.env*

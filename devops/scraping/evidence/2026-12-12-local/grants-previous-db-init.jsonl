@@ -1,0 +1,47 @@
+{"check": "on the probe database, as skillforge_crawler", "detail": "skillforge_ops09_grants", "group": "grants probe", "ok": true}
+{"check": "knowledge.active_config (listed): select,insert,update,delete", "detail": "select,insert,update,delete", "group": "db grants", "ok": true}
+{"check": "knowledge.chunk_provenance (listed): select", "detail": "select", "group": "db grants", "ok": true}
+{"check": "knowledge.chunk_quarantine (quarantine: never): nothing", "detail": "select,insert,update,delete", "group": "db grants", "ok": false}
+{"check": "knowledge.chunks (listed): select,insert,update,delete", "detail": "select,insert,update,delete", "group": "db grants", "ok": true}
+{"check": "knowledge.crawl_runs (listed): select,insert,update,delete", "detail": "select,insert,update,delete", "group": "db grants", "ok": true}
+{"check": "knowledge.documents (listed): select,insert,update,delete", "detail": "select,insert,update,delete", "group": "db grants", "ok": true}
+{"check": "knowledge.embeddings (listed): select,insert,update,delete", "detail": "select,insert,update,delete", "group": "db grants", "ok": true}
+{"check": "knowledge.knowledge_chunks (listed): select", "detail": "select", "group": "db grants", "ok": true}
+{"check": "knowledge.ops09_future_table (not listed: opt-in): nothing", "detail": "select,insert,update,delete", "group": "db grants", "ok": false}
+{"check": "knowledge.quarantine_blocks (quarantine: never): nothing", "detail": "select,insert,update,delete", "group": "db grants", "ok": false}
+{"check": "knowledge.quarantine_findings (quarantine: never): nothing", "detail": "select,insert,update,delete", "group": "db grants", "ok": false}
+{"check": "knowledge.quarantine_reviews (quarantine: never): nothing", "detail": "select,insert,update,delete", "group": "db grants", "ok": false}
+{"check": "knowledge.retrievable_chunks (listed): select", "detail": "select", "group": "db grants", "ok": true}
+{"check": "knowledge.source_domains (listed): select,insert,update,delete", "detail": "select,insert,update,delete", "group": "db grants", "ok": true}
+{"check": "knowledge.sources (listed): select,insert,update,delete", "detail": "select,insert,update,delete", "group": "db grants", "ok": true}
+{"check": "SELECT on knowledge.quarantine_blocks is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "INSERT on knowledge.quarantine_blocks is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "UPDATE on knowledge.quarantine_blocks is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "DELETE on knowledge.quarantine_blocks is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "TRUNCATE on knowledge.quarantine_blocks is refused", "detail": "refused (42501)", "group": "grants probe", "ok": true}
+{"check": "SELECT on knowledge.quarantine_reviews is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "INSERT on knowledge.quarantine_reviews is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "UPDATE on knowledge.quarantine_reviews is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "DELETE on knowledge.quarantine_reviews is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "TRUNCATE on knowledge.quarantine_reviews is refused", "detail": "refused (42501)", "group": "grants probe", "ok": true}
+{"check": "SELECT on knowledge.chunk_quarantine is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "INSERT on knowledge.chunk_quarantine is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "UPDATE on knowledge.chunk_quarantine is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "DELETE on knowledge.chunk_quarantine is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "TRUNCATE on knowledge.chunk_quarantine is refused", "detail": "refused (42501)", "group": "grants probe", "ok": true}
+{"check": "SELECT on knowledge.quarantine_findings is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "INSERT on knowledge.quarantine_findings is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "UPDATE on knowledge.quarantine_findings is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "DELETE on knowledge.quarantine_findings is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "TRUNCATE on knowledge.quarantine_findings is refused", "detail": "refused (42501)", "group": "grants probe", "ok": true}
+{"check": "SELECT on knowledge.ops09_future_table is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "INSERT on knowledge.ops09_future_table is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "UPDATE on knowledge.ops09_future_table is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "DELETE on knowledge.ops09_future_table is refused", "detail": "succeeded", "group": "grants probe", "ok": false}
+{"check": "TRUNCATE on knowledge.ops09_future_table is refused", "detail": "refused (42501)", "group": "grants probe", "ok": true}
+{"check": "schema public: USAGE, granted to the role itself (not only through PUBLIC)", "detail": "usage=True own grant=False", "group": "db grants", "ok": false}
+{"check": "schema public: no CREATE", "detail": "create=False", "group": "db grants", "ok": true}
+{"check": "the vector type, vector_norm and <=> work", "detail": "vector_norm([3,4])=5.0 cosine distance=1.0", "group": "db grants", "ok": true}
+{"check": "schema public: the only functions it can run are pgvector's", "detail": "none other", "group": "db grants", "ok": true}
+{"check": "schema public: no table, view or sequence", "detail": "none", "group": "db grants", "ok": true}
+{"summary": true, "mode": "grants", "checks": 46, "failed": 26, "seconds": 0.5}
