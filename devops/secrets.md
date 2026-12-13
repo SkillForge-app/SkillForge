@@ -60,6 +60,7 @@ These are in `.env.example` and `data/db/roles-local.sql` on purpose. They work 
 |---|---|---|
 | `POSTGRES_PASSWORD` | `compose.yaml` (`postgres`, and `DATABASE_URL` for `migrate` and `api`); `data/.env.example`'s `DATABASE_URL` | Environment secret, newly generated |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | `compose.yaml` (`objectstore`, `objectstore-init`); `data/skillforge_data/storage/s3.py` | Environment secrets, newly generated |
+| `S3_LEDGER_ACCESS_KEY`, `S3_LEDGER_SECRET_KEY` | `compose.yaml` (`objectstore`, which turns them into the `ledger-writer` identity; `objectstore-init`, which checks it); later the ledger's writer | Environment secrets, newly generated, different from `S3_ACCESS_KEY` |
 | `GRAFANA_ADMIN_PASSWORD` | `devops/monitoring/compose.monitoring.yaml` (Grafana's admin pages) | Environment secret, newly generated |
 | `skillforge_ai_reader`'s password | `data/db/roles-local.sql`, then `SKILLFORGE_PGVECTOR_DSN` | Environment secret, newly generated (a production roles file without a password) |
 
@@ -108,7 +109,8 @@ A codespace gets new or changed secrets only when it starts: restart it after ad
 environment: repository → **Settings** → **Environments** → `staging` or `production` → **Environment secrets** →
 **Add environment secret**:
 
-`OPENROUTER_API_KEY`, `POSTGRES_PASSWORD`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `GRAFANA_ADMIN_PASSWORD`,
+`OPENROUTER_API_KEY`, `POSTGRES_PASSWORD`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_LEDGER_ACCESS_KEY`,
+`S3_LEDGER_SECRET_KEY`, `GRAFANA_ADMIN_PASSWORD`,
 `ONCALL_TELEGRAM_BOT_TOKEN`, `ONCALL_TELEGRAM_CHAT_ID`, `JWT_SECRET_KEY`, `SESSION_SECRET_KEY`,
 `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET`, and `SKILLFORGE_PGVECTOR_DSN` (plus `ANTHROPIC_API_KEY` or
 `BRAVE_SEARCH_API_KEY` if those are used). `GITHUB_CLIENT_ID` and `GOOGLE_CLIENT_ID` go under **Environment
