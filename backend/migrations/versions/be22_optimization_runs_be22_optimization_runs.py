@@ -1,4 +1,4 @@
-﻿"""BE22 optimization runs."""
+"""BE22 optimization runs."""
 
 import sqlalchemy as sa
 from alembic import op

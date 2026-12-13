@@ -1,4 +1,4 @@
-﻿# BE-22 - Evaluation and Optimization API
+# BE-22 - Evaluation and Optimization API
 
 ## Authorization
 
@@ -87,3 +87,20 @@ Quota responses may include a Retry-After header.
 Local integration uses Redis, PostgreSQL and controlled fake AI responses.
 Production AI execution and live website acceptance require a configured
 integration environment and appropriate user credentials.
+
+## Live evaluation safety
+
+- `EVALUATION_LIVE_ENABLED` defaults to `false`.
+- Live evaluation requires explicit enablement and admin authorization.
+- Both evaluation and legacy benchmark endpoints enforce this setting.
+- The benchmark worker independently rejects disabled live jobs.
+- Fake evaluation remains available.
+- Live optimization remains disabled.
+
+## Optimization queue timeout
+
+- Optimization uses the existing skills queue.
+- The default optimization job timeout is 300 seconds.
+- The timeout is configurable through OPTIMIZATION_JOB_TIMEOUT_SECONDS.
+- The reduced timeout limits prolonged worker occupation.
+- Dedicated queue isolation may be introduced with DevOps support.

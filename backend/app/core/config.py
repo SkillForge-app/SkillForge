@@ -118,6 +118,11 @@ class Settings:
                 )
 
 
+    # BE-22: Live evaluation requires explicit enablement
+    EVALUATION_LIVE_ENABLED = os.getenv(
+        "EVALUATION_LIVE_ENABLED", "false"
+    ).strip().lower() == "true"
+
     # BE-22: Optimization configuration
     OPTIMIZATION_ENABLED = os.getenv(
         "OPTIMIZATION_ENABLED", "false"
@@ -128,7 +133,7 @@ class Settings:
     )
 
     OPTIMIZATION_JOB_TIMEOUT_SECONDS = int(
-        os.getenv("OPTIMIZATION_JOB_TIMEOUT_SECONDS", "3600")
+        os.getenv("OPTIMIZATION_JOB_TIMEOUT_SECONDS", "300")
     )
 
     if OPTIMIZATION_JOB_TIMEOUT_SECONDS <= 0:

@@ -205,6 +205,10 @@ def test_benchmark_admin_quota(client, monkeypatch):
 
     app.dependency_overrides[get_current_user] = lambda: admin
 
+    monkeypatch.setattr(
+        benchmark.settings, "EVALUATION_LIVE_ENABLED", True
+    )
+
     quota = Mock(side_effect=HTTPException(
         status_code=429,
         detail="Daily usage quota exceeded.",
@@ -273,6 +277,10 @@ def test_be14_rejected_benchmark_creates_no_job(
 
     runs_before = db.query(EvaluationRun).count()
 
+    monkeypatch.setattr(
+        benchmark.settings, "EVALUATION_LIVE_ENABLED", True
+    )
+
     screen = Mock(side_effect=HTTPException(
         status_code=status_code,
         detail="Safety screening rejected.",
@@ -316,3 +324,70 @@ def test_be14_rejected_benchmark_creates_no_job(
     db.expire_all()
 
     assert db.query(EvaluationRun).count() == runs_before
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["/api/v1/benchmark/runs", "/api/v1/evaluations"],
+)
+def test_be22_live_disabled_for_admin(client, monkeypatch, endpoint):
+    from unittest.mock import Mock
+
+    from backend.app.api.routes import benchmark
+    from backend.app.db.models import (
+        EvaluationRun, EvaluationTask, Project, SpecVersion,
+    )
+
+    monkeypatch.setattr(
+        benchmark.settings, "EVALUATION_LIVE_ENABLED", False
+    )
+
+    enqueue = Mock()
+    screen = Mock()
+    quota = Mock()
+
+    monkeypatch.setattr(benchmark.skills_queue, "enqueue", enqueue)
+    monkeypatch.setattr(benchmark, "ensure_manual_spec_safe", screen)
+    monkeypatch.setattr(benchmark, "enforce_user_quota", quota)
+
+    db = next(app.dependency_overrides[get_db]())
+    project = Project(name=f"BE22-Live-Guard-{uuid4()}")
+    db.add(project)
+    db.flush()
+
+    spec = SpecVersion(
+        project_id=project.id,
+        version_number=1,
+        spec_data={},
+    )
+
+    task = EvaluationTask(
+        name=f"BE22-Live-Guard-{uuid4()}",
+        task_type="code_generation",
+        config={},
+    )
+
+    db.add_all([spec, task])
+    db.commit()
+
+    before = db.query(EvaluationRun).count()
+
+    response = client.post(
+        endpoint,
+        json={
+            "task_id": str(task.id),
+            "spec_version_id": str(spec.id),
+            "platform": "claude_code",
+            "live": True,
+        },
+    )
+
+    assert response.status_code == 403, response.text
+    assert "Live evaluation is disabled." in response.text
+
+    enqueue.assert_not_called()
+    screen.assert_not_called()
+    quota.assert_not_called()
+
+    db.expire_all()
+    assert db.query(EvaluationRun).count() == before

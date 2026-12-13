@@ -94,6 +94,9 @@ def _execute_benchmark_job(
         if run is None or run.status != "queued":
             logger.warning("Benchmark run %s is missing or not queued", run_id)
             return
+        if run.live and not settings.EVALUATION_LIVE_ENABLED:
+            raise ValueError("Live evaluation is disabled.")
+
         run.status = "running"
         run.started_at = datetime.now(timezone.utc)
         db.commit()

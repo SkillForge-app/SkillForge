@@ -148,6 +148,12 @@ def queue_benchmark_run(
     user: User,
 ) -> EvaluationRun:
     """Create and enqueue a benchmark run after route authorization."""
+    if payload.live and not settings.EVALUATION_LIVE_ENABLED:
+        raise HTTPException(
+            status_code=403,
+            detail="Live evaluation is disabled.",
+        )
+
     task = db.get(EvaluationTask, payload.task_id)
     if task is None:
         raise HTTPException(
