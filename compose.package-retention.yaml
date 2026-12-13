@@ -1,0 +1,152 @@
+# Package retention (DevOps): deletes old and taken-down skill packages from skillforge-packages. An overlay on
+# compose.yaml (which it does not change). From the repo root, after `bash devops/package-retention/package-retention.sh
+# secrets` once, with Backend's tables migrated (`migrate`, profile api or worker):
+#
+#   docker compose -f compose.yaml -f compose.package-retention.yaml --profile objectstore --profile package-retention up -d --build
+#
+# Or `bash devops/package-retention/package-retention.sh up`. What it deletes and why: devops/package-retention/README.md.
+#
+#   package-retention           the job, on demand. A dry run unless --apply is given:
+#                                 docker compose -f compose.yaml -f compose.package-retention.yaml run --rm package-retention run [--apply]
+#   package-retention-schedule  the same job once a day at PACKAGE_RETENTION_AT (05:00 UTC): a dry run unless
+#                               PACKAGE_RETENTION_APPLY=true. `unhealthy` after a run that did not exit 0.
+#   package-retention-db-init   one-shot: the job's database role, skillforge_package_retention (read-only, the columns
+#                               it reads in Backend's tables and nothing else).
+#   package-retention-s3-init   one-shot: the job's S3 identity (list and delete in skillforge-packages; list and get in
+#                               skillforge-ledger; nothing else).
+#
+# Credentials are compose FILE secrets in devops/package-retention/.secrets/ (gitignored; package-retention.sh secrets
+# makes them), never `environment:`, which `docker inspect` shows. The job gets its own database password and its own S3
+# key, and nothing else: not POSTGRES_PASSWORD, the admin S3 key, the ledger's writer key or any app secret.
+
+x-logging: &json-logs
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-hardening: &hardening
+  init: true
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  logging: *json-logs
+
+x-retention-env: &retention-env
+  # entrypoint.sh builds DATABASE_URL from these and the password secret.
+  PACKAGE_RETENTION_DB_HOST: postgres
+  PACKAGE_RETENTION_DB_PORT: "5432"
+  PACKAGE_RETENTION_DB_NAME: skillforge
+  S3_ENDPOINT: http://objectstore:8333
+  S3_REGION: us-east-1
+  # More planned deletions than this: the run deletes nothing and exits 1 (a dry run shows the plan).
+  PACKAGE_RETENTION_MAX_DELETES: ${PACKAGE_RETENTION_MAX_DELETES:-1000}
+
+x-retention: &retention
+  <<: *hardening
+  image: skillforge-package-retention:${SKILLFORGE_IMAGE_TAG:-local}
+  environment: *retention-env
+  secrets:
+    - package_retention_db_password
+    - package_retention_s3_access_key
+    - package_retention_s3_secret_key
+  mem_limit: 256m
+  memswap_limit: 256m
+  cpus: 0.5
+  pids_limit: 64
+
+services:
+  objectstore:
+    profiles: [objectstore, package-retention]
+
+  objectstore-init:
+    profiles: [objectstore, package-retention]
+
+  # On demand only (its own profile; `run` starts it). No depends_on: the init jobs are in the `package-retention`
+  # profile, which `run` does not activate. Run it after `package-retention.sh up`.
+  package-retention:
+    <<: *retention
+    profiles: [package-retention-run]
+    build:
+      context: ./devops/package-retention
+      dockerfile: ../docker/package-retention.Dockerfile
+    command: ["run"]
+    restart: "no"
+
+  package-retention-schedule:
+    <<: *retention
+    profiles: [package-retention]
+    pull_policy: never  # built by `package-retention` (package-retention.sh up builds it)
+    # Not through entrypoint.sh: the scheduler holds no credential. Each run goes through it (and reads the secret files
+    # again, so a rotated key is used by the next run without a restart).
+    entrypoint: ["python", "/app/package_retention.py"]
+    command: ["schedule"]
+    environment:
+      <<: *retention-env
+      # When, in UTC (HH:MM).
+      PACKAGE_RETENTION_AT: ${PACKAGE_RETENTION_AT:-05:00}
+      # exactly `true`: the job deletes (--apply). Anything but true or false: the service refuses to start.
+      PACKAGE_RETENTION_APPLY: ${PACKAGE_RETENTION_APPLY:-false}
+      PACKAGE_RETENTION_TIMEOUT: ${PACKAGE_RETENTION_TIMEOUT:-3600}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "/app/package_retention.py", "healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 2
+      start_period: 30s
+    stop_grace_period: 40s
+    depends_on:
+      package-retention-db-init:
+        condition: service_completed_successfully
+      package-retention-s3-init:
+        condition: service_completed_successfully
+
+  package-retention-db-init:
+    <<: *hardening
+    profiles: [package-retention]
+    # compose.yaml's postgres image: its psql.
+    image: pgvector/pgvector:0.8.6-pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
+    entrypoint: ["/bin/sh", "/retention-init/db-init.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: skillforge
+      PGDATABASE: skillforge
+      PGPASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+    volumes:
+      - ./devops/package-retention/init:/retention-init:ro
+    secrets: [package_retention_db_password]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # Backend's tables. Only when migrate's profile (api or worker) is on as well; otherwise run it first.
+      migrate:
+        condition: service_completed_successfully
+        required: false
+
+  package-retention-s3-init:
+    <<: *hardening
+    profiles: [package-retention]
+    # compose.yaml's objectstore image: its `weed shell`.
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    entrypoint: ["/bin/sh", "/retention-init/s3-init.sh"]
+    volumes:
+      - ./devops/package-retention/init:/retention-init:ro
+    secrets: [package_retention_s3_access_key, package_retention_s3_secret_key]
+    restart: "no"
+    depends_on:
+      objectstore-init:
+        condition: service_completed_successfully
+
+secrets:
+  package_retention_db_password:
+    file: ${PACKAGE_RETENTION_SECRETS_DIR:-./devops/package-retention/.secrets}/package_retention_db_password
+  package_retention_s3_access_key:
+    file: ${PACKAGE_RETENTION_SECRETS_DIR:-./devops/package-retention/.secrets}/package_retention_s3_access_key
+  package_retention_s3_secret_key:
+    file: ${PACKAGE_RETENTION_SECRETS_DIR:-./devops/package-retention/.secrets}/package_retention_s3_secret_key

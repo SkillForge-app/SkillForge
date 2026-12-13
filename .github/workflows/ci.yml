@@ -70,6 +70,8 @@ jobs:
         run: python3 devops/release/changelog.py --selftest
       - name: The restore guards pass their self-test (fake docker, no containers)
         run: bash devops/backup/test-restore-guards.sh
+      - name: The package retention plan passes its unit tests (no containers)
+        run: python3 -m unittest discover -s devops/package-retention -p 'test_*.py' -v
       - name: CODEOWNERS has no errors
         env:
           GH_TOKEN: ${{ github.token }}
