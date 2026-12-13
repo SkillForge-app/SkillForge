@@ -7,7 +7,14 @@ measured separately, each in its own results folder):
         <failed jobs> <drained 0|1>
 
 <failed jobs> and <drained> come from run.sh's database and queue checks after this mode's load.
-Writes /results/prometheus/*.json (raw query results), /results/summary.json and /results/summary.md.
+Writes /results/prometheus/*.json (raw query results), /results/summary.json and /results/summary.md,
+which include a per-phase breakdown of the end-to-end time (PHASES below) from Locust's per-generation
+timelines and the server's timestamps (rq-jobs.txt, design-runs.txt, compilations.txt, from run.sh).
+
+    python /app/perf/summarize.py --compare <results root>
+
+prints SSE against polling, phase by phase, from both modes' summary.json (run.sh puts it at the top of
+the run's summary.md).
 Exits 0 only when every BE-19 target held (TARGETS below; README.md, "Pass criteria"). With
 <acceptance> 1 (the `full` profile, not custom) the load itself must also be BE-19's: 10 users for
 5 minutes. Otherwise it must be the load run.sh asked for, and the run is not BE-19 acceptance.
@@ -21,6 +28,7 @@ import re
 import sys
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 
 PROM = "http://prometheus:9090/api/v1"
 # BE-19's targets, agreed between Backend and DevOps. Fake AI only: they measure the platform (API,
@@ -57,6 +65,10 @@ def fmt_ms(value) -> str:
     return "n/a" if value is None else f"{value / 1000:.2f} s" if value >= 1000 else f"{value:.0f} ms"
 
 
+def fmt_kib(value) -> str:
+    return "n/a" if value is None else f"{value / 1024:.1f} KiB"
+
+
 def fmt_s(value) -> str:
     return "n/a" if value is None else fmt_ms(value * 1000)
 
@@ -70,7 +82,201 @@ def mem_mib(text: str) -> float:
                      "GiB": 1024, "GB": 1024}[unit]
 
 
+# ---------------------------------------------------------------- where the time goes
+# One generation's end-to-end time, cut into phases at points in time that follow each other: Locust's
+# timeline (perf_listener.py) for the client's side, design-runs.txt / compilations.txt (Postgres) and
+# rq-jobs.txt (Redis) for the server's (run.sh writes them). One Docker host, one clock. Each phase runs
+# from the previous point to its own, so a generation's phases add up to its end-to-end time exactly.
+# Means add up across phases; percentiles do not.
+PHASES = [
+    ("client", "Project / Create, then the design request is sent", "design_create_start"),
+    # When the API asks no questions, Design / Create enqueues the design job itself, before it answers:
+    # the next two points are then absent and the phase after them runs from the request to the enqueue.
+    ("api", "Design / Create (API: request analysis; only when it asks questions)", "design_create_end"),
+    ("client", "needs_input reaches the client, answers sent (SSE: first stream; polling: first poll)",
+     "answers_start"),
+    ("api", "Design request until its job is enqueued (Answers' screening, or all of Create's analysis "
+     "when no questions)", "design_enqueued"),
+    ("queue", "Design queue wait (RQ: enqueued until a worker starts it)", "design_started"),
+    ("worker", "Design worker execution (until `completed` is committed)", "design_completed"),
+    ("notify", "Design completion until the client sees it (SSE `done` event / a status poll)",
+     "design_seen"),
+    ("api", "Compilation / Create until its job row exists", "compile_created"),
+    ("queue", "Compilation queue wait (until the compile-worker claims the job)", "compile_started"),
+    ("worker", "Compilation worker execution (until the compilation is completed)", "compile_completed"),
+    ("notify", "Compilation completion until the client sees it (status polls, both modes)",
+     "compile_seen"),
+    ("client", "Download and ZIP check, end of the task", "e2e_end"),
+]
+E2E_MEASURED = (
+    "End-to-end is the locustfile's `Generation / End-to-End` flow: client-side time from just before "
+    "`POST /projects` to after the downloaded ZIP is checked, in one Locust task (the 1-3 s wait between "
+    "tasks is not in it). Design completion is seen through SSE in SSE mode and by polling "
+    "`GET /design-runs/{id}` every 1 s in polling mode; the compilation is polled every 1 s in both modes."
+)
+
+
+def _float(text: str) -> float | None:
+    return None if text in ("-", "") else float(text)
+
+
+def _rq_time(text: str) -> float | None:
+    if text in ("-", ""):
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def _rows(path: str) -> list[list[str]]:
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [line.split() for line in f if line.strip()]
+
+
+def breakdown(out: str, generations: list[dict]) -> dict:
+    """Per-phase statistics over this mode's successful generations, or why there are none."""
+    rq: dict[str, list[str]] = {}
+    for row in _rows(os.path.join(out, "rq-jobs.txt")):
+        # The latest sample of each job wins (a job is sampled until Redis expires it).
+        if len(row) == 6:
+            rq[row[0]] = row
+    designs = {r[0]: r for r in _rows(os.path.join(out, "design-runs.txt")) if len(r) == 5}
+    compiles = {r[0]: r for r in _rows(os.path.join(out, "compilations.txt")) if len(r) == 9}
+
+    phases: dict[str, list[float]] = {label: [] for _, label, _ in PHASES}
+    e2e: list[float] = []
+    used = 0
+    missing: dict[str, int] = {}
+    counts: dict[str, list[int]] = {"sse_streams": [], "design_polls": [], "compilation_polls": []}
+    for gen in generations:
+        if not gen.get("ok"):
+            continue
+        design = designs.get(gen.get("design_run_id") or "")
+        comp = compiles.get(gen.get("compilation_id") or "")
+        job = rq.get(design[1]) if design else None
+        points = {
+            "e2e_start": gen.get("e2e_started_at"),
+            "design_create_start": (gen.get("design_create") or [None])[0],
+            "design_create_end": (gen.get("design_create") or [None, None])[1],
+            "answers_start": (gen.get("design_answers") or [None])[0],
+            "design_enqueued": _rq_time(job[2]) if job else None,
+            "design_started": _rq_time(job[3]) if job else None,
+            "design_completed": _float(design[3]) if design else None,
+            "design_seen": gen.get("design_seen_at"),
+            "compile_created": _float(comp[5]) if comp else None,
+            "compile_started": _float(comp[6]) if comp else None,
+            "compile_completed": _float(comp[2]) if comp else None,
+            "compile_seen": gen.get("compilation_seen_at"),
+            "e2e_end": gen.get("e2e_ended_at"),
+        }
+        # A run the API answered without questions has no answers step: that phase is simply absent.
+        optional = {"design_create_end", "answers_start"} if gen.get("design_answers") is None else set()
+        if optional:
+            points["design_create_end"] = points["answers_start"] = None
+        absent = [k for k, v in points.items() if v is None and k not in optional]
+        if absent:
+            for k in absent:
+                missing[k] = missing.get(k, 0) + 1
+            continue
+        used += 1
+        e2e.append(points["e2e_end"] - points["e2e_start"])
+        previous = points["e2e_start"]
+        for _, label, key in PHASES:
+            if points[key] is None:
+                continue
+            phases[label].append(points[key] - previous)
+            previous = points[key]
+        for key in counts:
+            counts[key].append(gen.get(key, 0))
+
+    def describe(values: list[float]) -> dict:
+        ms = [v * 1000 for v in values]
+        return {"n": len(ms), "mean_ms": sum(ms) / len(ms) if ms else None,
+                "p50_ms": percentile(ms, 50), "p95_ms": percentile(ms, 95), "max_ms": max(ms) if ms else None}
+
+    return {
+        "how_e2e_is_measured": E2E_MEASURED,
+        "generations_ok": sum(1 for g in generations if g.get("ok")),
+        "generations_used": used,
+        "missing_points": missing,
+        "e2e": describe(e2e),
+        "phases": [{"kind": kind, "phase": label, **describe(phases[label])} for kind, label, _ in PHASES],
+        "per_generation_mean": {k: (sum(v) / len(v) if v else None) for k, v in counts.items()},
+    }
+
+
+def percentile(values: list[float], p: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(p / 100 * len(ordered)) - 1)]
+
+
+def breakdown_lines(b: dict) -> list[str]:
+    lines = ["### Where the end-to-end time goes", "", b["how_e2e_is_measured"], ""]
+    if not b["generations_used"]:
+        return lines + [f"No breakdown: none of the {b['generations_ok']} successful generations has every "
+                        f"timestamp (missing: {b['missing_points'] or 'no generations'})."]
+    e2e = b["e2e"]
+    lines += [
+        f"{b['generations_used']} of {b['generations_ok']} successful generations"
+        + (f" (the rest lack: {b['missing_points']})" if b["missing_points"] else "")
+        + f". Their end-to-end mean is {fmt_ms(e2e['mean_ms'])}, p50 {fmt_ms(e2e['p50_ms'])}, "
+        f"p95 {fmt_ms(e2e['p95_ms'])}. The phases' means add up to the end-to-end mean; percentiles do not.",
+        "",
+        "| Phase | Kind | mean | p50 | p95 | max | share of mean |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for p in b["phases"]:
+        if not p["n"]:
+            continue
+        share = p["mean_ms"] / e2e["mean_ms"] if e2e["mean_ms"] else 0
+        lines.append(f"| {p['phase']} | {p['kind']} | {fmt_ms(p['mean_ms'])} | {fmt_ms(p['p50_ms'])} | "
+                     f"{fmt_ms(p['p95_ms'])} | {fmt_ms(p['max_ms'])} | {share:.0%} |")
+    per = b["per_generation_mean"]
+    lines += ["", "Per generation, on average: "
+              f"{per['sse_streams'] or 0:.1f} SSE streams, {per['design_polls'] or 0:.1f} design status polls, "
+              f"{per['compilation_polls'] or 0:.1f} compilation status polls."]
+    return lines
+
+
+def compare(root: str) -> int:
+    """SSE against polling, phase by phase, from each mode's summary.json (markdown on stdout)."""
+    modes = {}
+    for mode in ("sse", "polling"):
+        with open(os.path.join(root, mode, "summary.json"), encoding="utf-8") as f:
+            modes[mode] = json.load(f).get("breakdown") or {}
+    sse, poll = modes["sse"], modes["polling"]
+    if not sse.get("generations_used") or not poll.get("generations_used"):
+        print("## SSE vs polling\n\nNo comparison: a mode has no complete breakdown (see its section).")
+        return 0
+    lines = ["## SSE vs polling: where the difference is (means)", "",
+             "| Phase | SSE | Polling | SSE - polling |", "|---|---:|---:|---:|"]
+    diffs = []
+    for s, p in zip(sse["phases"], poll["phases"]):
+        if s["mean_ms"] is None and p["mean_ms"] is None:
+            continue
+        d = (s["mean_ms"] or 0) - (p["mean_ms"] or 0)
+        diffs.append((abs(d), d, s["phase"]))
+        lines.append(f"| {s['phase']} | {fmt_ms(s['mean_ms'])} | {fmt_ms(p['mean_ms'])} | "
+                     f"{'+' if d >= 0 else '-'}{fmt_ms(abs(d))} |")
+    d = sse["e2e"]["mean_ms"] - poll["e2e"]["mean_ms"]
+    lines.append(f"| **End-to-end** | **{fmt_ms(sse['e2e']['mean_ms'])}** | **{fmt_ms(poll['e2e']['mean_ms'])}** "
+                 f"| **{'+' if d >= 0 else '-'}{fmt_ms(abs(d))}** |")
+    top = sorted(diffs, reverse=True)[:3]
+    lines += ["", "Largest differences: " + "; ".join(
+        f"{label} ({'+' if dd >= 0 else '-'}{fmt_ms(abs(dd))})" for _, dd, label in top) + ".",
+        f"End-to-end p95: SSE {fmt_ms(sse['e2e']['p95_ms'])}, polling {fmt_ms(poll['e2e']['p95_ms'])}."]
+    print("\n".join(lines))
+    return 0
+
+
 def main() -> int:
+    if len(sys.argv) == 3 and sys.argv[1] == "--compare":
+        return compare(sys.argv[2])
     if len(sys.argv) != 8:
         print(__doc__, file=sys.stderr)
         return 2
@@ -221,11 +427,13 @@ def main() -> int:
     ]
     checks = {name: met for name, _, _, met in rows}
     passed = all(checks.values())
+    timing = breakdown(out, run.get("generations", []))
     summary = {"passed": passed, "acceptance": bool(acceptance), "targets": TARGETS,
-               "autoscaler": autoscaler,
+               "autoscaler": autoscaler, "breakdown": timing,
                "checks": checks, "locust_exit": locust_exit, "failed_jobs": failed_jobs,
                "drained": bool(drained), "load_s": load_s, "run": run, "server": server,
                "resources": resources}
+    summary["run"] = {k: v for k, v in run.items() if k != "generations"}
     with open(os.path.join(out, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
 
@@ -262,14 +470,17 @@ def main() -> int:
            f"({autoscaler['scale_ups']} scale-ups, {autoscaler['scale_downs']} scale-downs) |"]
           if autoscaler else []),
         "",
+        *breakdown_lines(timing),
+        "",
         "| Flow | count | failed | p50 | p95 |",
         "|---|---:|---:|---:|---:|",
         *[f"| {name} | {v['count']} | {v['failures']} | {fmt_ms(v['p50_ms'])} | {fmt_ms(v['p95_ms'])} |"
           for name, v in run["flows"].items()],
         "",
-        "| Request | count | failed | p50 | p95 | max |",
-        "|---|---:|---:|---:|---:|---:|",
-        *[f"| {name} | {v['count']} | {v['failures']} | {fmt_ms(v['p50_ms'])} | {fmt_ms(v['p95_ms'])} | {fmt_ms(v['max_ms'])} |"
+        "| Request | count | failed | p50 | p95 | max | mean size |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+        *[f"| {name} | {v['count']} | {v['failures']} | {fmt_ms(v['p50_ms'])} | {fmt_ms(v['p95_ms'])} | {fmt_ms(v['max_ms'])} | "
+          f"{fmt_kib(v.get('bytes_mean'))} |"
           for name, v in run["by_name"].items()],
         "",
         "| Container (per replica) | Max replicas seen | CPU mean | CPU max | Memory max |",

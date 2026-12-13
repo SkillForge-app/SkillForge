@@ -6,6 +6,12 @@ Locust's own "Aggregated" row mixes HTTP requests with the locustfile's syntheti
 requests. This listener keeps them apart and writes $PERF_RESULTS/run.json when Locust quits:
 HTTP-only count, failures, RPS and percentiles; each FLOW's count, failures and percentiles; SSE
 stream counts; Locust's exception count; and the run window (for the Prometheus queries).
+
+It also keeps one timeline per generation (`generations` in run.json), so summarize.py can split the
+end-to-end time into phases: when each request of the task started and ended (wall clock, the same
+clock as the database's and Redis's on one Docker host), the design run and compilation it created,
+and when the client saw each completion. The locustfile fires its events from the user's own
+greenlet, so the current greenlet says which generation an event belongs to.
 """
 
 import json
@@ -14,6 +20,7 @@ import os
 import time
 from collections import defaultdict
 
+import gevent
 from locust import events
 
 _started: float | None = None
@@ -22,6 +29,64 @@ _http: list[float] = []
 _http_failures = 0
 _by_name: dict[tuple[str, str], dict] = defaultdict(lambda: {"times": [], "failures": 0})
 _flows: dict[str, dict] = defaultdict(lambda: {"times": [], "failures": 0})
+_bytes: dict[tuple[str, str], list[int]] = defaultdict(list)
+# The generation each user's greenlet is in, and every finished one.
+_current: dict = {}
+_generations: list[dict] = []
+# Requests whose start and end the timeline keeps, by the locustfile's request name.
+_TIMED = {
+    "Project / Create": "project_create",
+    "Design / Create": "design_create",
+    "Design / Answers": "design_answers",
+    "Compilation / Create": "compilation_create",
+    "Compilation / Download": "download",
+}
+# Requests the timeline counts per generation (how often a client asked before it saw completion).
+_COUNTED = {"Design / Status": "design_polls", "Design / SSE Stream": "sse_streams",
+            "Compilation / Status": "compilation_polls"}
+
+
+def _response_id(response) -> str | None:
+    try:
+        data = response.json()
+    except Exception:  # noqa: BLE001 - a failed request has no body worth reading
+        return None
+    return data.get("id") if isinstance(data, dict) else None
+
+
+def _timeline(request_type, name, response_time, exception, kwargs) -> None:
+    now = time.time()
+    key = gevent.getcurrent()
+    if request_type == "FLOW":
+        gen = _current.get(key)
+        if gen is None:
+            return
+        if name == "Design / Completion":
+            gen["design_seen_at"] = now if exception is None else None
+        elif name == "Compilation / Completion":
+            gen["compilation_seen_at"] = now if exception is None else None
+        elif name == "Generation / End-to-End":
+            gen["e2e_ms"] = response_time
+            gen["e2e_ended_at"] = now
+            gen["e2e_started_at"] = now - response_time / 1000
+            gen["ok"] = exception is None
+            _generations.append(_current.pop(key))
+        return
+    if name == "Project / Create":
+        # The task's first request: a new generation (the previous one, if any, has ended).
+        _current[key] = {"design_polls": 0, "sse_streams": 0, "compilation_polls": 0}
+    gen = _current.get(key)
+    if gen is None:
+        return
+    if name in _COUNTED:
+        gen[_COUNTED[name]] += 1
+    if name in _TIMED:
+        started = kwargs.get("start_time") or (now - response_time / 1000)
+        gen[_TIMED[name]] = [started, started + response_time / 1000]
+        if exception is None and name in ("Design / Create", "Compilation / Create"):
+            response = kwargs.get("response")
+            ident = _response_id(response) if response is not None else None
+            gen["design_run_id" if name == "Design / Create" else "compilation_id"] = ident
 
 
 @events.test_start.add_listener
@@ -31,8 +96,12 @@ def _on_start(environment, **_kwargs):
 
 
 @events.request.add_listener
-def _on_request(request_type, name, response_time, exception=None, **_kwargs):
+def _on_request(request_type, name, response_time, exception=None, **kwargs):
     global _http_failures
+    try:
+        _timeline(request_type, name, response_time, exception, kwargs)
+    except Exception:  # noqa: BLE001 - the breakdown must never break the load test
+        pass
     if request_type == "FLOW":
         _flows[name]["times"].append(response_time)
         _flows[name]["failures"] += exception is not None
@@ -42,6 +111,9 @@ def _on_request(request_type, name, response_time, exception=None, **_kwargs):
     entry = _by_name[(request_type, name)]
     entry["times"].append(response_time)
     entry["failures"] += exception is not None
+    length = kwargs.get("response_length")
+    if isinstance(length, int) and length > 0:
+        _bytes[(request_type, name)].append(length)
 
 
 @events.test_stop.add_listener
@@ -94,7 +166,11 @@ def _on_quit(environment, **_kwargs):
         "http": {**stats(_http, _http_failures), "rps": len(_http) / duration},
         "http_error_rate": (_http_failures / len(_http)) if _http else None,
         "by_name": {
-            f"{method} {name}": stats(v["times"], v["failures"])
+            f"{method} {name}": {
+                **stats(v["times"], v["failures"]),
+                "bytes_mean": (sum(_bytes[(method, name)]) / len(_bytes[(method, name)])
+                               if _bytes[(method, name)] else None),
+            }
             for (method, name), v in sorted(_by_name.items(), key=lambda kv: kv[0][1])
         },
         "flows": {name: stats(v["times"], v["failures"]) for name, v in sorted(_flows.items())},
@@ -108,6 +184,8 @@ def _on_quit(environment, **_kwargs):
             "reconnects_verified": len(sse_done["times"]) - sse_done["failures"],
         },
         "exceptions": exceptions,
+        # One timeline per finished generation (wall-clock seconds; see the module docstring).
+        "generations": _generations,
     }
     with open(os.path.join(out, "run.json"), "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
