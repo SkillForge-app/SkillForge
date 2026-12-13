@@ -7,9 +7,10 @@
 #   bash devops/perf/run.sh down       # stop a stack kept with PERF_KEEP=1, delete its data volumes
 #
 # One run: export the pinned backend/ (sources.env), build, start the stack, wait until healthy, CHECK
-# FAKE MODE INSIDE THE CONTAINERS (and refuse to run otherwise), then for each mode (SSE, then polling,
-# measured separately): run Locust while sampling `docker stats`, wait for the queues to drain, count
-# that mode's failed jobs, check fake mode again, save Prometheus query results and the mode's summary.
+# FAKE MODE INSIDE THE CONTAINERS (and refuse to run otherwise), run an unmeasured warm-up (PERF_WARMUP,
+# default 60 s) in the first mode, then for each mode (SSE, then polling, measured separately): run Locust
+# while sampling `docker stats`, wait for the queues to drain, count that mode's failed jobs, check fake
+# mode again, save Prometheus query results and the mode's summary.
 # Then tear down. Results: devops/perf/results/<time>-<profile>/ (one folder per mode inside).
 # Exit 0 only when every mode met every BE-19 target (README.md, "Pass criteria"). Only `full`, unchanged,
 # at sources.env's commit, ON A GITHUB RUNNER (.github/workflows/perf.yml) with no other container on the
@@ -19,6 +20,7 @@
 #
 # Settings (optional; any change to the load makes the run's profile "custom": not acceptance):
 #   PERF_USERS, PERF_SPAWN_RATE, PERF_RUN_TIME (Locust's --run-time), PERF_MODE (sse | polling: one mode)
+#   PERF_WARMUP         seconds of unmeasured warm-up load before the first mode (default 60; 0: none)
 #   PERF_BACKEND_REF    another full backend/ commit SHA than sources.env's (also makes the run custom)
 #   PERF_KEEP=1         leave the stack up after the run (Grafana on 127.0.0.1:3002); `run.sh down` later
 set -euo pipefail
@@ -75,7 +77,10 @@ esac
 [ -z "${PERF_MIN_REQUESTS:-}" ] \
   || die "PERF_MIN_REQUESTS is gone: BE-19's targets replaced the 240-request floor (README.md, Pass criteria)"
 custom=""
-[ -z "${PERF_USERS:-}${PERF_SPAWN_RATE:-}${PERF_RUN_TIME:-}${PERF_MODE:-}${PERF_BACKEND_REF:-}" ] || custom=1
+[ -z "${PERF_USERS:-}${PERF_SPAWN_RATE:-}${PERF_RUN_TIME:-}${PERF_MODE:-}${PERF_BACKEND_REF:-}${PERF_WARMUP:-}" ] || custom=1
+# The warm-up: the profile's load in the first mode, for this long, measured by nothing (see run_warmup).
+warmup_s="${PERF_WARMUP:-60}"
+[[ "${warmup_s}" =~ ^[0-9]+$ ]] || die "PERF_WARMUP must be a number of seconds (0: no warm-up)"
 users="${PERF_USERS:-${users}}"
 spawn="${PERF_SPAWN_RATE:-${spawn}}"
 runtime="${PERF_RUN_TIME:-${runtime}}"
@@ -143,7 +148,7 @@ export PERF_UID PERF_GID
 
 {
   echo "run=${run_id}"
-  echo "profile=${label} users=${users} spawn_rate=${spawn} run_time=${runtime} modes=${modes// /,} acceptance=${acceptance}"
+  echo "profile=${label} users=${users} spawn_rate=${spawn} run_time=${runtime} modes=${modes// /,} warmup=${warmup_s}s acceptance=${acceptance}"
   echo "devops_commit=$(git rev-parse HEAD)$([ -z "$(git status --porcelain -- compose.yaml devops ai ':!devops/perf/results' ':!devops/perf/.work')" ] || echo ' (with local changes)')"
   echo "backend_ref=${ref}"
   echo "autoscaler=OPS-20, on: worker 1-6, compile-worker 1-5 (compose.perf-autoscale.yaml); each mode starts at 1 of each"
@@ -278,11 +283,53 @@ contention() {
   } >> "${file}" 2> /dev/null
 }
 
+# Waits up to 2 minutes for every design run, compilation and job to finish and the RQ queue to empty.
+wait_drained() {
+  local busy queue
+  for _ in $(seq 1 40); do
+    busy="$(psql "SELECT (SELECT count(*) FROM design_runs WHERE status IN ('queued','running'))
+      + (SELECT count(*) FROM compilations WHERE status IN ('pending','running'))
+      + (SELECT count(*) FROM jobs WHERE status IN ('queued','running'))" | tr -d '\r')"
+    queue="$(dc exec -T redis redis-cli LLEN rq:queue:skills | tr -d '\r')"
+    if [ "${busy}" = 0 ] && [ "${queue}" = 0 ]; then
+      return 0
+    fi
+    sleep 3
+  done
+  return 1
+}
+
+# The warm-up: the profile's users, in the first mode, for warmup_s seconds before anything is measured,
+# so the first mode doesn't pay for a cold stack: first requests, connection pools, the autoscaler's
+# first scale-up. On 13 Dec, without it, SSE (always first) averaged 18.6 s end to end in its first 30 s
+# against 11.7 s after. None of it is counted. Its Locust output goes to warmup/ and is never summarized;
+# the queues drain before the first mode; each mode counts only the jobs created after it starts, starts
+# again from 1 worker of each kind, and has its own Prometheus window. Its outcome is recorded, never
+# judged: a stack that can't take load fails the measured modes anyway.
+warmup_note="none (PERF_WARMUP=0)"
+run_warmup() {
+  local mode="${modes%% *}" out="${RESULTS}/warmup" warm_exit warm_drained
+  mkdir -p "${out}"
+  export PERF_RESULTS_DIR="./${out}" PERF_MODE="${mode}"
+  say "warm-up (${mode}, not measured): ${users} users, spawn rate ${spawn}/s, ${warmup_s}s"
+  set +e
+  dc_load run --rm --no-deps -T locust \
+    -f /app/backend/performance/locustfile.py,/app/perf/perf_listener.py \
+    --headless --host http://127.0.0.1:8019 \
+    --users "${users}" --spawn-rate "${spawn}" --run-time "${warmup_s}s" --stop-timeout 150 \
+    --exit-code-on-error 0 --logfile /results/locust.log --only-summary < /dev/null > "${out}/locust.out" 2>&1
+  warm_exit=$?
+  set -e
+  if wait_drained; then warm_drained=yes; else warm_drained=no; fi
+  warmup_note="${warmup_s} s, ${users} users, ${mode} mode; excluded from every metric (Locust exit ${warm_exit}, queues drained after it: ${warm_drained})"
+  say "warm-up done: Locust exit ${warm_exit}, drained ${warm_drained}"
+}
+
 # Runs one mode's load and its checks; sets mode_verdict and appends that mode's line to `verdicts`.
 verdicts=""
 after_fake=1
 run_mode() {
-  local mode="$1" out="${RESULTS}/$1" since log_from sampler locust_exit drained busy queue failed_jobs summary_exit
+  local mode="$1" out="${RESULTS}/$1" since log_from sampler locust_exit drained failed_jobs summary_exit
   mkdir -p "${out}"
   # Locust's /results is this mode's folder; SKILLFORGE_LOAD_MODE comes from PERF_MODE.
   export PERF_RESULTS_DIR="./${out}" PERF_MODE="${mode}"
@@ -320,17 +367,7 @@ run_mode() {
 
   # After the load: drained, and this mode's jobs intact.
   drained=0
-  for _ in $(seq 1 40); do
-    busy="$(psql "SELECT (SELECT count(*) FROM design_runs WHERE status IN ('queued','running'))
-      + (SELECT count(*) FROM compilations WHERE status IN ('pending','running'))
-      + (SELECT count(*) FROM jobs WHERE status IN ('queued','running'))" | tr -d '\r')"
-    queue="$(dc exec -T redis redis-cli LLEN rq:queue:skills | tr -d '\r')"
-    if [ "${busy}" = 0 ] && [ "${queue}" = 0 ]; then
-      drained=1
-      break
-    fi
-    sleep 3
-  done
+  if wait_drained; then drained=1; fi
   psql "SELECT 'design_runs', status, count(*) FROM design_runs WHERE created_at >= '${since}' GROUP BY status
     UNION ALL SELECT 'compilations', status, count(*) FROM compilations WHERE created_at >= '${since}' GROUP BY status
     UNION ALL SELECT 'jobs', status, count(*) FROM jobs WHERE created_at >= '${since}' GROUP BY status
@@ -375,6 +412,7 @@ run_mode() {
   verdicts+="${mode}: verdict=${mode_verdict} summary_exit=${summary_exit} locust_exit=${locust_exit} drained=${drained} failed_jobs=${failed_jobs}"$'\n'
 }
 
+[ "${warmup_s}" = 0 ] || run_warmup
 verdict=PASSED
 for mode in ${modes}; do
   run_mode "${mode}"
@@ -404,6 +442,7 @@ fi
   echo "acceptance=${acceptance} official=${official} (${kind})"
   printf '%s' "${verdicts}"
   echo "fake_after=${after_fake}"
+  echo "warmup=${warmup_note}"
   echo "other_containers_max=${others_max} (${shared})"
 } > "${RESULTS}/verdict.txt"
 {
@@ -413,6 +452,8 @@ fi
   echo "Fake AI only: these numbers measure the platform, not a model. Fake mode after the load: $([ "${after_fake}" = 1 ] && echo verified || echo '**NOT verified**')."
   echo
   echo "Host: ${shared}."
+  echo
+  echo "Warm-up before the first mode: ${warmup_note}."
   # Both modes ran: where SSE and polling differ, phase by phase (summarize.py --compare).
   if [ -f "${RESULTS}/sse/summary.json" ] && [ -f "${RESULTS}/polling/summary.json" ]; then
     echo
