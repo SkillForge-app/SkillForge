@@ -14,6 +14,7 @@ from core.optimizer.candidate import CandidateValidationError, validate_candidat
 from core.optimizer.generate import (
     PROMPT_ID,
     CandidateGenerationError,
+    CandidateResult,
     _restore_block_delimiters,
     _untrusted_block,
     generate_candidate,
@@ -93,7 +94,7 @@ def test_untrusted_blocks_preserve_text_and_escape_only_their_own_terminator() -
     }
 
 
-async def test_generate_candidate_uses_fake_once_and_preserves_unasked_fields() -> None:
+async def test_generate_candidate_returns_safety_and_preserves_unasked_fields() -> None:
     original = example_spec("ai-engineer")
     first_procedure = original.procedures[0].model_copy(
         update={"steps": ["Compare A & B < C before deciding", *original.procedures[0].steps[1:]]}
@@ -113,10 +114,15 @@ async def test_generate_candidate_uses_fake_once_and_preserves_unasked_fields() 
     )
 
     with use_fake(gateway):
-        candidate = await generate_candidate(
+        result = await generate_candidate(
             original, item, benchmark_analysis="Failure evidence: <case>&details"
         )
 
+    assert isinstance(result, CandidateResult)
+    candidate = result.spec
+    assert result.safety.verdict == "allow"
+    assert result.safety.conditions == []
+    assert result.safety.rationale == "safe"
     assert candidate.procedures[0].steps[0] == changed_step
     assert candidate.spec_version == original.spec_version
     assert candidate.skill == original.skill

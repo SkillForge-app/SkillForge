@@ -2,10 +2,11 @@
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from core.agents.spec_draft import SkillSpecCitedResponse, nest_references
-from core.analysis import screen_spec
+from core.analysis import SafetyDecision, screen_spec
 from core.llm import complete
 from core.optimizer.candidate import validate_candidate
 from core.optimizer.priorities import OptimizationWorkItem
@@ -16,6 +17,14 @@ PROMPT_ID = "optimizer/revise"
 
 class CandidateGenerationError(ValueError):
     """The requested priority row lacks input needed for a safe candidate."""
+
+
+@dataclass(frozen=True)
+class CandidateResult:
+    """A validated candidate and the safety decision that cleared it."""
+
+    spec: SkillSpec
+    safety: SafetyDecision
 
 
 def _untrusted_block(name: str, value: str) -> str:
@@ -54,11 +63,11 @@ async def generate_candidate(
     item: OptimizationWorkItem,
     *,
     benchmark_analysis: str | None = None,
-) -> SkillSpec:
+) -> CandidateResult:
     """Generate and validate one candidate; it remains the original version until it wins.
 
     This makes one generation model call and safety-screens the result. It never writes a release
-    or changes the source spec.
+    or changes the source spec. The returned safety decision is the one produced by that screen.
     """
     priority = item.priority
     if priority.skill != original.skill.name or priority.version != original.skill.version:
@@ -81,5 +90,5 @@ async def generate_candidate(
     reply = _restore_block_delimiters(response.model_dump(mode="json"))
     candidate_data = _merge_response(original, reply)
     candidate = validate_candidate(original, candidate_data)
-    await screen_spec(candidate)
-    return candidate
+    safety = await screen_spec(candidate)
+    return CandidateResult(spec=candidate, safety=safety)

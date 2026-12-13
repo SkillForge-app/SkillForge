@@ -5,6 +5,7 @@ docs/ai/ratings-priorities.md for the input contract and ordering rules.
 """
 
 from core.optimizer.candidate import CandidateValidationError, validate_candidate
+from core.optimizer.generate import CandidateResult, generate_candidate
 from core.optimizer.priorities import (
     OptimizationPlan,
     OptimizationWorkItem,
@@ -16,6 +17,8 @@ from core.optimizer.priorities import (
 __all__ = [
     "CandidateValidationError",
     "validate_candidate",
+    "CandidateResult",
+    "generate_candidate",
     "OptimizationPlan",
     "OptimizationWorkItem",
     "OptimizerInputError",
