@@ -1,13 +1,36 @@
 """Offline report comparison tests for AI-23."""
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from evaluation.harness.comparison import ReportComparisonError, compare_reports
 
+PROMPT_IDS = [f"ai-engineer/test-{index}" for index in range(1, 9)]
+CRITICAL_ID = "ai-engineer/critical"
 
-def report(*, instructions_hash: str, live: bool = True) -> dict[str, Any]:
+
+def critical_results(passed_count: int) -> dict[str, Any]:
+    return {
+        prompt_id: {
+            "with_skill": {CRITICAL_ID: index < passed_count},
+            "without_skill": {CRITICAL_ID: index < 4},
+        }
+        for index, prompt_id in enumerate(PROMPT_IDS)
+    }
+
+
+def report(
+    *,
+    instructions_hash: str,
+    live: bool = True,
+    with_skill_rate: float = 0.75,
+    without_skill_rate: float = 0.5,
+    critical_passed: int = 6,
+) -> dict[str, Any]:
     return {
         "report_type": "benchmark",
         "status": "completed",
@@ -18,13 +41,19 @@ def report(*, instructions_hash: str, live: bool = True) -> dict[str, Any]:
         "skill": "ai-engineer",
         "skill_instructions_sha256": instructions_hash,
         "review_status": "reviewed",
+        "prompt_limit": 0,
+        "prompt_ids": PROMPT_IDS.copy(),
         "prompts": {"evaluation/answer": 2, "evaluation/judge": 1},
         "models": {"answer": "answer-model", "judge": "judge-model"},
         "metrics": {
             "n": 8,
             "completed": 8,
-            "with_skill": {"pass_rate": 0.75, "critical_pass_rate": 0.8},
-            "without_skill": {"pass_rate": 0.5, "critical_pass_rate": 0.6},
+            "critical_items_by_prompt": critical_results(critical_passed),
+            "with_skill": {
+                "pass_rate": with_skill_rate,
+                "critical_pass_rate": critical_passed / 8,
+            },
+            "without_skill": {"pass_rate": without_skill_rate, "critical_pass_rate": 0.5},
         },
     }
 
@@ -40,26 +69,188 @@ def calibration_report(*, status: str = "passed") -> dict[str, Any]:
         "skill": "ai-engineer",
         "judge_model": "judge-model",
         "judge_prompt_version": 1,
+        "result": {
+            "passed": status == "passed",
+            "labels": 16,
+            "minimum_labels": 16,
+            "agreement": 0.9 if status == "passed" else 0.5,
+            "threshold": 0.8,
+        },
+        "usage": {"errors": 0},
     }
 
 
-def test_compare_reports_returns_deltas_for_matching_experiments() -> None:
+def eligible_pair() -> tuple[dict[str, Any], dict[str, Any]]:
     baseline = report(instructions_hash="b" * 64)
-    candidate = report(instructions_hash="c" * 64)
-    candidate["metrics"]["with_skill"]["pass_rate"] = 0.875
-    candidate["metrics"]["with_skill"]["critical_pass_rate"] = 1.0
+    candidate = report(
+        instructions_hash="c" * 64,
+        with_skill_rate=0.875,
+        critical_passed=8,
+    )
+    return baseline, candidate
+
+
+def test_compare_reports_applies_skill_effect_and_critical_item_gates() -> None:
+    baseline, candidate = eligible_pair()
 
     comparison = compare_reports(baseline, candidate, calibration=calibration_report())
 
-    assert comparison["status"] == "evidence_ready"
+    assert comparison["status"] == "candidate_eligible"
+    assert comparison["reasons"] == []
+    assert comparison["evidence_ready"] is True
+    assert comparison["criteria"]["skill_effect_delta"] == pytest.approx(0.125)
+    assert comparison["criteria"]["passed"] is True
+    assert comparison["criteria"]["critical_items"] == [
+        {
+            "rubric_id": CRITICAL_ID,
+            "baseline_passed_prompts": 6,
+            "candidate_passed_prompts": 8,
+            "delta_passed_prompts": 2,
+            "non_regressed": True,
+        }
+    ]
     assert comparison["rates"]["with_skill_pass_rate"] == {
         "baseline": 0.75,
         "candidate": 0.875,
         "delta": 0.125,
     }
-    assert comparison["rates"]["with_skill_critical_pass_rate"]["delta"] == pytest.approx(0.2)
     assert comparison["baseline_instructions_sha256"] == "b" * 64
     assert comparison["candidate_instructions_sha256"] == "c" * 64
+
+
+def test_comparison_output_with_provenance_matches_report_schema() -> None:
+    baseline, candidate = eligible_pair()
+    result = compare_reports(baseline, candidate, calibration=calibration_report())
+    result["provenance"] = {
+        "code": {"code_commit": "a" * 40, "working_tree_dirty": True},
+        "baseline_report": {"name": "baseline.json", "sha256": "b" * 64},
+        "candidate_report": {"name": "candidate.json", "sha256": "c" * 64},
+        "calibration_report": None,
+    }
+    schema_path = (
+        Path(__file__).resolve().parents[2] / "evaluation" / "harness" / "report.schema.json"
+    )
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
+
+    assert validator.is_valid(result)
+
+
+@pytest.mark.parametrize(
+    ("result_updates", "usage", "expected_reason"),
+    [
+        ({"labels": 15}, {"errors": 0}, "calibration_labels_insufficient"),
+        ({"passed": False}, {"errors": 0}, "calibration_result_not_passed"),
+        ({}, {"errors": 1}, "calibration_calls_failed"),
+    ],
+)
+def test_calibration_evidence_must_meet_label_and_agreement_gates(
+    result_updates: dict[str, Any], usage: dict[str, int], expected_reason: str
+) -> None:
+    baseline, candidate = eligible_pair()
+    calibration = calibration_report()
+    calibration["result"].update(result_updates)
+    calibration["usage"] = usage
+
+    comparison = compare_reports(baseline, candidate, calibration=calibration)
+
+    assert comparison["status"] == "evidence_pending"
+    assert expected_reason in [reason["code"] for reason in comparison["reasons"]]
+
+
+def test_exact_four_percentage_point_skill_effect_passes() -> None:
+    baseline = report(instructions_hash="b" * 64)
+    candidate = report(
+        instructions_hash="c" * 64,
+        with_skill_rate=0.8,
+        without_skill_rate=0.51,
+        critical_passed=6,
+    )
+
+    comparison = compare_reports(baseline, candidate, calibration=calibration_report())
+
+    assert comparison["criteria"]["skill_effect_delta"] == pytest.approx(0.04)
+    assert comparison["status"] == "candidate_eligible"
+
+
+def test_candidate_retains_baseline_when_net_skill_effect_is_below_threshold() -> None:
+    baseline = report(instructions_hash="b" * 64)
+    candidate = report(
+        instructions_hash="c" * 64,
+        with_skill_rate=0.8,
+        without_skill_rate=0.6,
+        critical_passed=6,
+    )
+
+    comparison = compare_reports(baseline, candidate, calibration=calibration_report())
+
+    assert comparison["status"] == "baseline_retained"
+    assert comparison["reasons"] == [
+        {
+            "code": "skill_effect_below_threshold",
+            "observed": pytest.approx(-0.05),
+            "required": 0.04,
+        }
+    ]
+
+
+def test_one_fewer_pass_on_any_critical_item_retains_baseline() -> None:
+    baseline = report(instructions_hash="b" * 64)
+    candidate = report(
+        instructions_hash="c" * 64,
+        with_skill_rate=0.9,
+        critical_passed=5,
+    )
+
+    comparison = compare_reports(baseline, candidate, calibration=calibration_report())
+
+    assert comparison["status"] == "baseline_retained"
+    critical_reason = next(
+        reason for reason in comparison["reasons"] if reason["code"] == "critical_item_regressed"
+    )
+    assert critical_reason == {
+        "code": "critical_item_regressed",
+        "rubric_id": CRITICAL_ID,
+        "baseline_passed_prompts": 6,
+        "candidate_passed_prompts": 5,
+    }
+
+
+def test_critical_items_are_compared_independently() -> None:
+    baseline = report(instructions_hash="b" * 64)
+    candidate = report(
+        instructions_hash="c" * 64,
+        with_skill_rate=0.9,
+        critical_passed=6,
+    )
+    second_id = "ai-engineer/critical-2"
+    for index, prompt_id in enumerate(PROMPT_IDS):
+        baseline["metrics"]["critical_items_by_prompt"][prompt_id]["with_skill"][second_id] = (
+            index < 4
+        )
+        baseline["metrics"]["critical_items_by_prompt"][prompt_id]["without_skill"][second_id] = (
+            index < 4
+        )
+        candidate["metrics"]["critical_items_by_prompt"][prompt_id]["with_skill"][second_id] = (
+            index < 3
+        )
+        candidate["metrics"]["critical_items_by_prompt"][prompt_id]["without_skill"][second_id] = (
+            index < 4
+        )
+    baseline["metrics"]["with_skill"]["critical_pass_rate"] = 10 / 16
+    candidate["metrics"]["with_skill"]["critical_pass_rate"] = 9 / 16
+    baseline["metrics"]["without_skill"]["critical_pass_rate"] = 8 / 16
+    candidate["metrics"]["without_skill"]["critical_pass_rate"] = 8 / 16
+
+    comparison = compare_reports(baseline, candidate, calibration=calibration_report())
+
+    assert comparison["status"] == "baseline_retained"
+    regressed = [
+        reason["rubric_id"]
+        for reason in comparison["reasons"]
+        if reason["code"] == "critical_item_regressed"
+    ]
+    assert regressed == [second_id]
 
 
 @pytest.mark.parametrize(
@@ -69,31 +260,35 @@ def test_compare_reports_returns_deltas_for_matching_experiments() -> None:
         ("skill", "review-nda"),
         ("models", {"answer": "different", "judge": "judge-model"}),
         ("prompts", {"evaluation/answer": 3, "evaluation/judge": 1}),
+        ("prompt_ids", [f"other/test-{index}" for index in range(1, 9)]),
         ("live", False),
     ],
 )
 def test_compare_reports_rejects_mismatched_experiment_identity(field: str, value: Any) -> None:
-    baseline = report(instructions_hash="b" * 64)
-    candidate = report(instructions_hash="c" * 64)
+    baseline, candidate = eligible_pair()
     candidate[field] = value
 
     with pytest.raises(ReportComparisonError, match=f"reports differ in {field}"):
         compare_reports(baseline, candidate)
 
 
-def test_compare_reports_marks_fake_or_uncalibrated_runs_as_raw_metrics() -> None:
-    baseline = report(instructions_hash="b" * 64, live=False)
-    candidate = report(instructions_hash="c" * 64, live=False)
+def test_compare_reports_marks_fake_or_uncalibrated_runs_as_evidence_pending() -> None:
+    baseline, candidate = eligible_pair()
+    baseline["live"] = False
+    candidate["live"] = False
 
     comparison = compare_reports(baseline, candidate)
 
-    assert comparison["status"] == "raw_metrics_only"
-    assert "does not establish" in comparison["interpretation"]
+    assert comparison["status"] == "evidence_pending"
+    assert comparison["reasons"] == [
+        {"code": "benchmark_runs_not_live"},
+        {"code": "calibration_missing"},
+    ]
+    assert comparison["evidence_ready"] is False
 
 
 def test_compare_reports_rejects_incomplete_runs() -> None:
-    baseline = report(instructions_hash="b" * 64)
-    candidate = report(instructions_hash="c" * 64)
+    baseline, candidate = eligible_pair()
     candidate["status"] = "completed_with_errors"
 
     with pytest.raises(ReportComparisonError, match="both reports must have status=completed"):
@@ -101,31 +296,64 @@ def test_compare_reports_rejects_incomplete_runs() -> None:
 
 
 def test_compare_reports_rejects_missing_rates() -> None:
-    baseline = report(instructions_hash="b" * 64)
-    candidate = report(instructions_hash="c" * 64)
+    baseline, candidate = eligible_pair()
     del candidate["metrics"]["with_skill"]["pass_rate"]
 
     with pytest.raises(ReportComparisonError, match="missing metrics.with_skill.pass_rate"):
         compare_reports(baseline, candidate)
 
 
+def test_compare_reports_requires_all_eight_prompts() -> None:
+    baseline, candidate = eligible_pair()
+    baseline["prompt_ids"] = PROMPT_IDS[:-1]
+    candidate["prompt_ids"] = PROMPT_IDS[:-1]
+    baseline["metrics"]["n"] = candidate["metrics"]["n"] = 7
+    baseline["metrics"]["completed"] = candidate["metrics"]["completed"] = 7
+    baseline["metrics"]["critical_items_by_prompt"].pop(PROMPT_IDS[-1])
+    candidate["metrics"]["critical_items_by_prompt"].pop(PROMPT_IDS[-1])
+
+    with pytest.raises(ReportComparisonError, match="same 8 completed prompts"):
+        compare_reports(baseline, candidate)
+
+
+def test_compare_reports_rejects_nonzero_prompt_limit() -> None:
+    baseline, candidate = eligible_pair()
+    baseline["prompt_limit"] = candidate["prompt_limit"] = 1
+
+    with pytest.raises(ReportComparisonError, match="--limit 0"):
+        compare_reports(baseline, candidate)
+
+
+def test_compare_reports_rejects_incomplete_critical_item_detail() -> None:
+    baseline, candidate = eligible_pair()
+    del candidate["metrics"]["critical_items_by_prompt"][PROMPT_IDS[0]]["with_skill"][CRITICAL_ID]
+
+    with pytest.raises(ReportComparisonError, match="critical rubric ids differ"):
+        compare_reports(baseline, candidate)
+
+
 def test_compare_reports_does_not_accept_mismatched_calibration() -> None:
-    baseline = report(instructions_hash="b" * 64)
-    candidate = report(instructions_hash="c" * 64)
+    baseline, candidate = eligible_pair()
     calibration = calibration_report()
     calibration["judge_model"] = "other-judge"
 
     comparison = compare_reports(baseline, candidate, calibration=calibration)
 
-    assert comparison["status"] == "raw_metrics_only"
+    assert comparison["status"] == "evidence_pending"
+    assert {"code": "calibration_identity_mismatch", "field": "judge_model"} in comparison[
+        "reasons"
+    ]
 
 
 def test_compare_reports_requires_matching_calibration_prompt_version() -> None:
-    baseline = report(instructions_hash="b" * 64)
-    candidate = report(instructions_hash="c" * 64)
+    baseline, candidate = eligible_pair()
     calibration = calibration_report()
     calibration["judge_prompt_version"] = 2
 
     comparison = compare_reports(baseline, candidate, calibration=calibration)
 
-    assert comparison["status"] == "raw_metrics_only"
+    assert comparison["status"] == "evidence_pending"
+    assert {
+        "code": "calibration_identity_mismatch",
+        "field": "judge_prompt_version",
+    } in comparison["reasons"]

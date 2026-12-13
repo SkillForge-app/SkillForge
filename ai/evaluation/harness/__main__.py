@@ -7,20 +7,23 @@ python -m evaluation.harness calibrate --release <release-dir> --skill <name> \
 
 import argparse
 import asyncio
+import hashlib
 import json
+import math
 import sys
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from core.llm import load_prompt, track_usage
-from evaluation.common import AI_ROOT, model_for, text_sha256
+from evaluation.common import AI_ROOT, git_provenance, model_for, text_sha256
 from evaluation.harness.comparison import ReportComparisonError, compare_reports
 from evaluation.harness.data import load_calibration, load_skill
 from evaluation.harness.evaluate import (
     calibrate_judge,
     calibration_status,
     run_benchmark,
+    validate_calibration_labels,
     write_report,
 )
 
@@ -39,6 +42,12 @@ def _run(args: argparse.Namespace) -> int:
     if args.limit < 0:
         print("--limit must be zero (all prompts) or a positive integer", file=sys.stderr)
         return 2
+    if args.max_cost is not None and (not math.isfinite(args.max_cost) or args.max_cost <= 0):
+        print("--max-cost must be finite and greater than zero", file=sys.stderr)
+        return 2
+    if args.live and args.max_cost is None:
+        print("--live requires --max-cost", file=sys.stderr)
+        return 2
     benchmark = load_skill(args.release, args.skill)
     if args.limit:
         benchmark = replace(benchmark, prompts=benchmark.prompts[: args.limit])
@@ -48,10 +57,11 @@ def _run(args: argparse.Namespace) -> int:
         print(f"cannot read compiled skill instructions: {exc}", file=sys.stderr)
         return 2
     out = _reserve_output_dir(args.out)
+    cap_label = "uncapped" if args.max_cost is None else f"${args.max_cost:.2f}"
     print(
         f"Starting {len(benchmark.prompts)} prompts: "
         f"{2 * len(benchmark.prompts)} answers and up to "
-        f"{2 * len(benchmark.prompts)} judge calls. Live calls incur provider cost."
+        f"{2 * len(benchmark.prompts)} judge calls; spend cap {cap_label}."
     )
     report, results = asyncio.run(
         run_benchmark(
@@ -59,6 +69,8 @@ def _run(args: argparse.Namespace) -> int:
             instructions,
             live=args.live,
             concurrency=args.concurrency,
+            prompt_limit=args.limit,
+            max_cost_usd=args.max_cost,
         )
     )
     write_report(report, results, out, reserved=True)
@@ -68,12 +80,30 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def _calibrate(args: argparse.Namespace) -> int:
+    if args.max_cost is not None and (not math.isfinite(args.max_cost) or args.max_cost <= 0):
+        print("--max-cost must be finite and greater than zero", file=sys.stderr)
+        return 2
+    if args.live and args.max_cost is None:
+        print("--live requires --max-cost", file=sys.stderr)
+        return 2
     benchmark = load_skill(args.release, args.skill)
     labels = load_calibration(args.labels)
+    try:
+        validate_calibration_labels(benchmark, labels)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    provenance = git_provenance()
     out = _reserve_output_dir(args.out, suffix="-calibration")
     with track_usage() as usage:
         result, rows = asyncio.run(
-            calibrate_judge(benchmark, labels, live=args.live, concurrency=args.concurrency)
+            calibrate_judge(
+                benchmark,
+                labels,
+                live=args.live,
+                concurrency=args.concurrency,
+                max_cost_usd=args.max_cost,
+            )
         )
     status = calibration_status(result)
     result_data = asdict(result)
@@ -86,6 +116,8 @@ def _calibrate(args: argparse.Namespace) -> int:
         "dataset_sha256": benchmark.dataset_sha256,
         "skill": benchmark.skill.name,
         "live": args.live,
+        "max_cost_usd": args.max_cost,
+        "provenance": provenance,
         "human_labels_sha256": text_sha256(args.labels),
         "judge_prompt_version": load_prompt("evaluation/judge").version,
         "judge_model": model_for("evaluation/judge"),
@@ -117,26 +149,65 @@ def _calibrate(args: argparse.Namespace) -> int:
 
 def _compare(args: argparse.Namespace) -> int:
     try:
-        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-        candidate = json.loads(args.candidate.read_text(encoding="utf-8"))
-        calibration = (
-            json.loads(args.calibration.read_text(encoding="utf-8"))
-            if args.calibration is not None
-            else None
-        )
-    except (OSError, json.JSONDecodeError) as exc:
+        baseline_bytes = args.baseline.read_bytes()
+        candidate_bytes = args.candidate.read_bytes()
+        calibration_bytes = args.calibration.read_bytes() if args.calibration is not None else None
+        baseline = json.loads(baseline_bytes)
+        candidate = json.loads(candidate_bytes)
+        calibration = json.loads(calibration_bytes) if calibration_bytes is not None else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ReportComparisonError(f"cannot read benchmark report: {exc}") from exc
     if not isinstance(baseline, dict) or not isinstance(candidate, dict):
         raise ReportComparisonError("benchmark reports must contain JSON objects")
     if calibration is not None and not isinstance(calibration, dict):
         raise ReportComparisonError("calibration report must contain a JSON object")
-    print(
-        json.dumps(
-            compare_reports(baseline, candidate, calibration=calibration),
-            indent=2,
-            ensure_ascii=False,
-        )
-    )
+    result = compare_reports(baseline, candidate, calibration=calibration)
+    result["provenance"] = {
+        "code": git_provenance(),
+        "baseline_report": {
+            "name": args.baseline.name,
+            "sha256": hashlib.sha256(baseline_bytes).hexdigest(),
+        },
+        "candidate_report": {
+            "name": args.candidate.name,
+            "sha256": hashlib.sha256(candidate_bytes).hexdigest(),
+        },
+        "calibration_report": (
+            {
+                "name": args.calibration.name,
+                "sha256": hashlib.sha256(calibration_bytes).hexdigest(),
+            }
+            if args.calibration is not None and calibration_bytes is not None
+            else None
+        ),
+    }
+    rendered = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+    if args.out is None:
+        print(rendered, end="")
+        return 0
+
+    digest = hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+    checksum_path = args.out.with_name(args.out.name + ".sha256")
+    if args.out.exists() or checksum_path.exists():
+        raise FileExistsError(f"comparison output or checksum already exists: {args.out}")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    output_created = False
+    checksum_created = False
+    try:
+        with args.out.open("x", encoding="utf-8", newline="\n") as file:
+            output_created = True
+            file.write(rendered)
+        with checksum_path.open("x", encoding="ascii", newline="\n") as file:
+            checksum_created = True
+            file.write(f"{digest}  {args.out.name}\n")
+    except OSError:
+        if checksum_created:
+            checksum_path.unlink(missing_ok=True)
+        if output_created:
+            args.out.unlink(missing_ok=True)
+        raise
+    print(f"comparison written to {args.out}")
+    print(f"SHA-256: {digest}")
     return 0
 
 
@@ -159,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     run.add_argument("--concurrency", type=int, default=2)
     run.add_argument("--live", action="store_true", help="make real model calls (costs money)")
+    run.add_argument("--max-cost", type=float, help="maximum model spend in USD for this run")
     run.add_argument("--out", type=Path)
 
     calibration = commands.add_parser("calibrate", help="measure judge agreement with human labels")
@@ -171,6 +243,9 @@ def main(argv: list[str] | None = None) -> int:
     calibration.add_argument(
         "--live", action="store_true", help="make real judge calls (costs money)"
     )
+    calibration.add_argument(
+        "--max-cost", type=float, help="maximum model spend in USD for calibration"
+    )
     calibration.add_argument("--out", type=Path)
 
     compare = commands.add_parser(
@@ -179,6 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--baseline", type=Path, required=True)
     compare.add_argument("--candidate", type=Path, required=True)
     compare.add_argument("--calibration", type=Path, help="passed AI-16 calibration report")
+    compare.add_argument("--out", type=Path, help="write comparison JSON and a .sha256 sidecar")
 
     args = parser.parse_args(argv)
     try:

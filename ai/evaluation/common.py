@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -22,6 +23,32 @@ I = TypeVar("I")  # noqa: E741
 R = TypeVar("R")
 
 AI_ROOT = Path(__file__).resolve().parents[1]
+
+
+def git_provenance() -> dict[str, str | bool]:
+    """Return the repository commit and whether the working tree has local changes."""
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=AI_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if commit.returncode != 0 or not commit.stdout.strip():
+        raise RuntimeError("cannot determine the AI-16 source commit")
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=normal"],
+        cwd=AI_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if status.returncode != 0:
+        raise RuntimeError("cannot determine whether the AI-16 source tree is dirty")
+    return {
+        "code_commit": commit.stdout.strip(),
+        "working_tree_dirty": bool(status.stdout.strip()),
+    }
 
 
 @dataclass(frozen=True)

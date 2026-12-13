@@ -3,9 +3,11 @@
 import asyncio
 import hashlib
 import json
+import math
 import os
 from collections import Counter
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,15 +15,16 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from core.llm import complete, load_prompt, track_usage
+from core.llm import complete, load_prompt, skill_run, track_usage
 from core.llm.gateway import BACKEND_ENV
-from evaluation.benchmarks.dataset import RubricRecord
-from evaluation.common import live_guard, model_for, run_all
+from evaluation.benchmarks.dataset import PromptRecord, RubricRecord
+from evaluation.common import git_provenance, live_guard, model_for, run_all
 from evaluation.harness.data import Condition, HumanLabel, SkillBenchmark
 
 ANSWER_PROMPT = "evaluation/answer"
 JUDGE_PROMPT = "evaluation/judge"
 CALIBRATION_THRESHOLD = 0.80
+MIN_CALIBRATION_LABELS = 16
 
 
 class GeneratedAnswer(BaseModel):
@@ -73,6 +76,8 @@ class CalibrationResult:
     agreement: float | None
     threshold: float
     passed: bool
+    labels: int
+    minimum_labels: int
     reason: str | None = None
     cohen_kappa: float | None = None
 
@@ -97,6 +102,10 @@ class HarnessReport:
     skill: str
     skill_instructions_sha256: str
     review_status: str
+    prompt_limit: int
+    prompt_ids: list[str]
+    max_cost_usd: float | None
+    provenance: dict[str, str | bool]
     prompts: dict[str, int]
     models: dict[str, str]
     metrics: dict[str, Any]
@@ -184,8 +193,17 @@ async def _run_arm(
 
 
 async def _run_prompt(
-    text: str, prompt_id: str, benchmark: SkillBenchmark, instructions: str
+    text: str,
+    prompt_id: str,
+    benchmark: SkillBenchmark,
+    instructions: str,
+    *,
+    sequential: bool = False,
 ) -> PromptResult:
+    if sequential:
+        with_skill = await _run_arm(prompt_id, text, instructions, "with_skill", benchmark)
+        without_skill = await _run_arm(prompt_id, text, "", "without_skill", benchmark)
+        return PromptResult(prompt_id, with_skill, without_skill)
     with_skill, without_skill = await asyncio.gather(
         _run_arm(prompt_id, text, instructions, "with_skill", benchmark),
         _run_arm(prompt_id, text, "", "without_skill", benchmark),
@@ -218,11 +236,21 @@ def compute_metrics(results: Sequence[RunResult], rubric: Sequence[RubricRecord]
         "with_skill": [],
         "without_skill": [],
     }
+    critical_ids = [item.id for item in rubric if item.critical]
+    critical_items_by_prompt: dict[str, dict[str, dict[str, bool]]] = {}
     for result in completed:
         for arm in _arm_rows(result):
             arm_scores[arm.condition].append(_scores(arm, rubric))
+            scores = {score.rubric_id: score.passed for score in arm.judgement.scores}
+            critical_items_by_prompt.setdefault(result.prompt_id, {})[arm.condition] = {
+                rubric_id: scores[rubric_id] for rubric_id in critical_ids
+            }
 
-    metrics: dict[str, Any] = {"n": len(results), "completed": len(completed)}
+    metrics: dict[str, Any] = {
+        "n": len(results),
+        "completed": len(completed),
+        "critical_items_by_prompt": critical_items_by_prompt,
+    }
     for condition, rows in arm_scores.items():
         denominator = sum(int(row["n"]) for row in rows)
         passed = sum(int(row["passed"]) for row in rows)
@@ -253,39 +281,14 @@ def _check_model_mode(live: bool) -> None:
         raise RuntimeError(f"live evaluation cannot use {BACKEND_ENV}=fake")
 
 
-async def calibrate_judge(
-    benchmark: SkillBenchmark,
-    labels: Sequence[HumanLabel],
-    *,
-    live: bool,
-    concurrency: int = 2,
-) -> tuple[CalibrationResult, list[dict[str, Any]]]:
-    if concurrency < 1:
-        raise ValueError("concurrency must be at least 1")
-    if benchmark.skill.review_status != "reviewed" and live:
-        raise ValueError("live calibration requires a reviewed skill in the immutable release")
-    _check_model_mode(live)
-    if live:
-        refused = live_guard(True, JUDGE_PROMPT)
-        if refused is not None:
-            raise RuntimeError(f"live calibration refused (code {refused})")
-    if not labels:
-        return CalibrationResult(
-            n=0,
-            matches=0,
-            agreement=None,
-            threshold=CALIBRATION_THRESHOLD,
-            passed=False,
-            reason="no human calibration labels were supplied",
-        ), []
-
-    label_keys = [
-        (
-            label.prompt_id,
-            label.condition,
-            _answer_hash(label.answer),
-            label.reviewer,
+def validate_calibration_labels(benchmark: SkillBenchmark, labels: Sequence[HumanLabel]) -> None:
+    if len(labels) < MIN_CALIBRATION_LABELS:
+        raise ValueError(
+            f"calibration requires at least {MIN_CALIBRATION_LABELS} human labels; "
+            f"got {len(labels)}"
         )
+    label_keys = [
+        (label.prompt_id, label.condition, _answer_hash(label.answer), label.reviewer)
         for label in labels
     ]
     if len(label_keys) != len(set(label_keys)):
@@ -301,6 +304,36 @@ async def calibrate_judge(
             raise ValueError(
                 f"human label has unknown rubric ids for {label.prompt_id}: {sorted(unknown)}"
             )
+        missing = rubric - set(label.rubric_scores)
+        if missing:
+            raise ValueError(
+                f"human label is missing rubric ids for {label.prompt_id}: {sorted(missing)}"
+            )
+
+
+async def calibrate_judge(
+    benchmark: SkillBenchmark,
+    labels: Sequence[HumanLabel],
+    *,
+    live: bool,
+    concurrency: int = 2,
+    max_cost_usd: float | None = None,
+) -> tuple[CalibrationResult, list[dict[str, Any]]]:
+    if concurrency < 1:
+        raise ValueError("concurrency must be at least 1")
+    if max_cost_usd is not None and (not math.isfinite(max_cost_usd) or max_cost_usd <= 0):
+        raise ValueError("max_cost_usd must be finite and greater than zero")
+    if live and max_cost_usd is None:
+        raise ValueError("live calibration requires max_cost_usd")
+    validate_calibration_labels(benchmark, labels)
+    if benchmark.skill.review_status != "reviewed" and live:
+        raise ValueError("live calibration requires a reviewed skill in the immutable release")
+    _check_model_mode(live)
+    if live:
+        refused = live_guard(True, JUDGE_PROMPT)
+        if refused is not None:
+            raise RuntimeError(f"live calibration refused (code {refused})")
+    rubric = {item.id for item in benchmark.rubric}
 
     async def judge(label: HumanLabel) -> tuple[HumanLabel, JudgeResult]:
         result = await complete(
@@ -326,7 +359,17 @@ async def calibrate_judge(
             )
         return label, result
 
-    outcomes = await run_all(labels, judge, concurrency=concurrency)
+    budget = (
+        skill_run(f"ai16-calibration:{benchmark.skill.name}", budget_usd=max_cost_usd)
+        if max_cost_usd is not None
+        else nullcontext()
+    )
+    with budget:
+        outcomes = await run_all(
+            labels,
+            judge,
+            concurrency=1 if max_cost_usd is not None else concurrency,
+        )
     rows: list[dict[str, Any]] = []
     for outcome in outcomes:
         if outcome.result is None:
@@ -381,6 +424,8 @@ async def calibrate_judge(
             agreement=agreement if labeled_rows else None,
             threshold=CALIBRATION_THRESHOLD,
             passed=passed,
+            labels=len(labels),
+            minimum_labels=MIN_CALIBRATION_LABELS,
             reason="judge calls failed"
             if failed_calls
             else (None if passed else "agreement is below 80%"),
@@ -396,10 +441,18 @@ async def run_benchmark(
     *,
     live: bool,
     concurrency: int = 2,
+    prompt_limit: int = 0,
+    max_cost_usd: float | None = None,
 ) -> tuple[HarnessReport, list[RunResult]]:
     """Evaluate every test prompt twice; skill instructions are compiler-generated text."""
     if concurrency < 1:
         raise ValueError("concurrency must be at least 1")
+    if prompt_limit < 0:
+        raise ValueError("prompt_limit must be zero (all prompts) or a positive integer")
+    if max_cost_usd is not None and (not math.isfinite(max_cost_usd) or max_cost_usd <= 0):
+        raise ValueError("max_cost_usd must be finite and greater than zero")
+    if live and max_cost_usd is None:
+        raise ValueError("live benchmark run requires max_cost_usd")
     if benchmark.skill.review_status != "reviewed" and live:
         raise ValueError("live evaluation requires a reviewed skill in the immutable release")
     _check_model_mode(live)
@@ -408,11 +461,28 @@ async def run_benchmark(
             refused = live_guard(True, prompt_id)
             if refused is not None:
                 raise RuntimeError(f"live evaluation refused for {prompt_id} (code {refused})")
-    with track_usage() as usage:
+    provenance = git_provenance()
+    budget = (
+        skill_run(f"ai16-benchmark:{benchmark.skill.name}", budget_usd=max_cost_usd)
+        if max_cost_usd is not None
+        else nullcontext()
+    )
+    with budget, track_usage() as usage:
+
+        async def evaluate_prompt(prompt: PromptRecord) -> PromptResult:
+            arguments = {"sequential": True} if max_cost_usd is not None else {}
+            return await _run_prompt(
+                prompt.text,
+                prompt.id,
+                benchmark,
+                skill_instructions,
+                **arguments,
+            )
+
         outcomes = await run_all(
             benchmark.prompts,
-            lambda prompt: _run_prompt(prompt.text, prompt.id, benchmark, skill_instructions),
-            concurrency=concurrency,
+            evaluate_prompt,
+            concurrency=1 if max_cost_usd is not None else concurrency,
         )
 
     results = [
@@ -437,6 +507,8 @@ async def run_benchmark(
             agreement=None,
             threshold=CALIBRATION_THRESHOLD,
             passed=False,
+            labels=0,
+            minimum_labels=MIN_CALIBRATION_LABELS,
             reason="calibrate separately against reviewed human labels",
         )
     )
@@ -452,6 +524,10 @@ async def run_benchmark(
         skill=benchmark.skill.name,
         skill_instructions_sha256=_answer_hash(skill_instructions),
         review_status=benchmark.skill.review_status,
+        prompt_limit=prompt_limit,
+        prompt_ids=[prompt.id for prompt in benchmark.prompts],
+        max_cost_usd=max_cost_usd,
+        provenance=provenance,
         prompts={
             ANSWER_PROMPT: load_prompt(ANSWER_PROMPT).version,
             JUDGE_PROMPT: load_prompt(JUDGE_PROMPT).version,
