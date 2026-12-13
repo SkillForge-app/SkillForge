@@ -134,3 +134,56 @@ def load_configured_priorities() -> dict:
         raise ValueError("Invalid optimization priorities.")
 
     return data
+
+
+def candidate_safety_exceptions():
+    """Return AI safety exceptions without importing AI at startup."""
+    from importlib import import_module
+
+    safety = import_module("core.analysis.safety")
+    errors = import_module("core.llm.errors")
+
+    return (
+        safety.SpecRejected,
+        safety.RequestBlocked,
+        safety.SafetyUnavailable,
+        errors.BudgetExceeded,
+    )
+
+
+def candidate_usage_context():
+    """Track candidate usage inside the existing run budget."""
+    from importlib import import_module
+
+    usage = import_module("core.llm.usage")
+    return usage.track_usage()
+
+
+async def generate_candidate_with_evidence(
+    original,
+    item,
+    *,
+    benchmark_analysis=None,
+):
+    """Generate a candidate and capture its safety and usage evidence."""
+    from dataclasses import asdict
+
+    with candidate_usage_context() as usage:
+        result = await generate_optimized_candidate(
+            original,
+            item,
+            benchmark_analysis=benchmark_analysis,
+        )
+
+    if result.safety.verdict != "allow":
+        raise ValueError("Candidate has no valid safety clearance.")
+
+    return {
+        "spec_data": result.spec.model_dump(mode="json"),
+        "safety": {
+            "verdict": result.safety.verdict,
+            "category": getattr(result.safety, "category", None),
+            "conditions": list(result.safety.conditions),
+        },
+        "generation_usage": asdict(usage),
+    }

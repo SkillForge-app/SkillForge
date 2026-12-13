@@ -71,17 +71,24 @@ async def generate_candidates(
     original,
     plan,
     *,
-    benchmark_analysis: str | None = None,
-    max_candidates: int = 3,
-) -> list[dict]:
-    """Generate bounded optimization candidates."""
-
+    benchmark_analysis=None,
+    max_candidates=3,
+):
+    """Generate candidates and retain individual safety rejections."""
     from backend.app.pipeline.optimization_adapter import (
-        generate_optimized_candidate,
+        candidate_safety_exceptions,
+        generate_candidate_with_evidence,
     )
 
     if not 1 <= max_candidates <= 3:
-        raise ValueError("Invalid candidate limit.")
+        raise ValueError("max_candidates must be between 1 and 3.")
+
+    (
+        spec_rejected,
+        request_blocked,
+        safety_unavailable,
+        budget_exceeded,
+    ) = candidate_safety_exceptions()
 
     candidates: list[dict] = []
 
@@ -92,22 +99,47 @@ async def generate_candidates(
         if item.needs_benchmark_analysis and not benchmark_analysis:
             continue
 
-        candidate = await generate_optimized_candidate(
-            original,
-            item,
-            benchmark_analysis=benchmark_analysis,
-        )
+        record = {
+            "priority_rank": item.priority.rank,
+            "area": item.priority.area,
+        }
 
-        candidates.append(
-            {
-                "priority_rank": item.priority.rank,
-                "area": item.priority.area,
-                "spec_data": candidate.model_dump(mode="json"),
-            }
-        )
+        try:
+            evidence = await generate_candidate_with_evidence(
+                original,
+                item,
+                benchmark_analysis=benchmark_analysis,
+            )
+        except budget_exceeded:
+            record.update({
+                "status": "rejected",
+                "rejection_code": "budget_exceeded",
+            })
+            candidates.append(record)
+            break
+        except safety_unavailable:
+            raise
+        except spec_rejected as exc:
+            record.update({
+                "status": "rejected",
+                "rejection_code": exc.code,
+            })
+        except request_blocked as exc:
+            record.update({
+                "status": "rejected",
+                "rejection_code": exc.category,
+                "safety": {
+                    "verdict": "block",
+                    "conditions": [],
+                },
+            })
+        else:
+            record.update(evidence)
+            record["status"] = "accepted"
+
+        candidates.append(record)
 
     return candidates
-
 
 
 async def evaluate_candidate(
@@ -146,6 +178,13 @@ async def evaluate_candidate(
     report_data["instructions_hash"] = hashlib.sha256(
         instructions.encode("utf-8")
     ).hexdigest()
+
+    errors = report_data.get("metrics", {}).get("errors", {})
+    if errors.get("budget_exceeded", 0):
+        return {
+            "report": report_data,
+            "comparison": None,
+        }
 
     comparison = compare_evaluation_reports(
         baseline_report,
@@ -245,8 +284,30 @@ def execute_optimization_run(
             "baseline_evaluation_id": str(evaluation.id),
         }
 
+        accepted = [
+            item for item in results
+            if item.get("status") == "accepted"
+        ]
+
+        rejected = [
+            item for item in results
+            if item.get("status") == "rejected"
+        ]
+
+        comparisons = [
+            {
+                "priority_rank": item["priority_rank"],
+                "status": item["comparison"]["status"],
+                "reasons": item["comparison"]["reasons"],
+                "critical_items": item["comparison"]["criteria"]["critical_items"],
+            }
+            for item in accepted
+        ]
+
         run.summary = {
-            "candidate_count": len(results),
+            "candidate_count": len(accepted),
+            "rejected_count": len(rejected),
+            "comparisons": comparisons,
             "mode": "fake",
             "decision": "baseline_retained",
             "promotion_allowed": False,
@@ -431,14 +492,9 @@ async def process_optimization_candidates(
     db: Session,
     context: dict,
 ) -> list[dict]:
-    """Generate, screen, compile and evaluate candidates."""
+    """Compile and evaluate candidates cleared by AI screening."""
 
-    import asyncio
-
-    from backend.app.pipeline.spec_safety_adapter import (
-        ensure_manual_spec_safe,
-    )
-    from backend.app.services.job_safety import ensure_job_safe
+    from backend.app.services.job_safety import ensure_job_clearance
 
     evaluation = context["evaluation"]
     config = context["config"]
@@ -451,19 +507,35 @@ async def process_optimization_candidates(
 
     results: list[dict] = []
 
+    budget_exhausted = any(
+        candidate.get("rejection_code") == "budget_exceeded"
+        for candidate in candidates
+    )
+
     for candidate in candidates:
+        if candidate["status"] == "rejected":
+            results.append(candidate)
+            continue
+
+        if budget_exhausted:
+            results.append({
+                "priority_rank": candidate["priority_rank"],
+                "area": candidate["area"],
+                "status": "rejected",
+                "rejection_code": "budget_exceeded",
+            })
+            continue
+
         spec_data = candidate["spec_data"]
+        safety = candidate["safety"]
 
-        screening = await asyncio.to_thread(
-            ensure_manual_spec_safe,
-            spec_data,
-        )
+        if safety["verdict"] != "allow":
+            raise ValueError("Candidate has no valid safety clearance.")
 
-        ensure_job_safe(
+        ensure_job_clearance(
             db,
             spec_data,
-            screening["conditions"],
-            screening["usage"],
+            safety["conditions"],
         )
 
         generated_files = context["compiler_class"]().compile(
@@ -483,12 +555,26 @@ async def process_optimization_candidates(
             concurrency=int(config.get("concurrency", 2)),
         )
 
+        errors = result["report"].get("metrics", {}).get("errors", {})
+        if errors.get("budget_exceeded", 0):
+            budget_exhausted = True
+            results.append({
+                "priority_rank": candidate["priority_rank"],
+                "area": candidate["area"],
+                "status": "rejected",
+                "rejection_code": "budget_exceeded",
+                "safety": safety,
+            })
+            continue
+
         results.append(
             {
                 "priority_rank": candidate["priority_rank"],
                 "area": candidate["area"],
                 "spec_data": spec_data,
-                "screening_usage": screening["usage"],
+                "status": "accepted",
+                "safety": safety,
+                "generation_usage": candidate["generation_usage"],
                 "report": result["report"],
                 "comparison": result["comparison"],
             }

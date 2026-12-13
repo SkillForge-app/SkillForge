@@ -114,6 +114,26 @@
             "title": "Completed",
             "type": "integer"
           },
+          "critical_items_by_prompt": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "additionalProperties": {
+                      "type": "boolean"
+                    },
+                    "type": "object"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critical Items By Prompt"
+          },
           "errors": {
             "additionalProperties": {
               "type": "integer"
@@ -563,10 +583,34 @@
             ],
             "title": "Cohen Kappa"
           },
+          "labels": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labels"
+          },
           "matches": {
             "minimum": 0.0,
             "title": "Matches",
             "type": "integer"
+          },
+          "minimum_labels": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum Labels"
           },
           "n": {
             "minimum": 0.0,
@@ -615,6 +659,87 @@
           "status"
         ],
         "title": "CalibrationResult",
+        "type": "object"
+      },
+      "CandidateComparisonSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "critical_items": {
+            "items": {
+              "$ref": "#/components/schemas/CriticalItemComparison"
+            },
+            "title": "Critical Items",
+            "type": "array"
+          },
+          "priority_rank": {
+            "minimum": 1.0,
+            "title": "Priority Rank",
+            "type": "integer"
+          },
+          "reasons": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "evidence_ready",
+              "raw_metrics_only",
+              "baseline_retained",
+              "evidence_pending",
+              "candidate_eligible"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "priority_rank",
+          "status",
+          "reasons",
+          "critical_items"
+        ],
+        "title": "CandidateComparisonSummary",
+        "type": "object"
+      },
+      "CandidateSafety": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "verdict": {
+            "enum": [
+              "allow",
+              "block"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "conditions"
+        ],
+        "title": "CandidateSafety",
         "type": "object"
       },
       "ClarifyingQuestion": {
@@ -673,6 +798,42 @@
           "without_skill_critical_pass_rate"
         ],
         "title": "ComparisonRates",
+        "type": "object"
+      },
+      "CriticalItemComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline_passed_prompts": {
+            "minimum": 0.0,
+            "title": "Baseline Passed Prompts",
+            "type": "integer"
+          },
+          "candidate_passed_prompts": {
+            "minimum": 0.0,
+            "title": "Candidate Passed Prompts",
+            "type": "integer"
+          },
+          "delta_passed_prompts": {
+            "title": "Delta Passed Prompts",
+            "type": "integer"
+          },
+          "non_regressed": {
+            "title": "Non Regressed",
+            "type": "boolean"
+          },
+          "rubric_id": {
+            "title": "Rubric Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rubric_id",
+          "baseline_passed_prompts",
+          "candidate_passed_prompts",
+          "delta_passed_prompts",
+          "non_regressed"
+        ],
+        "title": "CriticalItemComparison",
         "type": "object"
       },
       "DesignRunAnswers": {
@@ -976,6 +1137,18 @@
             "title": "Live",
             "type": "boolean"
           },
+          "max_cost_usd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cost Usd"
+          },
           "metrics": {
             "$ref": "#/components/schemas/BenchmarkMetrics"
           },
@@ -1001,12 +1174,50 @@
             ],
             "title": "Platform"
           },
+          "prompt_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Ids"
+          },
+          "prompt_limit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Limit"
+          },
           "prompts": {
             "additionalProperties": {
               "type": "integer"
             },
             "title": "Prompts",
             "type": "object"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
           },
           "report_sha256": {
             "anyOf": [
@@ -1653,6 +1864,16 @@
           "comparison": {
             "$ref": "#/components/schemas/OptimizationComparison"
           },
+          "generation_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "priority_rank": {
             "minimum": 1.0,
             "title": "Priority Rank",
@@ -1661,22 +1882,44 @@
           "report": {
             "$ref": "#/components/schemas/EvaluationReport"
           },
+          "safety": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateSafety"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "screening_usage": {
-            "additionalProperties": true,
-            "title": "Screening Usage",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screening Usage"
           },
           "spec_data": {
             "additionalProperties": true,
             "title": "Spec Data",
             "type": "object"
+          },
+          "status": {
+            "const": "accepted",
+            "default": "accepted",
+            "title": "Status",
+            "type": "string"
           }
         },
         "required": [
           "priority_rank",
           "area",
           "spec_data",
-          "screening_usage",
           "report",
           "comparison"
         ],
@@ -1694,6 +1937,16 @@
             "title": "Candidate Instructions Sha256",
             "type": "string"
           },
+          "criteria": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimizationCriteria"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "dataset": {
             "title": "Dataset",
             "type": "string"
@@ -1705,6 +1958,17 @@
           "dataset_version": {
             "title": "Dataset Version",
             "type": "string"
+          },
+          "evidence_ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ready"
           },
           "interpretation": {
             "title": "Interpretation",
@@ -1732,6 +1996,20 @@
             "title": "Prompt Count",
             "type": "integer"
           },
+          "prompt_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Ids"
+          },
           "prompt_versions": {
             "additionalProperties": {
               "type": "integer"
@@ -1739,8 +2017,35 @@
             "title": "Prompt Versions",
             "type": "object"
           },
+          "provenance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
+          },
           "rates": {
             "$ref": "#/components/schemas/ComparisonRates"
+          },
+          "reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasons"
           },
           "report_type": {
             "const": "optimizer_comparison",
@@ -1754,7 +2059,10 @@
           "status": {
             "enum": [
               "evidence_ready",
-              "raw_metrics_only"
+              "raw_metrics_only",
+              "baseline_retained",
+              "evidence_pending",
+              "candidate_eligible"
             ],
             "title": "Status",
             "type": "string"
@@ -1779,6 +2087,38 @@
         "title": "OptimizationComparison",
         "type": "object"
       },
+      "OptimizationCriteria": {
+        "additionalProperties": false,
+        "properties": {
+          "critical_items": {
+            "items": {
+              "$ref": "#/components/schemas/CriticalItemComparison"
+            },
+            "title": "Critical Items",
+            "type": "array"
+          },
+          "minimum_skill_effect_delta": {
+            "title": "Minimum Skill Effect Delta",
+            "type": "number"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "skill_effect_delta": {
+            "title": "Skill Effect Delta",
+            "type": "number"
+          }
+        },
+        "required": [
+          "minimum_skill_effect_delta",
+          "skill_effect_delta",
+          "passed",
+          "critical_items"
+        ],
+        "title": "OptimizationCriteria",
+        "type": "object"
+      },
       "OptimizationResult": {
         "additionalProperties": false,
         "properties": {
@@ -1788,7 +2128,14 @@
           },
           "candidates": {
             "items": {
-              "$ref": "#/components/schemas/OptimizationCandidate"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/OptimizationCandidate"
+                },
+                {
+                  "$ref": "#/components/schemas/RejectedOptimizationCandidate"
+                }
+              ]
             },
             "title": "Candidates",
             "type": "array"
@@ -1955,6 +2302,13 @@
             "title": "Candidate Count",
             "type": "integer"
           },
+          "comparisons": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateComparisonSummary"
+            },
+            "title": "Comparisons",
+            "type": "array"
+          },
           "decision": {
             "const": "baseline_retained",
             "title": "Decision",
@@ -1969,6 +2323,13 @@
             "const": false,
             "title": "Promotion Allowed",
             "type": "boolean"
+          },
+          "rejected_count": {
+            "default": 0,
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Rejected Count",
+            "type": "integer"
           }
         },
         "required": [
@@ -2572,6 +2933,47 @@
           "sources"
         ],
         "title": "Reference",
+        "type": "object"
+      },
+      "RejectedOptimizationCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "priority_rank": {
+            "minimum": 1.0,
+            "title": "Priority Rank",
+            "type": "integer"
+          },
+          "rejection_code": {
+            "title": "Rejection Code",
+            "type": "string"
+          },
+          "safety": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateSafety"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "const": "rejected",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "priority_rank",
+          "area",
+          "status",
+          "rejection_code"
+        ],
+        "title": "RejectedOptimizationCandidate",
         "type": "object"
       },
       "RepositoryCreate": {

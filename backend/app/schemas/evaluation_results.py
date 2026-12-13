@@ -27,6 +27,9 @@ CalibrationStatus = Literal[
 ComparisonStatus = Literal[
     "evidence_ready",
     "raw_metrics_only",
+    "baseline_retained",
+    "evidence_pending",
+    "candidate_eligible",
 ]
 
 
@@ -58,6 +61,7 @@ class BenchmarkMetrics(ResultModel):
     without_skill: ArmMetrics
     uplift: float | None = Field(ge=-1, le=1)
     errors: dict[str, int]
+    critical_items_by_prompt: dict[str, dict[str, dict[str, bool]]] | None = None
 
 
 class CalibrationResult(ResultModel):
@@ -69,6 +73,8 @@ class CalibrationResult(ResultModel):
     reason: str | None
     cohen_kappa: float | None = Field(ge=-1, le=1)
     status: CalibrationStatus
+    labels: int | None = Field(default=None, ge=0)
+    minimum_labels: int | None = Field(default=None, ge=0)
 
 
 class EvaluationReport(ResultModel):
@@ -82,6 +88,10 @@ class EvaluationReport(ResultModel):
     skill: str
     skill_instructions_sha256: str
     review_status: str
+    prompt_limit: int | None = Field(default=None, ge=0)
+    prompt_ids: list[str] | None = None
+    max_cost_usd: float | None = Field(default=None, gt=0)
+    provenance: dict[str, Any] | None = None
     prompts: dict[str, int]
     models: dict[str, str]
     metrics: BenchmarkMetrics
@@ -106,9 +116,29 @@ class ComparisonRates(ResultModel):
     without_skill_critical_pass_rate: RateComparison
 
 
+class CriticalItemComparison(ResultModel):
+    rubric_id: str
+    baseline_passed_prompts: int = Field(ge=0)
+    candidate_passed_prompts: int = Field(ge=0)
+    delta_passed_prompts: int
+    non_regressed: bool
+
+
+class OptimizationCriteria(ResultModel):
+    minimum_skill_effect_delta: float
+    skill_effect_delta: float
+    passed: bool
+    critical_items: list[CriticalItemComparison]
+
+
 class OptimizationComparison(ResultModel):
     report_type: Literal["optimizer_comparison"]
     status: ComparisonStatus
+    reasons: list[dict[str, Any]] | None = None
+    evidence_ready: bool | None = None
+    criteria: OptimizationCriteria | None = None
+    prompt_ids: list[str] | None = None
+    provenance: dict[str, Any] | None = None
     dataset: str
     dataset_version: str
     dataset_sha256: str
@@ -123,18 +153,42 @@ class OptimizationComparison(ResultModel):
     interpretation: str
 
 
+class CandidateSafety(ResultModel):
+    verdict: Literal["allow", "block"]
+    category: str | None = None
+    conditions: list[str]
+
+
 class OptimizationCandidate(ResultModel):
     priority_rank: int = Field(ge=1)
     area: str
+    status: Literal["accepted"] = "accepted"
     spec_data: dict[str, Any]
-    screening_usage: dict[str, Any]
+    screening_usage: dict[str, Any] | None = None
+    generation_usage: EvaluationUsage | None = None
+    safety: CandidateSafety | None = None
     report: EvaluationReport
     comparison: OptimizationComparison
 
 
+class RejectedOptimizationCandidate(ResultModel):
+    priority_rank: int = Field(ge=1)
+    area: str
+    status: Literal["rejected"]
+    rejection_code: str
+    safety: CandidateSafety | None = None
+
+
 class OptimizationResult(ResultModel):
-    candidates: list[OptimizationCandidate]
+    candidates: list[OptimizationCandidate | RejectedOptimizationCandidate]
     baseline_evaluation_id: str
+
+
+class CandidateComparisonSummary(ResultModel):
+    priority_rank: int = Field(ge=1)
+    status: ComparisonStatus
+    reasons: list[dict[str, Any]]
+    critical_items: list[CriticalItemComparison]
 
 
 class OptimizationSummary(ResultModel):
@@ -142,3 +196,5 @@ class OptimizationSummary(ResultModel):
     mode: Literal["fake"]
     decision: Literal["baseline_retained"]
     promotion_allowed: Literal[False]
+    rejected_count: int = Field(default=0, ge=0, le=3)
+    comparisons: list[CandidateComparisonSummary] = Field(default_factory=list)

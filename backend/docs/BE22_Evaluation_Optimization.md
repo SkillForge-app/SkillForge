@@ -104,3 +104,21 @@ integration environment and appropriate user credentials.
 - The timeout is configurable through OPTIMIZATION_JOB_TIMEOUT_SECONDS.
 - The reduced timeout limits prolonged worker occupation.
 - Dedicated queue isolation may be introduced with DevOps support.
+
+## AI-23 candidate integration
+
+- Candidate generation consumes CandidateResult(spec, safety).
+- AI performs candidate screening once during generation.
+- Unchanged candidates reuse AI safety clearance.
+- Backend moderation and blocklist checks remain enforced.
+- Individual safety rejections are recorded in candidate results.
+- Safety service unavailability fails the optimization run.
+- Generation and evaluation share the run budget context.
+- Budget exhaustion prevents further candidate evaluation.
+- Budget-exhausted reports are not submitted for comparison.
+- AI comparison status, reasons and critical items are exposed without
+  recalculating the AI decision.
+- Accepted and rejected candidates have distinct result contracts.
+- Provider rate-limit classification requires an explicit AI error contract.
+- Live optimization and automatic promotion remain disabled.
+- Integration depends on the updated AI-23 contract and fixtures.

@@ -421,7 +421,12 @@ def test_optimization_real_queue_success(monkeypatch, tmp_path):
         assert candidate["spec_data"] != original_data
         assert candidate["report"]["status"] == "completed"
         assert candidate["report"]["metrics"]["completed"] == 8
-        assert candidate["comparison"]["status"] == "raw_metrics_only"
+        assert candidate["comparison"]["status"] == "baseline_retained"
+        assert candidate["safety"]["verdict"] == "allow"
+        assert candidate["status"] == "accepted"
+        assert candidate["comparison"]["reasons"]
+        assert candidate["comparison"]["criteria"]["critical_items"]
+        assert run.summary["promotion_allowed"] is False
 
         assert updated.summary["decision"] == "baseline_retained"
         assert updated.summary["promotion_allowed"] is False
@@ -463,7 +468,7 @@ def test_optimization_real_queue_success(monkeypatch, tmp_path):
         typed_candidate = optimization_response.result_data.candidates[0]
 
         assert typed_candidate.report.status == "completed"
-        assert typed_candidate.comparison.status == "raw_metrics_only"
+        assert typed_candidate.comparison.status == "baseline_retained"
 
         evaluation_response.model_dump_json()
         optimization_response.model_dump_json()

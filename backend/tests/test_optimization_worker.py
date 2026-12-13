@@ -19,7 +19,13 @@ def make_item(rank, needs_analysis=False):
 
 def test_generate_candidates_respects_limit(monkeypatch):
     candidate = SimpleNamespace(
-        model_dump=lambda **kwargs: {"skill": "test"}
+        spec=SimpleNamespace(
+            model_dump=lambda **kwargs: {"skill": "test"}
+        ),
+        safety=SimpleNamespace(
+            verdict="allow",
+            conditions=[],
+        ),
     )
 
     generator = AsyncMock(return_value=candidate)
@@ -186,7 +192,19 @@ def test_execute_optimization_run_completes(monkeypatch):
 
     monkeypatch.setattr(
         "backend.app.optimization_worker.process_optimization_candidates",
-        AsyncMock(return_value=[{"priority_rank": 1}]),
+        AsyncMock(
+            return_value=[
+                {
+                    "priority_rank": 1,
+                    "status": "accepted",
+                    "comparison": {
+                        "status": "baseline_retained",
+                        "reasons": [],
+                        "criteria": {"critical_items": []},
+                    },
+                }
+            ]
+        ),
     )
 
     monkeypatch.setattr(
@@ -559,3 +577,327 @@ def test_failed_optimization_preserves_terminal_status():
     assert run.usage == {"cost_usd": 0.05}
 
     db.commit.assert_not_called()
+
+@pytest.mark.parametrize(
+    "failure_index",
+    [0, 1],
+)
+def test_candidate_rejection_continues(monkeypatch, failure_index):
+    from backend.app import optimization_worker
+    from backend.app.pipeline import optimization_adapter
+
+    class SpecRejected(Exception):
+        code = "invalid_spec"
+
+    class RequestBlocked(Exception):
+        category = "blocked_request"
+
+    class SafetyUnavailable(Exception):
+        pass
+
+    class BudgetExceeded(Exception):
+        pass
+
+    exceptions = (
+        SpecRejected,
+        RequestBlocked,
+        SafetyUnavailable,
+        BudgetExceeded,
+    )
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "candidate_safety_exceptions",
+        lambda: exceptions,
+    )
+
+    evidence = {
+        "spec_data": {"skill": "test"},
+        "safety": {"verdict": "allow", "conditions": []},
+        "generation_usage": {"cost_usd": 0.0},
+    }
+
+    generator = AsyncMock(
+        side_effect=[exceptions[failure_index](), evidence]
+    )
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "generate_candidate_with_evidence",
+        generator,
+    )
+
+    plan = SimpleNamespace(
+        work_items=[
+            SimpleNamespace(
+                priority=SimpleNamespace(rank=i, area="test"),
+                needs_benchmark_analysis=False,
+            )
+            for i in (1, 2)
+        ]
+    )
+
+    results = asyncio.run(
+        optimization_worker.generate_candidates(
+            object(),
+            plan,
+        )
+    )
+
+    assert results[0]["status"] == "rejected"
+    assert results[1]["status"] == "accepted"
+    assert generator.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "failure_name",
+    ["safety_unavailable", "budget_exceeded"],
+)
+def test_candidate_generation_stops(monkeypatch, failure_name):
+    from backend.app import optimization_worker
+    from backend.app.pipeline import optimization_adapter
+
+    class SpecRejected(Exception):
+        pass
+
+    class RequestBlocked(Exception):
+        pass
+
+    class SafetyUnavailable(Exception):
+        pass
+
+    class BudgetExceeded(Exception):
+        pass
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "candidate_safety_exceptions",
+        lambda: (
+            SpecRejected,
+            RequestBlocked,
+            SafetyUnavailable,
+            BudgetExceeded,
+        ),
+    )
+
+    failure = (
+        SafetyUnavailable
+        if failure_name == "safety_unavailable"
+        else BudgetExceeded
+    )
+
+    generator = AsyncMock(side_effect=failure())
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "generate_candidate_with_evidence",
+        generator,
+    )
+
+    plan = SimpleNamespace(
+        work_items=[
+            SimpleNamespace(
+                priority=SimpleNamespace(rank=i, area="test"),
+                needs_benchmark_analysis=False,
+            )
+            for i in (1, 2, 3)
+        ]
+    )
+
+    if failure_name == "safety_unavailable":
+        with pytest.raises(SafetyUnavailable):
+            asyncio.run(
+                optimization_worker.generate_candidates(object(), plan)
+            )
+    else:
+        results = asyncio.run(
+            optimization_worker.generate_candidates(object(), plan)
+        )
+
+        assert len(results) == 1
+        assert results[0]["rejection_code"] == "budget_exceeded"
+
+    assert generator.await_count == 1
+
+
+def test_exhausted_generation_budget_prevents_evaluation(monkeypatch):
+    from backend.app import optimization_worker
+
+    candidates = [
+        {
+            "priority_rank": 1,
+            "area": "test",
+            "status": "accepted",
+        },
+        {
+            "priority_rank": 2,
+            "area": "test",
+            "status": "rejected",
+            "rejection_code": "budget_exceeded",
+        },
+    ]
+
+    monkeypatch.setattr(
+        optimization_worker,
+        "generate_candidates",
+        AsyncMock(return_value=candidates),
+    )
+
+    evaluator = AsyncMock()
+
+    monkeypatch.setattr(
+        optimization_worker,
+        "evaluate_candidate",
+        evaluator,
+    )
+
+    context = {
+        "evaluation": SimpleNamespace(live=False),
+        "config": {},
+        "original": object(),
+        "plan": object(),
+    }
+
+    results = asyncio.run(
+        optimization_worker.process_optimization_candidates(
+            object(),
+            context,
+        )
+    )
+
+    assert len(results) == 2
+    assert all(item["status"] == "rejected" for item in results)
+    assert all(
+        item["rejection_code"] == "budget_exceeded"
+        for item in results
+    )
+    evaluator.assert_not_awaited()
+
+
+def test_candidate_reuses_ai_safety_clearance(monkeypatch):
+    from unittest.mock import Mock
+
+    from backend.app import optimization_worker
+    from backend.app.pipeline import spec_safety_adapter
+    from backend.app.services import job_safety
+
+    candidate = {
+        "priority_rank": 1,
+        "area": "test",
+        "status": "accepted",
+        "spec_data": {"skill": "test"},
+        "safety": {"verdict": "allow", "conditions": []},
+        "generation_usage": {"cost_usd": 0.0},
+    }
+
+    monkeypatch.setattr(
+        optimization_worker,
+        "generate_candidates",
+        AsyncMock(return_value=[candidate]),
+    )
+
+    clearance = Mock()
+
+    monkeypatch.setattr(
+        job_safety,
+        "ensure_job_clearance",
+        clearance,
+    )
+
+    duplicate_screening = Mock(
+        side_effect=AssertionError("Duplicate AI screening")
+    )
+
+    monkeypatch.setattr(
+        spec_safety_adapter,
+        "ensure_manual_spec_safe",
+        duplicate_screening,
+    )
+
+    evaluator = AsyncMock(
+        return_value={
+            "report": {},
+            "comparison": {"status": "baseline_retained"},
+        }
+    )
+
+    monkeypatch.setattr(
+        optimization_worker,
+        "evaluate_candidate",
+        evaluator,
+    )
+
+    compiler = Mock()
+    compiler.compile.return_value = {"instructions.md": "test"}
+
+    context = {
+        "evaluation": SimpleNamespace(
+            live=False,
+            report_data={},
+        ),
+        "config": {},
+        "original": object(),
+        "plan": object(),
+        "benchmark": object(),
+        "compiler_class": lambda: compiler,
+        "platform_schema": SimpleNamespace(
+            instruction_file="instructions.md"
+        ),
+    }
+
+    db = object()
+
+    results = asyncio.run(
+        optimization_worker.process_optimization_candidates(
+            db,
+            context,
+        )
+    )
+
+    clearance.assert_called_once_with(
+        db,
+        candidate["spec_data"],
+        [],
+    )
+
+    duplicate_screening.assert_not_called()
+    evaluator.assert_awaited_once()
+    assert results[0]["safety"] == candidate["safety"]
+
+def test_evaluation_budget_exhaustion_skips_comparison(monkeypatch):
+    from dataclasses import dataclass
+    from unittest.mock import Mock
+
+    from backend.app import optimization_worker
+    from backend.app.pipeline import evaluation_adapter, optimization_adapter
+
+    @dataclass
+    class Report:
+        metrics: dict
+
+    report = Report(metrics={"errors": {"budget_exceeded": 1}})
+
+    monkeypatch.setattr(
+        evaluation_adapter,
+        "run_benchmark",
+        AsyncMock(return_value=(report, None)),
+    )
+
+    comparison = Mock()
+    monkeypatch.setattr(
+        optimization_adapter,
+        "compare_evaluation_reports",
+        comparison,
+    )
+
+    result = asyncio.run(
+        optimization_worker.evaluate_candidate(
+            object(),
+            "test instructions",
+            {},
+        )
+    )
+
+    assert result["comparison"] is None
+    assert result["report"]["metrics"]["errors"]["budget_exceeded"] == 1
+    comparison.assert_not_called()
