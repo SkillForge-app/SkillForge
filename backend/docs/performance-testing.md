@@ -212,6 +212,13 @@ verification in the OPS-13 performance environment.
 Historical local test results are retained below and
 must not be interpreted as official acceptance results.
 
+### Official load test execution
+
+- Keep all performance safety guards enabled.
+- The server-side `APP_ENV=test` safety guard is provided by PR #105.
+- Run `devops/perf/run.sh` in full mode using the approved OPS-13 environment.
+- Official execution requires the server-side guard from PR #105 to be available.
+
 ## Dependency: OPS-13
 
 DevOps must provide:
