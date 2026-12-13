@@ -3,7 +3,7 @@
 The checklist the five departments sign before the delivery on **15 Dec 2026**. OPS-19 is done when all five
 departments have signed the [sign-off table](#sign-off) at the end.
 
-**State as of 8 Dec 2026**, `main` at `0c6c4b6`. An item is ticked only when it has evidence: a PR, a CI run or a
+**State as of 13 Dec 2026**, `main` at `563c419` (first written 8 Dec at `0c6c4b6`). An item is ticked only when it has evidence: a PR, a CI run or a
 doc. An unticked item says what is still open. The checks come from the project spec's go-live checklist for V1,
 plus the cross-cutting items below.
 
@@ -34,7 +34,7 @@ name staging or production can be met only after the hosting decision, so they a
 | Task | What it is | What it blocks in this checklist |
 |---|---|---|
 | OPS-04 | Cloud choice; infrastructure as code (Terraform) for dev, staging and production | Every task below |
-| OPS-06 | Continuous deployment to staging on merge to `main`, migrations included | FE-19's E2E tests on staging; OPS-13, the performance environment for BE-19's load test; the restore drill on staging |
+| OPS-06 | Continuous deployment to staging on merge to `main`, migrations included | FE-19's E2E tests on staging; the restore drill on staging |
 | OPS-07 | Managed PostgreSQL with pgvector, Redis and object storage | Production backups ([backup-restore.md, Open for production](runbooks/backup-restore.md#open-for-production)) |
 | OPS-08 | Preview deployments for frontend PRs | Nothing in this checklist |
 | OPS-16 | Production environment: domain, DNS, CDN, TLS, deploys, one-command rollback | Rollback rehearsed on production infrastructure; E2E tests on production; the release's deploy step (a no-op today); the `staging` and `production` environment secrets |
@@ -45,35 +45,38 @@ name staging or production can be met only after the hosting decision, so they a
 
 | Branch | Head | Commits not on `main` | PR into `main` |
 |---|---|---|---|
-| `AI` | `03f1aa5` | 220 | None open |
-| `Backend` | `6401120` | 86 | [#14](https://github.com/SkillForge-app/SkillForge/pull/14), open |
-| `Data-Engineering` | `bc068ac` | 2 | [#85](https://github.com/SkillForge-app/SkillForge/pull/85), open; `ci-ok` green |
-| `Frontend` | `4259274` | 13 | None open |
-| `DevOps` | `224db4c` | 41 | None open |
+| `AI` | `fba4c90` | 239 | [#96](https://github.com/SkillForge-app/SkillForge/pull/96), open: `data / ai-real` red (Data Engineering's test pins extract fingerprint v1), and the contract files need Backend and Frontend approvals |
+| `Backend` | `dbd16aa` | 140 | [#14](https://github.com/SkillForge-app/SkillForge/pull/14), open |
+| `Data-Engineering` | `4ff1c9b` | 19 | [#85](https://github.com/SkillForge-app/SkillForge/pull/85) merged (`758cf63`), [#98](https://github.com/SkillForge-app/SkillForge/pull/98) merged (`34aacbb`); [#108](https://github.com/SkillForge-app/SkillForge/pull/108), open |
+| `Frontend` | `1df4319` | 15 | None open |
+| `DevOps` | `8b416a2` | 29 | [#97](https://github.com/SkillForge-app/SkillForge/pull/97) merged (`563c419`); [#131](https://github.com/SkillForge-app/SkillForge/pull/131), open, for the second batch |
 
-- [ ] **All five branches merged into `main`**, with merge commits. **Open:** none are merged yet.
-- [ ] **`DevOps` merged before `Frontend`.** The web image needs OPS-03's `API_INTERNAL_URL` build arg, and
+- [ ] **All five branches merged into `main`**, with merge commits. **Open:** `DevOps` ([#97](https://github.com/SkillForge-app/SkillForge/pull/97)) and
+  `Data-Engineering` ([#85](https://github.com/SkillForge-app/SkillForge/pull/85), [#98](https://github.com/SkillForge-app/SkillForge/pull/98)) are on `main`, each with later commits still to
+  merge; `AI`, `Backend` and `Frontend` are not.
+- [x] **`DevOps` merged before `Frontend`.** The web image needs OPS-03's `API_INTERNAL_URL` build arg, and
   Frontend first hands back the DevOps-owned files ([compose.md, For Frontend](compose.md#for-frontend)).
-  **Open.**
+  Evidence: `DevOps` merged into `main` by [#97](https://github.com/SkillForge-app/SkillForge/pull/97) (`563c419`) while `Frontend` has no PR into `main`;
+  Frontend handed the files back in [`b8cd0c1`](https://github.com/SkillForge-app/SkillForge/commit/b8cd0c1).
 
 ### 2. CI green on `main`
 
 - [ ] **`ci-ok` green on `main`'s last commit, after the last merge**, with the `ai`, `backend`, `frontend` and
-  `data` jobs run, not skipped. Today it is green on `0c6c4b6`:
-  [run 47938010465](https://github.com/SkillForge-app/SkillForge/actions/runs/47938010465). **Open:** this check
-  is redone after the last merge.
+  `data` jobs run, not skipped. Today it is green on `563c419`, with all four jobs run:
+  [run 49032057779](https://github.com/SkillForge-app/SkillForge/actions/runs/49032057779). **Open:** this check is redone after the last merge.
 
 ### 3. No critical security findings
 
-- [x] **Secret scanning: 0 open alerts**, and push protection is on. Evidence: Security tab, 8 Dec 2026;
-  [secrets.md](secrets.md).
-- [x] **`main`: 0 critical alerts** in code scanning or Dependabot. The 4 open highs are all in `ai/uv.lock` and
-  already fixed on `AI`: Trivy #36 and #37, Dependabot #42 and #58. They close when `AI` merges
+- [x] **Secret scanning: 0 open alerts**, and push protection is on. Evidence: Security tab, 8 Dec and
+  13 Dec 2026; [secrets.md](secrets.md).
+- [x] **`main`: 0 critical alerts** in code scanning or Dependabot (Security tab, 13 Dec 2026). The highs are
+  Trivy #36 and #37 and Dependabot #42 and #58, all in `ai/uv.lock` and already fixed on `AI`, and CodeQL #47 in
+  an `ai/tests/fixtures` page. All 44 open Dependabot alerts are in `ai/uv.lock`; they close when `AI` merges
   ([security.md, OPS-11 evidence](security.md#ops-11-evidence-6-dec-2026)).
 - [ ] **Frontend's critical fixed:** `cross-spawn` 7.0.6 in `frontend/package-lock.json` at `4259274`
   (CVE-2026-137199). The fix is to pin 7.1.1, not 7.1.0, which is planned for 12 Dec
   ([security.md, Frontend](security.md#frontend-omar)). If `Frontend` merges before this fix, `main` gets a
-  critical. **Open.**
+  critical. **Open:** still 7.0.6 at `Frontend`'s head `1df4319` (13 Dec).
 - [ ] **After the last merge, the Security tab shows 0 critical alerts**, and every high is either fixed or
   dismissed with a reason ([security.md, Who handles alerts](security.md#who-handles-alerts)). **Open.**
 
@@ -122,16 +125,18 @@ name staging or production can be met only after the hosting decision, so they a
   backup. It is posted as a handover in the group ([oncall.md, Handover](oncall.md#handover)). **Open.**
 - [ ] **The day before the demo, on the demo codespace:** `monitor.sh status` shows every target up, and the
   `monitor.sh test` alert arrived in Telegram. **Open.**
-- [ ] **Runbook links open from Telegram.** They point to `main`, so they work only once `DevOps` is on `main`
-  ([runbooks/README.md](runbooks/README.md)). **Open.**
+- [x] **Runbook links open from Telegram.** They point to `main`, so they work only once `DevOps` is on `main`
+  ([runbooks/README.md](runbooks/README.md)). Evidence: [#97](https://github.com/SkillForge-app/SkillForge/pull/97) (`563c419`) put `devops/runbooks/` on
+  [`main`](https://github.com/SkillForge-app/SkillForge/tree/main/devops/runbooks).
 
 ### 7. Demo rehearsed on Codespaces
 
 - [x] **One-command demo, with the real workers in compose:**
   [#42](https://github.com/SkillForge-app/SkillForge/pull/42),
   [#84](https://github.com/SkillForge-app/SkillForge/pull/84).
-- [ ] **[#87](https://github.com/SkillForge-app/SkillForge/pull/87) merged into `DevOps`**, with the forwarded
-  9000 download link checked in a real codespace. That link has not been confirmed yet. **Open.**
+- [ ] **[#87](https://github.com/SkillForge-app/SkillForge/pull/87) merged into `DevOps`**, with the forwarded 9000 download link checked in a real
+  codespace. #87 is merged (`ed06c33`) and on `main` through [#97](https://github.com/SkillForge-app/SkillForge/pull/97). **Open:** the link has not been
+  confirmed in a real codespace yet.
 - [ ] **A full rehearsal in a new codespace from `main`, after the merges:**
   - every row of the `demo.sh` table up;
   - create → download working in a browser through the Public port 3000;
@@ -189,15 +194,16 @@ prompt-injection test sets pass; Claude and Codex packages install and trigger i
   [#72](https://github.com/SkillForge-app/SkillForge/pull/72) (its input,
   [#64](https://github.com/SkillForge-app/SkillForge/pull/64)).
 - [ ] **The quality gate enforced in the publish flow (AI-18).** This needs BE-11. **Open.**
-- [ ] **Packages install and trigger in real projects (with Backend).** AI-15's E19 PASSED against BE-09's
-  package validator, in [#86](https://github.com/SkillForge-app/SkillForge/pull/86), which is open into `AI`.
-  BE-09 is [#60](https://github.com/SkillForge-app/SkillForge/pull/60). **Open** until #86 is merged.
+- [x] **Packages install and trigger in real projects (with Backend).** AI-15's E19 PASSED against BE-09's
+  package validator ([#60](https://github.com/SkillForge-app/SkillForge/pull/60)). Evidence: [#86](https://github.com/SkillForge-app/SkillForge/pull/86), merged into `AI` (`b3f09a4`).
 - [x] **Cost and latency target met (AI-20, E17):** [#68](https://github.com/SkillForge-app/SkillForge/pull/68).
   **AI alerts and their runbook (AI-21):** [#43](https://github.com/SkillForge-app/SkillForge/pull/43),
   [#48](https://github.com/SkillForge-app/SkillForge/pull/48).
-- [ ] **lxml-html-clean upgraded to 0.4.7** (Dependabot #61 and #62, medium), with a targeted re-lock from
-  10 Dec ([security.md, AI](security.md#ai)). **Open.**
-- [ ] **`AI` merged into `main`** (cross-cutting 1). This closes 17 of the 19 alerts on `main`. **Open.**
+- [x] **lxml-html-clean upgraded to 0.4.7** (Dependabot #61 and #62, medium), with a targeted re-lock from
+  10 Dec ([security.md, AI](security.md#ai)). Evidence: [#113](https://github.com/SkillForge-app/SkillForge/pull/113), merged into `AI` (`b7995b3`), which
+  also takes filelock to 4.3.0. The alerts close on `main` when `AI` merges.
+- [ ] **`AI` merged into `main`** (cross-cutting 1). This closes the Dependabot alerts in `ai/uv.lock` and
+  Trivy #36 and #37. **Open:** [#96](https://github.com/SkillForge-app/SkillForge/pull/96), see cross-cutting 1.
 
 ### Backend
 
@@ -206,22 +212,27 @@ and trigger in real projects (with AI).
 
 - [x] **Compilers and package validator (BE-09):** [#60](https://github.com/SkillForge-app/SkillForge/pull/60),
   merged into `Backend`.
-- [ ] **API tests at ≥ 80% coverage (BE-16):** [#74](https://github.com/SkillForge-app/SkillForge/pull/74) is
-  open, with green checks. **Open.**
-- [ ] **Security review and OWASP checklist signed (BE-17):**
-  [#76](https://github.com/SkillForge-app/SkillForge/pull/76) is open. The OPS-11 asks (security headers,
-  `no-store` on auth, docs off outside dev, `PUBLIC_BASE_URL`) are on its branch but not on `Backend` yet
-  ([security.md, Backend](security.md#backend)). **Open.**
-- [ ] **Load test passed (BE-19):** [#80](https://github.com/SkillForge-app/SkillForge/pull/80) is open. Agree
-  the target load with DevOps. For 15 Dec, run it against the local or Codespaces stack and record the numbers.
-  **Open.** **Waiting on hosting decision** for the spec's version, which runs on the performance environment
-  (OPS-13, after OPS-06).
-- [ ] **Production configuration, migration safety and backup verification (BE-20):**
-  [#81](https://github.com/SkillForge-app/SkillForge/pull/81) is open. **Open.**
-- [ ] **Review follow-ups merged:** [#77](https://github.com/SkillForge-app/SkillForge/pull/77) and
-  [#83](https://github.com/SkillForge-app/SkillForge/pull/83). **Open.**
-- [ ] **`backend/Dockerfile` no longer runs as root.** Trivy reports it as HIGH (DS-0002). Add a `USER`, or
-  remove the file. **Open.**
+- [x] **API tests at ≥ 80% coverage (BE-16):** merged into `Backend` through [#83](https://github.com/SkillForge-app/SkillForge/pull/83) (`cb91c5e`;
+  [#74](https://github.com/SkillForge-app/SkillForge/pull/74) itself is still open). `backend/scripts/check_coverage.py` fails the `backend-tests`
+  workflow below 80%; it passed on `Backend`'s head `dbd16aa` in
+  [run 49127123945](https://github.com/SkillForge-app/SkillForge/actions/runs/49127123945).
+- [ ] **Security review and OWASP checklist signed (BE-17):** the review is on `Backend` through
+  [#83](https://github.com/SkillForge-app/SkillForge/pull/83), in
+  [backend/docs/security-review.md](https://github.com/SkillForge-app/SkillForge/blob/Backend/backend/docs/security-review.md). **Open:** its sign-off
+  section is still pending (Backend, DevOps, Frontend and AI reviewers).
+- [ ] **Load test passed (BE-19):** the Locust test is on `Backend` through [#83](https://github.com/SkillForge-app/SkillForge/pull/83). The performance
+  environment (OPS-13) runs it without a cloud host: [#99](https://github.com/SkillForge-app/SkillForge/pull/99), [#116](https://github.com/SkillForge-app/SkillForge/pull/116) and
+  [#128](https://github.com/SkillForge-app/SkillForge/pull/128), on `DevOps`, with the BE-19 targets in [perf/README.md](perf/README.md). The official
+  run is `perf.yml` `full` on a GitHub runner. **Open:** it runs once [#131](https://github.com/SkillForge-app/SkillForge/pull/131) and `AI` (#96, for
+  the `screen_spec` the compiles need) are on `main`.
+- [ ] **Production configuration, migration safety and backup verification (BE-20):** on `Backend` through
+  [#83](https://github.com/SkillForge-app/SkillForge/pull/83) ([#81](https://github.com/SkillForge-app/SkillForge/pull/81) itself is still open). **Waiting on hosting decision:** checking it on a
+  production environment needs OPS-16.
+- [x] **Review follow-ups merged:** [#77](https://github.com/SkillForge-app/SkillForge/pull/77) (`65f8d2e`) and [#83](https://github.com/SkillForge-app/SkillForge/pull/83) (`cb91c5e`), both
+  merged into `Backend`.
+- [x] **`backend/Dockerfile` no longer runs as root.** Trivy reports it as HIGH (DS-0002). Evidence:
+  [`8ab89c6`](https://github.com/SkillForge-app/SkillForge/commit/8ab89c6) adds a system user and `USER 10001:10001`; it is on `Backend` through
+  [#83](https://github.com/SkillForge-app/SkillForge/pull/83).
 - [ ] **Backend's secrets wired as compose secrets**, with their names in an `.env.example`: `JWT_SECRET_KEY`,
   `SESSION_SECRET_KEY` and the two OAuth client secrets
   ([secrets.md, Follow-ups](secrets.md#follow-ups)). **Open.**
@@ -249,8 +260,8 @@ data deletion works (with DevOps).
   [`restore_drill.py`](https://github.com/SkillForge-app/SkillForge/blob/main/data/scripts/restore_drill.py)
   ([#65](https://github.com/SkillForge-app/SkillForge/pull/65)). For 20,000 chunks, the backup took 11.0 s and
   the restore 22.0 s ([backup-restore.md](runbooks/backup-restore.md#results-28-november-2026)).
-- [ ] **[#85](https://github.com/SkillForge-app/SkillForge/pull/85) (DE-05 demo rows) merged into `main`.**
-  **Open.**
+- [x] **[#85](https://github.com/SkillForge-app/SkillForge/pull/85) (DE-05 demo rows) merged into `main`.** Evidence: merge commit `758cf63`, with `ci-ok`
+  green on it in [run 48082513294](https://github.com/SkillForge-app/SkillForge/actions/runs/48082513294).
 
 ### Frontend
 
@@ -268,10 +279,11 @@ targets are met, and the legal pages are live.
   `Frontend`. The DevOps side is in [#84](https://github.com/SkillForge-app/SkillForge/pull/84).
 - [ ] **The response headers checked in a browser:** log in, create a request, and watch the progress page. The
   CSP must block nothing ([security.md, Frontend](security.md#frontend-omar), step 4). **Open.**
-- [ ] **`cross-spawn` pinned to 7.1.1** (cross-cutting 3). **Open.**
-- [ ] **The DevOps-owned files handed back:** `compose.yaml`, `devops/compose.md`, `devops/docker/web.Dockerfile`,
+- [ ] **`cross-spawn` pinned to 7.1.1** (cross-cutting 3). **Open:** 7.0.6 at `1df4319`.
+- [x] **The DevOps-owned files handed back:** `compose.yaml`, `devops/compose.md`, `devops/docker/web.Dockerfile`,
   `.env.example` and `.gitignore` go back to the merge base, and the root `README.md` and the stray `ks…` file are
-  removed ([compose.md, For Frontend](compose.md#for-frontend)). **Open:** all are still there at `4259274`.
+  removed ([compose.md, For Frontend](compose.md#for-frontend)). Evidence: [`b8cd0c1`](https://github.com/SkillForge-app/SkillForge/commit/b8cd0c1) on
+  `Frontend`; at its head `1df4319` none of these files differs from the merge base with `main`.
 - [ ] **A PR from `Frontend` into `main`, opened after `DevOps` has merged.** **Open.**
 
 ### DevOps
@@ -292,10 +304,12 @@ Engineering); rollback rehearsed on production infrastructure.
   [#75](https://github.com/SkillForge-app/SkillForge/pull/75).
 - [x] **Release process (OPS-15):** [#71](https://github.com/SkillForge-app/SkillForge/pull/71).
 - [x] **The real workers in compose (OPS-03):** [#84](https://github.com/SkillForge-app/SkillForge/pull/84).
-- [ ] **Codespaces integration (OPS-03):** [#87](https://github.com/SkillForge-app/SkillForge/pull/87), open
-  (cross-cutting 7). **Open.**
-- [ ] **`DevOps` merged into `main`**, before `Frontend` (cross-cutting 1). **Open.**
-- **Waiting on hosting decision:** OPS-04, OPS-06, OPS-07, OPS-08 and OPS-16, and OPS-13 through OPS-06
+- [x] **Codespaces integration (OPS-03):** [#87](https://github.com/SkillForge-app/SkillForge/pull/87), merged into `DevOps` (`ed06c33`). The 9000 link
+  check in a real codespace is still open (cross-cutting 7).
+- [x] **`DevOps` merged into `main`**, before `Frontend` (cross-cutting 1): [#97](https://github.com/SkillForge-app/SkillForge/pull/97) (`563c419`), with
+  `ci-ok` green on `main` in [run 49032057779](https://github.com/SkillForge-app/SkillForge/actions/runs/49032057779). The work merged into `DevOps` since
+  then goes to `main` in [#131](https://github.com/SkillForge-app/SkillForge/pull/131), which is open.
+- **Waiting on hosting decision:** OPS-04, OPS-06, OPS-07, OPS-08 and OPS-16
   ([above](#waiting-on-the-hosting-decision)).
 
 ## Sign-off
