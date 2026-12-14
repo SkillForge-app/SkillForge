@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from evaluation.benchmarks.dataset import (
     PromptRecord,
@@ -31,6 +31,22 @@ class HumanLabel(BaseModel):
     answer: str = Field(min_length=1)
     rubric_scores: dict[str, bool] = Field(min_length=1)
     reviewer: str = Field(min_length=1)
+    # Where the scores came from when they are not all one person's own decisions
+    # (evaluation.harness.cross_labels), e.g. "model:<model> + human adjudication (<name>)".
+    labels_source: str | None = Field(default=None, min_length=1)
+    # The rubric ids in `rubric_scores` that a person decided; the rest came from labels_source.
+    human_decided: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def human_decided_are_scored(self) -> "HumanLabel":
+        unknown = set(self.human_decided) - set(self.rubric_scores)
+        if unknown:
+            raise ValueError(f"human_decided names unscored rubric ids: {sorted(unknown)}")
+        if len(self.human_decided) != len(set(self.human_decided)):
+            raise ValueError("human_decided repeats a rubric id")
+        if self.human_decided and self.labels_source is None:
+            raise ValueError("human_decided needs labels_source (all scores are human otherwise)")
+        return self
 
 
 @dataclass(frozen=True)

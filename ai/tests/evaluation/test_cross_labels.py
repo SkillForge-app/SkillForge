@@ -1,0 +1,397 @@
+"""evaluation.harness.cross_labels with fake gateways: no network, no cost."""
+
+import asyncio
+import json
+import re
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, TypeVar
+
+import pytest
+from pydantic import BaseModel, ValidationError
+
+from core.llm import FakeGateway, load_config, use_fake
+from evaluation.benchmarks.dataset import PromptRecord, RubricRecord, SkillRecord
+from evaluation.harness import cross_labels
+from evaluation.harness.cross_labels import (
+    DISAGREEMENTS,
+    LABEL_REPORT,
+    MODEL_LABELS,
+    check_answered_by,
+    check_labeler_role,
+    label_answers,
+    load_run,
+    main,
+    render_disagreements,
+)
+from evaluation.harness.data import HumanLabel, SkillBenchmark, load_calibration
+from evaluation.harness.evaluate import calibrate_judge, run_benchmark, write_report
+from evaluation.harness.ledger import CallLedger, CallTrace
+
+T = TypeVar("T", bound=BaseModel)
+R1, R2 = "test-skill/r-1", "test-skill/r-2"
+
+
+@dataclass
+class ScriptedFake(FakeGateway):
+    """The real FakeGateway (prompt rendering, CallRecords, cost, budget) with judge-shaped
+    output computed from the inputs: `passed(answer, rubric_id, model_role)`."""
+
+    passed: Callable[[str, str, str], bool] = lambda answer, rubric_id, role: True
+
+    async def complete(
+        self,
+        prompt_id: str,
+        inputs: Mapping[str, Any],
+        output_model: type[T],
+        *,
+        model_role: str | None = None,
+    ) -> T:
+        role = model_role or ("judge" if prompt_id == "evaluation/judge" else "default")
+
+        def produce() -> T:
+            if prompt_id == "evaluation/answer":
+                arm = "WITH" if inputs["skill_instructions"] else "WITHOUT"
+                return output_model.model_validate({"answer": f"{arm} answer: {inputs['request']}"})
+            scores = [
+                {
+                    "rubric_id": item["id"],
+                    "passed": self.passed(inputs["answer"], item["id"], role),
+                    "rationale": f"RATIONALE-{role}",
+                }
+                for item in json.loads(inputs["rubric"])
+            ]
+            return output_model.model_validate({"scores": scores})
+
+        return self._answer(prompt_id, inputs, output_model, model_role, produce)
+
+
+def judge_passes(answer: str, rubric_id: str, role: str) -> bool:
+    """The judge passes WITH answers; the labeller agrees on r-1 and disagrees on r-2."""
+    judged = answer.startswith("WITH ")
+    return judged if role == "judge" or rubric_id == R1 else not judged
+
+
+def bench() -> SkillBenchmark:
+    skill = SkillRecord(
+        name="test-skill",
+        title="Test Skill",
+        kind="task",
+        domain="writing/test",
+        domain_area="writing",
+        risk="low",
+        technical=False,
+        summary="A test skill.",
+        targets=["claude"],
+        spec=None,
+        review_status="reviewed",
+        reviewer="reviewer",
+    )
+    prompts = tuple(
+        PromptRecord(
+            id=f"test-skill/p-{i}",
+            skill="test-skill",
+            kind="test",
+            text=f"Write report {i}.",
+            tags=[],
+            closer_skill=None,
+            domain="writing/test",
+        )
+        for i in (1, 2)
+    )
+    rubric = tuple(
+        RubricRecord(
+            id=rid, skill="test-skill", text=f"Criterion {rid}.", type="quality", critical=rid == R1
+        )  # fmt: skip
+        for rid in (R1, R2)
+    )
+    return SkillBenchmark("test-dataset", "1.0.0", "a" * 64, skill, prompts, rubric)
+
+
+@pytest.fixture(autouse=True)
+def fake_backend(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("SKILLFORGE_LLM_BACKEND", "fake")
+    monkeypatch.setattr(cross_labels, "load_skill", lambda release, skill: bench())
+    load_config.cache_clear()
+    yield
+    load_config.cache_clear()
+
+
+@pytest.fixture
+def run_dir(tmp_path: Path) -> Path:
+    """A benchmark run made by the real harness code: 2 prompts x 2 arms."""
+    fake = ScriptedFake(passed=judge_passes)
+    with use_fake(fake):
+        report, results = asyncio.run(
+            run_benchmark(bench(), "Follow this skill.", live=False, concurrency=1)
+        )
+    return write_report(report, results, tmp_path / "run")
+
+
+def label_cli(run_dir: Path, out: Path, *extra: str, fake: FakeGateway | None = None) -> int:
+    with use_fake(fake or ScriptedFake(passed=judge_passes)):
+        return main(
+            ["label", "--run", str(run_dir), "--release", "unused", "--skill", "test-skill"]
+            + ["--out", str(out), *extra]
+        )
+
+
+def merge_cli(run_dir: Path, labels: Path, *extra: str) -> int:
+    return main(
+        ["merge", "--run", str(run_dir), "--release", "unused", "--skill", "test-skill"]
+        + ["--labels-dir", str(labels), *extra]
+    )
+
+
+def page_data(html: str) -> dict[str, Any]:
+    match = re.search(r'<script type="application/json" id="data">(.*?)</script>', html, re.S)
+    assert match is not None
+    data: dict[str, Any] = json.loads(match.group(1))
+    return data
+
+
+def decisions_file(path: Path, labels: Path, value: bool = True) -> Path:
+    data = page_data((labels / DISAGREEMENTS).read_text(encoding="utf-8"))
+    path.write_text(
+        json.dumps(
+            {
+                "format": data["format"],
+                "page_id": data["page_id"],
+                "decisions": {card["key"]: value for card in data["cards"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+# ------------------------------------------------------------------ label
+
+
+async def test_the_labeller_gets_exactly_the_judges_inputs_on_its_own_role(run_dir: Path) -> None:
+    answers = load_run(run_dir, bench())
+    fake = ScriptedFake(passed=judge_passes)
+    with use_fake(fake):
+        rows = await label_answers(bench(), answers, live=False, ledger=CallLedger())
+
+    judge = ScriptedFake(passed=judge_passes)
+    with use_fake(judge):
+        await run_benchmark(bench(), "Follow this skill.", live=False, concurrency=1)
+    judge_inputs = sorted(
+        json.dumps(call.inputs, sort_keys=True)
+        for call in judge.calls
+        if call.prompt_id == "evaluation/judge"
+    )
+    label_inputs = sorted(json.dumps(call.inputs, sort_keys=True) for call in fake.calls)
+
+    assert label_inputs == judge_inputs  # same prompt, answer and rubric JSON; nothing else
+    assert {call.prompt_id for call in fake.calls} == {"evaluation/judge"}
+    assert {call.model_role for call in fake.calls} == {"labeler"}
+    sent = json.dumps([call.messages for call in fake.calls])
+    assert "with_skill" not in sent and "without_skill" not in sent
+    assert "RATIONALE-judge" not in sent  # the judge's scores are never sent
+    assert [row["status"] for row in rows] == ["completed"] * 4
+
+
+def test_label_cli_writes_labels_report_and_a_page_without_verdicts(
+    run_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "labels"
+    assert label_cli(run_dir, out, "--max-cost", "1") == 0
+
+    report = json.loads((out / LABEL_REPORT).read_text(encoding="utf-8"))
+    rows = jsonl(out / MODEL_LABELS)
+    html = (out / DISAGREEMENTS).read_text(encoding="utf-8")
+    data = page_data(html)
+
+    assert report["labelled"] == 4 and report["rubric_decisions"] == 8
+    assert report["disagreements"] == 4  # r-2 on every answer
+    assert report["labeler"]["model"] == load_config().role("labeler").model
+    assert report["labeler"]["prompt"] == "evaluation/judge"
+    assert report["models_answered"] == {"label": {"fake": 4}}
+    assert [sorted(row["labels"]) for row in rows] == [[R1, R2]] * 4
+    assert len(data["cards"]) == 4
+    assert all(set(card) == {"key", "prompt", "answer", "rubric"} for card in data["cards"])
+    assert {card["rubric"] for card in data["cards"]} == {f"Criterion {R2}."}
+    for hidden in ("with_skill", "without_skill", "RATIONALE", "passed", '"labels"'):
+        assert hidden not in html
+    printed = capsys.readouterr().out
+    assert "4 disagreements" in printed and "RATIONALE" not in printed and "answer:" not in printed
+
+
+def test_the_page_keeps_any_answer_text_inside_its_data_block(run_dir: Path) -> None:
+    answer = load_run(run_dir, bench())[0]
+    hostile = replace(answer, answer="</script><script>alert(1)</script><!-- &   end")
+    html = render_disagreements(bench(), [(hostile, R2)])
+
+    assert "<script>alert" not in html
+    assert page_data(html)["cards"][0]["answer"] == hostile.answer
+    assert "content=\"default-src 'none'" in html  # the page cannot load or send anything
+
+
+def test_the_spend_cap_stops_labelling(run_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path / "labels"
+    fake = ScriptedFake(passed=judge_passes, cost_usd=0.2)
+    assert label_cli(run_dir, out, "--max-cost", "0.5", fake=fake) == 1
+
+    report = json.loads((out / LABEL_REPORT).read_text(encoding="utf-8"))
+    rows = jsonl(out / MODEL_LABELS)
+    # $0.20 + $0.20 fits; a third $0.20 would pass $0.50, so it and the fourth are never made.
+    assert len(fake.calls) == 2
+    assert report["spend"]["stopped_at_cap"] is True
+    assert report["status"] == "completed_with_errors"
+    assert [row.get("error_code") for row in rows].count("budget_exceeded") == 2
+    assert merge_cli(run_dir, out, "--adjudicator", "Reviewer A") == 2  # labels are incomplete
+
+
+@pytest.mark.parametrize("extra", [["--live"], ["--max-cost", "0"]])
+def test_label_cli_refuses_a_missing_or_invalid_cap_before_anything(
+    monkeypatch: pytest.MonkeyPatch, run_dir: Path, tmp_path: Path, extra: list[str]
+) -> None:
+    monkeypatch.setenv("SKILLFORGE_LLM_BACKEND", "litellm")
+    fake = ScriptedFake()
+    assert label_cli(run_dir, tmp_path / "labels", *extra, fake=fake) == 2
+    assert fake.calls == [] and not (tmp_path / "labels").exists()
+
+
+def test_live_labelling_refuses_a_fake_runs_answers(
+    monkeypatch: pytest.MonkeyPatch, run_dir: Path, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("SKILLFORGE_LLM_BACKEND", "litellm")
+    fake = ScriptedFake()
+    assert label_cli(run_dir, tmp_path / "labels", "--live", "--max-cost", "1", fake=fake) == 2
+    assert fake.calls == [] and not (tmp_path / "labels").exists()
+
+
+def test_the_labeller_role_is_one_non_anthropic_model() -> None:
+    role = load_config().role("labeler")
+    assert check_labeler_role() == role.model
+    assert "anthropic" not in role.model and "claude" not in role.model
+    assert role.fallbacks == ()
+    assert load_config().info_for(role.model) is not None  # priced: the cap can hold
+
+
+def test_an_anthropic_labeller_or_one_with_fallbacks_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SKILLFORGE_MODEL_LABELER", "openrouter/anthropic/claude-sonnet-5.5")
+    load_config.cache_clear()
+    with pytest.raises(ValueError, match="Anthropic"):
+        check_labeler_role()
+
+    monkeypatch.delenv("SKILLFORGE_MODEL_LABELER")
+    load_config.cache_clear()
+    config = load_config()
+    role = config.role("labeler").model_copy(update={"fallbacks": ("openrouter/other/model",)})
+    patched = config.model_copy(update={"roles": {**config.roles, "labeler": role}})
+    monkeypatch.setattr(cross_labels, "load_config", lambda: patched)
+    with pytest.raises(ValueError, match="no fallbacks"):
+        check_labeler_role()
+
+
+def test_a_live_label_must_come_from_the_roles_own_model() -> None:
+    check_answered_by(CallTrace("m", 0, 1, 0.0), "m", live=True)
+    check_answered_by(CallTrace("fake", 0, 1, 0.0), "m", live=False)
+    with pytest.raises(ValueError):
+        check_answered_by(CallTrace("m", 1, 2, 0.0), "m", live=True)
+    with pytest.raises(ValueError):
+        check_answered_by(CallTrace("other", 0, 1, 0.0), "m", live=True)
+
+
+def test_load_run_refuses_another_release_or_an_edited_answer(run_dir: Path) -> None:
+    with pytest.raises(ValueError, match="another benchmark release"):
+        load_run(run_dir, replace(bench(), dataset_sha256="b" * 64))
+    rows = jsonl(run_dir / "predictions.jsonl")
+    rows[0]["arms"]["with_skill"]["answer"] += " edited"
+    (run_dir / "predictions.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="hash differs"):
+        load_run(run_dir, bench())
+
+
+# ------------------------------------------------------------------ merge
+
+
+def test_merge_takes_agreed_labels_and_the_persons_decisions(
+    run_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    labels = tmp_path / "labels"
+    assert label_cli(run_dir, labels, "--max-cost", "1") == 0
+    decisions = decisions_file(tmp_path / "decisions.json", labels, value=True)
+    assert merge_cli(run_dir, labels, "--decisions", str(decisions), "--adjudicator", "Rev A") == 0
+
+    path = labels / "calibration-labels.jsonl"
+    records = load_calibration(path)
+    summary = json.loads((labels / "calibration-labels.summary.json").read_text(encoding="utf-8"))
+    source = "model:fake + human adjudication (Rev A)"
+
+    assert len(records) == 4
+    for record in records:
+        assert record.labels_source == source and record.reviewer == source
+        assert record.human_decided == (R2,)
+        assert record.rubric_scores[R2] is True  # the person's decision
+        assert record.rubric_scores[R1] is record.answer.startswith("WITH ")  # agreed label
+    assert summary["labels_source"] == source
+    assert (summary["rubric_decisions"], summary["human_decided"]) == (8, 4)
+    assert summary["model_judge_agreed"] == 4
+    assert "4 decided by a person" in capsys.readouterr().out
+
+    with use_fake(ScriptedFake(passed=judge_passes)):  # calibrate reads the file as it is
+        result, _ = asyncio.run(calibrate_judge(bench(), records, live=False))
+    assert (result.n, result.matches) == (8, 6)  # the judge differs on the 2 r-2 flips to True
+
+
+@pytest.mark.parametrize("problem", ["undecided", "unknown", "other page", "not bool", "none"])
+def test_merge_refuses_incomplete_or_foreign_decisions(
+    run_dir: Path, tmp_path: Path, problem: str
+) -> None:
+    labels = tmp_path / "labels"
+    assert label_cli(run_dir, labels, "--max-cost", "1") == 0
+    path = decisions_file(tmp_path / "decisions.json", labels)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    first = next(iter(data["decisions"]))
+    if problem == "undecided":
+        del data["decisions"][first]
+    elif problem == "unknown":
+        data["decisions"]["0" * 16] = True
+    elif problem == "other page":
+        data["page_id"] = "0" * 16
+    elif problem == "not bool":
+        data["decisions"][first] = "true"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    extra = [] if problem == "none" else ["--decisions", str(path)]
+    assert merge_cli(run_dir, labels, *extra, "--adjudicator", "Rev A") == 2
+    assert not (labels / "calibration-labels.jsonl").exists()
+
+
+def test_merge_refuses_labels_made_on_another_run(run_dir: Path, tmp_path: Path) -> None:
+    labels = tmp_path / "labels"
+    assert label_cli(run_dir, labels, "--max-cost", "1") == 0
+    decisions = decisions_file(tmp_path / "decisions.json", labels)
+    with (run_dir / "predictions.jsonl").open("a", encoding="utf-8") as file:
+        file.write("\n")  # same answers, different file
+    code = merge_cli(run_dir, labels, "--decisions", str(decisions), "--adjudicator", "Rev A")
+    assert code == 2
+
+
+def test_human_label_records_keep_their_old_shape_and_check_the_new_fields() -> None:
+    base = {
+        "prompt_id": "p",
+        "prompt": "Request.",
+        "condition": "with_skill",
+        "answer": "Answer.",
+        "rubric_scores": {R1: True, R2: False},
+        "reviewer": "reviewer-1",
+    }
+    assert HumanLabel.model_validate(base).labels_source is None
+    HumanLabel.model_validate(base | {"labels_source": "model:x", "human_decided": [R2]})
+    with pytest.raises(ValidationError, match="unscored"):
+        HumanLabel.model_validate(base | {"labels_source": "model:x", "human_decided": ["r-9"]})
+    with pytest.raises(ValidationError, match="needs labels_source"):
+        HumanLabel.model_validate(base | {"human_decided": [R2]})

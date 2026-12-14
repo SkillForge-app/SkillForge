@@ -67,6 +67,9 @@ def test_every_chat_role_has_a_stronger_fallback_and_a_direct_last_hop() -> None
         if role.model.startswith(LOCAL_PREFIX):
             assert role.fallbacks == (), name  # embeddings: another model corrupts the index
             continue
+        if name == "labeler":  # AI-16 cross-model labels: every label from this one model
+            assert role.fallbacks == (), name
+            continue
         assert len(role.fallbacks) >= 2, name
         price = config.info_for(role.model)["input_cost_per_token"]  # type: ignore[index]
         first = config.info_for(role.fallbacks[0])

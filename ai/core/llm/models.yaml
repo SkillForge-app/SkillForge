@@ -96,6 +96,17 @@ roles:
     timeout_s: 120
     num_retries: 2
 
+  # Second-model rubric labels for judge calibration (AI-16, evaluation.harness.cross_labels):
+  # deliberately not an Anthropic model, so its labels are independent of the Claude judge.
+  # No fallbacks: every label must come from this one model (the script refuses otherwise).
+  # reasoning_effort low keeps one labelling pass (16 answers) under its $0.50 cap.
+  labeler:
+    model: openrouter/openai/gpt-6.2-sol
+    reasoning_effort: low
+    max_tokens: 16000
+    timeout_s: 120
+    num_retries: 2
+
   # Embeddings for the Gap Checker (AI-08) and retrieval (AI-11).
   # `dimensions` is a contract: pgvector columns (DE-02) are sized from it.
   # Embedding roles may not have fallbacks: another model's vectors would corrupt the index.
@@ -174,6 +185,22 @@ model_info:
     cache_read_input_token_cost: 2.0e-07  # $0.20/M, 0.05x input (OpenRouter, 2026-12-05)
     cache_creation_input_token_cost: 5.0e-06
     max_input_tokens: 1000000
+    max_output_tokens: 128000
+    max_tokens: 128000
+    supports_response_schema: true
+    supports_reasoning: true
+    supports_function_calling: true
+    supports_tool_choice: true
+
+  # ---- Not Claude: the `labeler` role (AI-16 cross-model labels). Prices from
+  # openrouter.ai/api/v1/models on 2026-12-14 (prompts under 272K tokens; ours are far below).
+  openrouter/openai/gpt-6.2-sol:
+    litellm_provider: openrouter
+    mode: chat
+    input_cost_per_token: 2.0e-06
+    output_cost_per_token: 1.0e-05
+    cache_read_input_token_cost: 1.0e-07
+    max_input_tokens: 1050000
     max_output_tokens: 128000
     max_tokens: 128000
     supports_response_schema: true

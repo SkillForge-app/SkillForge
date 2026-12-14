@@ -21,7 +21,7 @@ Owner: Track B (written by the AI Lead, who took it over from Yousef on 2026-12-
 
 Sources for the table: each prompt's `model_role` is line 4 of its file (`prompts/<id>.md:4`); the roles' models are `core/llm/models.yaml:34-40` (`default`), `:61-68` (`architect`), `:73-79` (`writer`), `:91-97` (`judge`); the versions are `prompts/prompts.lock.json:12` (`architect/generate`), `:16` (`generate-cited`), `:20` (`repair`), `:24` (`repair-cited`), `:28` (`evaluation/ai15_refine`), `:32` (`evaluation/answer`), `:36` (`evaluation/judge`), `:40` (`evaluation/trigger`), `:48` (`writers/references`), `:52` (`writers/triggers`). The schemas and evidence are in each section below.
 
-Every role above falls back to a model at least as strong, never a weaker one (`core/llm/models.yaml:12-19`; chains in [models-and-gateway.md](models-and-gateway.md#fallback-chains-ai-21)). No role sets `temperature` or `reasoning_effort` (`core/llm/models.yaml:21-25`; the roles at `:33-118`).
+Every role above falls back to a model at least as strong, never a weaker one (`core/llm/models.yaml:12-19`; chains in [models-and-gateway.md](models-and-gateway.md#fallback-chains-ai-21)). No role above sets `temperature` or `reasoning_effort` (`core/llm/models.yaml:21-25`; the roles at `:33-128`). The one role outside the table, `labeler` (not Claude, no fallbacks, `reasoning_effort: low`; `:99-108`), is used only by the AI-16 cross-model labels ([evaluation-harness.md](evaluation-harness.md#cross-model-labels)).
 
 ## How a skill is written
 
