@@ -1,7 +1,7 @@
 {
   "report_type": "benchmark",
   "status": "completed",
-  "created": "2026-12-12T21:50:40Z",
+  "created": "2026-12-13T19:31:06Z",
   "live": false,
   "dataset": "skillforge-seed-benchmark",
   "dataset_version": "1.0.0",
@@ -9,6 +9,16 @@
   "skill": "ai-engineer",
   "skill_instructions_sha256": "53872db47afbde2eb8505104956b209c1d4696306787a85119f076bfbb859c29",
   "review_status": "reviewed",
+  "prompt_limit": 0,
+  "prompt_ids": [
+    "ai-engineer/tp-1",
+    "ai-engineer/tp-2"
+  ],
+  "max_cost_usd": null,
+  "provenance": {
+    "code_commit": "2ee3522786f37ee211caa47525fb4875c34d419b",
+    "working_tree_dirty": true
+  },
   "prompts": {
     "evaluation/answer": 2,
     "evaluation/judge": 1
@@ -20,6 +30,24 @@
   "metrics": {
     "n": 2,
     "completed": 2,
+    "critical_items_by_prompt": {
+      "ai-engineer/tp-1": {
+        "with_skill": {
+          "ai-engineer/r-4": true
+        },
+        "without_skill": {
+          "ai-engineer/r-4": false
+        }
+      },
+      "ai-engineer/tp-2": {
+        "with_skill": {
+          "ai-engineer/r-4": true
+        },
+        "without_skill": {
+          "ai-engineer/r-4": false
+        }
+      }
+    },
     "with_skill": {
       "rubric_items": 12,
       "passed": 12,
@@ -45,6 +73,8 @@
     "agreement": null,
     "threshold": 0.8,
     "passed": false,
+    "labels": 0,
+    "minimum_labels": 16,
     "reason": "calibrate separately against reviewed human labels",
     "cohen_kappa": null,
     "status": "not_calibrated"
