@@ -99,6 +99,11 @@ Until OPS-16 brings a host, the deploy step only prints what it would deploy. Th
 `staging`, but they are not pushed anywhere, because nothing would pull them yet. OPS-16 adds both: pushing the
 version's images to a registry, and the deploy itself, in this same job, behind the same gate.
 
+**Deploying to a Compose host (OPS-07):** the separate `deploy` workflow deploys the same tag to one Docker
+Compose host over SSH, behind its own `production` approval, once its `staging` job has passed here. The host
+builds the images itself and rolls back by itself when the new release isn't healthy. It is off until the
+repository secret `PRODUCTION_SSH_HOST` exists: [deploy/README.md](deploy/README.md).
+
 ### Where the images come from
 
 `compose.yaml` names the images `skillforge-<name>:${SKILLFORGE_IMAGE_TAG:-local}`. The workflow sets

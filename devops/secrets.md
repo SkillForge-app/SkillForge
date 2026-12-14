@@ -16,7 +16,8 @@ secrets for codespaces, and environment secrets for Actions.
 | **Your machine:** `ai/.env` or your shell | Provider keys for local AI work (`OPENROUTER_API_KEY`, ...). The Telegram values go in the shell only (`read -rs`), never in a file | You |
 | **Your machine:** root `.env` | Only compose's local placeholders (copied from `.env.example`). **Never a real key:** `demo.sh` and `monitor.sh` refuse to start when `.env` holds `OPENROUTER_API_KEY` or an `ONCALL_TELEGRAM_` line | You |
 | **Codespaces secrets** (user level) | The demo's OpenRouter key and the on-call Telegram values, for your own codespaces | You. GitHub injects them into the codespaces of the repositories you choose, when a codespace starts |
-| **Actions environment secrets** (`staging`, `production`) | The deployed stack's secrets, once a deploy job exists (OPS-16). **Empty today:** no workflow reads `secrets.*` | Only jobs that name that environment. `production` jobs wait for approval and run only from `main` |
+| **Actions environment secrets** (`staging`, `production`) | The deployed stack's secrets, once a deploy job exists (OPS-16). The `deploy` workflow (OPS-07) reads `PRODUCTION_SSH_KEY` and `PRODUCTION_SSH_KNOWN_HOSTS` from `production`. **Empty today:** none is added yet | Only jobs that name that environment. `production` jobs wait for approval and run only from `main` or a `v*` tag |
+| **The Compose host's `production.env`** | With the `deploy` workflow (OPS-07): the stack's settings and secrets, in a `chmod 600` file on the host, never in GitHub ([deploy/README.md](deploy/README.md)) | The host's deploy user and root |
 | **Compose secrets** | Not a store, a way in: compose copies an environment variable into `/run/secrets/<name>` inside one container, so the value is not in `docker inspect` (`environment:` and `env_file:` are) | That one container |
 
 Every `.env` file is git-ignored: the root `.gitignore` ignores `.env` and `.env.*` (except `.env.example`) in
@@ -202,4 +203,8 @@ gitleaks git --log-opts=HEAD --config devops/ci/gitleaks.toml \
 - **AI:** `BRAVE_SEARCH_API_KEY` is read by `ai/core/knowledge/search.py` but missing from `ai/.env.example`.
 - **OPS-16:** the first deploy job uses the `staging` and `production` environments, and the environment secrets
   are added then.
+- **OPS-07:** the `deploy` workflow is off until the repository secret `PRODUCTION_SSH_HOST` exists. That one is
+  a repository secret, not an environment one, because it is the on/off switch and the job that checks it names
+  no environment. It is an address, not a credential: the key is the `production` environment secret
+  `PRODUCTION_SSH_KEY` ([deploy/README.md](deploy/README.md), "Turning it on").
 - To change who may approve `production` deployments, edit `PRODUCTION_REVIEWERS` in `setup-org.sh` and re-run it.
