@@ -28,8 +28,10 @@ DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboar
 | 10 | **Deletion of a user's events:** Backend computes the `actor_key` (HMAC) and deletes within **30 days** of the account's deletion. Changing the HMAC secret makes the old events anonymous (the key can no longer be recomputed). | HMAC: Backend, 2 December. The 30 days: proposed 13 December, to confirm in the PR review |
 | 11 | **`schema_version = 1`** for all five events. **Compatibility:** inside a version, only **an optional field may be added**. A rename, a removal, a type change or a new required field is a new version. | proposed 13 December, to confirm in the PR review |
 | 12 | **How the event is written** (a SQL function or a Python package) is **Backend's decision**; the contract (the events, the fields, the schemas) does not change with it. | proposed 13 December, to confirm in the PR review |
+| 13 | **`cost_usd` is a decimal string** (`"0.123456"`), not a JSON number: a number loses exactness for money (the dashboard casts it with `::numeric`). Frontend keeps it as a **string**: no conversion to `Number`, no floating point arithmetic. | Frontend agreed, 14 December. **Backend: waiting for its confirmation** |
+| 14 | **`failure_code` stays open**, with the pattern `^[a-z][a-z0-9_]{0,63}$` (a code, never an error text), **until AI and the worker send the closed list**. Only `budget_exceeded` is confirmed. Frontend shows a **general message** for any code it does not know. | Frontend, 14 December; the closed list: waiting for AI and the worker |
 
-*Two choices of mine, inside these decisions, for the review:* (a) **`cost_usd` is a decimal string** (`"0.123456"`), not a JSON number, because a number loses exactness for money; the dashboard casts it with `::numeric`. (b) **`failure_code` is a code** that matches `^[a-z][a-z0-9_]{0,63}$` (never an error text); `budget_exceeded` is the only value named so far, and **the closed list is an open question** (below).
+Decisions 13 and 14 were first choices of DE, inside the decisions of 13 December.
 
 ## Design
 
@@ -50,7 +52,7 @@ DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboar
 
 ## The five events (v1)
 
-`uuid`, `int` and `text` are JSON strings or numbers; `cost_usd` is a decimal string (above). **req** = required. Every event also has the envelope: `event_id`, `event_name`, `schema_version`, `occurred_at`, `producer`, `source`, `actor_key` (optional, or null), `properties`.
+`uuid`, `int` and `text` are JSON strings or numbers; `cost_usd` is a decimal string (decision 13). **req** = required. Every event also has the envelope: `event_id`, `event_name`, `schema_version`, `occurred_at`, `producer`, `source`, `actor_key` (optional, or null), `properties`.
 `request_id` is one random uuid that ties the events of one request together; it is not the user's id.
 
 | Event | `producer` / `source` | `platform` column | Properties |
@@ -212,7 +214,7 @@ An event with a wrong clock lands in the default partition, so a real dashboard 
 2. Where do events go: your service inserts into `analytics.events` (a role with `INSERT` only), or into a queue that a DE job reads? Which database role do the API and the worker use?
 3. A new schema `analytics` in the shared database: acceptable? Who owns migrations (which tool) and who runs the monthly partition job and the 13-month drop?
 4. Is `internal_user_id` neither an email nor a username? How is the HMAC secret rotated (a rotation makes old events anonymous: decision 10)?
-5. `failure_code`: what is the **closed list** of codes (`budget_exceeded` is the only one named)? AI and Backend decide it.
+5. `failure_code`: what is the **closed list** of codes (only `budget_exceeded` is confirmed)? AI and the worker send it (decision 14). Do you confirm `cost_usd` as a decimal string (decision 13)?
 6. Do you already log requests and costs somewhere? Two sources give two answers to the same question.
 
 **Frontend:**
