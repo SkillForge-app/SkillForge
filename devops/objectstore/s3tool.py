@@ -93,14 +93,14 @@ def error_code(exc: Exception) -> str | None:
     return None
 
 
-def client(key: str = "S3_ACCESS_KEY", secret: str = "S3_SECRET_KEY", pool: int = 10) -> Any:
-    missing = [name for name in ("S3_ENDPOINT", key, secret) if not os.environ.get(name)]
+def client(id_var: str = "S3_ACCESS_KEY", signing_var: str = "S3_SECRET_KEY", pool: int = 10) -> Any:
+    missing = [name for name in ("S3_ENDPOINT", id_var, signing_var) if not os.environ.get(name)]
     if missing:
         fail(f"missing settings: {', '.join(missing)} (copy them from .env.example to .env)")
     # The same arguments as Data Engineering's S3Storage.from_env(); only retries, timeouts and the pool are added.
     return boto3.client(
-        "s3", endpoint_url=os.environ["S3_ENDPOINT"], aws_access_key_id=os.environ[key],
-        aws_secret_access_key=os.environ[secret], region_name=os.environ.get("S3_REGION", "us-east-1"),
+        "s3", endpoint_url=os.environ["S3_ENDPOINT"], aws_access_key_id=os.environ[id_var],
+        aws_secret_access_key=os.environ[signing_var], region_name=os.environ.get("S3_REGION", "us-east-1"),
         config=Config(retries={"max_attempts": 3, "mode": "standard"}, connect_timeout=5, read_timeout=60,
                       max_pool_connections=pool),
     )

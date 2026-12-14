@@ -140,9 +140,9 @@ def config_checks(config: dict) -> None:
     for name in ("crawler", "crawler-schedule"):
         value = (services.get(name, {}).get("environment") or {}).get("SKILLFORGE_DENY_LIST")
         record("config", f"{name}: SKILLFORGE_DENY_LIST is set to the same file", value == DENY_LIST, str(value))
-    secrets = sorted(item.get("source") for item in remove.get("secrets") or [])
-    record("config", "remove-url: the database secret only (no S3 key)", secrets == ["scraping_db_password"]
-           and env.get("SCRAPING_S3") == "none", f"secrets={secrets} SCRAPING_S3={env.get('SCRAPING_S3')}")
+    sources = sorted(item.get("source") for item in remove.get("secrets") or [])
+    record("config", "remove-url: the database secret only (no S3 key)", sources == ["scraping_db_password"]
+           and env.get("SCRAPING_S3") == "none", f"secrets={sources} SCRAPING_S3={env.get('SCRAPING_S3')}")
     networks = sorted(remove.get("networks") or {})
     record("config", "remove-url: the scraping-data network only (no proxy, no internet)", networks == ["scraping-data"],
            ", ".join(networks))
@@ -151,7 +151,7 @@ def config_checks(config: dict) -> None:
            f"read_only={remove.get('read_only')} user={remove.get('user')}")
 
 
-def verify(project: str, secrets_dir: Path, config: dict | None = None) -> int:
+def verify(project: str, input_dir: Path, config: dict | None = None) -> int:
     if config is not None:
         config_checks(config)
     all_c = containers(project)
@@ -182,11 +182,11 @@ def verify(project: str, secrets_dir: Path, config: dict | None = None) -> int:
             published = {k: v for k, v in (host.get("PortBindings") or {}).items() if v}
             record("inspect", f"{name}: no published port", not published, json.dumps(published) if published else "none")
             mounts = [(m["Type"], m["Destination"]) for m in c["Mounts"]]
-            secrets = [m for m in mounts if m[0] == "bind" and m[1].startswith("/run/secrets/")]
+            run_mounts = [m for m in mounts if m[0] == "bind" and m[1].startswith("/run/secrets/")]
             deny = [m for m in c["Mounts"] if m["Type"] == "volume" and m["Destination"] == DENY_DIR]
-            bad = [m for m in mounts if m not in secrets and m != ("volume", DENY_DIR)]
+            bad = [m for m in mounts if m not in run_mounts and m != ("volume", DENY_DIR)]
             record("inspect", f"{name}: no mount but its 3 secret files and the deny-list volume (no Docker socket, "
-                   "no host folder)", not bad and len(secrets) == 3 and len(deny) == 1,
+                   "no host folder)", not bad and len(run_mounts) == 3 and len(deny) == 1,
                    ", ".join(d for _, d in mounts))  # fmt: skip
             record("inspect", f"{name}: the deny-list volume {project}_{DENY_VOLUME} is mounted read-only",
                    len(deny) == 1 and deny[0].get("Name") == f"{project}_{DENY_VOLUME}" and deny[0].get("RW") is False,
@@ -215,7 +215,7 @@ def verify(project: str, secrets_dir: Path, config: dict | None = None) -> int:
                    ", ".join(joined) or "none")
 
     values = []
-    for path in sorted(secrets_dir.glob("scraping_*")):
+    for path in sorted(input_dir.glob("scraping_*")):
         value = path.read_text(encoding="utf-8").strip()
         if value:
             values.append((path.name, value))
@@ -243,14 +243,14 @@ def main() -> int:
     t.add_argument("--side", choices=["crawler", "peer"], required=True)
     v = sub.add_parser("verify")
     v.add_argument("--project", required=True)
-    v.add_argument("--secrets", type=Path, required=True)
+    v.add_argument("--secrets", dest="input_dir", metavar="SECRETS", type=Path, required=True)
     v.add_argument("--config", type=Path, help="`docker compose config --format json` of the project")
     args = parser.parse_args()
     if args.command == "targets":
         print(json.dumps(targets(args.project, args.side)))
         return 0
     config = json.loads(args.config.read_text(encoding="utf-8")) if args.config else None
-    return verify(args.project, args.secrets, config)
+    return verify(args.project, args.input_dir, config)
 
 
 if __name__ == "__main__":
