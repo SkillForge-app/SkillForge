@@ -554,6 +554,59 @@
         "title": "BenchmarkTaskResponse",
         "type": "object"
       },
+      "CalibrationIdentityReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "calibration_identity_mismatch",
+            "title": "Code",
+            "type": "string"
+          },
+          "field": {
+            "enum": [
+              "dataset",
+              "dataset_version",
+              "dataset_sha256",
+              "skill",
+              "judge_model",
+              "judge_prompt_version"
+            ],
+            "title": "Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "field"
+        ],
+        "title": "CalibrationIdentityReason",
+        "type": "object"
+      },
+      "CalibrationLabelsReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "calibration_labels_insufficient",
+            "title": "Code",
+            "type": "string"
+          },
+          "labels": {
+            "title": "Labels"
+          },
+          "minimum_labels": {
+            "minimum": 16.0,
+            "title": "Minimum Labels",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "labels",
+          "minimum_labels"
+        ],
+        "title": "CalibrationLabelsReason",
+        "type": "object"
+      },
       "CalibrationResult": {
         "additionalProperties": false,
         "properties": {
@@ -678,8 +731,40 @@
           },
           "reasons": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "discriminator": {
+                "mapping": {
+                  "benchmark_runs_not_live": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_calls_failed": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_identity_mismatch": "#/components/schemas/CalibrationIdentityReason",
+                  "calibration_labels_insufficient": "#/components/schemas/CalibrationLabelsReason",
+                  "calibration_missing": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_not_live": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_not_passed": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_result_missing": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_result_not_passed": "#/components/schemas/SimpleComparisonReason",
+                  "critical_item_regressed": "#/components/schemas/CriticalItemRegressionReason",
+                  "skill_effect_below_threshold": "#/components/schemas/SkillEffectReason",
+                  "skill_not_reviewed": "#/components/schemas/SimpleComparisonReason"
+                },
+                "propertyName": "code"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/SimpleComparisonReason"
+                },
+                {
+                  "$ref": "#/components/schemas/SkillEffectReason"
+                },
+                {
+                  "$ref": "#/components/schemas/CriticalItemRegressionReason"
+                },
+                {
+                  "$ref": "#/components/schemas/CalibrationLabelsReason"
+                },
+                {
+                  "$ref": "#/components/schemas/CalibrationIdentityReason"
+                }
+              ]
             },
             "title": "Reasons",
             "type": "array"
@@ -834,6 +919,38 @@
           "non_regressed"
         ],
         "title": "CriticalItemComparison",
+        "type": "object"
+      },
+      "CriticalItemRegressionReason": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline_passed_prompts": {
+            "minimum": 0.0,
+            "title": "Baseline Passed Prompts",
+            "type": "integer"
+          },
+          "candidate_passed_prompts": {
+            "minimum": 0.0,
+            "title": "Candidate Passed Prompts",
+            "type": "integer"
+          },
+          "code": {
+            "const": "critical_item_regressed",
+            "title": "Code",
+            "type": "string"
+          },
+          "rubric_id": {
+            "title": "Rubric Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "rubric_id",
+          "baseline_passed_prompts",
+          "candidate_passed_prompts"
+        ],
+        "title": "CriticalItemRegressionReason",
         "type": "object"
       },
       "DesignRunAnswers": {
@@ -2036,8 +2153,40 @@
             "anyOf": [
               {
                 "items": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "discriminator": {
+                    "mapping": {
+                      "benchmark_runs_not_live": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_calls_failed": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_identity_mismatch": "#/components/schemas/CalibrationIdentityReason",
+                      "calibration_labels_insufficient": "#/components/schemas/CalibrationLabelsReason",
+                      "calibration_missing": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_not_live": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_not_passed": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_result_missing": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_result_not_passed": "#/components/schemas/SimpleComparisonReason",
+                      "critical_item_regressed": "#/components/schemas/CriticalItemRegressionReason",
+                      "skill_effect_below_threshold": "#/components/schemas/SkillEffectReason",
+                      "skill_not_reviewed": "#/components/schemas/SimpleComparisonReason"
+                    },
+                    "propertyName": "code"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SimpleComparisonReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SkillEffectReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CriticalItemRegressionReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CalibrationLabelsReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CalibrationIdentityReason"
+                    }
+                  ]
                 },
                 "type": "array"
               },
@@ -3450,6 +3599,30 @@
         "title": "ScorecardResponse",
         "type": "object"
       },
+      "SimpleComparisonReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "benchmark_runs_not_live",
+              "skill_not_reviewed",
+              "calibration_missing",
+              "calibration_not_passed",
+              "calibration_result_missing",
+              "calibration_result_not_passed",
+              "calibration_calls_failed",
+              "calibration_not_live"
+            ],
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "SimpleComparisonReason",
+        "type": "object"
+      },
       "SkillCreate": {
         "additionalProperties": false,
         "properties": {
@@ -3461,6 +3634,31 @@
           "spec"
         ],
         "title": "SkillCreate",
+        "type": "object"
+      },
+      "SkillEffectReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "skill_effect_below_threshold",
+            "title": "Code",
+            "type": "string"
+          },
+          "observed": {
+            "title": "Observed",
+            "type": "number"
+          },
+          "required": {
+            "title": "Required",
+            "type": "number"
+          }
+        },
+        "required": [
+          "code",
+          "observed",
+          "required"
+        ],
+        "title": "SkillEffectReason",
         "type": "object"
       },
       "SkillMeta": {

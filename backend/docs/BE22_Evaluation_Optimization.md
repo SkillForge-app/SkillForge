@@ -122,3 +122,13 @@ integration environment and appropriate user credentials.
 - Provider rate-limit classification requires an explicit AI error contract.
 - Live optimization and automatic promotion remain disabled.
 - Integration depends on the updated AI-23 contract and fixtures.
+
+### Typed comparison reasons
+
+- Comparison reasons use a discriminated union keyed by `code`.
+- All 12 reason codes match the AI-23 comparison implementation at 2ee3522.
+- The same schema is used in comparison results and optimization summaries.
+- Invalid calibration label values are preserved as returned by AI.
+- Backend does not recompute comparison decisions.
+- Frontend can narrow reason types using the code discriminator.
+

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -131,10 +131,65 @@ class OptimizationCriteria(ResultModel):
     critical_items: list[CriticalItemComparison]
 
 
+
+class SimpleComparisonReason(ResultModel):
+    code: Literal[
+        "benchmark_runs_not_live",
+        "skill_not_reviewed",
+        "calibration_missing",
+        "calibration_not_passed",
+        "calibration_result_missing",
+        "calibration_result_not_passed",
+        "calibration_calls_failed",
+        "calibration_not_live",
+    ]
+
+
+class SkillEffectReason(ResultModel):
+    code: Literal["skill_effect_below_threshold"]
+    observed: float
+    required: float
+
+
+class CriticalItemRegressionReason(ResultModel):
+    code: Literal["critical_item_regressed"]
+    rubric_id: str
+    baseline_passed_prompts: int = Field(ge=0)
+    candidate_passed_prompts: int = Field(ge=0)
+
+
+class CalibrationLabelsReason(ResultModel):
+    code: Literal["calibration_labels_insufficient"]
+    labels: Any
+    minimum_labels: int = Field(ge=16)
+
+
+class CalibrationIdentityReason(ResultModel):
+    code: Literal["calibration_identity_mismatch"]
+    field: Literal[
+        "dataset",
+        "dataset_version",
+        "dataset_sha256",
+        "skill",
+        "judge_model",
+        "judge_prompt_version",
+    ]
+
+
+ComparisonReason = Annotated[
+    SimpleComparisonReason
+    | SkillEffectReason
+    | CriticalItemRegressionReason
+    | CalibrationLabelsReason
+    | CalibrationIdentityReason,
+    Field(discriminator="code"),
+]
+
+
 class OptimizationComparison(ResultModel):
     report_type: Literal["optimizer_comparison"]
     status: ComparisonStatus
-    reasons: list[dict[str, Any]] | None = None
+    reasons: list[ComparisonReason] | None = None
     evidence_ready: bool | None = None
     criteria: OptimizationCriteria | None = None
     prompt_ids: list[str] | None = None
@@ -187,7 +242,7 @@ class OptimizationResult(ResultModel):
 class CandidateComparisonSummary(ResultModel):
     priority_rank: int = Field(ge=1)
     status: ComparisonStatus
-    reasons: list[dict[str, Any]]
+    reasons: list[ComparisonReason]
     critical_items: list[CriticalItemComparison]
 
 
