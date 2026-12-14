@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -22,6 +23,33 @@ I = TypeVar("I")  # noqa: E741
 R = TypeVar("R")
 
 AI_ROOT = Path(__file__).resolve().parents[1]
+
+
+def git_provenance() -> dict[str, str | bool]:
+    """Return repository provenance, using `unknown` when Git is unavailable."""
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=AI_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        status = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=normal"],
+            cwd=AI_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return {"code_commit": "unknown", "working_tree_dirty": "unknown"}
+    return {
+        "code_commit": commit.stdout.strip()
+        if commit.returncode == 0 and commit.stdout.strip()
+        else "unknown",
+        "working_tree_dirty": bool(status.stdout.strip()) if status.returncode == 0 else "unknown",
+    }
 
 
 @dataclass(frozen=True)

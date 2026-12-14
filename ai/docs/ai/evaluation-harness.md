@@ -29,6 +29,9 @@ provider key, and a new output directory. Reports record the dataset name, versi
 scores, LLM usage, the spend cap with the actual spend, and the model that answered each call.
 Do not edit or replace an existing report directory.
 
+Reports include Git commit and working-tree provenance; if Git is unavailable, the corresponding
+value is recorded as `"unknown"` rather than preventing the report from being written.
+
 For code-level smoke tests, inject a fake gateway in tests. Fake model output is not evaluation
 evidence and cannot satisfy AI-16.
 
@@ -52,8 +55,10 @@ minor dataset release. The harness accepts JSONL records with this shape:
 }
 ```
 
-Each record ties a review to an exact answer and includes one or more rubric decisions. The
-prompt must match the pinned release, and rubric IDs must exist in that release. Run:
+Each record ties a review to an exact answer and includes a complete set of rubric decisions.
+There must be at least 16 distinct human-labeled answer records; labels must cover every rubric
+item and match prompts in the pinned release. These checks happen before the output directory is
+reserved or any judge calls are made. Run:
 
 ```powershell
 .\.venv\Scripts\python.exe -m evaluation.harness calibrate `
@@ -63,6 +68,8 @@ prompt must match the pinned release, and rubric IDs must exist in that release.
   --max-cost 1.00 `
   --live
 ```
+
+As with benchmark runs, live calibration requires a finite positive `--max-cost`.
 
 Agreement is calculated per rubric decision: each scored criterion for each labeled answer is one
 decision, not one whole answer or benchmark sample. The 80% gate is raw exact agreement across
@@ -77,6 +84,43 @@ still make the calibration fail. Judge inputs contain the request, exact answer,
 they do not include the `with_skill`/`without_skill` condition or the original skill instructions.
 
 See [AI-16 human-labeling instructions](ai-16-human-labeling.md) before preparing labels.
+
+## Compare optimizer candidates
+
+Run the same immutable release and skill once with the baseline compiled instructions and once
+with the candidate compiled instructions. The runs must use the same test prompts, rubric, model
+configuration and prompt versions. Compare their completed reports without making further model
+calls:
+
+```powershell
+.\.venv\Scripts\python.exe -m evaluation.harness compare `
+  --baseline .\evaluation\harness\runs\<baseline>\report.json `
+  --candidate .\evaluation\harness\runs\<candidate>\report.json `
+  --calibration .\evaluation\harness\runs\<calibration>\calibration.json `
+  --out .\evaluation\harness\runs\comparison.json
+```
+
+The comparison output embeds SHA-256 hashes for the exact baseline, candidate and optional
+calibration report bytes, along with source commit and dirty-tree provenance. When `--out` is used,
+the command also writes a sibling `.sha256` file containing the output JSON hash. Neither output
+file may already exist.
+
+Promotion evidence is not accepted from `status: passed` alone: compare also requires the
+calibration result to report at least 16 human-labeled answers, agreement at or above its declared
+threshold, and zero failed judge calls.
+
+The comparison requires all eight prompts, `--limit 0`, matching experiment identities, and
+completed reports. It computes the skill effect as
+`(candidate with-skill pass rate - baseline with-skill pass rate) -
+(candidate without-skill pass rate - baseline without-skill pass rate)`. It must be at least
+`0.04` (four percentage points). It also compares each critical rubric item's count of passed
+with-skill prompts independently; a candidate count below baseline for even one item retains the
+baseline. The result includes `status`, structured `reasons`, both deltas, and per-item counts.
+`status` is `baseline_retained` when either measured criterion fails, `evidence_pending` when the
+criteria pass but live/review/calibration evidence is incomplete, and `candidate_eligible` only
+when both the criteria and evidence gates pass. This is a comparison result, not an automatic
+promotion. Backend should display the returned `status`, `reasons`, and critical-item summary
+without recalculating the gate. Fake runs are smoke checks, not benchmark evidence.
 
 ## Spend cap
 
