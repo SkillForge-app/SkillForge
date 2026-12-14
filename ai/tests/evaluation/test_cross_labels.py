@@ -105,7 +105,7 @@ def bench() -> SkillBenchmark:
             closer_skill=None,
             domain="writing/test",
         )
-        for i in (1, 2)
+        for i in range(1, 9)  # 8 prompts x 2 arms = 16 answers, as in the real run
     )
     rubric = tuple(
         RubricRecord(
@@ -127,7 +127,7 @@ def fake_backend(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest.fixture
 def run_dir(tmp_path: Path) -> Path:
-    """A benchmark run made by the real harness code: 2 prompts x 2 arms."""
+    """A benchmark run made by the real harness code: 8 prompts x 2 arms."""
     fake = ScriptedFake(passed=judge_passes)
     with use_fake(fake):
         report, results = asyncio.run(
@@ -202,7 +202,7 @@ async def test_the_labeller_gets_exactly_the_judges_inputs_on_its_own_role(run_d
     sent = json.dumps([call.messages for call in fake.calls])
     assert "with_skill" not in sent and "without_skill" not in sent
     assert "RATIONALE-judge" not in sent  # the judge's scores are never sent
-    assert [row["status"] for row in rows] == ["completed"] * 4
+    assert [row["status"] for row in rows] == ["completed"] * 16
 
 
 def test_label_cli_writes_labels_report_and_a_page_without_verdicts(
@@ -216,19 +216,19 @@ def test_label_cli_writes_labels_report_and_a_page_without_verdicts(
     html = (out / DISAGREEMENTS).read_text(encoding="utf-8")
     data = page_data(html)
 
-    assert report["labelled"] == 4 and report["rubric_decisions"] == 8
-    assert report["disagreements"] == 4  # r-2 on every answer
+    assert report["labelled"] == 16 and report["rubric_decisions"] == 32
+    assert report["disagreements"] == 16  # r-2 on every answer
     assert report["labeler"]["model"] == LABELER.model
     assert report["labeler"]["prompt"] == "evaluation/judge"
-    assert report["models_answered"] == {"label": {"fake": 4}}
-    assert [sorted(row["labels"]) for row in rows] == [[R1, R2]] * 4
-    assert len(data["cards"]) == 4
+    assert report["models_answered"] == {"label": {"fake": 16}}
+    assert [sorted(row["labels"]) for row in rows] == [[R1, R2]] * 16
+    assert len(data["cards"]) == 16
     assert all(set(card) == {"key", "prompt", "answer", "rubric"} for card in data["cards"])
     assert {card["rubric"] for card in data["cards"]} == {f"Criterion {R2}."}
     for hidden in ("with_skill", "without_skill", "RATIONALE", "passed", '"labels"'):
         assert hidden not in html
     printed = capsys.readouterr().out
-    assert "4 disagreements" in printed and "RATIONALE" not in printed and "answer:" not in printed
+    assert "16 disagreements" in printed and "RATIONALE" not in printed and "answer:" not in printed
 
 
 def test_the_page_keeps_any_answer_text_inside_its_data_block(run_dir: Path) -> None:
@@ -248,11 +248,11 @@ def test_the_spend_cap_stops_labelling(run_dir: Path, tmp_path: Path) -> None:
 
     report = json.loads((out / LABEL_REPORT).read_text(encoding="utf-8"))
     rows = jsonl(out / MODEL_LABELS)
-    # $0.20 + $0.20 fits; a third $0.20 would pass $0.50, so it and the fourth are never made.
+    # $0.20 + $0.20 fits; a third $0.20 would pass $0.50, so it and the rest are never made.
     assert len(fake.calls) == 2
     assert report["spend"]["stopped_at_cap"] is True
     assert report["status"] == "completed_with_errors"
-    assert [row.get("error_code") for row in rows].count("budget_exceeded") == 2
+    assert [row.get("error_code") for row in rows].count("budget_exceeded") == 14
     assert merge_cli(run_dir, out, "--adjudicator", "Reviewer A") == 2  # labels are incomplete
 
 
@@ -329,20 +329,20 @@ def test_merge_takes_agreed_labels_and_the_persons_decisions(
     summary = json.loads((labels / "calibration-labels.summary.json").read_text(encoding="utf-8"))
     source = "model:fake + human adjudication (Rev A)"
 
-    assert len(records) == 4
+    assert len(records) == 16
     for record in records:
         assert record.labels_source == source and record.reviewer == source
         assert record.human_decided == (R2,)
         assert record.rubric_scores[R2] is True  # the person's decision
         assert record.rubric_scores[R1] is record.answer.startswith("WITH ")  # agreed label
     assert summary["labels_source"] == source
-    assert (summary["rubric_decisions"], summary["human_decided"]) == (8, 4)
-    assert summary["model_judge_agreed"] == 4
-    assert "4 decided by a person" in capsys.readouterr().out
+    assert (summary["rubric_decisions"], summary["human_decided"]) == (32, 16)
+    assert summary["model_judge_agreed"] == 16
+    assert "16 decided by a person" in capsys.readouterr().out
 
     with use_fake(ScriptedFake(passed=judge_passes)):  # calibrate reads the file as it is
         result, _ = asyncio.run(calibrate_judge(bench(), records, live=False))
-    assert (result.n, result.matches) == (8, 6)  # the judge differs on the 2 r-2 flips to True
+    assert (result.n, result.matches) == (32, 24)  # the judge differs on the 8 r-2 flips to True
 
 
 @pytest.mark.parametrize("problem", ["undecided", "unknown", "other page", "not bool", "none"])

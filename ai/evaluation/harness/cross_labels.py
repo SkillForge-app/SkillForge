@@ -48,7 +48,12 @@ from evaluation.harness.data import (
     load_calibration,
     load_skill,
 )
-from evaluation.harness.evaluate import JUDGE_PROMPT, JudgeResult, error_code_for
+from evaluation.harness.evaluate import (
+    JUDGE_PROMPT,
+    JudgeResult,
+    error_code_for,
+    validate_calibration_labels,
+)
 from evaluation.harness.ledger import CallLedger, CallTrace, check_max_cost
 
 LABEL_ROLE = "labeler"
@@ -637,7 +642,7 @@ def _merge(args: argparse.Namespace) -> int:
     with out.open("x", encoding="utf-8", newline="\n") as file:
         for label in labels:
             file.write(label.model_dump_json() + "\n")
-    load_calibration(out)  # the file calibrate will read
+    validate_calibration_labels(benchmark, load_calibration(out))  # as calibrate reads it
     summary |= {
         "created": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "labels_sha256": text_sha256(out),
