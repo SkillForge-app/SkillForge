@@ -52,7 +52,10 @@ def load_valid_spec():
     )
 
 
-def test_real_compilation_executor(tmp_path):
+def test_real_compilation_executor(tmp_path, monkeypatch):
+    monkeypatch.setenv("OTEL_ENABLED", "true")
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "false")
+    monkeypatch.setenv("OTEL_TRACES_EXPORTER", "none")
     project_id = uuid4()
     spec_id = uuid4()
     compilation_id = uuid4()
@@ -124,7 +127,13 @@ def test_real_compilation_executor(tmp_path):
                 "032x",
             )
 
+        assert carrier.get("traceparent")
+        assert expected_trace_id != "0" * 32
+
         env["SKILLFORGE_JOB_TRACE_CONTEXT"] = json.dumps(carrier)
+        env["OTEL_ENABLED"] = "true"
+        env["OTEL_SDK_DISABLED"] = "false"
+        env["OTEL_TRACES_EXPORTER"] = "none"
         env.pop("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", None)
 
         result = subprocess.run(

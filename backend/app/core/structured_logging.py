@@ -54,6 +54,12 @@ def _safe_fields(fields: dict[str, Any]) -> dict[str, Any]:
             if value in _ALLOWED_JOB_TYPES:
                 safe[key] = value
 
+        elif key == "platform" and isinstance(value, str):
+            if value in {
+                "claude_code", "codex", "multi", "unknown"
+            }:
+                safe[key] = value
+
         elif key == "status" and isinstance(value, str):
             if value in _ALLOWED_STATUSES:
                 safe[key] = value

@@ -168,7 +168,46 @@ recorded five-user and ten-user polling tests passed.
 - SSE reconnection and progress consistency.
 - Healthy API and drained queues after the run.
 
-These are provisional local checks, not official performance SLOs.
+These checks describe the historical local test campaign.
+
+## Official BE-19 Acceptance Targets
+
+Agreed with DevOps on 2026-12-12.
+
+| Metric | Acceptance target |
+|---|---|
+| Concurrent users | 10 |
+| Test duration | 300 seconds per mode |
+| API response time (P95) | <= 500 ms |
+| End-to-end generation (P95) | <= 30 seconds |
+| Error rate | < 1% |
+| SSE failure rate | 0% |
+| Failed background jobs | 0 |
+| AI backend | Fake AI |
+
+Polling and SSE must be executed and assessed separately.
+Both modes must meet all applicable acceptance targets.
+
+The end-to-end latency target applies only to Fake AI and
+measures queue and pipeline performance. It is not a live AI
+latency commitment.
+
+Synthetic FLOW measurements must not be counted as HTTP requests.
+The previous 240-request threshold belongs to migration rehearsal
+and is not a BE-19 acceptance criterion.
+
+Official acceptance requires the full OPS-13 performance run
+using the updated acceptance configuration from DevOps PR #116.
+
+From the repository root, run the full profile:
+
+    bash devops/perf/run.sh full
+
+Polling and SSE must both be assessed against the agreed targets.
+
+The client-side load-test restrictions must remain enabled.
+The server-side load-test guard (APP_ENV=test), introduced in
+Backend PR #105, must also remain enabled in the acceptance environment.
 
 ## Limitations
 
@@ -182,13 +221,43 @@ These are provisional local checks, not official performance SLOs.
   the AI lockfile.
 - Raw reports and temporary test data must not be committed.
 
+## Approved BE-19 Acceptance Targets
+
+Approved on December 13, 2026, in coordination with AI.
+
+| Metric | Acceptance target |
+|---|---|
+| Concurrent users | 10 |
+| Test duration | 5 minutes |
+| API response time P95 | <= 500 ms |
+| End-to-end generation P95 | <= 30 seconds |
+| Error rate | < 1% |
+| SSE failure rate | 0% |
+| Failed background jobs | 0 |
+| AI backend | Fake AI |
+
+Polling and SSE must be tested and reported separately.
+
+The end-to-end target applies only to Fake AI and measures
+queue and pipeline execution. It is not a latency guarantee
+for real AI providers.
+
+The 240-second migration rehearsal metric is unrelated
+to BE-19 performance acceptance.
+
+Official acceptance remains pending execution and
+verification in the OPS-13 performance environment.
+
+Historical local test results are retained below and
+must not be interpreted as official acceptance results.
+
 ## Dependency: OPS-13
 
 DevOps must provide:
 
 - Dedicated performance environment.
-- Agreed target concurrency and test duration.
-- Official latency, throughput and error-rate thresholds.
+- Execution using the agreed target concurrency and test duration.
+- Verification of the agreed latency and error-rate thresholds.
 - Appropriate worker and infrastructure configuration.
 - Safe target authorization and environment isolation.
 - Resource monitoring during the acceptance test.
@@ -257,3 +326,37 @@ imports, two Windows symbolic-link tests, and one Linux-specific
 RQ timeout test.
 
 Linux CI and official OPS-13 acceptance remain pending.
+
+## Load-test safety enforcement
+
+Load testing must use an isolated local test environment.
+
+Required environment variables for the API and AI worker:
+
+- APP_ENV=test
+- SKILLFORGE_PIPELINE=fake
+- SKILLFORGE_LLM_BACKEND=fake
+
+The API and Locust client also require:
+
+- SKILLFORGE_LOAD_TEST=1
+
+Safety controls:
+
+- Locust accepts only the configured loopback test target.
+- The client checks /internal/load-test-safety before registration.
+- Locust marks subsequent requests with X-SkillForge-Load-Test.
+- The API rejects marked requests with HTTP 503 when the
+  required safety configuration is missing.
+- Design jobs submitted in load-test mode carry load_test
+  metadata in the queue.
+- Workers validate fake-AI configuration before initializing
+  the pipeline for marked jobs.
+- Unsafe worker initialization is recorded as a failed run.
+
+Use dedicated PostgreSQL and Redis test databases.
+Never run this workload against production services.
+
+The safety checks do not replace an end-to-end load test.
+Fake-AI results must not be interpreted as live-model
+performance or cost measurements.

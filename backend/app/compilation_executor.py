@@ -142,6 +142,10 @@ def execute_job(job_id: UUID, attempt: int) -> int:
 
 
 def main() -> None:
+    from backend.app.core.worker_logging import configure_worker_logging
+
+    configure_worker_logging()
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",

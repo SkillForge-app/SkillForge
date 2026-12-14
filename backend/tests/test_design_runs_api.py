@@ -94,6 +94,11 @@ def make_client(session, monkeypatch, auth_headers_factory):
         )
 
         app.dependency_overrides[get_db] = override_get_db
+        monkeypatch.setattr(
+            design_runs_route,
+            "pipeline_dependency",
+            lambda: pipeline,
+        )
         app.dependency_overrides[pipeline_dependency] = lambda: pipeline
         app.dependency_overrides[get_session_factory] = (
             lambda: (lambda: nullcontext(session))
@@ -580,6 +585,95 @@ def test_design_answers_rate_limit(make_client, monkeypatch):
     stored = client.get(f"/api/v1/design-runs/{run_id}")
 
     assert stored.json()["status"] == "needs_input"
+
+
+
+@pytest.mark.parametrize("operation", ["start", "answers"])
+@pytest.mark.parametrize(
+    ("enabled", "pipeline_mode", "expected"),
+    [
+        ("1", "fake", 202),
+        ("1", "real", 503),
+        ("0", "fake", 503),
+    ],
+)
+def test_load_test_api_queue_safety(
+    make_client, monkeypatch, operation,
+    enabled, pipeline_mode, expected,
+):
+    from unittest.mock import Mock
+
+    monkeypatch.delenv("SKILLFORGE_LOAD_TEST", raising=False)
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("SKILLFORGE_PIPELINE", "fake")
+    monkeypatch.setenv("SKILLFORGE_LLM_BACKEND", "fake")
+
+    pipeline = (
+        happy_pipeline()
+        if operation == "start"
+        else questions_pipeline()
+    )
+
+    client = make_client(pipeline)
+    project_id = create_project(client)
+
+    if operation == "answers":
+        initial = start_run(client, project_id)
+        assert initial.status_code == 202
+        assert initial.json()["status"] == "needs_input"
+        run_id = initial.json()["id"]
+
+    enqueue = Mock()
+
+    monkeypatch.setattr(
+        design_runs_route.skills_queue,
+        "enqueue",
+        enqueue,
+    )
+
+    monkeypatch.setenv("SKILLFORGE_LOAD_TEST", enabled)
+    monkeypatch.setenv("SKILLFORGE_PIPELINE", pipeline_mode)
+
+    headers = {"X-SkillForge-Load-Test": "1"}
+
+    if operation == "start":
+        response = client.post(
+            "/api/v1/design-runs",
+            headers=headers,
+            json={
+                "project_id": project_id,
+                "request": "Create a Python assistant",
+                "targets": ["claude"],
+            },
+        )
+    else:
+        response = client.post(
+            f"/api/v1/design-runs/{run_id}/answers",
+            headers=headers,
+            json={"answers": []},
+        )
+
+    assert response.status_code == expected, response.text
+
+    if expected == 202:
+        enqueue.assert_called_once()
+        metadata = enqueue.call_args.kwargs["meta"]
+        assert metadata["load_test"] is True
+        assert "trace_context" in metadata
+    else:
+        enqueue.assert_not_called()
+
+        if operation == "answers":
+            stored = client.get(
+                f"/api/v1/design-runs/{run_id}"
+            )
+            assert stored.json()["status"] == "needs_input"
+        else:
+            stored = client.get(
+                f"/api/v1/projects/{project_id}/design-runs"
+            )
+            assert stored.status_code == 200
+            assert stored.json() == []
 
 
 @pytest.fixture(autouse=True)

@@ -9,6 +9,7 @@ from opentelemetry.trace import SpanKind, Status, StatusCode
 from rq import get_current_job
 from rq.timeouts import JobTimeoutException
 
+from backend.app.core.job_platform import classify_platform
 from backend.app.core.metrics import record_job_execution
 from backend.app.core.structured_logging import log_event
 from backend.app.core.trace_context import restore_trace_context
@@ -19,6 +20,7 @@ from backend.app.core.tracing import flush_tracing, get_tracer
 class JobObservation:
     status: str = "skipped"
     cost_usd: float | None = None
+    platform: str = "unknown"
 
 
 def sanitize_trace_carrier(
@@ -80,6 +82,14 @@ def observe_job(
                 finally:
                     duration = time.perf_counter() - started
 
+                    platform = (
+                        observation.platform
+                        if observation.platform == "multi"
+                        else classify_platform(observation.platform)
+                    )
+
+                    span.set_attribute("job.platform", platform)
+
                     span.set_attribute(
                         "job.status",
                         observation.status,
@@ -106,6 +116,7 @@ def observe_job(
                             observation.status,
                             duration,
                             observation.cost_usd,
+                            platform=platform,
                         )
                     except Exception:
                         log_event(
@@ -119,6 +130,7 @@ def observe_job(
                         job_id=run_id,
                         status=observation.status,
                         duration_seconds=duration,
+                        platform=platform,
                     )
 
     finally:

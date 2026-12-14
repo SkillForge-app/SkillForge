@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from backend.app.compilation_executor import LOCK_BUSY_EXIT_CODE
 from backend.app.core.config import settings
+from backend.app.core.job_platform import classify_platform
 from backend.app.core.job_observability import (
     JobObservation,
     observe_job,
@@ -20,6 +21,10 @@ from backend.app.core.job_observability import (
 from backend.app.core.trace_context import capture_trace_context
 from backend.app.db.models import Compilation, Job
 from backend.app.db.session import SessionLocal, engine
+from backend.app.services.worker_heartbeat import (
+    HEARTBEAT_INTERVAL,
+    WorkerHeartbeat,
+)
 from backend.app.services.job_lock import acquire_job_lock
 from backend.app.services.job_service import claim_next_job
 from backend.app.services.output_cleanup import cleanup_compilation_output
@@ -154,7 +159,9 @@ def handle_execution_failure(
             db.close()
 
 
-def process_one_job() -> bool:
+def process_one_job(
+    heartbeat: WorkerHeartbeat | None = None,
+) -> bool:
     """Claim and execute one compilation job."""
 
     validate_job_settings()
@@ -170,6 +177,7 @@ def process_one_job() -> bool:
         job_id = job.id
         attempt = job.attempts
         carrier = sanitize_trace_carrier(job.trace_context)
+        compilation_id = job.compilation_id
 
     except Exception:
         logger.error("Could not claim a job")
@@ -183,17 +191,80 @@ def process_one_job() -> bool:
         str(job_id),
         carrier,
     ) as observation:
+        observation.platform = _read_compilation_platform(
+            compilation_id
+        )
+
         return _execute_claimed_job(
             job_id,
             attempt,
             observation,
+            heartbeat,
         )
+
+
+def _read_compilation_platform(compilation_id: UUID) -> str:
+    try:
+        db = SessionLocal()
+        try:
+            compilation = db.get(Compilation, compilation_id)
+
+            if compilation is None:
+                return "unknown"
+
+            return classify_platform(compilation.target_platform)
+        finally:
+            db.close()
+    except Exception:
+        logger.warning("Compilation platform observation unavailable")
+        return "unknown"
+
+
+def run_with_heartbeat(
+    command: list[str],
+    env: dict[str, str],
+    timeout: float,
+    heartbeat: WorkerHeartbeat,
+) -> None:
+    deadline = time.monotonic() + timeout
+
+    heartbeat.beat(force=True)
+
+    with subprocess.Popen(command, env=env) as process:
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+
+                try:
+                    returncode = process.wait(
+                        timeout=min(HEARTBEAT_INTERVAL, remaining)
+                    )
+                except subprocess.TimeoutExpired:
+                    heartbeat.beat()
+                    continue
+
+                if returncode != 0:
+                    raise subprocess.CalledProcessError(
+                        returncode, command
+                    )
+
+                return
+
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            raise
 
 
 def _execute_claimed_job(
     job_id: UUID,
     attempt: int,
     observation: JobObservation,
+    heartbeat: WorkerHeartbeat | None = None,
 ) -> bool:
     logger.info(
         "Processing job %s, attempt %s",
@@ -215,12 +286,20 @@ def _execute_claimed_job(
     )
 
     try:
-        subprocess.run(
-            command,
-            timeout=settings.JOB_TIMEOUT_SECONDS,
-            check=True,
-            env=env,
-        )
+        if heartbeat is None:
+            subprocess.run(
+                command,
+                timeout=settings.JOB_TIMEOUT_SECONDS,
+                check=True,
+                env=env,
+            )
+        else:
+            run_with_heartbeat(
+                command,
+                env,
+                settings.JOB_TIMEOUT_SECONDS,
+                heartbeat,
+            )
 
         handle_execution_failure(
             job_id,
@@ -306,6 +385,10 @@ def _execute_claimed_job(
 
 
 def main() -> None:
+    from backend.app.core.worker_logging import configure_worker_logging
+
+    configure_worker_logging()
+
     validate_job_settings()
 
     parser = argparse.ArgumentParser(
@@ -342,8 +425,12 @@ def main() -> None:
         settings.JOB_MAX_ATTEMPTS,
     )
 
+    heartbeat = WorkerHeartbeat()
+
     try:
         while True:
+            heartbeat.beat()
+
             try:
                 from backend.app.services.job_recovery import recover_stuck_jobs
 
@@ -355,7 +442,7 @@ def main() -> None:
                         recovered,
                     )
 
-                processed = process_one_job()
+                processed = process_one_job(heartbeat)
 
             except Exception:
                 logger.error(
@@ -367,10 +454,25 @@ def main() -> None:
                 break
 
             if not processed:
-                time.sleep(args.poll_interval)
+                deadline = time.monotonic() + args.poll_interval
+
+                while time.monotonic() < deadline:
+                    heartbeat.beat()
+                    time.sleep(
+                        max(
+                            0,
+                            min(
+                                HEARTBEAT_INTERVAL,
+                                deadline - time.monotonic(),
+                            ),
+                        )
+                    )
 
     except KeyboardInterrupt:
         logger.info("Worker stopped")
+
+    finally:
+        heartbeat.close()
 
 
 if __name__ == "__main__":
