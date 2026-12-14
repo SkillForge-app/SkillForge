@@ -163,12 +163,13 @@ Code and prompts ask for a **role**, never a model name. Roles live in `core/llm
 | `writer` | Reference-file writer, AI-13 (`writers/references` v2); trigger-description writer, AI-14 (`writers/triggers` v2) | `openrouter/anthropic/claude-haiku-5.5` | 16000 | 90 | 2 | no |
 | `extraction` | Cheap, high-volume work on scraped pages: the AI-19 LLM screen (`knowledge/injection`) | `openrouter/anthropic/claude-haiku-5.5` | 16000 | 90 | 2 | no |
 | `judge` | LLM-as-judge in evaluation, AI-16 (`evaluation/judge`); the AI-17 trigger classifier (`evaluation/trigger` v2) | `openrouter/anthropic/claude-sonnet-5.5` | 16000 | 120 | 2 | no |
-| `labeler` | AI-16 cross-model labels only (`evaluation/judge` with `model_role="labeler"`, `evaluation/harness/cross_labels.py`); not Claude, `reasoning_effort: low` | `openrouter/openai/gpt-6.2-sol` | 16000 | 120 | 2 | no |
 | `embedding` | Gap Checker, retrieval (AI-08, AI-11) | `local/BAAI/bge-small-en-v1.5`, 384 dims, local (no key) | n/a | 60 | 0 | n/a |
 
 - **The writers moved from Sonnet to Haiku in AI-20.** In E15 they ran on the `architect` role (Sonnet, `writers/*` v1); #68 gave them their own `writer` role on Haiku (`writers/*` v2). Haiku was chosen because every claim a writer produces is checked in code (citations, support score), and AI-12/AI-13 were re-gated on it: **PASSED** in E17 Run B (`architect-seed-2026-11-30`: 22 of 22 reference files, 0 uncited, spot-check 10 of 10), at $0.3973 against $0.7553 for the same setup with Sonnet writers (E15).
-- **`reasoning_effort` is unset on every role but `labeler`** (`models.yaml`), so each model runs at its provider default. `labeler` sets `low` to keep a labelling pass of 16 answers under its $0.50 cap; it is not in the per-skill path. AI-20 left it that way on purpose for the gated roles (analysis, safety, architect): a change means re-running that role's gate.
+- **`reasoning_effort` is unset on every role** (`models.yaml`), so each model runs at its provider default. AI-20 left it that way on purpose for the gated roles (analysis, safety, architect): a change means re-running that role's gate.
 - **The Architect's 24000 and 300 s** come from writing a whole SkillSpec with thinking (`models.yaml`; E13 measured about 1,900 output tokens per call, [skill-architect.md](skill-architect.md#results)).
+
+One evaluation-only role is not in `models.yaml`: `labeler` (`openrouter/openai/gpt-6.2-sol`, `reasoning_effort` low, no fallbacks), defined in `evaluation/harness/cross_labels.py` for AI-16's cross-model labels. Production refuses to start with a `models.yaml` role that has no fallback (`core/ops/settings.py`), and the labeller must have none: every label comes from one model. Its price is in `model_info`.
 
 To switch one role without editing the file, set `SKILLFORGE_MODEL_<ROLE>=<provider>/<model>`, e.g. `SKILLFORGE_MODEL_EXTRACTION=anthropic/claude-haiku-5-5`.
 
@@ -177,7 +178,6 @@ To switch one role without editing the file, set `SKILLFORGE_MODEL_<ROLE>=<provi
 |---|---|
 | default, analysis, safety, architect, judge | `openrouter/anthropic/claude-sonnet-5.5` → `openrouter/anthropic/claude-opus-5.5` → `anthropic/claude-sonnet-5-5` |
 | writer, extraction | `openrouter/anthropic/claude-haiku-5.5` → `openrouter/anthropic/claude-sonnet-5.5` → `anthropic/claude-haiku-5-5` |
-| labeler | none: every label must come from one model (`cross_labels.py` refuses a chain) |
 | embedding | none (not allowed) |
 
 - **Never a weaker model.** Safety and spec quality don't drop during an incident. A fallback costs more: Opus is about 2x Sonnet, and `AIFallbackRateHigh` watches the rate.

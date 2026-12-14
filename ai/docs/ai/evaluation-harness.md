@@ -83,8 +83,9 @@ See [AI-16 human-labeling instructions](ai-16-human-labeling.md) before preparin
 The approved alternative to labelling every answer by hand (option b, 14 Dec 2026):
 `evaluation/harness/cross_labels.py`. It has two steps.
 
-1. `label`: the `labeler` role (models.yaml: `openrouter/openai/gpt-6.2-sol`, not an Anthropic
-   model, no fallbacks) labels each answer of a benchmark run. It uses the judge's own prompt
+1. `label`: the `labeler` role (`openrouter/openai/gpt-6.2-sol`, `reasoning_effort` low, not an
+   Anthropic model, no fallbacks; defined in the script, not in `models.yaml`, whose roles must
+   all have fallbacks in production) labels each answer of a benchmark run. It uses the judge's own prompt
    (`evaluation/judge`) with the inputs the judge got: the request, the answer and the rubric
    JSON. It never sees the judge's scores or the answer's arm. `--max-cost` is required with
    `--live`. The step writes `model_labels.jsonl`, `label_report.json` and `disagreements.html`.

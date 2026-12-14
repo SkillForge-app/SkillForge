@@ -8,7 +8,7 @@ python -m evaluation.harness.cross_labels merge --run <harness run dir> \
   --release <release dir> --skill <name> --labels-dir <label output dir> \
   --decisions <exported decisions JSON> --adjudicator <name>
 
-label: one call per answer on the `labeler` role (models.yaml: not an Anthropic model, no
+label: one call per answer on the `labeler` role (LABELER below: not an Anthropic model, no
 fallbacks), with the judge's own prompt (evaluation/judge) and the inputs the judge got: the
 request, the answer and the rubric JSON. Neither the judge's scores nor the arm the answer came
 from are sent. Writes model_labels.jsonl, label_report.json and disagreements.html: one card per
@@ -38,8 +38,8 @@ from typing import Any
 from dotenv import load_dotenv
 
 from core.llm import load_config, load_prompt, track_usage
-from core.llm.config import key_env_for
-from core.llm.gateway import BACKEND_ENV
+from core.llm.config import ModelConfig, ModelRole, key_env_for
+from core.llm.gateway import BACKEND_ENV, set_gateway
 from evaluation.common import AI_ROOT, run_all, text_sha256
 from evaluation.harness.data import (
     Condition,
@@ -52,6 +52,18 @@ from evaluation.harness.evaluate import JUDGE_PROMPT, JudgeResult, error_code_fo
 from evaluation.harness.ledger import CallLedger, CallTrace, check_max_cost
 
 LABEL_ROLE = "labeler"
+# The labeller: deliberately not an Anthropic model, so its labels are independent of the Claude
+# judge; no fallbacks, so every label comes from this one model. It is evaluation-only and so not
+# in models.yaml: production refuses to start with a role there that has no fallback
+# (core/ops/settings.py). Its price is in models.yaml's model_info, so the spend cap can hold.
+# reasoning_effort low keeps one labelling pass of 16 answers under a $0.50 cap.
+LABELER = ModelRole(
+    model="openrouter/openai/gpt-6.2-sol",
+    reasoning_effort="low",
+    max_tokens=16000,
+    timeout_s=120,
+    num_retries=2,
+)
 CONDITIONS: tuple[Condition, ...] = ("with_skill", "without_skill")
 RUNS_DIR = AI_ROOT / "evaluation" / "harness" / "runs"
 DECISIONS_FORMAT = "ai16-adjudication/1"
@@ -155,14 +167,20 @@ def load_run(run_dir: Path, benchmark: SkillBenchmark) -> tuple[RunAnswer, ...]:
     return tuple(answers)
 
 
-def check_labeler_role(role_name: str = LABEL_ROLE) -> str:
+def labeler_config(role: ModelRole = LABELER) -> ModelConfig:
+    """models.yaml's config plus the `labeler` role, for the gateway of a labelling run."""
+    base = load_config()
+    return base.model_copy(update={"roles": {**base.roles, LABEL_ROLE: role}})
+
+
+def check_labeler_role(config: ModelConfig) -> str:
     """The labeller's model: refused when it is an Anthropic model (the judge's family) or when
     the role has fallbacks (every label must come from one model)."""
-    role = load_config().role(role_name)
+    role = config.role(LABEL_ROLE)
     if "anthropic" in role.model.lower() or "claude" in role.model.lower():
-        raise ValueError(f"role {role_name!r} must not be an Anthropic model: {role.model}")
+        raise ValueError(f"the labeller must not be an Anthropic model: {role.model}")
     if role.fallbacks:
-        raise ValueError(f"role {role_name!r} must have no fallbacks: labels come from one model")
+        raise ValueError("the labeller must have no fallbacks: labels come from one model")
     return role.model
 
 
@@ -179,7 +197,6 @@ async def label_answers(
     live: bool,
     ledger: CallLedger,
     concurrency: int = 1,
-    role: str = LABEL_ROLE,
 ) -> list[dict[str, Any]]:
     """One labeller call per answer; a row per answer, failed calls included."""
     if concurrency < 1:
@@ -190,7 +207,7 @@ async def label_answers(
             f"live labelling needs a real backend; a smoke run needs {BACKEND_ENV}=fake"
         )
     check_max_cost(ledger.max_cost_usd, live=live)
-    model = check_labeler_role(role)
+    model = check_labeler_role(labeler_config())
     rubric = rubric_json(benchmark)
     expected = {item.id for item in benchmark.rubric}
 
@@ -200,7 +217,7 @@ async def label_answers(
             JUDGE_PROMPT,
             {"request": answer.prompt, "answer": answer.answer, "rubric": rubric},
             JudgeResult,
-            model_role=role,
+            model_role=LABEL_ROLE,
         )
         actual = {score.rubric_id for score in result.scores}
         if actual != expected:
@@ -519,7 +536,7 @@ def _label(args: argparse.Namespace) -> int:
     if args.live and not report.get("live"):
         print("refusing to label a fake run's answers with live calls", file=sys.stderr)
         return 2
-    model = check_labeler_role(args.role)
+    model = check_labeler_role(labeler_config())
     if args.live:
         load_dotenv(AI_ROOT / ".env", override=False)
         key = key_env_for(model)
@@ -529,23 +546,30 @@ def _label(args: argparse.Namespace) -> int:
     out = args.out or RUNS_DIR / (datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ") + "-cross-labels")
     out.mkdir(parents=True, exist_ok=False)
     print(
-        f"Labelling {len(answers)} answers with {model} (role {args.role}): {len(answers)} calls. "
+        f"Labelling {len(answers)} answers with {model}: {len(answers)} calls. "
         f"Spend cap: {'none' if args.max_cost is None else f'${args.max_cost:.2f}'}."
     )
     ledger = CallLedger(args.max_cost)
-    with track_usage() as usage:
-        rows = asyncio.run(
-            label_answers(
-                benchmark, answers, live=args.live, ledger=ledger,
-                concurrency=args.concurrency, role=args.role,
+    previous = None
+    if args.live:  # the real gateway, with the labeller role (a fake one is installed by tests)
+        from core.llm.litellm_gateway import LiteLLMGateway
+
+        previous = set_gateway(LiteLLMGateway(config=labeler_config()))
+    try:
+        with track_usage() as usage:
+            rows = asyncio.run(
+                label_answers(
+                    benchmark, answers, live=args.live, ledger=ledger, concurrency=args.concurrency
+                )
             )
-        )  # fmt: skip
+    finally:
+        if args.live:
+            set_gateway(previous)
     found = disagreements(benchmark, answers, rows)
     labelled = sum(row["status"] == "completed" for row in rows)
     with (out / MODEL_LABELS).open("x", encoding="utf-8", newline="\n") as file:
         for row in rows:
             file.write(json.dumps(row, ensure_ascii=False) + "\n")
-    role = load_config().role(args.role)
     label_report = {
         "report_type": "cross_labels",
         "status": "completed" if labelled == len(rows) else "completed_with_errors",
@@ -557,9 +581,9 @@ def _label(args: argparse.Namespace) -> int:
         "skill": benchmark.skill.name,
         "run_predictions_sha256": text_sha256(args.run / "predictions.jsonl"),
         "labeler": {
-            "role": args.role,
+            "role": LABEL_ROLE,
             "model": model,
-            "reasoning_effort": role.reasoning_effort,
+            "reasoning_effort": LABELER.reasoning_effort,
             "prompt": JUDGE_PROMPT,
             "prompt_version": load_prompt(JUDGE_PROMPT).version,
         },
@@ -641,7 +665,6 @@ def main(argv: list[str] | None = None) -> int:
     label.add_argument("--run", type=Path, required=True, help="benchmark run directory")
     label.add_argument("--release", type=Path, required=True)
     label.add_argument("--skill", required=True)
-    label.add_argument("--role", default=LABEL_ROLE, help="models.yaml role of the labeller")
     label.add_argument("--concurrency", type=int, default=1)
     label.add_argument("--live", action="store_true", help="make real model calls (costs money)")
     label.add_argument("--max-cost", type=float, help="USD spend cap, required with --live")

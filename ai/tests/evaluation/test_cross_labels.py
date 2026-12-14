@@ -17,10 +17,12 @@ from evaluation.harness import cross_labels
 from evaluation.harness.cross_labels import (
     DISAGREEMENTS,
     LABEL_REPORT,
+    LABELER,
     MODEL_LABELS,
     check_answered_by,
     check_labeler_role,
     label_answers,
+    labeler_config,
     load_run,
     main,
     render_disagreements,
@@ -65,6 +67,11 @@ class ScriptedFake(FakeGateway):
             return output_model.model_validate({"scores": scores})
 
         return self._answer(prompt_id, inputs, output_model, model_role, produce)
+
+
+def labelling_fake(cost_usd: float = 0.0) -> ScriptedFake:
+    """A fake gateway whose config has the labeller role, as the live label run's has."""
+    return ScriptedFake(passed=judge_passes, cost_usd=cost_usd, config=labeler_config())
 
 
 def judge_passes(answer: str, rubric_id: str, role: str) -> bool:
@@ -130,7 +137,7 @@ def run_dir(tmp_path: Path) -> Path:
 
 
 def label_cli(run_dir: Path, out: Path, *extra: str, fake: FakeGateway | None = None) -> int:
-    with use_fake(fake or ScriptedFake(passed=judge_passes)):
+    with use_fake(fake or labelling_fake()):
         return main(
             ["label", "--run", str(run_dir), "--release", "unused", "--skill", "test-skill"]
             + ["--out", str(out), *extra]
@@ -175,7 +182,7 @@ def jsonl(path: Path) -> list[dict[str, Any]]:
 
 async def test_the_labeller_gets_exactly_the_judges_inputs_on_its_own_role(run_dir: Path) -> None:
     answers = load_run(run_dir, bench())
-    fake = ScriptedFake(passed=judge_passes)
+    fake = labelling_fake()
     with use_fake(fake):
         rows = await label_answers(bench(), answers, live=False, ledger=CallLedger())
 
@@ -211,7 +218,7 @@ def test_label_cli_writes_labels_report_and_a_page_without_verdicts(
 
     assert report["labelled"] == 4 and report["rubric_decisions"] == 8
     assert report["disagreements"] == 4  # r-2 on every answer
-    assert report["labeler"]["model"] == load_config().role("labeler").model
+    assert report["labeler"]["model"] == LABELER.model
     assert report["labeler"]["prompt"] == "evaluation/judge"
     assert report["models_answered"] == {"label": {"fake": 4}}
     assert [sorted(row["labels"]) for row in rows] == [[R1, R2]] * 4
@@ -236,7 +243,7 @@ def test_the_page_keeps_any_answer_text_inside_its_data_block(run_dir: Path) -> 
 
 def test_the_spend_cap_stops_labelling(run_dir: Path, tmp_path: Path) -> None:
     out = tmp_path / "labels"
-    fake = ScriptedFake(passed=judge_passes, cost_usd=0.2)
+    fake = labelling_fake(cost_usd=0.2)
     assert label_cli(run_dir, out, "--max-cost", "0.5", fake=fake) == 1
 
     report = json.loads((out / LABEL_REPORT).read_text(encoding="utf-8"))
@@ -268,30 +275,21 @@ def test_live_labelling_refuses_a_fake_runs_answers(
     assert fake.calls == [] and not (tmp_path / "labels").exists()
 
 
-def test_the_labeller_role_is_one_non_anthropic_model() -> None:
-    role = load_config().role("labeler")
-    assert check_labeler_role() == role.model
-    assert "anthropic" not in role.model and "claude" not in role.model
-    assert role.fallbacks == ()
-    assert load_config().info_for(role.model) is not None  # priced: the cap can hold
+def test_the_labeller_is_one_priced_non_anthropic_model_outside_models_yaml() -> None:
+    assert check_labeler_role(labeler_config()) == LABELER.model
+    assert "anthropic" not in LABELER.model and "claude" not in LABELER.model
+    assert LABELER.fallbacks == ()
+    assert load_config().info_for(LABELER.model) is not None  # priced: the cap can hold
+    assert "labeler" not in load_config().roles  # production needs fallbacks on every role there
 
 
-def test_an_anthropic_labeller_or_one_with_fallbacks_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("SKILLFORGE_MODEL_LABELER", "openrouter/anthropic/claude-sonnet-5.5")
-    load_config.cache_clear()
+def test_an_anthropic_labeller_or_one_with_fallbacks_is_refused() -> None:
+    claude = LABELER.model_copy(update={"model": "openrouter/anthropic/claude-sonnet-5.5"})
     with pytest.raises(ValueError, match="Anthropic"):
-        check_labeler_role()
-
-    monkeypatch.delenv("SKILLFORGE_MODEL_LABELER")
-    load_config.cache_clear()
-    config = load_config()
-    role = config.role("labeler").model_copy(update={"fallbacks": ("openrouter/other/model",)})
-    patched = config.model_copy(update={"roles": {**config.roles, "labeler": role}})
-    monkeypatch.setattr(cross_labels, "load_config", lambda: patched)
+        check_labeler_role(labeler_config(claude))
+    chained = LABELER.model_copy(update={"fallbacks": ("openrouter/other/model",)})
     with pytest.raises(ValueError, match="no fallbacks"):
-        check_labeler_role()
+        check_labeler_role(labeler_config(chained))
 
 
 def test_a_live_label_must_come_from_the_roles_own_model() -> None:
