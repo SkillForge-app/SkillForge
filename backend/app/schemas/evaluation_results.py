@@ -25,8 +25,6 @@ CalibrationStatus = Literal[
 ]
 
 ComparisonStatus = Literal[
-    "evidence_ready",
-    "raw_metrics_only",
     "baseline_retained",
     "evidence_pending",
     "candidate_eligible",
@@ -256,7 +254,11 @@ class CandidateComparisonSummary(ResultModel):
 
 
 class OptimizationSummary(ResultModel):
-    candidate_count: int = Field(ge=0, le=3)
+    candidate_count: int = Field(
+        ge=0,
+        le=3,
+        description="Number of accepted candidates successfully evaluated and compared.",
+    )
     mode: Literal["fake"]
     decision: Literal["baseline_retained"]
     promotion_allowed: Literal[False]

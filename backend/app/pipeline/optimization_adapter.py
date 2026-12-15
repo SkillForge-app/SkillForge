@@ -187,3 +187,32 @@ async def generate_candidate_with_evidence(
         },
         "generation_usage": asdict(usage),
     }
+
+
+def candidate_processing_exceptions() -> dict[str, tuple[type[Exception], ...]]:
+    """Load recoverable candidate errors lazily."""
+    candidate = import_module("core.optimizer.candidate")
+    generator = import_module("core.optimizer.generate")
+    errors = import_module("core.llm.errors")
+    comparison = import_module("evaluation.harness.comparison")
+
+    validation_errors = [candidate.CandidateValidationError]
+
+    generation_error = getattr(generator, "CandidateGenerationError", None)
+    if generation_error is not None:
+        validation_errors.append(generation_error)
+
+    return {
+        "candidate_validation_failed": tuple(validation_errors),
+        "invalid_model_output": (errors.LLMOutputInvalid,),
+        "provider_unavailable": (errors.LLMUnavailable,),
+        "comparison_failed": (comparison.ReportComparisonError,),
+    }
+
+
+def candidate_rejection_code(exc: Exception) -> str | None:
+    """Classify known recoverable errors without hiding unexpected failures."""
+    for code, error_types in candidate_processing_exceptions().items():
+        if isinstance(exc, error_types):
+            return code
+    return None

@@ -771,8 +771,6 @@
           },
           "status": {
             "enum": [
-              "evidence_ready",
-              "raw_metrics_only",
               "baseline_retained",
               "evidence_pending",
               "candidate_eligible"
@@ -2286,8 +2284,6 @@
           },
           "status": {
             "enum": [
-              "evidence_ready",
-              "raw_metrics_only",
               "baseline_retained",
               "evidence_pending",
               "candidate_eligible"
@@ -2525,6 +2521,7 @@
         "additionalProperties": false,
         "properties": {
           "candidate_count": {
+            "description": "Number of accepted candidates successfully evaluated and compared.",
             "maximum": 3.0,
             "minimum": 0.0,
             "title": "Candidate Count",

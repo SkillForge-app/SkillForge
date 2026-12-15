@@ -77,6 +77,7 @@ async def generate_candidates(
     """Generate candidates and retain individual safety rejections."""
     from backend.app.pipeline.optimization_adapter import (
         candidate_safety_exceptions,
+        candidate_rejection_code,
         generate_candidate_with_evidence,
     )
 
@@ -127,11 +128,22 @@ async def generate_candidates(
         except request_blocked as exc:
             record.update({
                 "status": "rejected",
-                "rejection_code": exc.category,
+                "rejection_code": "request_blocked",
                 "safety": {
                     "verdict": "block",
-                    "conditions": [],
+                    "category": exc.category,
+                    "conditions": list(
+                        getattr(getattr(exc, "decision", None), "conditions", [])
+                    ),
                 },
+            })
+        except Exception as exc:
+            code = candidate_rejection_code(exc)
+            if code is None:
+                raise
+            record.update({
+                "status": "rejected",
+                "rejection_code": code,
             })
         else:
             record.update(evidence)
@@ -180,7 +192,7 @@ async def evaluate_candidate(
     ).hexdigest()
 
     errors = report_data.get("metrics", {}).get("errors", {})
-    if errors.get("budget_exceeded", 0):
+    if errors.get("budget_exceeded", 0) or errors.get("provider_unavailable", 0):
         return {
             "report": report_data,
             "comparison": None,
@@ -379,6 +391,7 @@ def load_optimization_baseline(
         evaluation.safety_conditions,
         evaluation.screening_usage,
     )
+    db.commit()
 
     return spec, evaluation, task
 
@@ -494,6 +507,12 @@ async def process_optimization_candidates(
 ) -> list[dict]:
     """Compile and evaluate candidates cleared by AI screening."""
 
+    from fastapi import HTTPException
+
+    from backend.app.pipeline.optimization_adapter import (
+        candidate_rejection_code,
+        candidate_safety_exceptions,
+    )
     from backend.app.services.job_safety import ensure_job_clearance
 
     evaluation = context["evaluation"]
@@ -532,28 +551,67 @@ async def process_optimization_candidates(
         if safety["verdict"] != "allow":
             raise ValueError("Candidate has no valid safety clearance.")
 
-        ensure_job_clearance(
-            db,
-            spec_data,
-            safety["conditions"],
-        )
+        def reject(code: str) -> dict:
+            return {
+                "priority_rank": candidate["priority_rank"],
+                "area": candidate["area"],
+                "status": "rejected",
+                "rejection_code": code,
+                "safety": safety,
+            }
 
-        generated_files = context["compiler_class"]().compile(
-            spec_data,
-            descriptions=None,
-        )
+        try:
+            ensure_job_clearance(
+                db,
+                spec_data,
+                safety["conditions"],
+            )
+        except HTTPException as exc:
+            db.rollback()
+            if exc.status_code != 409:
+                raise
+            results.append(reject("blocklist_rejected"))
+            continue
 
-        instructions = generated_files[
-            context["platform_schema"].instruction_file
-        ]
+        db.commit()
 
-        result = await evaluate_candidate(
-            context["benchmark"],
-            instructions,
-            evaluation.report_data,
-            live=evaluation.live,
-            concurrency=int(config.get("concurrency", 2)),
-        )
+        try:
+            generated_files = context["compiler_class"]().compile(
+                spec_data,
+                descriptions=None,
+            )
+            instructions = generated_files[
+                context["platform_schema"].instruction_file
+            ]
+        except ValueError:
+            results.append(reject("candidate_validation_failed"))
+            continue
+
+        try:
+            result = await evaluate_candidate(
+                context["benchmark"],
+                instructions,
+                evaluation.report_data,
+                live=evaluation.live,
+                concurrency=int(config.get("concurrency", 2)),
+            )
+        except Exception as exc:
+            _, _, safety_unavailable, budget_exceeded = candidate_safety_exceptions()
+
+            if isinstance(exc, safety_unavailable):
+                raise
+
+            if isinstance(exc, budget_exceeded):
+                budget_exhausted = True
+                results.append(reject("budget_exceeded"))
+                continue
+
+            code = candidate_rejection_code(exc)
+            if code is None:
+                raise
+
+            results.append(reject(code))
+            continue
 
         errors = result["report"].get("metrics", {}).get("errors", {})
         if errors.get("budget_exceeded", 0):
@@ -565,6 +623,10 @@ async def process_optimization_candidates(
                 "rejection_code": "budget_exceeded",
                 "safety": safety,
             })
+            continue
+
+        if errors.get("provider_unavailable", 0):
+            results.append(reject("provider_unavailable"))
             continue
 
         results.append(

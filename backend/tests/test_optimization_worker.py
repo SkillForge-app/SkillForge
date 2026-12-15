@@ -141,7 +141,7 @@ def test_evaluate_candidate_compares_reports(monkeypatch):
     runner = AsyncMock(return_value=(Report(), []))
 
     comparison = Mock(
-        return_value={"status": "raw_metrics_only"}
+        return_value={"status": "baseline_retained"}
     )
 
     monkeypatch.setattr(
@@ -166,7 +166,7 @@ def test_evaluate_candidate_compares_reports(monkeypatch):
 
     assert result["report"]["status"] == "completed"
     assert len(result["report"]["instructions_hash"]) == 64
-    assert result["comparison"]["status"] == "raw_metrics_only"
+    assert result["comparison"]["status"] == "baseline_retained"
 
     runner.assert_awaited_once()
     comparison.assert_called_once_with(
@@ -892,7 +892,7 @@ def test_candidate_reuses_ai_safety_clearance(monkeypatch):
         ),
     }
 
-    db = object()
+    db = Mock()
 
     results = asyncio.run(
         optimization_worker.process_optimization_candidates(
@@ -948,3 +948,397 @@ def test_evaluation_budget_exhaustion_skips_comparison(monkeypatch):
     assert result["comparison"] is None
     assert result["report"]["metrics"]["errors"]["budget_exceeded"] == 1
     comparison.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "expected_code",
+    [
+        "candidate_validation_failed",
+        "invalid_model_output",
+        "provider_unavailable",
+        "comparison_failed",
+    ],
+)
+def test_candidate_error_classification(monkeypatch, expected_code):
+    from backend.app.pipeline import optimization_adapter
+
+    error_types = {
+        code: type(code, (Exception,), {})
+        for code in (
+            "candidate_validation_failed",
+            "invalid_model_output",
+            "provider_unavailable",
+            "comparison_failed",
+        )
+    }
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "candidate_processing_exceptions",
+        lambda: {
+            code: (error_type,)
+            for code, error_type in error_types.items()
+        },
+    )
+
+    error = error_types[expected_code]()
+
+    assert optimization_adapter.candidate_rejection_code(
+        error
+    ) == expected_code
+
+
+def test_unexpected_candidate_error_is_not_classified(monkeypatch):
+    from backend.app.pipeline import optimization_adapter
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "candidate_processing_exceptions",
+        lambda: {},
+    )
+
+    assert optimization_adapter.candidate_rejection_code(
+        RuntimeError("Unexpected failure")
+    ) is None
+
+
+@pytest.mark.parametrize(
+    "blocked_first",
+    [False, True],
+)
+def test_candidate_releases_moderation_lock(
+    monkeypatch,
+    blocked_first,
+):
+    from unittest.mock import Mock
+
+    from fastapi import HTTPException
+    from sqlalchemy import text
+
+    from backend.app import optimization_worker
+    from backend.app.db.session import SessionLocal
+    from backend.app.services import job_safety
+    from backend.app.services.moderation_blocklist import (
+        lock_moderation_transaction,
+    )
+
+    candidates = [
+        {
+            "priority_rank": rank,
+            "area": "test",
+            "status": "accepted",
+            "spec_data": {"rank": rank},
+            "safety": {
+                "verdict": "allow",
+                "conditions": [],
+            },
+            "generation_usage": {"cost_usd": 0.0},
+        }
+        for rank in (1, 2)
+    ]
+
+    monkeypatch.setattr(
+        optimization_worker,
+        "generate_candidates",
+        AsyncMock(return_value=candidates),
+    )
+
+    def clearance(db, spec_data, conditions):
+        lock_moderation_transaction(db)
+
+        if blocked_first and spec_data["rank"] == 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Skill content is under administrative moderation",
+            )
+
+    monkeypatch.setattr(
+        job_safety,
+        "ensure_job_clearance",
+        clearance,
+    )
+
+    def assert_lock_released():
+        with SessionLocal() as observer:
+            try:
+                acquired = observer.execute(
+                    text("SELECT pg_try_advisory_xact_lock(:key)"),
+                    {"key": 140014},
+                ).scalar_one()
+
+                assert acquired is True
+            finally:
+                observer.rollback()
+
+    async def evaluate(*args, **kwargs):
+        assert_lock_released()
+
+        return {
+            "report": {"metrics": {"errors": {}}},
+            "comparison": {"status": "baseline_retained"},
+        }
+
+    evaluator = AsyncMock(side_effect=evaluate)
+
+    monkeypatch.setattr(
+        optimization_worker,
+        "evaluate_candidate",
+        evaluator,
+    )
+
+    compiler = Mock()
+    compiler.compile.return_value = {
+        "instructions.md": "test"
+    }
+
+    context = {
+        "evaluation": SimpleNamespace(
+            live=False,
+            report_data={},
+        ),
+        "config": {},
+        "original": object(),
+        "plan": object(),
+        "benchmark": object(),
+        "compiler_class": lambda: compiler,
+        "platform_schema": SimpleNamespace(
+            instruction_file="instructions.md",
+        ),
+    }
+
+    with SessionLocal() as db:
+        results = asyncio.run(
+            optimization_worker.process_optimization_candidates(
+                db,
+                context,
+            )
+        )
+
+        assert_lock_released()
+
+    assert len(results) == 2
+    assert results[1]["status"] == "accepted"
+
+    if blocked_first:
+        assert results[0]["status"] == "rejected"
+        assert results[0]["rejection_code"] == "blocklist_rejected"
+        assert evaluator.await_count == 1
+    else:
+        assert results[0]["status"] == "accepted"
+        assert evaluator.await_count == 2
+
+
+def test_baseline_releases_moderation_lock(monkeypatch):
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    from sqlalchemy import text
+
+    from backend.app.db.session import SessionLocal
+    from backend.app.optimization_worker import load_optimization_baseline
+    from backend.app.services import job_safety
+    from backend.app.services.moderation_blocklist import (
+        lock_moderation_transaction,
+    )
+
+    spec = SimpleNamespace(
+        id=uuid4(),
+        spec_data={},
+    )
+
+    evaluation = SimpleNamespace(
+        id=uuid4(),
+        spec_version_id=spec.id,
+        status="completed",
+        instructions_hash="test-hash",
+        report_data={
+            "status": "completed",
+            "instructions_hash": "test-hash",
+        },
+        task_id=uuid4(),
+        safety_conditions=[],
+        screening_usage={"cost_usd": 0.0},
+    )
+
+    task = SimpleNamespace(id=evaluation.task_id)
+
+    run = SimpleNamespace(
+        spec_version_id=spec.id,
+        evaluation_run_id=evaluation.id,
+    )
+
+    def safety_check(db, *args):
+        lock_moderation_transaction(db)
+
+    monkeypatch.setattr(
+        job_safety,
+        "ensure_job_safe",
+        safety_check,
+    )
+
+    with SessionLocal() as db:
+        monkeypatch.setattr(
+            db,
+            "get",
+            Mock(side_effect=[spec, evaluation, task]),
+        )
+
+        result = load_optimization_baseline(db, run)
+
+        assert result == (spec, evaluation, task)
+
+        with SessionLocal() as observer:
+            try:
+                acquired = observer.execute(
+                    text("SELECT pg_try_advisory_xact_lock(:key)"),
+                    {"key": 140014},
+                ).scalar_one()
+
+                assert acquired is True
+            finally:
+                observer.rollback()
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "candidate_validation_failed",
+        "invalid_model_output",
+        "provider_unavailable",
+    ],
+)
+def test_generation_error_preserves_next_candidate(monkeypatch, code):
+    from backend.app import optimization_worker
+    from backend.app.pipeline import optimization_adapter
+
+    mock_candidate_ai_dependencies(monkeypatch)
+
+    class CandidateError(Exception):
+        pass
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "candidate_processing_exceptions",
+        lambda: {code: (CandidateError,)},
+    )
+
+    evidence = {
+        "spec_data": {"skill": "test"},
+        "safety": {"verdict": "allow", "conditions": []},
+        "generation_usage": {"cost_usd": 0.0},
+    }
+
+    generator = AsyncMock(
+        side_effect=[CandidateError(), evidence],
+    )
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "generate_candidate_with_evidence",
+        generator,
+    )
+
+    plan = SimpleNamespace(
+        work_items=[make_item(1), make_item(2)],
+    )
+
+    results = asyncio.run(
+        optimization_worker.generate_candidates({}, plan)
+    )
+
+    assert len(results) == 2
+    assert results[0]["status"] == "rejected"
+    assert results[0]["rejection_code"] == code
+    assert results[1]["status"] == "accepted"
+    assert generator.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["comparison_failed", "provider_unavailable"],
+)
+def test_evaluation_error_preserves_next_candidate(monkeypatch, code):
+    from unittest.mock import Mock
+
+    from backend.app import optimization_worker
+    from backend.app.pipeline import optimization_adapter
+    from backend.app.services import job_safety
+
+    mock_candidate_ai_dependencies(monkeypatch)
+
+    class CandidateError(Exception):
+        pass
+
+    monkeypatch.setattr(
+        optimization_adapter,
+        "candidate_processing_exceptions",
+        lambda: {code: (CandidateError,)},
+    )
+
+    candidates = [
+        {
+            "priority_rank": rank,
+            "area": "test",
+            "status": "accepted",
+            "spec_data": {"rank": rank},
+            "safety": {"verdict": "allow", "conditions": []},
+            "generation_usage": {"cost_usd": 0.0},
+        }
+        for rank in (1, 2)
+    ]
+
+    monkeypatch.setattr(
+        optimization_worker,
+        "generate_candidates",
+        AsyncMock(return_value=candidates),
+    )
+
+    monkeypatch.setattr(
+        job_safety,
+        "ensure_job_clearance",
+        Mock(),
+    )
+
+    evaluator = AsyncMock(
+        side_effect=[
+            CandidateError(),
+            {
+                "report": {"metrics": {"errors": {}}},
+                "comparison": {"status": "baseline_retained"},
+            },
+        ],
+    )
+
+    monkeypatch.setattr(
+        optimization_worker,
+        "evaluate_candidate",
+        evaluator,
+    )
+
+    compiler = Mock()
+    compiler.compile.return_value = {"instructions.md": "test"}
+
+    context = {
+        "evaluation": SimpleNamespace(live=False, report_data={}),
+        "config": {},
+        "original": object(),
+        "plan": object(),
+        "benchmark": object(),
+        "compiler_class": lambda: compiler,
+        "platform_schema": SimpleNamespace(
+            instruction_file="instructions.md",
+        ),
+    }
+
+    results = asyncio.run(
+        optimization_worker.process_optimization_candidates(
+            Mock(),
+            context,
+        )
+    )
+
+    assert len(results) == 2
+    assert results[0]["status"] == "rejected"
+    assert results[0]["rejection_code"] == code
+    assert results[1]["status"] == "accepted"
+    assert evaluator.await_count == 2
