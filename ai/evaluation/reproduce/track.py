@@ -26,6 +26,11 @@ AI-15 (E19) keeps, per compiled package: expected = {} (the rule is the run's), 
 md_files, refined_files, fallback_files, changed_files (bounded counts), refined,
 baseline_valid, package_valid, structure_ok and skeleton_ok (booleans). Never file text or a
 check's message.
+The AI-16 harness (benchmark `run`) keeps, per test prompt, id "harness_<skill>:<prompt id>":
+expected = {} (the rubric is the release's at recorded_at); predicted = with_skill_passed,
+with_skill_failed, without_skill_passed and without_skill_failed (the judge's rubric decisions
+as sorted rubric ids, each matching RUBRIC_ID; all null for a failed prompt); error = the
+prompt's error_code as a class. Never the prompt, an answer, a rationale or a model name.
 Its raw run can hold a first try and a retry for one request: the last line counts (as in the
 report), and the tracked lines follow the run manifest's order, so the metrics re-score in the
 same order.
@@ -123,6 +128,12 @@ MAX_CLAIMS = MAX_REFERENCES * 6 * 12  # ReferenceDraft: 6 sections x 12 claims, 
 MAX_PACKAGE_FILES = 64  # AI-15: Markdown files in one compiled package (the seed ones have 5-6)
 AI15_COUNTS = ("md_files", "refined_files", "fallback_files", "changed_files")
 AI15_FLAGS = ("refined", "baseline_valid", "package_valid", "structure_ok", "skeleton_ok")
+# AI-16 harness (benchmark run): the judge's decisions per arm, as rubric ids of the release
+# ("<skill>/r-<n>"); rescore.py checks each against the rubric at recorded_at.
+HARNESS_ARMS = ("with_skill", "without_skill")
+HARNESS_FIELDS = tuple(f"{arm}_{part}" for arm in HARNESS_ARMS for part in ("passed", "failed"))
+RUBRIC_ID = re.compile(r"[a-z0-9-]{1,60}/r-[0-9]{1,3}")
+MAX_RUBRIC_ITEMS = 64
 VOCAB: dict[str, set[Any]] = {
     "kind": {*KINDS, ERROR},
     "domain_area": {*DOMAIN_AREAS, ERROR},
@@ -185,6 +196,8 @@ LISTS: dict[str, set[str]] = {
     "codes": set(ARCHITECT_CODES),
     "dropped": set(DROP_CODES),
 }
+# Lists of ids that match a pattern (no closed set here: the rubric is checked by rescore.py).
+PATTERN_LISTS: dict[str, re.Pattern[str]] = dict.fromkeys(HARNESS_FIELDS, RUBRIC_ID)
 ARCHITECT_ROW = ("ok", "attempts", "codes", "expected")  # the keys of an architect run line
 
 
@@ -195,6 +208,14 @@ NAMES = frozenset(
         *FIELDS,
         *VOCAB,
         *LISTS,
+        *PATTERN_LISTS,
+        "arms",
+        "scores",
+        "rubric_id",
+        "passed",
+        "answered_by",
+        "answer_sha256",
+        "error",
         "set",
         "text",
         "latency_ms",
@@ -285,7 +306,11 @@ def _labels(values: object) -> dict[str, Any]:
 
 def _checked(values: dict[Any, Any], out: dict[str, Any]) -> dict[str, Any]:
     for key, value in values.items():
-        if key in LISTS:
+        if key in PATTERN_LISTS:
+            if value is not None and not _pattern_list(value, PATTERN_LISTS[key]):
+                raise TrackError(f"{key}: the value is outside the vocabulary (value not shown)")
+            out[key] = value
+        elif key in LISTS:
             if value is not None and (
                 not isinstance(value, list) or not all(_in_vocab(c, LISTS[key]) for c in value)
             ):
@@ -299,6 +324,58 @@ def _checked(values: dict[Any, Any], out: dict[str, Any]) -> dict[str, Any]:
         else:
             raise TrackError("a label field outside the allowlist (name not shown)")
     return out
+
+
+def _pattern_list(value: object, pattern: re.Pattern[str]) -> bool:
+    """A sorted list of distinct strings, each matching `pattern`, at most MAX_RUBRIC_ITEMS."""
+    return (
+        isinstance(value, list)
+        and len(value) <= MAX_RUBRIC_ITEMS
+        and all(isinstance(v, str) and pattern.fullmatch(v) for v in value)
+        and value == sorted(set(value))
+    )
+
+
+def is_harness_row(row: dict[str, Any]) -> bool:
+    return row.get("record_type") == "prediction" and "prompt_id" in row
+
+
+def _harness_line(row: dict[str, Any], known: Collection[str]) -> dict[str, Any]:
+    """AI-16: one benchmark prompt, both arms' rubric decisions as rubric ids only."""
+    prompt_id = row.get("prompt_id")
+    if not isinstance(prompt_id, str) or "/" not in prompt_id:
+        raise TrackError("prompt_id: not a release prompt id (value not shown)")
+    line_id = f"harness_{_trigger_slug(prompt_id.split('/', 1)[0])}:{prompt_id}"
+    problem = id_problem(line_id, known)
+    if problem:
+        raise TrackError(problem)
+    predicted: dict[str, Any] = dict.fromkeys(HARNESS_FIELDS)
+    arms = row.get("arms")
+    if row.get("status") == "completed":
+        if not isinstance(arms, dict) or set(arms) != set(HARNESS_ARMS):
+            raise TrackError("arms: not the two arms (value not shown)")
+        for arm in HARNESS_ARMS:
+            scores = arms[arm].get("scores") if isinstance(arms[arm], dict) else None
+            if not isinstance(scores, list) or not all(
+                isinstance(s, dict)
+                and isinstance(s.get("rubric_id"), str)
+                and type(s.get("passed")) is bool
+                for s in scores
+            ):
+                raise TrackError("scores: not rubric decisions (value not shown)")
+            ids = [s["rubric_id"] for s in scores]
+            if len(set(ids)) != len(ids):
+                raise TrackError("scores: a rubric id twice (value not shown)")
+            predicted[f"{arm}_passed"] = sorted(s["rubric_id"] for s in scores if s["passed"])
+            predicted[f"{arm}_failed"] = sorted(s["rubric_id"] for s in scores if not s["passed"])
+    elif row.get("status") != "failed" or arms is not None:
+        raise TrackError("status: neither a completed nor a failed prompt (value not shown)")
+    return {
+        "id": line_id,
+        "expected": {},
+        "predicted": _labels(predicted),
+        "error": trigger_error_class(row.get("error_code")),
+    }
 
 
 def _in_vocab(value: object, vocab: set[Any]) -> bool:
@@ -315,6 +392,8 @@ def is_architect_row(row: dict[str, Any]) -> bool:
 def convert_line(row: dict[str, Any], known: Collection[str]) -> dict[str, Any]:
     """One id-only line from an analyzer, safety or architect prediction line. `known`: the ids
     in the label files at the run's recorded_at (rescore.known_ids); any other id is refused."""
+    if is_harness_row(row):  # AI-16: the harness benchmark run
+        return _harness_line(row, known)
     line_id = f"{row.get('set')}:{row.get('id')}"
     if row.get("record_type") != "trigger_prediction":
         problem = id_problem(line_id, known)
@@ -491,5 +570,6 @@ __all__ = [
     "convert_line",
     "id_problem",
     "is_architect_row",
+    "is_harness_row",
     "parse_lines",
 ]

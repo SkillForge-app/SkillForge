@@ -19,7 +19,13 @@ from typing import Any
 
 from evaluation.reproduce.registry import Entry, Registry
 from evaluation.reproduce.strict import loads_unique, yaml_unique
-from evaluation.reproduce.track import TrackError, error_class, parse_lines, trigger_error_class
+from evaluation.reproduce.track import (
+    HARNESS_ARMS,
+    TrackError,
+    error_class,
+    parse_lines,
+    trigger_error_class,
+)
 
 GATED = ("kind", "domain_area", "risk")
 GATE_SIZE = 100
@@ -380,6 +386,32 @@ def trigger_labels(
         return {}, {}, {}
 
 
+SEED_RELEASE_DIR = "ai/evaluation/benchmarks/seed/releases/1.0.0"
+
+
+@lru_cache(maxsize=16)
+def harness_labels(repo: Path, commit: str) -> tuple[frozenset[str], dict[str, list[str]]]:
+    """AI-16 at a recorded commit: the tracked ids ("harness_<skill>:<test prompt id>") and each
+    skill's rubric lines (raw JSON, for the harness's own RubricRecord) in the seed release."""
+    prompts_text = _show(repo, commit, f"{SEED_RELEASE_DIR}/prompts.jsonl")
+    rubrics_text = _show(repo, commit, f"{SEED_RELEASE_DIR}/rubrics.jsonl")
+    if prompts_text is None or rubrics_text is None:
+        return frozenset(), {}
+    try:
+        ids = frozenset(
+            f"harness_{p['skill'].replace('-', '_')}:{p['id']}"
+            for p in (loads_unique(line) for line in prompts_text.splitlines() if line.strip())
+            if p["kind"] == "test"
+        )
+        rubrics: dict[str, list[str]] = defaultdict(list)
+        for line in rubrics_text.splitlines():
+            if line.strip():
+                rubrics[loads_unique(line)["skill"]].append(line)
+        return ids, dict(rubrics)
+    except (KeyError, TypeError, ValueError):
+        return frozenset(), {}
+
+
 @lru_cache(maxsize=32)
 def known_ids(repo: Path, commit: str) -> frozenset[str]:
     """Every id a tracked run may hold, from the tracked label files at `commit`: the seed
@@ -390,8 +422,14 @@ def known_ids(repo: Path, commit: str) -> frozenset[str]:
     normal = {f"normal:{i}" for i in analyzer if i.split(":", 1)[0] in NORMAL_FROM}
     safety, _ = safety_items(repo, commit)
     trigger, _, _ = trigger_labels(repo, commit)
+    harness, _ = harness_labels(repo, commit)
     return frozenset(
-        analyzer | normal | set(safety) | architect_ids(repo, commit, analyzer) | set(trigger)
+        analyzer
+        | normal
+        | set(safety)
+        | architect_ids(repo, commit, analyzer)
+        | set(trigger)
+        | harness
     )
 
 
@@ -727,6 +765,63 @@ def _trigger_report(
     return {"metrics": _trigger_metrics(rows, labels, near_miss), "by_skill_target": by_pair}
 
 
+def _harness_report(rows: list[dict[str, Any]], repo: Path, commit: str) -> dict[str, Any]:
+    """AI-16: the benchmark's metrics and status from the tracked rubric decisions, scored by the
+    harness's own compute_metrics (evaluation/harness/evaluate.py) on rebuilt results. Answers
+    and rationales are not tracked: placeholders stand in, and the metrics never read them."""
+    from evaluation.benchmarks.dataset import RubricRecord
+    from evaluation.harness.data import Condition
+    from evaluation.harness.evaluate import (
+        ArmResult,
+        JudgeResult,
+        PromptResult,
+        RubricScore,
+        RunResult,
+        compute_metrics,
+    )
+    from evaluation.harness.ledger import CallTrace
+
+    ids, rubrics = harness_labels(repo, commit)
+    skills = {str(r["id"]).split(":", 1)[1].split("/", 1)[0] for r in rows}
+    if len(skills) != 1 or any(r["id"] not in ids for r in rows):
+        raise TrackError("AI-16: the tracked run is not one skill's test prompts in the release")
+    skill = skills.pop()
+    rubric = [RubricRecord.model_validate(loads_unique(line)) for line in rubrics.get(skill, [])]
+    rubric_ids = {item.id for item in rubric}
+    trace = CallTrace(model=None, fallback=None, attempts=0, cost_usd=0.0)
+    results: list[Any] = []
+    errors: Counter[str] = Counter()
+    for row in rows:
+        p = row["predicted"]
+        prompt_id = str(row["id"]).split(":", 1)[1]
+        if row["error"]:
+            errors[row["error"]] += 1
+        if all(p.get(f"{arm}_passed") is None for arm in HARNESS_ARMS):
+            results.append(RunResult(prompt_id, None, row["error"] or "other", 0.0))
+            continue
+        arms = []
+        conditions: tuple[Condition, Condition] = ("with_skill", "without_skill")
+        for arm in conditions:
+            passed, failed = p[f"{arm}_passed"], p[f"{arm}_failed"]
+            if set(passed) & set(failed) or not set(passed) | set(failed) <= rubric_ids:
+                raise TrackError("AI-16: a rubric decision outside the release rubric")
+            scores = [
+                RubricScore(rubric_id=i, passed=i in passed, rationale="(not tracked)")
+                for i in sorted({*passed, *failed})
+            ]
+            arms.append(ArmResult(arm, "", "", JudgeResult(scores=scores), trace, trace))
+        results.append(RunResult(prompt_id, PromptResult(prompt_id, *arms), None, 0.0))
+    metrics = compute_metrics(results, rubric)
+    metrics["errors"] = dict(errors)
+    # run_benchmark's status rule (evaluation/harness/evaluate.py)
+    status = (
+        "completed"
+        if metrics["completed"] == metrics["n"]
+        else ("completed_with_errors" if metrics["completed"] else "failed")
+    )
+    return {"status": status, "metrics": metrics}
+
+
 def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], list[str]]:
     """(differences, metrics left out as listed). Empty differences = the entry reproduces."""
     del registry
@@ -746,6 +841,17 @@ def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], li
         allowed15 = {x.metric for x in entry.not_recomputable}
         _compare(ai15_want, got, "", allowed15, ai15_diffs, ai15_left)
         return ai15_diffs, ai15_left
+    if "/harness/" in entry.report:  # AI-16: the harness's own compute_metrics
+        got = _harness_report(rows, repo, entry.recorded_at)
+        harness_want = {"status": report["status"], "metrics": dict(report["metrics"])}
+        harness_want["metrics"]["errors"] = _trigger_error_counts(
+            harness_want["metrics"].get("errors", {})
+        )
+        harness_diffs: list[str] = []
+        harness_left: list[str] = []
+        harness_allowed = {x.metric for x in entry.not_recomputable}
+        _compare(harness_want, got, "", harness_allowed, harness_diffs, harness_left)
+        return harness_diffs, harness_left
     if "/trigger/" in entry.report:
         labels, metadata, near_miss = trigger_labels(repo, entry.recorded_at)
         got = _trigger_report(rows, labels, metadata, near_miss)
@@ -815,6 +921,7 @@ __all__ = [
     "analyzer_metrics",
     "architect_ids",
     "architect_metrics",
+    "harness_labels",
     "holdout_gate",
     "holdout_gate_from_rows",
     "known_ids",

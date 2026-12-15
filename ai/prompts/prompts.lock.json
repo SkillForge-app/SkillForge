@@ -43,6 +43,10 @@
     "sha256": "d08a14e85de926b9e0e5db6fdf07fd293c2403eedc27dfec955b236d3cdc1e50",
     "version": 1
   },
+  "optimizer/revise": {
+    "sha256": "89441ad235f4e9d98e92be68e35de4c2a7c7aee1f16462e41787f813c89892e7",
+    "version": 2
+  },
   "writers/references": {
     "sha256": "48b21a8ba00db557809045c16ebede22f69d3c3dc4d414764703049ef11721fc",
     "version": 2
