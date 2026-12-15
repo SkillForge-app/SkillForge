@@ -70,13 +70,14 @@ docker compose -f compose.yaml -f compose.scraping.yaml run --rm crawler python 
 - `--urls`: one URL per line, `URL<TAB>label` for a licence label of AI's `crawl_list()`; blank lines and `#` lines are skipped. `--domain` (repeat for more)
   and `--pipeline-version` are required: they are what `Crawler.run()` takes. Nothing else is configurable: the fetch settings are `FetchConfig()`'s.
 - **Environment:** `DATABASE_URL` (the `crawler` service builds it from its secret), **`SKILLFORGE_DENY_LIST`** (the file of removed URLs: **without a readable
-  one the crawl stops**, see `remove-url.md`), and `HTTP_PROXY`/`HTTPS_PROXY`, which httpx reads (the compose file sets them). The container's root is read-only
-  and `compose.scraping.yaml` mounts neither the URL file nor the deny-list file: **open (DevOps)**.
+  one the crawl stops**, see `remove-url.md`; `compose.scraping.yaml` sets it to `/var/lib/skillforge/deny/deny-list.txt` and mounts that volume read-only), and
+  `HTTP_PROXY`/`HTTPS_PROXY`, which httpx reads (the compose file sets them). The container's root is read-only and `compose.scraping.yaml` mounts **no folder for the URL
+  file** (`--urls`): give it by a `docker compose run -v` mount, or on the standard input (`--urls /dev/stdin` with `run -T`; not tried). **Open (DevOps):** a mount for it.
 - **What it does:** fetches every URL (robots.txt, rate limit, the removed URLs, the proxy) and writes the run to `crawl_runs` and the sources to `sources`.
-  **It hands no page to the pipeline**: nothing is extracted, embedded or stored beyond that, because it has no `on_page` and the image has no AI code.
+  **It hands no page to the pipeline**: nothing is extracted, embedded or stored beyond that, because it has no `on_page` (and the image has no AI code to run one).
 - **Output:** one JSON line per step (`event: crawl.step`): `read_urls`, `normalise`, `connect` (when `DATABASE_URL` is used), `crawl`. **Exit code 0** when the
   run ended `succeeded` or `partial`; **1** when a step failed or every page failed.
-- **In the scraping image the command stops at `normalise`:** it needs AI's `normalise_url` and the image has no AI package. **Open (DevOps, AI).**
+- **In the scraping image** `core.knowledge` has `normalise_url` and nothing else (OPS-09, #131: `devops/scraping/crawler/ai/knowledge__init__.py`). The command, the re-fetch job and `takedown` need only that: `data/tests/test_crawler_image_core.py` runs the three with a `core.knowledge` that has only `normalise_url` and records anything else asked.
 - `proxy_denied` (`FetchResult.cause`): the egress proxy refused the request. Not a network error and not a 403 of the site. It is never tried again.
 - **Not tried:** a run in the real image, with the real proxy and database (the fetcher was tried against `egress_proxy.py` on localhost).
 
