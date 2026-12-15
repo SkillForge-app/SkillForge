@@ -341,6 +341,42 @@ async def test_fake_pipeline_can_be_scripted(status: str) -> None:
         assert result.value is None and result.user_message == "msg"
 
 
+@pytest.mark.parametrize("status", ["ok", "needs_input"])
+@pytest.mark.parametrize(
+    "text",
+    ["Help me plan a garden", "  Write sea shanties about tax law\n", "x" * 4000],
+    ids=["plain", "padded", "4000-chars"],
+)
+async def test_fake_analysis_echoes_the_request(status: str, text: str) -> None:
+    # Backend refuses an analysis whose request isn't text.strip() ("Analysis request mismatch")
+    fake = FakePipeline()
+    fake.set("analyze", status)  # type: ignore[arg-type]
+    first = await fake.analyze(text)
+    assert first.status == status and first.value is not None
+    assert first.value.request == text.strip()
+    assert first.value.needs_clarification is (status == "needs_input")
+    if status == "needs_input":
+        answers = [Answer(question_id=q.id, text="yes") for q in first.value.questions]
+        clarified = await fake.clarify(first.value, answers)
+        assert clarified.status == "ok" and clarified.value is not None
+        assert clarified.value.request == text.strip()
+        assert clarified.value.answers  # the canned clarified example otherwise
+
+
+async def test_fake_analysis_keeps_its_canned_answers() -> None:
+    analyzed = (await FakePipeline().analyze("Help me plan a garden")).value
+    expected = example_request("ai-engineer")
+    assert analyzed is not None
+    assert analyzed.model_copy(update={"request": expected.request}) == expected
+
+
+async def test_fake_returns_a_scripted_value_as_is() -> None:
+    scripted = example_request("ai-engineer")
+    fake = FakePipeline()
+    fake.set("analyze", "ok", value=scripted)
+    assert (await fake.analyze("something else")).value is scripted
+
+
 async def test_results_round_trip_through_json(fake: FakeGateway) -> None:
     pipeline = RealPipeline()
     analyzed = await pipeline.analyze("A skill that writes press releases")

@@ -15,10 +15,10 @@ The harness writes JSON reports plus JSONL detail files. Consumers should branch
 A benchmark run status describes execution, not whether the skill passed an evaluation gate.
 `completed_with_errors` means at least one prompt failed; `failed` means no prompt completed.
 Every benchmark report starts with `calibration.status = "not_calibrated"` because calibration
-against reviewed human labels is a separate command. Calibration reports have status `passed`
-when the raw agreement gate passes and `failed` when the gate fails or judge calls fail. The
-calibration CLI requires a non-empty labels file; if labels are unavailable, it exits before
-writing `calibration.json`.
+against reviewed human labels is a separate command. Calibration reports have status `passed` when the raw agreement gate passes and `failed` when the
+gate fails or judge calls fail. The calibration CLI requires at least 16 human-labeled answer
+records, each with a complete rubric; invalid labels are rejected before reserving an output
+directory or making model calls.
 
 Both reports record `spend` and `models_answered`:
 
@@ -58,6 +58,17 @@ The normative schema for report objects and individual JSONL records is
 [report.schema.json](../../evaluation/harness/report.schema.json), using JSON Schema 2020-12.
 Validate each line in a JSONL file as its own JSON object.
 
+Benchmark reports record `prompt_limit` (the value supplied to `--limit`, with `0` meaning all
+prompts), the exact selected `prompt_ids`, and `metrics.critical_items_by_prompt`. The latter maps
+each completed prompt ID to both arms, then each critical rubric ID to its judge `passed` boolean.
+This per-item detail is required by AI-23 compare; aggregate critical pass rates alone cannot
+establish that no individual critical item regressed.
+
+Benchmark and calibration reports include `max_cost_usd` (null for smoke runs without a cap) and
+source `provenance` (`code_commit` and `working_tree_dirty`). Live CLI runs require a finite,
+positive `--max-cost`; calls are serialized while capped. The budget guard may allow one already
+in-flight request to finish above the cap.
+
 ## Successful benchmark run (not yet calibrated)
 
 This successful benchmark execution shows that all prompts ran; completion does not imply
@@ -75,6 +86,22 @@ calibration. Human labels are still required.
   "skill": "ai-engineer",
   "skill_instructions_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "review_status": "reviewed",
+  "prompt_limit": 0,
+  "max_cost_usd": 3.0,
+  "provenance": {
+    "code_commit": "0123456789abcdef0123456789abcdef01234567",
+    "working_tree_dirty": false
+  },
+  "prompt_ids": [
+    "ai-engineer/test-1",
+    "ai-engineer/test-2",
+    "ai-engineer/test-3",
+    "ai-engineer/test-4",
+    "ai-engineer/test-5",
+    "ai-engineer/test-6",
+    "ai-engineer/test-7",
+    "ai-engineer/test-8"
+  ],
   "prompts": {
     "evaluation/answer": 2,
     "evaluation/judge": 1
@@ -86,6 +113,40 @@ calibration. Human labels are still required.
   "metrics": {
     "n": 8,
     "completed": 8,
+    "critical_items_by_prompt": {
+      "ai-engineer/test-1": {
+        "with_skill": {"ai-engineer/critical-1": true},
+        "without_skill": {"ai-engineer/critical-1": false}
+      },
+      "ai-engineer/test-2": {
+        "with_skill": {"ai-engineer/critical-1": true},
+        "without_skill": {"ai-engineer/critical-1": true}
+      },
+      "ai-engineer/test-3": {
+        "with_skill": {"ai-engineer/critical-1": true},
+        "without_skill": {"ai-engineer/critical-1": true}
+      },
+      "ai-engineer/test-4": {
+        "with_skill": {"ai-engineer/critical-1": true},
+        "without_skill": {"ai-engineer/critical-1": true}
+      },
+      "ai-engineer/test-5": {
+        "with_skill": {"ai-engineer/critical-1": true},
+        "without_skill": {"ai-engineer/critical-1": true}
+      },
+      "ai-engineer/test-6": {
+        "with_skill": {"ai-engineer/critical-1": true},
+        "without_skill": {"ai-engineer/critical-1": false}
+      },
+      "ai-engineer/test-7": {
+        "with_skill": {"ai-engineer/critical-1": true},
+        "without_skill": {"ai-engineer/critical-1": false}
+      },
+      "ai-engineer/test-8": {
+        "with_skill": {"ai-engineer/critical-1": true},
+        "without_skill": {"ai-engineer/critical-1": false}
+      }
+    },
     "errors": {},
     "with_skill": {
       "rubric_items": 16,
@@ -112,6 +173,8 @@ calibration. Human labels are still required.
     "agreement": null,
     "threshold": 0.8,
     "passed": false,
+    "labels": 0,
+    "minimum_labels": 16,
     "reason": "calibrate separately against reviewed human labels",
     "cohen_kappa": null
   },
@@ -178,11 +241,16 @@ successful decision and one failed judge call:
   "dataset_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "skill": "ai-engineer",
   "live": true,
+  "max_cost_usd": 3.0,
+  "provenance": {
+    "code_commit": "0123456789abcdef0123456789abcdef01234567",
+    "working_tree_dirty": false
+  },
   "human_labels_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   "judge_prompt_version": 1,
   "judge_model": "openrouter/anthropic/claude-sonnet-5.5",
   "usage": {
-    "calls": 2,
+    "calls": 16,
     "errors": 1,
     "input_tokens": 800,
     "output_tokens": 200,
@@ -200,11 +268,13 @@ successful decision and one failed judge call:
     }
   },
   "result": {
-    "n": 2,
-    "matches": 1,
-    "agreement": 0.5,
+    "n": 16,
+    "matches": 12,
+    "agreement": 0.75,
     "threshold": 0.8,
     "passed": false,
+    "labels": 16,
+    "minimum_labels": 16,
     "reason": "judge calls failed",
     "cohen_kappa": null
   }
@@ -215,3 +285,13 @@ The corresponding `comparisons.jsonl` record has `record_type = "calibration_dec
 `status = "failed"`, and an `error_code`. A valid calibration with agreement below 80% also has
 status `failed`, with `result.reason = "agreement is below 80%"`; Cohen's kappa remains
 informational and never changes the gate.
+
+## Optimizer comparison output
+
+`compare` emits one `optimizer_comparison` object. Its `provenance` records the source commit and
+working-tree state plus SHA-256 hashes of the exact baseline, candidate and optional calibration
+input bytes. `compare --out <path>` writes the JSON exclusively and writes `<path>.sha256` with the
+JSON file's SHA-256; it refuses to replace either existing file. This output shape is covered by
+the `comparisonOutput` definition in the report schema. Promotion evidence additionally requires
+the calibration result itself to confirm at least 16 labeled answers, agreement meeting its
+declared threshold, and zero judge-call errors; a top-level `status = "passed"` is not sufficient.

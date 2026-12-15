@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:skillforge:ai-16-report:1",
+  "$id": "urn:skillforge:ai-16-report:3",
   "title": "AI-16 evaluation harness report and JSONL records",
   "description": "Validate report.json, calibration.json, or one record from a JSONL output.",
   "oneOf": [
     { "$ref": "#/$defs/benchmarkReport" },
     { "$ref": "#/$defs/calibrationReport" },
+    { "$ref": "#/$defs/comparisonOutput" },
     { "$ref": "#/$defs/predictionRecord" },
     { "$ref": "#/$defs/calibrationDecisionRecord" }
   ],
@@ -33,6 +34,8 @@
         "agreement",
         "threshold",
         "passed",
+        "labels",
+        "minimum_labels",
         "reason",
         "cohen_kappa"
       ],
@@ -42,9 +45,32 @@
         "agreement": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
         "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
         "passed": { "type": "boolean" },
+        "labels": { "type": "integer", "minimum": 0 },
+        "minimum_labels": { "type": "integer", "minimum": 1 },
         "reason": { "type": ["string", "null"] },
         "cohen_kappa": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
         "status": { "enum": ["not_calibrated", "passed", "failed"] }
+      },
+      "additionalProperties": false
+    },
+    "sourceProvenance": {
+      "type": "object",
+      "required": ["code_commit", "working_tree_dirty"],
+      "properties": {
+        "code_commit": {
+          "type": "string",
+          "anyOf": [{ "pattern": "^[a-f0-9]{40,64}$" }, { "const": "unknown" }]
+        },
+        "working_tree_dirty": { "type": ["boolean", "string"], "enum": [true, false, "unknown"] }
+      },
+      "additionalProperties": false
+    },
+    "inputReportProvenance": {
+      "type": ["object", "null"],
+      "required": ["name", "sha256"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
       },
       "additionalProperties": false
     },
@@ -113,10 +139,22 @@
     },
     "benchmarkMetrics": {
       "type": "object",
-      "required": ["n", "completed", "with_skill", "without_skill", "uplift", "errors"],
+      "required": [
+        "n",
+        "completed",
+        "critical_items_by_prompt",
+        "with_skill",
+        "without_skill",
+        "uplift",
+        "errors"
+      ],
       "properties": {
         "n": { "type": "integer", "minimum": 0 },
         "completed": { "type": "integer", "minimum": 0 },
+        "critical_items_by_prompt": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/criticalPromptResults" }
+        },
         "with_skill": { "$ref": "#/$defs/armMetrics" },
         "without_skill": { "$ref": "#/$defs/armMetrics" },
         "uplift": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
@@ -140,6 +178,20 @@
       },
       "additionalProperties": false
     },
+    "criticalPromptResults": {
+      "type": "object",
+      "required": ["with_skill", "without_skill"],
+      "properties": {
+        "with_skill": { "$ref": "#/$defs/criticalItemScores" },
+        "without_skill": { "$ref": "#/$defs/criticalItemScores" }
+      },
+      "additionalProperties": false
+    },
+    "criticalItemScores": {
+      "type": "object",
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "type": "boolean" }
+    },
     "benchmarkReport": {
       "type": "object",
       "required": [
@@ -153,6 +205,10 @@
         "skill",
         "skill_instructions_sha256",
         "review_status",
+        "prompt_limit",
+        "prompt_ids",
+        "max_cost_usd",
+        "provenance",
         "prompts",
         "models",
         "metrics",
@@ -174,6 +230,14 @@
         "skill": { "type": "string", "minLength": 1 },
         "skill_instructions_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "review_status": { "type": "string", "minLength": 1 },
+        "prompt_limit": { "type": "integer", "minimum": 0 },
+        "prompt_ids": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "max_cost_usd": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "provenance": { "$ref": "#/$defs/sourceProvenance" },
         "prompts": {
           "type": "object",
           "additionalProperties": { "type": "integer", "minimum": 1 }
@@ -212,6 +276,8 @@
         "dataset_sha256",
         "skill",
         "live",
+        "max_cost_usd",
+        "provenance",
         "human_labels_sha256",
         "judge_prompt_version",
         "judge_model",
@@ -229,6 +295,8 @@
         "dataset_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "skill": { "type": "string", "minLength": 1 },
         "live": { "type": "boolean" },
+        "max_cost_usd": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "provenance": { "$ref": "#/$defs/sourceProvenance" },
         "human_labels_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "judge_prompt_version": { "type": "integer", "minimum": 1 },
         "judge_model": { "type": "string", "minLength": 1 },
@@ -331,6 +399,92 @@
         "answer_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "error": { "type": ["string", "null"] },
         "error_code": { "$ref": "#/$defs/errorCode" }
+      },
+      "additionalProperties": false
+    },
+    "comparisonOutput": {
+      "type": "object",
+      "required": [
+        "report_type",
+        "status",
+        "reasons",
+        "evidence_ready",
+        "criteria",
+        "dataset",
+        "dataset_version",
+        "dataset_sha256",
+        "skill",
+        "prompt_count",
+        "prompt_ids",
+        "prompt_versions",
+        "models",
+        "baseline_instructions_sha256",
+        "candidate_instructions_sha256",
+        "judge_calibration",
+        "rates",
+        "interpretation",
+        "provenance"
+      ],
+      "properties": {
+        "report_type": { "const": "optimizer_comparison" },
+        "status": { "enum": ["baseline_retained", "evidence_pending", "candidate_eligible"] },
+        "reasons": { "type": "array", "items": { "type": "object" } },
+        "evidence_ready": { "type": "boolean" },
+        "criteria": {
+          "type": "object",
+          "required": ["minimum_skill_effect_delta", "skill_effect_delta", "passed", "critical_items"],
+          "properties": {
+            "minimum_skill_effect_delta": { "type": "number" },
+            "skill_effect_delta": { "type": "number" },
+            "passed": { "type": "boolean" },
+            "critical_items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "rubric_id",
+                  "baseline_passed_prompts",
+                  "candidate_passed_prompts",
+                  "delta_passed_prompts",
+                  "non_regressed"
+                ],
+                "properties": {
+                  "rubric_id": { "type": "string", "minLength": 1 },
+                  "baseline_passed_prompts": { "type": "integer", "minimum": 0 },
+                  "candidate_passed_prompts": { "type": "integer", "minimum": 0 },
+                  "delta_passed_prompts": { "type": "integer" },
+                  "non_regressed": { "type": "boolean" }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "dataset": { "type": "string", "minLength": 1 },
+        "dataset_version": { "type": "string", "minLength": 1 },
+        "dataset_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "skill": { "type": "string", "minLength": 1 },
+        "prompt_count": { "type": "integer", "minimum": 1 },
+        "prompt_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "prompt_versions": { "type": "object" },
+        "models": { "type": "object" },
+        "baseline_instructions_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "candidate_instructions_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "judge_calibration": { "type": "string" },
+        "rates": { "type": "object" },
+        "interpretation": { "type": "string" },
+        "provenance": {
+          "type": "object",
+          "required": ["code", "baseline_report", "candidate_report", "calibration_report"],
+          "properties": {
+            "code": { "$ref": "#/$defs/sourceProvenance" },
+            "baseline_report": { "$ref": "#/$defs/inputReportProvenance" },
+            "candidate_report": { "$ref": "#/$defs/inputReportProvenance" },
+            "calibration_report": { "$ref": "#/$defs/inputReportProvenance" }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     }

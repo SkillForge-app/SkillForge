@@ -64,8 +64,8 @@ SPEC_SCHEMA = AI_ROOT / "core" / "spec" / "schema.json"
 GAP_REQUESTS = ("ai-engineer", "marketing-strategist", "review-nda")
 SIMILAR_REQUEST = "review-nda"  # checked again without its own card: a related skill remains
 GAP_PREFIX = "examples/gap-"
-# Stamped with the clock by the code, so `check` ignores them; everything else must match.
-VOLATILE_KEYS = frozenset({"created", "latency_ms"})
+# Runtime timestamps, durations and source-worktree provenance vary by checkout/run.
+VOLATILE_KEYS = frozenset({"created", "latency_ms", "provenance"})
 AI16_SKILL = "ai-engineer"
 AI16_PROMPTS = 2
 
