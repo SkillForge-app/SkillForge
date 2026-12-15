@@ -119,16 +119,22 @@ integration environment and appropriate user credentials.
 - AI comparison status, reasons and critical items are exposed without
   recalculating the AI decision.
 - Accepted and rejected candidates have distinct result contracts.
-- Provider rate-limit classification requires an explicit AI error contract.
+- Provider failures use provider_unavailable in v1; HTTP 429 is not classified separately.
 - Live optimization and automatic promotion remain disabled.
-- Integration depends on the updated AI-23 contract and fixtures.
+- AI-23 dependency: merged PR #107, commit 3b637e56d0f7f2a483d9c33f2cdcde7e8c1df0c1.
 
 ### Typed comparison reasons
 
 - Comparison reasons use a discriminated union keyed by `code`.
-- All 12 reason codes match the AI-23 comparison implementation at 2ee3522.
+- All 12 reason codes match the AI-23 comparison implementation at 3b637e56d0f7f2a483d9c33f2cdcde7e8c1df0c1.
 - The same schema is used in comparison results and optimization summaries.
 - Invalid calibration label values are preserved as returned by AI.
 - Backend does not recompute comparison decisions.
 - Frontend can narrow reason types using the code discriminator.
 
+### AI-16 spend and model attribution
+
+- Evaluation reports expose typed spend and models_answered fields.
+- Older reports may omit these fields for backward compatibility.
+- Backend preserves the AI-reported spend and answering-model counts.
+- Integration verification uses Fake AI only.

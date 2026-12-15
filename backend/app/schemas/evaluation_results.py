@@ -45,6 +45,13 @@ class EvaluationUsage(ResultModel):
     cost_usd: float = Field(ge=0)
 
 
+class EvaluationSpend(ResultModel):
+    max_cost_usd: float | None = Field(gt=0)
+    spent_usd: float = Field(ge=0)
+    stopped_at_cap: bool
+    stop_reason: str | None
+
+
 class ArmMetrics(ResultModel):
     rubric_items: int = Field(ge=0)
     passed: int = Field(ge=0)
@@ -97,6 +104,8 @@ class EvaluationReport(ResultModel):
     metrics: BenchmarkMetrics
     calibration: CalibrationResult
     usage: EvaluationUsage
+    spend: EvaluationSpend | None = None
+    models_answered: dict[Literal["answer", "judge"], dict[str, Annotated[int, Field(ge=0)]]] | None = None
 
     report_sha256: str | None = None
     instructions_hash: str | None = None

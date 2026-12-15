@@ -1276,6 +1276,30 @@
             "title": "Models",
             "type": "object"
           },
+          "models_answered": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "type": "object"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "answer",
+                    "judge"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models Answered"
+          },
           "platform": {
             "anyOf": [
               {
@@ -1363,6 +1387,16 @@
           "skill_instructions_sha256": {
             "title": "Skill Instructions Sha256",
             "type": "string"
+          },
+          "spend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationSpend"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "enum": [
@@ -1668,6 +1702,51 @@
           "created_at"
         ],
         "title": "EvaluationRunResponse",
+        "type": "object"
+      },
+      "EvaluationSpend": {
+        "additionalProperties": false,
+        "properties": {
+          "max_cost_usd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cost Usd"
+          },
+          "spent_usd": {
+            "minimum": 0.0,
+            "title": "Spent Usd",
+            "type": "number"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "stopped_at_cap": {
+            "title": "Stopped At Cap",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "max_cost_usd",
+          "spent_usd",
+          "stopped_at_cap",
+          "stop_reason"
+        ],
+        "title": "EvaluationSpend",
         "type": "object"
       },
       "EvaluationTaskResponse": {
