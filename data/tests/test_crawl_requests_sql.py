@@ -207,7 +207,7 @@ def test_a_link_on_the_deny_list_ends_denied_and_is_not_fetched(connect):
 def test_a_request_removed_while_it_waits_in_the_queue_is_denied_when_it_is_taken(connect):
     session = connect(autocommit=True)
     queue(session, ["https://example.org/a", "https://example.org/b"])
-    rows = dict((url, rid) for rid, url in claim(session, 2))
+    rows = {url: rid for rid, url in claim(session, 2)}
     assert settle(session, rows["https://example.org/a"], "https://example.org/a") == "fetch"
     assert settle(session, rows["https://example.org/b"], "https://example.org/b", denied=[sha("https://example.org/b")]) == "denied"
     assert status_of(session, "https://example.org/a")[0] == "claimed"
@@ -233,7 +233,7 @@ def test_a_page_fetched_recently_is_not_fetched_again_but_an_old_one_is(connect)
     session.execute("INSERT INTO knowledge.documents (source_id, fetched_at, content_hash, pipeline_version, title) "
                     "VALUES (%s, now() - interval '30 days', repeat('b', 64), 'p1', 'Old')", (old,))
     queue(session, ["https://example.org/fresh", "https://example.org/old"])
-    rows = dict((url, rid) for rid, url in claim(session, 2))
+    rows = {url: rid for rid, url in claim(session, 2)}
     assert settle(session, rows["https://example.org/fresh"], "https://example.org/fresh") == "recent"
     assert settle(session, rows["https://example.org/old"], "https://example.org/old") == "fetch"
 
