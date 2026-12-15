@@ -20,6 +20,88 @@
   "metrics": {
     "n": 8,
     "completed": 8,
+    "critical_items_by_prompt": {
+      "review-nda/tp-1": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": false,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-2": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-3": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": false,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-4": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": false
+        }
+      },
+      "review-nda/tp-5": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-6": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-7": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": false,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-8": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": false,
+          "review-nda/r-2": true
+        }
+      }
+    },
     "with_skill": {
       "rubric_items": 56,
       "passed": 32,
