@@ -393,3 +393,154 @@ def test_be22_error_responses_documented():
     }.issubset(optimization)
 
     assert "/api/v1/evaluations/tasks" in paths
+
+def build_coverage_report():
+    arm = {
+        "rubric_items": 1,
+        "passed": 1,
+        "pass_rate": 1.0,
+        "critical_items": 1,
+        "critical_passed": 1,
+        "critical_pass_rate": 1.0,
+    }
+
+    return {
+        "report_type": "benchmark",
+        "status": "completed",
+        "created": "2026-12-15T10:00:00Z",
+        "live": False,
+        "dataset": "skillforge-seed-benchmark",
+        "dataset_version": "1.0.0",
+        "dataset_sha256": "a" * 64,
+        "skill": "ai-engineer",
+        "skill_instructions_sha256": "b" * 64,
+        "review_status": "draft",
+        "prompts": {"answer": 2, "judge": 1},
+        "models": {"answer": "fake", "judge": "fake"},
+        "metrics": {
+            "n": 1,
+            "completed": 1,
+            "with_skill": dict(arm),
+            "without_skill": dict(arm),
+            "uplift": 0.0,
+            "errors": {},
+        },
+        "calibration": {
+            "n": 0,
+            "matches": 0,
+            "agreement": None,
+            "threshold": 0.8,
+            "passed": False,
+            "reason": None,
+            "cohen_kappa": None,
+            "status": "not_calibrated",
+        },
+        "usage": {
+            "calls": 4,
+            "errors": 0,
+            "input_tokens": 100,
+            "output_tokens": 50,
+            "cost_usd": 0.04,
+        },
+    }
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["new-report", "legacy-report"])
+def test_evaluation_report_storage_and_api(admin_client, legacy):
+    from backend.app.db.models import (
+        EvaluationRun,
+        EvaluationTask,
+        Project,
+        SpecVersion,
+    )
+    from backend.app.db.session import get_db
+    from backend.app.schemas.evaluation_results import EvaluationReport
+
+    db = next(app.dependency_overrides[get_db]())
+
+    report = build_coverage_report()
+
+    if not legacy:
+        report["max_cost_usd"] = 2.0
+        report["spend"] = {
+            "max_cost_usd": 2.0,
+            "spent_usd": 0.04,
+            "stopped_at_cap": False,
+            "stop_reason": None,
+        }
+        report["models_answered"] = {
+            "answer": {"fake": 2},
+            "judge": {"fake": 2},
+        }
+
+    validated = EvaluationReport.model_validate(report)
+
+    if legacy:
+        assert validated.spend is None
+        assert validated.models_answered is None
+    else:
+        assert validated.spend.model_dump() == report["spend"]
+        assert validated.models_answered == report["models_answered"]
+
+    project = Project(name=f"BE22-Coverage-{uuid4()}")
+    db.add(project)
+    db.flush()
+
+    spec = SpecVersion(
+        project_id=project.id,
+        version_number=1,
+        spec_data={},
+    )
+
+    task = EvaluationTask(
+        name=f"BE22-Coverage-{uuid4()}",
+        task_type="code_generation",
+        config={},
+    )
+
+    db.add_all([spec, task])
+    db.flush()
+
+    run = EvaluationRun(
+        task_id=task.id,
+        spec_version_id=spec.id,
+        platform="claude_code",
+        status="completed",
+        live=False,
+        report_data=report,
+    )
+
+    db.add(run)
+    db.commit()
+
+    run_id = run.id
+    db.expire_all()
+
+    saved = db.get(EvaluationRun, run_id)
+
+    assert saved.report_data == report
+
+    response = admin_client.get(f"/api/v1/evaluations/{run_id}")
+
+    assert response.status_code == 200, response.text
+
+    data = response.json()
+
+    assert data["report_available"] is True
+    assert data["report_data"]["status"] == "completed"
+    assert data["report_data"]["metrics"]["completed"] == 1
+    assert data["report_data"]["live"] is False
+    assert data["report_data"]["spend"] == report.get("spend")
+    assert data["report_data"]["models_answered"] == report.get("models_answered")
+
+    listing = admin_client.get(
+        "/api/v1/evaluations",
+        params={"spec_version_id": str(spec.id)},
+    )
+
+    assert listing.status_code == 200
+
+    item = next(row for row in listing.json() if row["id"] == str(run_id))
+
+    assert item["report_available"] is True
+    assert item["report_data"] == data["report_data"]

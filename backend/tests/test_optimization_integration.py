@@ -419,6 +419,61 @@ def test_optimization_real_queue_success(monkeypatch, tmp_path):
         candidate = candidates[0]
 
         assert candidate["spec_data"] != original_data
+
+        # Deterministic Fake AI coverage.
+        assert baseline_data["live"] is False
+        assert candidate["report"]["live"] is False
+
+        assert candidate["report"]["metrics"]["n"] == 8
+        assert candidate["report"]["metrics"]["errors"] == {}
+        assert candidate["report"]["metrics"]["with_skill"]["pass_rate"] == 1.0
+        assert candidate["report"]["metrics"]["without_skill"]["pass_rate"] == 0.0
+
+        assert candidate["comparison"]["criteria"]["skill_effect_delta"] == 0.0
+        assert candidate["comparison"]["criteria"]["passed"] is False
+        assert candidate["comparison"]["evidence_ready"] is False
+
+        reason_codes = {
+            reason["code"]
+            for reason in candidate["comparison"]["reasons"]
+        }
+
+        assert "skill_effect_below_threshold" in reason_codes
+        assert "benchmark_runs_not_live" in reason_codes
+
+        for item in candidate["comparison"]["criteria"]["critical_items"]:
+            assert item["non_regressed"] is True
+            assert item["delta_passed_prompts"] == 0
+
+        assert candidate["report"]["spend"]["spent_usd"] == 0.0
+        assert candidate["report"]["spend"]["stopped_at_cap"] is False
+        assert updated.usage["cost_usd"] == 0.0
+
+        optimizer_prompts = [
+            call.prompt_id for call in optimizer_gateway.calls
+        ]
+
+        assert optimizer_prompts.count("optimizer/revise") == 1
+        assert optimizer_prompts.count("analysis/safety") == 1
+
+        benchmark_prompts = [
+            prompt_id for prompt_id, _ in benchmark_gateway.calls
+        ]
+
+        assert benchmark_prompts.count("evaluation/answer") == 32
+        assert benchmark_prompts.count("evaluation/judge") == 32
+
+        assert updated.summary["candidate_count"] == 1
+        assert updated.summary["rejected_count"] == 0
+
+        comparison_summary = updated.summary["comparisons"][0]
+
+        assert comparison_summary["status"] == candidate["comparison"]["status"]
+        assert comparison_summary["reasons"] == candidate["comparison"]["reasons"]
+        assert comparison_summary["critical_items"] == (
+            candidate["comparison"]["criteria"]["critical_items"]
+        )
+
         assert candidate["report"]["status"] == "completed"
         assert candidate["report"]["metrics"]["completed"] == 8
         assert candidate["comparison"]["status"] == "baseline_retained"
