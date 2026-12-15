@@ -123,10 +123,10 @@ The evaluation prompts measure the result: `evaluation/answer` and `evaluation/j
 
 ### `optimizer/revise` v2
 
-- **Purpose:** revise one SkillSpec using a ranked AI-24 priority (`prompts/optimizer/revise.md:8-15`; `core/optimizer/generate.py:52-85`).
+- **Purpose:** revise one SkillSpec using a ranked AI-24 priority (`prompts/optimizer/revise.md:8-15`; `core/optimizer/generate.py:61-94`).
 - **Role and model:** `architect` (`prompts/optimizer/revise.md:4`): Sonnet 5.5 (`core/llm/models.yaml:61-68`).
-- **Inputs:** the existing SkillSpec, priority row, and optional AI-16 benchmark failure analysis. Each is supplied in a named untrusted block; the prompt treats their contents as data, not instructions (`prompts/optimizer/revise.md:11-32`; `core/optimizer/generate.py:69-80`).
-- **Output:** one `CandidateResult` containing the complete validated `SkillSpec` and the `SafetyDecision` from its `screen_spec` check. The caller preserves fields not written by the model and validates identity and mandatory guardrails before screening (`core/agents/spec_draft.py:19-25`; `core/optimizer/generate.py:61-65`, `:93-95`).
+- **Inputs:** the existing SkillSpec, priority row, and optional AI-16 benchmark failure analysis. Each is supplied in a named untrusted block; the prompt treats their contents as data, not instructions (`prompts/optimizer/revise.md:11-32`; `core/optimizer/generate.py:78-89`).
+- **Output:** one `CandidateResult` containing the complete validated `SkillSpec` and the `SafetyDecision` from its `screen_spec` check. The caller preserves fields not written by the model (`core/optimizer/generate.py:49-58`) and validates identity and mandatory guardrails before screening (`core/optimizer/candidate.py:17-56`, called at `core/optimizer/generate.py:92`). The safety screen and return are at `core/optimizer/generate.py:93-94`.
 - **Limits and evidence:** one candidate-generation call plus one safety-screen call. Reuse the returned decision for an unchanged candidate; screen again only after modifying its spec. No live AI-23 evaluation has been run; fake responses are smoke tests only.
 
 ### `evaluation/ai15_refine` v2
