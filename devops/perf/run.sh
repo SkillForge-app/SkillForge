@@ -219,7 +219,11 @@ fake_check() {
       fi
     done
   done
-  if dc logs worker 2> /dev/null | grep -q 'LLM mode FAKE'; then
+  # The log is read into a variable, never piped into `grep -q`: grep -q stops at the first match,
+  # docker compose logs dies of SIGPIPE, and pipefail made that a false "not fake".
+  local worker_log
+  worker_log="$(dc logs worker 2> /dev/null)" || true  # keeps what was read if logs exits non-zero
+  if grep -qF 'LLM mode FAKE' <<< "${worker_log}"; then
     echo "fake-check: worker log: OK 'LLM mode FAKE' at startup" | tee -a "${RESULTS}/fake-check.txt"
   else
     echo "fake-check: worker log: FAIL no 'LLM mode FAKE' line at startup" | tee -a "${RESULTS}/fake-check.txt"
