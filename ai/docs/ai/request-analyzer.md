@@ -2,6 +2,63 @@
 
 Owner: Track A. The A3 draft is due **6 Nov 2026**, and it is **frozen on 13 Nov 2026**. AI-05 is done when kind, domain area and risk are **each at least 90% correct** on the 100-request gate set.
 
+## Status: closed, done-when not met
+
+On 14 Dec 2026 Ziad decided to close AI-05 **without meeting its done-when**. Part B (E16) is not run. No model was called for this decision.
+
+**What was measured** on the 100-request gate set (details: `docs/ai/experiments.md`, E7, E8 and E12):
+
+| Run | Prompt | Labels (`requests-test`) | kind | domain area | risk | Gate |
+|---|---|---|---|---|---|---|
+| E7, 2 Nov | v1 | 0.2.0 | 92% | 95% | 96% | PASSED |
+| E8, rescore after the 19 Nov label review (the same 2 Nov predictions, no model calls) | v1 | 0.3.0 | **88%** | 95% | 96% | FAILED |
+| E12, 28 Nov | v3 | 0.3.0 | **86%** | 95% | 96% | FAILED |
+
+- **v1 passed the first gate.** The label review then changed 4 kind labels (t-45, t-56 and t-65 from role to task, and t-68 from task to role), and the same predictions scored kind 88%.
+- **v3 scored kind 86%** on the reviewed labels. Domain area (95%) and risk (96%) pass on every run. Kind is the only field that fails.
+- **86% and 88% are 2 requests apart.** Each is inside the other's 95% interval (Wilson: 77.9–91.5% and 80.2–93.0%), so the data show no difference between v1 and v3 on kind. Neither reaches 90%.
+- **Dev doesn't predict the gate.** v3 scored kind 98% on dev (run 2 of 3, 28 Nov) and 86% on the gate.
+
+**Kind errors, expected → predicted:**
+
+| Run | task → role | task → workflow | role → task | role → workflow | workflow → task | Wrong |
+|---|---|---|---|---|---|---|
+| E7 (v1, labels 0.2.0) | 2 | **4** | 1 | 1 | 0 | 8 |
+| E8 (v1, labels 0.3.0) | **5** | 4 | 2 | 1 | 0 | 12 |
+| E12 (v3, labels 0.3.0) | **8** | 3 | 2 | 0 | 1 | 14 |
+
+- **The main kind error is a task read as something broader.**
+  - On v1 with the original labels, it is a **task read as a workflow** (4 of 8).
+  - On the reviewed labels, and on the shipped v3, it is a **task read as a role** (5 of 12, then 8 of 14).
+  - v3's "one job is a task, even with a job title" rule was meant to fix that error, and it didn't.
+  - 7 of v3's 14 kind errors are also wrong in v1.
+- **Risk errors:**
+  - **On v1 (E7 and E8), all 4 go up:** low → medium 3 times and low → high once. Going up is the safer direction.
+  - **On v3, 3 of 4 go up:** low → medium for t-19 and t-28, and low → high for data-analyst/req-2, whose domain was read as finance.
+  - **One goes down:** t-47, a marketing request, medium → low. That area is not high-risk.
+- **High-risk areas are 100% on every run.**
+  - All 20 high-risk requests are predicted high.
+  - Legal, medical and finance are 100% on domain area.
+  - The code sets high exactly for those three areas, so risk follows the domain area.
+
+**Why part B (E16) is not run:**
+- **What a fix would need:** a new prompt version aimed at task → role, and a fresh gate set that no prompt work has seen.
+- **Why this gate set can't serve:**
+  - Its kind errors are now known request by request.
+  - 4 of its kind labels changed after the first gate.
+  - Tuning against it, or re-running it to check, would turn it into a tuning set.
+- **Out of scope:** writing and labelling a new 100-request gate set (with the coverage below and a second person's label review) is out of scope for this project. So E16 is not run, and nothing was spent on it.
+
+**Which prompt ships: v3** (`prompts/analysis/request.md`, version 3, unchanged by this decision). Why:
+- **It's the prompt in the code.** The last valid gate (E12) measured it on the current labels and the current code. Quote its numbers: kind 86%, domain area 95%, risk 96%.
+- **Going back to v1 would be a prompt change of its own,** with no measured gain:
+  - v1's 88% on the current labels comes from a rescore of 2 Nov predictions.
+  - 2 requests is within noise (see the intervals above).
+- **v3 states the `LABELLING.md` rules in the prompt,** so the prompt says the same things as the labels.
+- **Known costs of v3:**
+  - On the gate, 14 of 100 replies broke `summary:string_too_long` and each needed the one repair call (114 calls, $1.01).
+  - One risk error goes down (t-47, above).
+
 The Request Analyzer turns what a user types ("I need a recruiter skill") into an **AnalyzedRequest**:
 - **Who uses it:** the Skill Architect reads it (AI-07, Track B), the backend stores it, and the frontend's clarify step shows its questions (FE-08).
 - **Shared vocabularies:** kind, domain area, risk and targets come from `core.spec`, so requests, benchmark labels and SkillSpecs always agree.
@@ -179,8 +236,8 @@ Prompt `analysis/request` **v1**, model `openrouter/anthropic/claude-sonnet-5.5`
   - **Follow-up, not fixed yet:** find out which validation rules fail.
   - The gateway already sends the output schema as `response_format`.
   - **Diagnostics are now in place (review F4):** every invalid attempt's call record has `invalid_fields`, e.g. `["summary:string_too_long"]`: the field path and the error type, never the value. The 2026-11-02 records predate this, so they don't say which rule failed.
-  - **Next:** the next live AI-05 run reads `invalid_fields` from its call records. The prompt fix (for example, stating the length limits) is decided from that, and the gate is re-run before it ships.
-  - **The prompt stays at v1** until then, because the gate's 92/95/96% was measured on v1.
+  - **Read in E12 (28 Nov, v3):** 14 of 114 gate calls were invalid, all `summary:string_too_long`, and the one repair call fixed each of them. No prompt change was made for it.
+  - **The prompt has been v3 since 25 Nov.** v1's gate result no longer holds on the reviewed labels; see "Status" at the top.
 
 ## Safety screening (AI-06)
 

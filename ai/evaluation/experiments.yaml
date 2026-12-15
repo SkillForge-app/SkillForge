@@ -888,6 +888,8 @@ experiments:
       - "Fixture passages, not the real retriever: run with SKILLFORGE_RETRIEVER=fake, so the passages are tests/fixtures/knowledge/passages.yaml 1.1.0 (the FakeRetriever; the report names it and its sha256). DE's knowledge store does not hold the seed domains yet; a real-retriever seed run follows once it does."
       - "Spot-check: the AI Lead judged all 10 sampled claims (seed 20261119) supported, recorded with review-spot-check on 2026-11-30 (human_review). The bar, 9 of 10, was fixed before the run."
       - "Weakly supported (support below 0.67): 25 of 195 claims (13%), reported, not gated."
+  # E16 (AI-05 part B: a new prompt version and a fresh gate): NOT RUN, closed by decision on
+  # 14 Dec 2026. No report, so no entry; see docs/ai/experiments.md, E16.
   - id: E17:architect-dev-pilot-2026-11-30
     experiment: E17
     task: AI-20

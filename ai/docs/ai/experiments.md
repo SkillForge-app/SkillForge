@@ -195,6 +195,14 @@ cd ai
 - **Re-scored** from the tracked id-only runs (`runs/20261129T230224Z`, `runs/20261129T230704Z`): every set metric, the knowledge metrics, the writer counts and both verdicts match. The spot-check is the AI Lead's recorded review (`human_review`), a judgement taken from the report, not a metric.
 - **Recorded at** ab90f19, the code both runs ran at.
 
+### E16, AI-05 part B: not run
+- **Not run, closed by decision, 14 Dec 2026** (Ziad). There's no report, no model call and no cost, so there's no registry entry: every entry needs a committed report.
+- **What it would have been:** AI-05's next attempt after E12, a new prompt version for the task → role kind errors, with its own dev runs and a gate.
+- **Why it isn't run:**
+  - E7, E8 and E12 have already used this gate set, so a fair gate would need a fresh, unseen set.
+  - Writing and labelling one is out of scope for this project.
+- **Where AI-05 stands:** closed with its done-when not met, and E12's v3 ships. See `docs/ai/request-analyzer.md`, "Status".
+
 ### E17, AI-20 cost and latency per skill (live)
 **Target, fixed by the AI Lead before any AI-20 run:** cost per skill median at most $0.08 and p95 at most $0.15; latency per skill p95 at most 75 s (request text to written skill, without the time a user takes to answer questions).
 **Run rule, decided before Run A and Run B** (an `md_addendum` in both reports): Run A runs end to end for the as-shipped baseline and each skill's analyze step; Run B runs in labels mode, exactly E15's setup, as the AI-12/AI-13 re-gate for the writers on Haiku. AI-20's cost per skill = Run B's design and writers + Run A's analyze step for the same skill; latency the same way.
