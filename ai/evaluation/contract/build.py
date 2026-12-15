@@ -256,8 +256,10 @@ async def pipeline_examples() -> Files:
 class _HarnessGateway:
     """Fake answer and judge models: the with-skill answer passes every rubric item, the
     without-skill answer only the non-critical ones. `fail_request` makes the with-skill answer
-    for that request raise LLMUnavailable (a provider outage). Each answer is logged as answered
-    by the role's configured model, so the examples show `answered_by` as a real run does."""
+    for that request raise LLMUnavailable (a provider outage), logged as an error call the way the
+    real gateway logs a failed provider call, so `usage.errors` matches `metrics.errors`. Each
+    answer is logged as answered by the role's configured model, so the examples show
+    `answered_by` as a real run does."""
 
     def __init__(self, benchmark: SkillBenchmark, fail_request: str | None = None) -> None:
         self.critical = {item.id for item in benchmark.rubric if item.critical}
@@ -276,7 +278,9 @@ class _HarnessGateway:
         if prompt_id == harness.ANSWER_PROMPT:
             with_skill = bool(inputs["skill_instructions"])
             if with_skill and inputs["request"] == self.fail_request:
-                raise LLMUnavailable("simulated outage")
+                error = LLMUnavailable("simulated outage")
+                self._log(prompt_id, model_role, error)
+                raise error
             arm = "with the skill" if with_skill else "without the skill"
             result = GeneratedAnswer(answer=f"Fake answer {arm}.")
         else:
@@ -293,6 +297,11 @@ class _HarnessGateway:
                     ]
                 }
             )
+        self._log(prompt_id, model_role)
+        return output_model.model_validate_json(result.model_dump_json())
+
+    @staticmethod
+    def _log(prompt_id: str, model_role: str | None, error: Exception | None = None) -> None:
         prompt = load_prompt(prompt_id)
         role = model_role or prompt.meta.model_role
         log_call(
@@ -305,10 +314,10 @@ class _HarnessGateway:
                 model=load_config().role(role).model,
                 cost_usd=0.0,
                 latency_ms=0.0,
-                status="ok",
+                status="error" if error else "ok",
+                error_type=type(error).__name__ if error else None,
             )
         )
-        return output_model.model_validate_json(result.model_dump_json())
 
     async def embed(
         self, texts: Sequence[str], *, model_role: str = "embedding"
