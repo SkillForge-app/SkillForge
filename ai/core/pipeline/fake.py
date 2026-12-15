@@ -5,7 +5,9 @@
     fake.set("analyze", "blocked", user_message="We can't create this skill. ...")
 
 By default it returns the example AnalyzedRequests and SkillSpecs from ai/examples/, and emits
-the same progress events as the real pipeline. Every call is recorded in `fake.calls`.
+the same progress events as the real pipeline. Like the real one, the default analysis holds the
+request it was given: analyze's is the text (stripped), clarify's keeps the analyzed request's.
+Every call is recorded in `fake.calls`.
 It applies the real input rules first (interface.py): blank or over-4000-character text, or
 answers to questions that weren't asked, give `failed` / "invalid_request" whatever is scripted.
 """
@@ -93,7 +95,7 @@ class FakePipeline:
         )
         if script and script.status == "needs_input" and script.value is None:
             default = _unanswered(default)
-        return self._answer("analyze", default)
+        return self._answer("analyze", _with_request(default, text))
 
     async def clarify(
         self, analyzed: AnalyzedRequest, answers: Sequence[Answer]
@@ -102,7 +104,9 @@ class FakePipeline:
         _, invalid = prepare_answers(analyzed, answers)
         if invalid is not None:
             return invalid
-        return self._answer("clarify", example_request("marketing-strategist"))
+        return self._answer(
+            "clarify", _with_request(example_request("marketing-strategist"), analyzed.request)
+        )
 
     async def design(
         self,
@@ -136,4 +140,12 @@ def _unanswered(analyzed: AnalyzedRequest) -> AnalyzedRequest:
     """The clarified example, turned back into its first-pass form (questions, no answers)."""
     data = analyzed.model_dump(mode="json")
     data.update(needs_clarification=True, answers=[])
+    return AnalyzedRequest.model_validate(data)
+
+
+def _with_request(analyzed: AnalyzedRequest, text: str) -> AnalyzedRequest:
+    """The example with `request` set to the text the caller gave, validated (so stripped) as
+    the real analyzer's is: Backend refuses an analysis whose request isn't the one it sent."""
+    data = analyzed.model_dump(mode="json")
+    data.update(request=text)
     return AnalyzedRequest.model_validate(data)
