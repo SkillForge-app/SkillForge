@@ -9,7 +9,7 @@ from core.agents.spec_draft import as_cited_response
 from core.analysis import RequestBlocked, SpecRejected
 from core.feedback.types import PrioritiesFile, Priority
 from core.knowledge import check_spec
-from core.llm import FakeGateway, use_fake
+from core.llm import FakeGateway, get_gateway, use_fake
 from core.optimizer.candidate import CandidateValidationError, validate_candidate
 from core.optimizer.generate import (
     PROMPT_ID,
@@ -262,3 +262,35 @@ def test_candidate_rejects_weakening_an_existing_must_guardrail() -> None:
         validate_candidate(original, candidate_data)
 
     assert any(issue.code == "must_guardrail_weakened" for issue in error.value.issues)
+
+
+@pytest.mark.parametrize("area", ["procedure_detail", "unspecified", "trigger_wording"])
+async def test_generate_candidate_end_to_end_on_the_default_fake_fixtures(area: str) -> None:
+    """Fake mode as Backend's BE-22 worker runs it: the gateway is built from
+    SKILLFORGE_LLM_BACKEND=fake (set by conftest), with nothing registered, so the answers come
+    from tests/fixtures/llm/optimizer/revise.json and analysis/safety.json."""
+    gateway = get_gateway()
+    assert isinstance(gateway, FakeGateway)
+    original = example_spec("ai-engineer")
+    item = work_item(area)
+    analysis = None
+    if item.needs_benchmark_analysis:
+        analysis = "Failure evidence: 2 of 4 answers skipped the evaluation step"
+
+    result = await generate_candidate(original, item, benchmark_analysis=analysis)
+
+    candidate = result.spec
+    assert result.safety.verdict == "allow"
+    assert candidate != original
+    assert [len(p.steps) for p in candidate.procedures] == [
+        len(original.procedures[0].steps) + 1,
+        len(original.procedures[1].steps) + 1,
+        len(original.procedures[2].steps),
+    ]
+    assert candidate.spec_version == original.spec_version
+    assert candidate.skill == original.skill
+    assert candidate.targets == original.targets
+    assert candidate.guardrails == original.guardrails
+    assert candidate.knowledge == original.knowledge
+    assert candidate.sources == original.sources
+    assert [call.prompt_id for call in gateway.calls] == [PROMPT_ID, "analysis/safety"]
