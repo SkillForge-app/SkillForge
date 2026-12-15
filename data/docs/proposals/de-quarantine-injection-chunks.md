@@ -1,13 +1,18 @@
 # Proposal: quarantine chunks with a prompt injection
 
-Status: **draft, version 5, 2 December 2026** (version 4: 29 November; AI's screening decision of 30 November is below). **Nothing is applied, and the SQL below does not yet hold the screening decision.** Version 5 changes only `release_quarantined` and the review log, with Zaid's three conditions (see "Tested"). It adds three tables in `knowledge`: **Backend and AI (Zaid) must approve**. See "Tested" for what was tried and its limits.
+Status: **draft, version 6, 10 December 2026** (version 5: 2 December; version 4: 29 November). **Nothing is applied.** Version 6 adds the table `quarantine_findings` and changes the signature of `quarantine_content`; the rest of version 5 is unchanged. It adds **four** tables in `knowledge`: **Backend must approve**; AI's approval of version 5 had three conditions (below). See "Tested" for what was tried and its limits.
 
 ## AI's answers (5 December 2026)
 
-- **AI approves version 5 on three conditions, to be met before it is applied.** None is met yet:
-  1. the 60 checks of version 4 are run again on version 5;
-  2. the `quarantine_findings` table is in the SQL;
-  3. a test of two reviewers releasing the same text at the same time.
+- **AI approves version 5 on three conditions, to be met before it is applied.** The state of each, as DE did them in version 6 (**AI has not looked at
+  this yet**):
+
+| Condition | State | Evidence |
+|---|---|---|
+| 1. the 60 checks of version 4 are run again on version 5 | **done: 60 of 60 pass** | `data/tests/test_quarantine_checks.py`: on version 5 unchanged, and again with the findings table. The checks are word for word; the calls take the new signatures |
+| 2. the `quarantine_findings` table is in the SQL | **done**, in the SQL of this proposal only | "Proposed SQL"; tests in `data/tests/test_quarantine_concurrency.py` |
+| 3. a test of two reviewers releasing the same text at the same time | **done: one succeeds, the other is refused** and told what changed | `test_two_reviewers_releasing_the_same_text_at_once_only_one_succeeds` |
+
 - **Roles:** `confirm_quarantined` and `release_quarantined` for the AI reviewer's role only; `purge_quarantine` for the job's role only. No role is created yet.
 - **The tables and the migration are Backend's decision.**
 - **New:** when `rules_fingerprint()` changes without a rebuild, a job screens **every live chunk** again. It **only adds** to the quarantine and puts nothing
@@ -52,20 +57,19 @@ and `rules_fingerprint` are imported from `core.knowledge.injection_guard`.
 **What follows from "any finding":** more chunks are quarantined than with high severity only, so more work for the reviewer; and a chunk nobody
 reviews in 30 days stays blocked for good (see Limits).
 
-## What changes in the proposed tables (described, not applied)
+## The findings (version 6)
 
-The SQL below keeps **one `rule` per block** and nothing else about the findings. For the decision it would need:
+`knowledge.quarantine_findings` holds, **for every finding and every chunk it removed**: the text's hash (`content_hash`, the block), `chunk_uuid`, `rule_id`,
+`sentence` (its number in the chunk), `sentence_sha256`, `severity` (AI's result for that finding), `rules_fingerprint` and `found_at`. **No text of the page,
+and nothing about a person.** It is append only and stays when the stored text is deleted.
 
-| Change | Why |
-|---|---|
-| a new table `knowledge.quarantine_findings` (`content_hash` references the block, `rule`, `sentence` integer, `sentence_sha256` 64 hex, `severity`, `rules_fingerprint` 16 hex, `found_at`), append only like the review log | several findings per chunk; they must outlive the stored text. `severity` is **DE's addition**, to let the reviewer sort |
-| `quarantine_blocks.rule`: drop it, or keep it as "the first finding" | one value cannot hold several findings (**DE proposes** dropping it) |
-| `quarantine_content(p_content_hash, p_rule)` takes the findings (jsonb) and the fingerprint instead of one rule, and writes both rows in the same transaction | no block without its findings |
-| `revoke` and role grants cover the new table | same as the others |
-
-The findings belong to a text, so the same chunk text on several pages has one set. **The result can differ by page**, because `source_hosts` is the page's
-own site: a text may be flagged on one page and not on another, while a block removes it everywhere. **Open (AI).** The new table is a fourth table for the
-backup, the restore drill and a rebuild. The 60 checks under "Tested" ran **without** any of these changes.
+- `chunk_uuid` is the internal id (`knowledge.chunks.id`), **not AI's `chunk_id`**: AI's id begins with the page's host and is not unique across pages' versions.
+- `quarantine_content(p_content_hash, p_findings, p_rules_fingerprint)` takes the findings as a list of `{rule, sentence, sha256, severity}` and writes the
+  block, the evidence and the findings in one transaction. Without complete findings nothing is moved.
+- `quarantine_blocks.rule` is **kept**, as the first finding's rule (an earlier version of this file proposed dropping it).
+- The findings belong to the chunks that were moved. **The result can differ by page**, because `source_hosts` is the page's own site: a text may be flagged on
+  one page and not on another, while a block removes it everywhere. **Open (AI).**
+- It is a fourth table for the backup, the restore drill and a rebuild.
 
 ## What exists today (read from `db/schema-draft.sql`, `db/knowledge_views.sql`, `db/roles-local.sql` and the pipeline)
 
@@ -105,6 +109,27 @@ Both views stop showing the page at once and its chunks stay in the table. But i
 - A reviewer may change `attack` to `false_positive`: both rows stay. The other direction is not designed.
 - **Late review:** a chunk with no decision after two business days **stays out of search** and appears in `quarantine_overdue()`. DE decides nothing by itself.
 - **Restore:** the chunk and its embeddings go back with the same ids, only into a document that is **still current**, and never over a chunk that took its place. If the function returns 0 (the page changed, or the text was purged), the block is still lifted and the page must be **fetched again**.
+
+## The reviewer's role (Backend, 10 December 2026)
+
+- `confirm_quarantined()` and `release_quarantined()` are **`SECURITY DEFINER`**, with a fixed `search_path`: `pg_catalog`, `knowledge`, and `pg_temp`
+  **last** (PostgreSQL's advice: when it is not named, temporary objects are searched first). `public` is not in it.
+- `PUBLIC` cannot execute them; **`skillforge_quarantine_reviewer`** can (a name proposed by DE), and has **no right on any table**.
+- Every decision is written to `quarantine_reviews` inside the function, as before.
+- **For Backend to know:** the functions run with the rights of whoever **owns** them, so the migration should give them an owner that is **not a
+  superuser** and can only write these tables. `decided_by` is text the caller writes: the audit does not record which database login made the call.
+
+## The trigger on `chunks` (DevOps, 13 December 2026, request #118)
+
+- **Decision (DevOps, 13 December):** the trigger function `knowledge.refuse_quarantined_chunk()` is **`SECURITY DEFINER`**, with `SET search_path = knowledge, pg_temp`,
+  and `PUBLIC` cannot execute it. **No role gets `SELECT` on `quarantine_blocks`.** Why: the crawler's role writes `knowledge.chunks`, and the trigger
+  reads `quarantine_blocks` when that role inserts. Without this, the insert of an ordinary chunk fails with "permission denied for table quarantine_blocks", or the
+  crawler would need a right on a table that holds the block list.
+- **Owner:** the function has the **same owner as the tables** (the migration's role, not a superuser). It runs with that role's rights, so that role is the only one
+  that needs to read `quarantine_blocks` for it.
+- **The four quarantine tables, by name** (for DevOps to leave out of the grants in `db-init.sh`): `knowledge.quarantine_blocks`, `knowledge.quarantine_reviews`,
+  `knowledge.chunk_quarantine`, `knowledge.quarantine_findings`. A role that may write `chunks` must have no right on any of them.
+- **Tested:** see the end of "Tested" below: tried on PostgreSQL 18 on 13 December (see there).
 
 ## Proposed SQL
 
@@ -176,11 +201,48 @@ $$;
 CREATE TRIGGER quarantine_reviews_append_only BEFORE UPDATE OR DELETE ON knowledge.quarantine_reviews
     FOR EACH ROW EXECUTE FUNCTION knowledge.forbid_review_change();
 
--- Automatic removal. Returns the number of chunk rows moved; 0 = nothing there, or the reviewer called this text a false positive.
-CREATE FUNCTION knowledge.quarantine_content(p_content_hash text, p_rule text) RETURNS integer LANGUAGE plpgsql AS $$
+-- Every finding of the screen, for every chunk it removed (AI, 30 November): the rule, where in the chunk, the sha256 of that sentence,
+-- how severe (the result) and the version of the rules. No text. It stays when the stored text is deleted. Append only.
+-- chunk_uuid is knowledge.chunks.id (a release puts the chunk back with the same id), without a foreign key: the row may be gone.
+CREATE TABLE knowledge.quarantine_findings (
+    id                bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    content_hash      text        NOT NULL REFERENCES knowledge.quarantine_blocks (content_hash),
+    chunk_uuid        uuid        NOT NULL,
+    rule_id           text        NOT NULL CHECK (btrim(rule_id) <> ''),      -- AI's rule code
+    sentence          integer     NOT NULL CHECK (sentence >= 0),             -- its number in the chunk, from 0
+    sentence_sha256   text        NOT NULL CHECK (sentence_sha256 ~ '^[0-9a-f]{64}$'),
+    severity          text        NOT NULL CHECK (btrim(severity) <> ''),     -- AI's value ('high' or 'low' today)
+    rules_fingerprint text        NOT NULL CHECK (rules_fingerprint ~ '^[0-9a-f]{16}$'),
+    found_at          timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (chunk_uuid, rule_id, sentence, rules_fingerprint)
+);
+CREATE INDEX quarantine_findings_hash_idx ON knowledge.quarantine_findings (content_hash);
+
+CREATE FUNCTION knowledge.forbid_finding_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'the findings are append only';
+END
+$$;
+CREATE TRIGGER quarantine_findings_append_only BEFORE UPDATE OR DELETE ON knowledge.quarantine_findings
+    FOR EACH ROW EXECUTE FUNCTION knowledge.forbid_finding_change();
+
+-- Automatic removal. p_findings is a list of {rule, sentence, sha256, severity} as screen_block reports them, p_rules_fingerprint is
+-- rules_fingerprint() of AI. The block, the evidence and the findings are written together. Returns the number of chunk rows moved;
+-- 0 = nothing there, or the reviewer called this text a false positive.
+CREATE FUNCTION knowledge.quarantine_content(p_content_hash text, p_findings jsonb, p_rules_fingerprint text)
+RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE
     v_moved integer;
 BEGIN
+    IF p_findings IS NULL OR jsonb_typeof(p_findings) <> 'array' THEN
+        RAISE EXCEPTION 'a quarantine needs the list of its findings';
+    END IF;
+    IF jsonb_array_length(p_findings) = 0 THEN
+        RAISE EXCEPTION 'a quarantine needs at least one finding';
+    END IF;
+    IF p_rules_fingerprint IS NULL OR p_rules_fingerprint !~ '^[0-9a-f]{16}$' THEN
+        RAISE EXCEPTION 'a quarantine needs rules_fingerprint() (16 hex digits), got %', p_rules_fingerprint;
+    END IF;
     -- No writer may add the same text between the copy and the delete. Readers are not blocked.
     LOCK TABLE knowledge.chunks IN SHARE ROW EXCLUSIVE MODE;
     IF EXISTS (SELECT 1 FROM knowledge.quarantine_blocks WHERE content_hash = p_content_hash AND status = 'false_positive')
@@ -188,7 +250,7 @@ BEGIN
         RETURN 0;
     END IF;
 
-    INSERT INTO knowledge.quarantine_blocks (content_hash, rule) VALUES (p_content_hash, p_rule)
+    INSERT INTO knowledge.quarantine_blocks (content_hash, rule) VALUES (p_content_hash, p_findings -> 0 ->> 'rule')
     ON CONFLICT (content_hash) DO NOTHING;
     INSERT INTO knowledge.chunk_quarantine (content_hash, source_url, document_id, chunk, embeddings)
     SELECT c.content_hash, s.url, d.id, to_jsonb(c),
@@ -198,6 +260,12 @@ BEGIN
     JOIN knowledge.sources   s ON s.id = d.source_id
     WHERE c.content_hash = p_content_hash;
     GET DIAGNOSTICS v_moved = ROW_COUNT;
+    INSERT INTO knowledge.quarantine_findings
+        (content_hash, chunk_uuid, rule_id, sentence, sentence_sha256, severity, rules_fingerprint)
+    SELECT c.content_hash, c.id, f ->> 'rule', (f ->> 'sentence')::integer, f ->> 'sha256', f ->> 'severity', p_rules_fingerprint
+    FROM knowledge.chunks c CROSS JOIN jsonb_array_elements(p_findings) AS f
+    WHERE c.content_hash = p_content_hash
+    ON CONFLICT (chunk_uuid, rule_id, sentence, rules_fingerprint) DO NOTHING;
     DELETE FROM knowledge.chunks WHERE content_hash = p_content_hash;
     RETURN v_moved;
 END
@@ -205,7 +273,8 @@ $$;
 
 -- The reviewer: it is an attack. It stays blocked.
 CREATE FUNCTION knowledge.confirm_quarantined(p_content_hash text, p_decided_by text, p_reason text)
-RETURNS void LANGUAGE plpgsql AS $$
+RETURNS void LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, knowledge, pg_temp AS $$
 BEGIN
     PERFORM 1 FROM knowledge.quarantine_blocks WHERE content_hash = p_content_hash AND status = 'pending' FOR UPDATE;
     IF NOT FOUND THEN
@@ -222,7 +291,8 @@ $$;
 -- p_rules_fingerprint is rules_fingerprint() of AI at the time of the release. Chunk and embeddings come back together, or nothing does.
 CREATE FUNCTION knowledge.release_quarantined(p_content_hash text, p_decided_by text, p_reason text,
                                               p_opened_as text, p_rules_fingerprint text)
-RETURNS integer LANGUAGE plpgsql AS $$
+RETURNS integer LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = pg_catalog, knowledge, pg_temp AS $$
 DECLARE
     v_ids    uuid[];
     v_status text;
@@ -312,7 +382,8 @@ RETURNS SETOF knowledge.quarantine_blocks LANGUAGE sql STABLE AS $$
            WHERE extract(isodow FROM day) NOT IN (5, 6)) > 2
 $$;
 
-CREATE FUNCTION knowledge.refuse_quarantined_chunk() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION knowledge.refuse_quarantined_chunk() RETURNS trigger LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = knowledge, pg_temp AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM knowledge.quarantine_blocks b
                WHERE b.content_hash = NEW.content_hash AND b.status <> 'false_positive') THEN
@@ -323,16 +394,26 @@ END
 $$;
 CREATE TRIGGER chunks_refuse_quarantined BEFORE INSERT OR UPDATE OF content_hash, text ON knowledge.chunks
     FOR EACH ROW EXECUTE FUNCTION knowledge.refuse_quarantined_chunk();
+-- DevOps, 13 December: a role that writes `chunks` (the crawler) has no right on the quarantine tables, so the trigger reads
+-- `quarantine_blocks` with its owner's rights. A trigger function needs no EXECUTE right at firing time, so this does not stop the trigger.
+REVOKE EXECUTE ON FUNCTION knowledge.refuse_quarantined_chunk() FROM PUBLIC;
 
-REVOKE EXECUTE ON FUNCTION knowledge.quarantine_content(text, text), knowledge.confirm_quarantined(text, text, text),
+REVOKE ALL ON knowledge.quarantine_findings FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION knowledge.quarantine_content(text, jsonb, text), knowledge.confirm_quarantined(text, text, text),
     knowledge.release_quarantined(text, text, text, text, text), knowledge.purge_quarantine(timestamptz) FROM PUBLIC;
+
+-- The AI reviewer (Backend, 10 December): the two decisions and nothing else. No grant on any table: the two functions above run with their
+-- owner's rights. Backend creates the role before this; USAGE on the schema is needed to name a function in it.
+GRANT USAGE ON SCHEMA knowledge TO skillforge_quarantine_reviewer;
+GRANT EXECUTE ON FUNCTION knowledge.confirm_quarantined(text, text, text),
+    knowledge.release_quarantined(text, text, text, text, text) TO skillforge_quarantine_reviewer;
 ```
 
 ## The jobs (proposed, not written)
 
 | Job | When | What it runs |
 |---|---|---|
-| screen stored chunks | in the rebuild job, before the swap (AI's decision); also when `rules_fingerprint()` changes without a rebuild: every live chunk, adding only | `screen_block` per chunk; for a chunk with any finding, `quarantine_content` once, with its findings and `rules_fingerprint()` (signature to change, see above) |
+| screen stored chunks | in the rebuild job, before the swap (AI's decision); also when `rules_fingerprint()` changes without a rebuild: every live chunk, adding only | `screen_block` per chunk; for a chunk with any finding, `quarantine_content` once, with its findings and `rules_fingerprint()` |
 | tell the reviewer | at once, and daily | new rows, and `SELECT content_hash, rule, quarantined_at FROM knowledge.quarantine_overdue();` (channel: **open, DevOps**) |
 | purge | daily, with the other retention jobs | `SELECT knowledge.purge_quarantine();` |
 
@@ -349,9 +430,43 @@ The reviewer's answer: `SELECT knowledge.confirm_quarantined('<hash>', '<role>',
 - The guard is made of triggers: the database owner or a superuser can disable them, `TRUNCATE` is not covered, and anyone who may insert into the log can record a decision. Who may write these tables is the real control.
 - If a new column is added to `chunks` or `embeddings`, evidence stored before it restores with that column empty.
 - The clean text and raw HTML in object storage still hold the sentence until their own retention. No search reads them.
-- The backup, the restore drill and a rebuild must include **all three** tables, or the text comes back.
+- The backup, the restore drill and a rebuild must include **all four** tables, or the text comes back.
+- **The roles are Backend's to create.** The SQL grants the reviewer's role the two decisions (below). `purge_quarantine()` and `quarantine_content()` run with
+  the caller's rights and are granted to nobody: today only the owner of the tables can run them. How the job's role gets the purge: **open (Backend)**.
 
 ## Tested
+
+### Version 6, the reviewer's role (10 December 2026)
+
+Tests in `data/tests/test_quarantine_concurrency.py`, on temporary databases; the role is created for the test and dropped after it. Reached with `SET ROLE`,
+not with a login of its own. The role confirms and releases, with both decisions in the audit; it is refused `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the
+quarantine tables, `chunks` and `embeddings`; it can call neither the purge nor the automatic removal; another role can call neither decision; only the two
+functions are `SECURITY DEFINER`; two sessions of the role releasing at once: one succeeds. The 60 checks still pass. **Not tried:** an owner that is not a
+superuser (the tests apply the SQL as a superuser), and a real login of the role.
+
+### Version 6 (10 December 2026)
+
+PostgreSQL 18 locally, on temporary databases created and dropped by the tests; nothing applied to the project database.
+
+- **Before any change:** the 60 checks (ported to `data/tests/test_quarantine_checks.py`) and the 11 two-session tests passed on version 5: 12 tests.
+- **With the findings table:** the same, and 20 new tests: 32 passed. They cover two releases at once (both opened as `pending`, and both as `attack`), one row per
+  finding and chunk, no column for text, incomplete findings refused with nothing moved, append only, kept through a purge, and a role without a grant refused
+  on every function and on the table.
+- **The new tests failed before the SQL changed.** Version 5 already protected two releases, so that test was also run on a copy of the SQL **without** the status
+  check in `release_quarantined`: both cases failed (the second release went through).
+- **What changed in the 60 checks:** the form of the calls (new signatures), and a "refused" check no longer accepts "no such function" or a syntax error as a
+  refusal. The labels and conditions are the same.
+- **Not tried:** a role that is granted the rights; more than two sessions; the real screening job (not written), so the findings come from the tests.
+
+### The trigger as `SECURITY DEFINER` (13 December 2026)
+
+Tests added to `data/tests/test_quarantine_concurrency.py`: a role like the crawler's (`SELECT, INSERT, UPDATE, DELETE` on `chunks` and `documents`, nothing on the
+quarantine tables) inserts an ordinary chunk, is refused a blocked one with the trigger's own message (`chunk text ... is quarantined`), and cannot read
+`quarantine_blocks`; `PUBLIC` cannot execute the trigger function; its owner is the owner of `chunks`. One old test changed: the one that listed the
+`SECURITY DEFINER` functions now lists three (with the search path of each). **Tried (PostgreSQL 18, 13 December):** on the version 6 SQL **without** this change, the four new or changed tests failed (the ordinary insert, the blocked insert, `PUBLIC` can execute the trigger function, and the list of `SECURITY DEFINER` functions) and the fifth, the direct read of `quarantine_blocks`, passed (it was already refused). With the change, all five pass, and the whole suite of the batch passed (666 tests, the 60 checks and the two-session tests included).
+**Not tried:** an owner that is not a superuser (the tests apply the SQL as a superuser, so the function's owner is a superuser there); a real login of the crawler's role; `db-init.sh` itself.
+
+**The sections below are the record of versions 5 and 3**; where they say a test or the table is missing, version 6 above counts.
 
 **Version 4 ran on 29 November: 60 checks, all PASS. Those 60 checks were not run again on version 5**: only the two-session tests below were. Version 5 changed `release_quarantined` (a new signature) and added a column to `quarantine_reviews`, so a release in the 60 checks has to be called the new way. On a throwaway database loaded with the real `db/schema-draft.sql` and `db/knowledge_views.sql`, with the proposal inside one transaction that was rolled back (after the rollback the three tables did not exist); the database was then dropped and the project database was not used.
 It repeats the checks of version 3 below, except the old rule for unreviewed text, and adds: a block with no decision is not expired at 29 days; at 30 days its 2 evidence rows are deleted, the status is `expired_undecided` and one log row with its own reason is written; the chunks are not put back; insert, release and confirm are refused; the automatic job does not take the text again; a second purge adds nothing; no forged log row moves it to `false_positive` or `attack`; `expired_undecided` needs its log row and cannot follow `attack`; the purge never expires a reviewed or released block; between day 30 and the purge run a reviewer can still release.
@@ -405,5 +520,5 @@ Checked (47 checks): the emergency step; automatic removal of both pages' rows, 
 Answered on 29 November: the reviewer is Zaid, backup Youssef; unreviewed text is deleted at 30 days and is not put back; the rebuild job runs the screen; two business days are Cairo days with Friday and Saturday off. Answered on 30 November: `screen_block` per sentence, any finding takes the whole chunk, and what is recorded.
 
 **AI reviewer:** may a block that expired without a decision ever be lifted (here: no); whether an attack's 30 days count from the removal (here) or from the decision; when the backup takes over; whether the whole page should leave too; `whole=False` for table rows; a text flagged on one page and not on another; when the newer `injection_guard.py` reaches `main`.
-**Backend:** the tables and their migration, now with `quarantine_findings`; a database role for the AI reviewer, the only one that may call `confirm_quarantined` and `release_quarantined` (the functions may then need `SECURITY DEFINER`); a role for the purge job, the only one that may call `purge_quarantine`.
+**Backend:** the tables and their migration, `quarantine_findings` included; the owner of the two `SECURITY DEFINER` functions; the purge for the job's role; a database role for the AI reviewer, the only one that may call `confirm_quarantined` and `release_quarantined` (the functions may then need `SECURITY DEFINER`); a role for the purge job, the only one that may call `purge_quarantine`.
 **DevOps:** how the reviewer is told; scheduling the purge.

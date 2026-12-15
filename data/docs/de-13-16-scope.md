@@ -57,7 +57,7 @@ The three parts are different work: **(1)** personal data in requests, **(2)** u
 5. A check of our **logs** for personal data: the code logs URLs (for example `crawler/run.py`, `pipeline/process.py`), and a URL can carry a name or a token in its path or query. Not checked.
 6. **Backups**: whether a deleted user's data may stay until the backup expires. `devops/backup/` on `origin/DevOps` has backup, restore and drill scripts; I did not read a deletion rule for them.
 
-**[10 Dec]** Steps below: 13.1 is done (`privacy.md`, on `main`); 13.3 got answers on 2 December; 13.5 is built (`remove-url`, on `main`) and in scope since 8 December, but not connected to the crawler by itself; 13.4 is not done for user data; 13.2 was not re-checked.
+**[10 Dec]** Steps below: 13.1 is done (`privacy.md`, on `main`); 13.3 got answers on 2 December; 13.5 is built (`remove-url`, on `main`) and in scope since 8 December, and read by the crawler and the re-fetch job by themselves since 10 December (`remove-url.md`); 13.4 is not done for user data; 13.2 was not re-checked.
 
 ### Depends on
 
