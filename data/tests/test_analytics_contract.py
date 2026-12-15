@@ -95,6 +95,12 @@ WRONG = {
     "negative duration": ("skill_request_completed", lambda e: e["properties"].update(duration_ms=-1)),
     "actor key in clear": ("skill_rated", lambda e: e.update(actor_key="jane@example.org")),
     "event name of another event": ("skill_rated", lambda e: e.update(event_name="skill_request_started")),
+    "failure code 'blocked.' (a dot and nothing after it)": ("skill_request_failed", lambda e: e["properties"].update(failure_code="blocked.")),
+    "failure code 'blocked..x' (two dots in a row)": ("skill_request_failed", lambda e: e["properties"].update(failure_code="blocked..x")),
+    "failure code 'Blocked.x' (a capital)": ("skill_request_failed", lambda e: e["properties"].update(failure_code="Blocked.x")),
+    "failure code with two dots": ("skill_request_failed", lambda e: e["properties"].update(failure_code="blocked.a.b")),
+    "failure code starting with a dot": ("skill_request_failed", lambda e: e["properties"].update(failure_code=".blocked")),
+    "failure code with a category that is too long": ("skill_request_failed", lambda e: e["properties"].update(failure_code="blocked." + "a" * 65)),
     "domain empty": ("skill_request_started", lambda e: e["properties"].update(domain="")),
     "domain only spaces": ("skill_request_started", lambda e: e["properties"].update(domain="   ")),
 }
@@ -114,3 +120,13 @@ def test_the_wrong_examples_cover_every_event():
 def test_the_domain_rule_is_the_one_of_knowledge_is_valid_domains_not_a_format(domain):
     """knowledge.is_valid_domains() only asks for a value that is not empty after btrim; it has no format such as area/sub."""
     assert not refused("skill_request_started", a("skill_request_started", lambda e: e["properties"].update(domain=domain)))
+
+
+AI_CODES = ["budget_exceeded", "deadline_exceeded", "invalid_request", "invalid_spec", "not_screened", "open_questions",
+            "provider_unavailable", "retry_later", "blocked.prompt_injection", "blocked.pii"]
+
+
+@pytest.mark.parametrize("code", [*AI_CODES, "an_unknown_code_of_the_worker"])
+def test_a_failure_code_of_ai_or_any_other_code_of_the_pattern_is_accepted(code):
+    """The list is open (the worker's and the compile's codes are Backend's): the pattern is what is checked, not a list."""
+    assert not refused("skill_request_failed", a("skill_request_failed", lambda e: e["properties"].update(failure_code=code))), code

@@ -28,8 +28,8 @@ DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboar
 | 10 | **Deletion of a user's events:** Backend computes the `actor_key` (HMAC) and deletes within **30 days** of the account's deletion. Changing the HMAC secret makes the old events anonymous (the key can no longer be recomputed). | HMAC: Backend, 2 December. The 30 days: proposed 13 December, to confirm in the PR review |
 | 11 | **`schema_version = 1`** for all five events. **Compatibility:** inside a version, only **an optional field may be added**. A rename, a removal, a type change or a new required field is a new version. | proposed 13 December, to confirm in the PR review |
 | 12 | **How the event is written** (a SQL function or a Python package) is **Backend's decision**; the contract (the events, the fields, the schemas) does not change with it. | proposed 13 December, to confirm in the PR review |
-| 13 | **`cost_usd` is a decimal string** (`"0.123456"`), not a JSON number: a number loses exactness for money (the dashboard casts it with `::numeric`). Frontend keeps it as a **string**: no conversion to `Number`, no floating point arithmetic. | Frontend agreed, 14 December. **Backend: waiting for its confirmation** |
-| 14 | **`failure_code` stays open**, with the pattern `^[a-z][a-z0-9_]{0,63}$` (a code, never an error text), **until AI and the worker send the closed list**. Only `budget_exceeded` is confirmed. Frontend shows a **general message** for any code it does not know. | Frontend, 14 December; the closed list: waiting for AI and the worker |
+| 13 | **`cost_usd` is a decimal string** (`"0.123456"`), not a JSON number: a number loses exactness for money (the dashboard casts it with `::numeric`). Frontend keeps it as a **string**: no conversion to `Number`, no floating point arithmetic. | Frontend agreed, 14 December; **AI (Zaid) agreed, 15 December. Backend: waiting for its confirmation (the only one missing)** |
+| 14 | **`failure_code` is an open code with the pattern `^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63})?$`**: a name, or a name, **one dot** and a category (`blocked.<category>`); never an error text. **The list is not closed in the schema.** AI's codes are known (below); the worker's and the compile's codes are Backend's (Abdo) and not yet sent. Frontend shows a **general message** for any code it does not know. | AI's codes: Zaid, 15 December. Frontend: 14 December. The worker's and the compile's codes: waiting for Backend |
 
 Decisions 13 and 14 were first choices of DE, inside the decisions of 13 December.
 
@@ -59,10 +59,11 @@ Decisions 13 and 14 were first choices of DE, inside the decisions of 13 Decembe
 |---|---|---|---|
 | `skill_request_started` | `backend` / `api` | empty | `request_id` uuid **req**; `platforms` array **req** (1 to 4 of the four values, no duplicate); `domain` text (one value, optional; its rule is copied from the database, see below) |
 | `skill_request_completed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `duration_ms` int ≥ 0; `cost_usd` (the whole request, LLM only; left out if the price is unknown); `input_tokens` int ≥ 0; `output_tokens` int ≥ 0; `model` text |
-| `skill_request_failed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `failure_code` code **req**; `duration_ms` int ≥ 0; `cost_usd` (only for `budget_exceeded`: what was spent until the stop) |
+| `skill_request_failed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `failure_code` code **req** (pattern of decision 14); `duration_ms` int ≥ 0; `cost_usd` (only for `budget_exceeded`: what was spent until the stop) |
 | `skill_package_downloaded` | `frontend` or `backend` / `api` | **required** | `request_id` **req** |
 | `skill_rated` | `frontend` or `backend` / `api` | **required** | `request_id` **req**; `rating` int **req**, a whole number from 1 to 5 |
 
+- **`failure_code`, the codes AI sends (Zaid, 15 December), a list of the known ones and not a closed list:** `budget_exceeded`, `deadline_exceeded`, `invalid_request`, `invalid_spec`, `not_screened`, `open_questions`, `provider_unavailable`, `retry_later`, and `blocked.<category>` (for example `blocked.prompt_injection`; the categories are AI's and can grow). The codes of the worker and of the compile step are **Backend's (Abdo), not sent yet**. The JSON Schema checks the **pattern**, not this list, so a new code needs no new version; Frontend shows a general message for a code it does not know.
 - **Names:** these five are the only names. The old names are gone: `skill_requested` is now `skill_request_started`; `skill_generated` is split into `skill_request_completed` and `skill_request_failed`; `skill_downloaded` is now `skill_package_downloaded`. `retrieval_called` and `crawl_run_finished` are **not part of this contract**: crawl health stays in `knowledge.crawl_runs` (DE-11).
 - **`rating`** is a whole number from 1 to 5. There is **no** feedback text and no flag about one: **no payload may carry personal data, the user's own text, or written feedback.**
 - **`cost_usd`** is the cost of the **LLM model calls only**, once per request, in **USD with 6 decimals**. It is not a cost per platform. Total model spend = the cost of the completed requests **plus** the cost of the `budget_exceeded` failures. Budget (AI): 1.50 USD per skill; when it is used up, the answer is `budget_exceeded`.
@@ -214,7 +215,7 @@ An event with a wrong clock lands in the default partition, so a real dashboard 
 2. Where do events go: your service inserts into `analytics.events` (a role with `INSERT` only), or into a queue that a DE job reads? Which database role do the API and the worker use?
 3. A new schema `analytics` in the shared database: acceptable? Who owns migrations (which tool) and who runs the monthly partition job and the 13-month drop?
 4. Is `internal_user_id` neither an email nor a username? How is the HMAC secret rotated (a rotation makes old events anonymous: decision 10)?
-5. `failure_code`: what is the **closed list** of codes (only `budget_exceeded` is confirmed)? AI and the worker send it (decision 14). Do you confirm `cost_usd` as a decimal string (decision 13)?
+5. `failure_code`: what are the codes of **the worker and of the compile step** (AI's are in "The five events")? Do you confirm `cost_usd` as a decimal string (decision 13)? You are the only one who has not.
 6. Do you already log requests and costs somewhere? Two sources give two answers to the same question.
 
 **Frontend:**

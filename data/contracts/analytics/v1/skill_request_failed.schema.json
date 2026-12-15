@@ -59,8 +59,8 @@
         },
         "failure_code": {
           "type": "string",
-          "pattern": "^[a-z][a-z0-9_]{0,63}$",
-          "description": "A code, never an error text. Known value: budget_exceeded. The closed list is an open question."
+          "pattern": "^[a-z][a-z0-9_]{0,63}(\\.[a-z][a-z0-9_]{0,63})?$",
+          "description": "A code, never an error text: a name, or a name, one dot and a category (blocked.<category>). The list is open: Frontend shows a general message for an unknown code."
         },
         "duration_ms": {
           "type": "integer",
