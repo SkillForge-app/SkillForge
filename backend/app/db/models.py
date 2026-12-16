@@ -913,3 +913,33 @@ class CompilationPackage(Base):
             name="chk_packages_checksum",
         ),
     )
+
+
+class PackageDeletionReport(Base):
+    """Durable record of a package deletion attempt."""
+
+    __tablename__ = "package_deletion_reports"
+
+    __table_args__ = (
+        CheckConstraint(
+            "result IN ('deleted', 'failed')",
+            name="chk_package_deletion_report_result",
+        ),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        primary_key=True,
+    )
+    package_id: Mapped[UUID] = mapped_column(
+        ForeignKey("packages.id"),
+        nullable=False,
+    )
+    result: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+    reported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    )
