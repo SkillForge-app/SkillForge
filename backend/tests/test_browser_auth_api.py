@@ -107,6 +107,8 @@ def test_browser_session_api():
 def test_real_browser_auth_routes(monkeypatch):
     from backend.app.api.routes import auth
     from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "JWT_SECRET_KEY", "test-only-key-" * 4)
     from backend.app.db.models import User
     from backend.app.db.session import get_db
     from backend.app.schemas.auth import AuthResponse
