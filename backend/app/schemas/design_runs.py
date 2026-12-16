@@ -8,6 +8,7 @@ from pydantic import (
     Field,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 
 from backend.app.spec.models import Target
@@ -17,6 +18,7 @@ DesignRunStatus = Literal[
     "queued",
     "running",
     "needs_input",
+    "awaiting_decision",
     "completed",
     "blocked",
     "retry_later",
@@ -59,6 +61,7 @@ def _default_targets() -> list[Target]:
 class DesignRunCreate(BaseModel):
     project_id: UUID
     request: RequestText
+    gap_check_enabled: bool = False
 
     targets: Annotated[
         list[Target],
@@ -133,7 +136,54 @@ class IssueRecord(BaseModel):
     severity: Literal["error", "warning"] = "error"
 
 
+class GapMatchResponse(BaseModel):
+    skill_id: UUID
+    version_id: UUID
+    skill: dict[str, Any]
+    score: float = Field(ge=-1, le=1)
+    version_number: int | None = None
+    spec: dict[str, Any] | None = None
+
+
+class GapCheckResponse(BaseModel):
+    verdict: Literal["exists", "similar", "new"]
+    matches: list[GapMatchResponse]
+    exists_threshold: float
+    similar_threshold: float
+    model: str
+    settings_version: str
+
+
+class GapDecisionRequest(BaseModel):
+    action: Literal["use_existing", "customize", "generate"]
+    skill_id: UUID | None = None
+    version_id: UUID | None = None
+    spec: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def validate_decision(self) -> "GapDecisionRequest":
+        if self.action == "generate":
+            if any(
+                value is not None
+                for value in (self.skill_id, self.version_id, self.spec)
+            ):
+                raise ValueError("Generate does not require a source")
+        else:
+            if self.skill_id is None or self.version_id is None:
+                raise ValueError("Skill and version are required")
+
+            if self.action == "customize" and not self.spec:
+                raise ValueError("Customized spec is required")
+
+            if self.action == "use_existing" and self.spec is not None:
+                raise ValueError("Use Existing cannot modify the spec")
+
+        return self
+
+
 class DesignRunResponse(BaseModel):
+    gap_check_enabled: bool = False
+    gap_decision: dict[str, Any] | None = None
     id: UUID
     project_id: UUID
     status: DesignRunStatus

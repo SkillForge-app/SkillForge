@@ -70,6 +70,7 @@ def create_run(
     initial_usage: dict[str, Any] | None = None,
     safety_conditions: Sequence[str] = (),
     analyzed: dict[str, Any] | None = None,
+    gap_check_enabled: bool = False,
     initial_status: str = "queued",
     initial_step: str | None = None,
 ) -> DesignRun:
@@ -78,6 +79,7 @@ def create_run(
         request_text=request_text,
         selected_targets=list(targets),
         status=initial_status,
+        gap_check_enabled=gap_check_enabled,
         step=initial_step,
         analyzed=analyzed,
         queue_job_id=(

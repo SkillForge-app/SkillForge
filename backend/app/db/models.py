@@ -245,6 +245,19 @@ class DesignRun(Base):
 
     __tablename__ = "design_runs"
 
+    gap_check_enabled: Mapped[bool] = mapped_column(
+        nullable=False,
+        server_default=text("false"),
+    )
+    gap_result: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+    gap_decision: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+
     safety_conditions: Mapped[list[str]] = mapped_column(
         JSONB,
         nullable=False,
@@ -300,7 +313,7 @@ class DesignRun(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('queued', 'running', 'needs_input', 'completed', "
+            "status IN ('queued', 'running', 'needs_input', 'awaiting_decision', 'completed', "
             "'blocked', 'retry_later', 'failed')",
             name="chk_design_run_status",
         ),

@@ -1,3 +1,14 @@
+from typing import Any
+import os
+
+from backend.app.schemas.design_runs import GapDecisionRequest
+from backend.app.pipeline.spec_safety_adapter import ensure_manual_spec_safe
+from backend.app.services.design_runs import add_spec_version, existing_skill_names
+from backend.app.spec.validator import validate_spec
+
+from backend.app.services.gap_checks import prepare_gap_check
+from backend.app.schemas.design_runs import GapCheckResponse
+from backend.app.db.models import Skill, SkillVersion
 from backend.app.core.session_dependencies import load_browser_session
 from backend.app.queues import redis_connection as session_redis
 import logging
@@ -100,6 +111,8 @@ def _response(db: Session, run: DesignRun) -> DesignRunResponse:
 
     return DesignRunResponse(
         id=run.id,
+        gap_check_enabled=run.gap_check_enabled,
+        gap_decision=run.gap_decision,
         project_id=run.project_id,
         status=TypeAdapter(DesignRunStatus).validate_python(run.status),
         step=run.step,
@@ -199,12 +212,22 @@ def create_design_run(
         initial_usage=outcome.usage,
         safety_conditions=analyzed["safety"]["conditions"],
         analyzed=analyzed,
-        initial_status="needs_input" if waiting else "queued",
+        gap_check_enabled=payload.gap_check_enabled,
+        initial_status=(
+            "needs_input" if waiting else
+            "awaiting_decision" if payload.gap_check_enabled else
+            "queued"
+        ),
         initial_step="analyze" if waiting else "design",
     )
 
     if waiting:
         return _response(db, run)
+
+    if run.gap_check_enabled:
+        prepare_gap_check(db, run, pipeline)
+        return _response(db, run)
+
 
     try:
         skills_queue.enqueue(
@@ -420,6 +443,14 @@ def answer_design_run(
     run.safety_conditions = conditions
     run.step = "design"
 
+    if run.gap_check_enabled:
+        run.status = "awaiting_decision"
+        run.queue_job_id = None
+        db.commit()
+        prepare_gap_check(db, run, pipeline)
+        return _response(db, run)
+
+
     queue_job_id = str(uuid4())
 
     if not claim_for_answers(db, run_id, queue_job_id):
@@ -583,3 +614,234 @@ def design_run_events(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.get(
+    "/design-runs/{run_id}/gap-check",
+    response_model=GapCheckResponse,
+    responses={
+        404: {"description": "Design run not found"},
+        409: {"description": "Gap check unavailable for this run"},
+        503: {"description": "Gap check service unavailable"},
+    },
+)
+def get_gap_check(
+    run_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> GapCheckResponse:
+    run = _get_run(db, run_id, user)
+
+    if not run.gap_check_enabled:
+        raise HTTPException(409, "Gap check is not enabled")
+
+    if run.gap_result is None:
+        if run.error_code == "gap_check_unavailable":
+            raise HTTPException(503, "Gap check unavailable")
+        raise HTTPException(409, "Gap check is not ready")
+
+    result = GapCheckResponse.model_validate(run.gap_result)
+
+    for match in result.matches:
+        available = (
+            db.query(SkillVersion)
+            .join(Skill, Skill.id == SkillVersion.skill_id)
+            .filter(
+                Skill.id == match.skill_id,
+                SkillVersion.id == match.version_id,
+                Skill.is_public.is_(True),
+                Skill.taken_down_at.is_(None),
+            )
+            .first()
+        )
+        if available is None:
+            raise HTTPException(409, "Gap check result is stale")
+
+        match.version_number = available.version_number
+        match.spec = available.spec_data
+
+    return result
+
+
+def _record_gap_usage(
+    run: DesignRun, usage: dict[str, Any]
+) -> None:
+    combined = dict(run.usage or {})
+    for key in (
+        "calls",
+        "input_tokens",
+        "output_tokens",
+        "cost_usd",
+    ):
+        combined[key] = combined.get(key, 0) + usage.get(key, 0)
+    run.usage = combined
+
+
+@router.post(
+    "/design-runs/{run_id}/decision",
+    response_model=DesignRunResponse,
+    status_code=202,
+    responses={
+        404: {"description": "Design run not found"},
+        409: {"description": "Decision not available"},
+        422: {"description": "Invalid decision or unsafe spec"},
+        429: {"description": "Budget or quota exceeded"},
+        503: {"description": "Service unavailable"},
+    },
+)
+def submit_gap_decision(
+    run_id: UUID,
+    payload: GapDecisionRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> DesignRunResponse:
+    run = _get_run(db, run_id, user)
+    db.refresh(run, with_for_update=True)
+
+    if (
+        not run.gap_check_enabled
+        or run.status != "awaiting_decision"
+    ):
+        raise HTTPException(409, "Run is not awaiting a decision")
+
+    enforce_user_quota(user.id)
+
+    try:
+        safety_metadata = load_test_metadata()
+    except UnsafeLoadTestEnvironment:
+        raise HTTPException(503, "Unsafe load testing configuration") from None
+
+    decision = payload.model_dump(
+        mode="json",
+        exclude={"spec"},
+        exclude_none=True,
+    )
+
+    if payload.action == "generate":
+        previous_error = run.error_code
+        previous_message = run.user_message
+        previous_step = run.step
+
+        run.gap_decision = decision
+        run.status = "queued"
+        run.step = "design"
+        run.error_code = None
+        run.user_message = None
+        run.queue_job_id = str(uuid4())
+        run.updated_at = datetime.now(timezone.utc)
+
+        db.commit()
+        db.refresh(run)
+
+        try:
+            skills_queue.enqueue(
+                "backend.app.services.design_runs.execute_start_job",
+                str(run.id),
+                job_id=run.queue_job_id,
+                job_timeout=settings.DESIGN_JOB_TIMEOUT_SECONDS,
+                meta={
+                    "trace_context": capture_trace_context(),
+                    **safety_metadata,
+                },
+                on_failure=handle_queue_failure,
+            )
+        except Exception as exc:
+            run.status = "awaiting_decision"
+            run.step = previous_step
+            run.queue_job_id = None
+            run.gap_decision = None
+            run.error_code = previous_error
+            run.user_message = previous_message
+            db.commit()
+            raise HTTPException(503, QUEUE_ERROR_MESSAGE) from exc
+
+        return _response(db, run)
+
+    if run.gap_result is None:
+        raise HTTPException(409, "No available registry match")
+
+    result = GapCheckResponse.model_validate(run.gap_result)
+
+    if not any(
+        item.skill_id == payload.skill_id
+        and item.version_id == payload.version_id
+        for item in result.matches
+    ):
+        raise HTTPException(422, "Selected version is not a match")
+
+    source = (
+        db.query(SkillVersion)
+        .join(Skill, Skill.id == SkillVersion.skill_id)
+        .filter(
+            Skill.id == payload.skill_id,
+            SkillVersion.id == payload.version_id,
+            Skill.is_public.is_(True),
+            Skill.taken_down_at.is_(None),
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+
+    if source is None:
+        raise HTTPException(409, "Selected version is no longer available")
+
+    if os.getenv(
+        "SKILLFORGE_PIPELINE", "real"
+    ).strip().lower() != "real":
+        raise HTTPException(503, "Manual spec screening unavailable in fake mode")
+
+    selected_spec = (
+        source.spec_data
+        if payload.action == "use_existing"
+        else payload.spec
+    )
+
+    if selected_spec is None:
+        raise HTTPException(422, "Missing skill specification")
+
+    validation = validate_spec(selected_spec)
+
+    if not validation.ok or validation.spec is None:
+        raise HTTPException(422, "Invalid skill specification")
+
+    normalized = validation.spec.model_dump(mode="json")
+    names = existing_skill_names(db, run.project_id)
+
+    if payload.action == "use_existing":
+        original_name = normalized["skill"]["name"]
+        names = [name for name in names if name != original_name]
+
+    try:
+        screening = ensure_manual_spec_safe(
+            normalized,
+            existing_names=names,
+            skill_id=str(run.id),
+            spent_usd=float((run.usage or {}).get("cost_usd", 0)),
+        )
+
+    except ScreeningRejected as exc:
+        _record_gap_usage(run, exc.usage)
+        db.commit()
+        raise
+
+    _record_gap_usage(run, screening.get("usage", {}))
+
+    version = add_spec_version(
+        db,
+        run.project_id,
+        normalized,
+    )
+
+    run.spec_version_id = version.id
+    run.gap_decision = decision
+    run.status = "completed"
+    run.step = "gap_check"
+    run.error_code = None
+    run.user_message = None
+    run.updated_at = datetime.now(timezone.utc)
+    run.completed_at = run.updated_at
+
+    db.commit()
+    db.refresh(run)
+
+    return _response(db, run)
