@@ -122,11 +122,27 @@ def test_the_domain_rule_is_the_one_of_knowledge_is_valid_domains_not_a_format(d
     assert not refused("skill_request_started", a("skill_request_started", lambda e: e["properties"].update(domain=domain)))
 
 
-AI_CODES = ["budget_exceeded", "deadline_exceeded", "invalid_request", "invalid_spec", "not_screened", "open_questions",
-            "provider_unavailable", "retry_later", "blocked.prompt_injection", "blocked.pii"]
+KNOWN_CODES = [
+    # worker (Backend, 17 December); open_questions, invalid_spec, provider_unavailable, budget_exceeded and deadline_exceeded are also AI's
+    "queue_unavailable", "worker_failure", "pipeline_initialization_failed", "internal_error", "gap_check_unavailable", "clarification_loop",
+    "missing_safety_clearance", "safety_clearance_mismatch", "missing_analysis", "open_questions", "empty_result", "invalid_spec",
+    "description_refused", "provider_unavailable", "budget_exceeded", "deadline_exceeded", "job_timeout",
+    # compiler (proposed by Backend)
+    "compile_timeout", "compile_dependency_unavailable", "package_storage_unavailable", "package_creation_or_storage_failed",
+    "compile_failure", "executor_failure",
+    # AI only
+    "invalid_request", "not_screened", "retry_later", "blocked.prompt_injection",
+]
 
 
-@pytest.mark.parametrize("code", [*AI_CODES, "an_unknown_code_of_the_worker"])
-def test_a_failure_code_of_ai_or_any_other_code_of_the_pattern_is_accepted(code):
+@pytest.mark.parametrize("code", [*KNOWN_CODES, "a_code_nobody_has_sent_yet"])
+def test_every_known_failure_code_and_any_other_code_of_the_pattern_is_accepted(code):
     """The list is open (the worker's and the compile's codes are Backend's): the pattern is what is checked, not a list."""
     assert not refused("skill_request_failed", a("skill_request_failed", lambda e: e["properties"].update(failure_code=code))), code
+
+
+def test_the_known_codes_are_listed_once_and_all_of_them_are_in_the_proposal():
+    assert len(KNOWN_CODES) == len(set(KNOWN_CODES))
+    text = (CONTRACTS.parents[2] / "docs" / "proposals" / "de-12-analytics-events.md").read_text(encoding="utf-8")
+    missing = [code for code in KNOWN_CODES if f"`{code}`" not in text]
+    assert missing == [], f"codes of the test that the proposal does not name: {missing}"
