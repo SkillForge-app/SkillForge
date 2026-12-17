@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,11 +12,10 @@ import pytest
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not is_safe_test_database(DATABASE_URL):
     pytest.skip("Tests require skillforge_test database", allow_module_level=True)
 
-from backend.app.benchmark_worker import run_benchmark_job
-from backend.app.db.models import (
+from backend.app.db.models import (  # noqa: E402 - Import after database safety guard
     EvaluationArtifact,
     EvaluationRun,
     EvaluationScore,

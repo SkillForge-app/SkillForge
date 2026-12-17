@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import os
 from uuid import uuid4
 
@@ -14,7 +16,7 @@ from backend.app.services.job_lock import (
 def lock_engine():
     database_url = os.environ.get("DATABASE_URL", "")
 
-    if not database_url.endswith("/skillforge_test"):
+    if not is_safe_test_database(database_url):
         pytest.skip("Job lock tests require skillforge_test database")
 
     engine = create_engine(

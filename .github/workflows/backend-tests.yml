@@ -41,6 +41,7 @@ jobs:
 
     env:
       REDIS_URL: redis://127.0.0.1:6379/0
+      APP_ENV: test
       BE06_REDIS_INTEGRATION: "1"
       DATABASE_URL: postgresql+psycopg://postgres:test_password@127.0.0.1:5432/skillforge_test
 
@@ -64,7 +65,7 @@ jobs:
 
       - name: Run Ruff lint checks
         run: |
-          python -m ruff check --config backend/pyproject.toml backend/app
+          python -m ruff check --config backend/pyproject.toml backend/app backend/tests backend/migrations
 
       - name: Run Mypy type checks
         run: |

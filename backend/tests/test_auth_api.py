@@ -1,3 +1,8 @@
+from uuid import UUID, uuid4
+from sqlalchemy.orm import Session
+from backend.app.db.session import engine, get_db
+from backend.app.db.models import User
+
 from unittest.mock import AsyncMock
 
 import pytest
@@ -113,10 +118,7 @@ def test_health_endpoint_still_works():
     assert response.json()["status"] == "healthy"
 
 
-from uuid import UUID, uuid4
-from sqlalchemy.orm import Session
-from backend.app.db.session import engine, get_db
-from backend.app.db.models import User
+
 
 
 @pytest.fixture(autouse=True)

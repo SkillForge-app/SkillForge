@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import hashlib
 import json
 import os
@@ -9,21 +11,21 @@ from sqlalchemy.orm import Session
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith(("/skillforge_test", "/skillforge_be10_test")):
+if not is_safe_test_database(DATABASE_URL):
     pytest.skip(
         "Tests require a dedicated SkillForge test database",
         allow_module_level=True,
     )
 
-from backend.app.db.models import (
+from backend.app.db.models import (  # noqa: E402 - Import after database safety guard
     Project,
     SpecVersion,
     Compilation,
     Job,
     Artifact,
 )
-from backend.app.services.compilation_service import compile_job
-from backend.tests.skillspec_fixtures import load_valid_spec
+from backend.app.services.compilation_service import compile_job  # noqa: E402 - Import after database safety guard
+from backend.tests.skillspec_fixtures import load_valid_spec  # noqa: E402 - Import after database safety guard
 
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)

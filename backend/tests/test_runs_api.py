@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import json
 import os
 from pathlib import Path
@@ -11,14 +13,14 @@ from sqlalchemy.orm import Session
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not is_safe_test_database(DATABASE_URL):
     pytest.skip(
         "Tests require DATABASE_URL pointing to skillforge_test",
         allow_module_level=True,
     )
 
-from backend.app.main import app
-from backend.app.db.session import get_db
+from backend.app.main import app  # noqa: E402 - Import after database safety guard
+from backend.app.db.session import get_db  # noqa: E402 - Import after database safety guard
 
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
@@ -248,64 +250,6 @@ def test_worker_managed_run_rejects_external_result(
         .count()
         == 0
     )
-
-def test_compilation_cross_user_authorization(
-    client,
-    auth_headers_factory,
-):
-    db = next(app.dependency_overrides[get_db]())
-
-    owner_headers = auth_headers_factory(db, role="user")
-    other_headers = auth_headers_factory(db, role="user")
-    admin_headers = auth_headers_factory(db, role="admin")
-
-    client.headers.update(owner_headers)
-
-    run = create_run(client)
-    run_id = run["id"]
-
-    for method, suffix in (
-        ("GET", ""),
-        ("GET", "/download"),
-        ("POST", "/download-link"),
-    ):
-        response = client.request(
-            method,
-            f"/api/v1/runs/{run_id}{suffix}",
-            headers=other_headers,
-        )
-
-        assert response.status_code == 404, response.text
-
-    response = client.post(
-        f"/api/v1/runs/{run_id}/result",
-        headers=owner_headers,
-        json={"status": "completed"},
-    )
-
-    assert response.status_code == 403, response.text
-
-    response = client.get(
-        f"/api/v1/runs/{run_id}",
-        headers=owner_headers,
-    )
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "pending"
-
-    response = client.get(
-        f"/api/v1/runs/{run_id}",
-        headers=admin_headers,
-    )
-
-    assert response.status_code == 200
-
-    client.headers.pop("Authorization", None)
-
-    response = client.get(f"/api/v1/runs/{run_id}")
-
-    assert response.status_code == 401
-
 
 def test_compilation_cross_user_authorization(
     client,

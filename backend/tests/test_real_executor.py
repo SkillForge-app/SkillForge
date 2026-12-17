@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import json
 import os
 import subprocess
@@ -16,21 +18,21 @@ from sqlalchemy import delete, select
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
-if not DATABASE_URL.endswith("/skillforge_test"):
+if not is_safe_test_database(DATABASE_URL):
     pytest.skip(
         "Real executor tests require skillforge_test database",
         allow_module_level=True,
     )
 
 
-from backend.app.db.models import (
+from backend.app.db.models import (  # noqa: E402 - Import after database safety guard
     Artifact,
     Compilation,
     Job,
     Project,
     SpecVersion,
 )
-from backend.app.db.session import SessionLocal
+from backend.app.db.session import SessionLocal  # noqa: E402 - Import after database safety guard
 
 
 def load_valid_spec():

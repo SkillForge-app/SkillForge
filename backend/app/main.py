@@ -1,7 +1,7 @@
 from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -17,6 +17,7 @@ from backend.app.api.routes.auth import router as auth_router
 from backend.app.api.routes.skill_requests import router as skill_requests_router
 from backend.app.core.api_metrics import metrics_response
 from backend.app.core.config import settings
+from backend.app.core.readiness import check_readiness
 from backend.app.core.observability_middleware import observe_request
 from backend.app.core.logging_config import setup_logging
 
@@ -128,6 +129,20 @@ def health_check() -> HealthResponse:
     return HealthResponse(
         status="healthy",
         version=settings.APP_VERSION,
+    )
+
+
+@app.get("/ready", include_in_schema=False)
+def readiness_check() -> JSONResponse:
+    checks = check_readiness()
+    ready = all(checks.values())
+
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={
+            "status": "ready" if ready else "not_ready",
+        },
+        headers={"Cache-Control": "no-store"},
     )
 
 

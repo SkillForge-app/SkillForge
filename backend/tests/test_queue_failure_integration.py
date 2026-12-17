@@ -1,3 +1,5 @@
+from backend.tests.database_guard import is_safe_test_database
+
 import os
 from types import SimpleNamespace
 from uuid import uuid4
@@ -14,7 +16,7 @@ from backend.app.services import queue_failure
 def db(monkeypatch):
     database_url = os.getenv("DATABASE_URL", "")
 
-    if not database_url.endswith("/skillforge_test"):
+    if not is_safe_test_database(database_url):
         pytest.skip("A dedicated test database is required")
 
     engine = create_engine(database_url)
