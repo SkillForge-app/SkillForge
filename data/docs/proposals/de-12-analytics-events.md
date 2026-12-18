@@ -28,7 +28,7 @@ DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboar
 | 10 | **Deletion of a user's events:** Backend computes the `actor_key` (HMAC) and deletes within **30 days** of the account's deletion. Changing the HMAC secret makes the old events anonymous (the key can no longer be recomputed). | HMAC: Backend, 2 December. The 30 days: proposed 13 December, to confirm in the PR review |
 | 11 | **`schema_version = 1`** for all five events. **Compatibility:** inside a version, only **an optional field may be added**. A rename, a removal, a type change or a new required field is a new version. | proposed 13 December, to confirm in the PR review |
 | 12 | **How the event is written** (a SQL function or a Python package) is **Backend's decision**; the contract (the events, the fields, the schemas) does not change with it. | proposed 13 December, to confirm in the PR review |
-| 13 | **`cost_usd` is a decimal string** (`"0.123456"`), not a JSON number: a number loses exactness for money (the dashboard casts it with `::numeric`). Frontend keeps it as a **string**: no conversion to `Number`, no floating point arithmetic. | Frontend agreed, 14 December; **AI (Zaid) agreed, 15 December. Backend: waiting for its confirmation (the only one missing)** |
+| 13 | **`cost_usd` is a decimal string** (`"0.123456"`), not a JSON number: a number loses exactness for money (the dashboard casts it with `::numeric`). **At most 6 decimals, not negative** (no sign), LLM model calls only, **left out when the price of the model is not known**. Frontend keeps it as a **string**: no conversion to `Number`, no floating point arithmetic. | **Agreed:** Frontend (14 December), AI (Zaid, 15 December), Backend (Abdo, 18 December) |
 | 14 | **`failure_code` is an open code with the pattern `^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63})?$`**: a name, or a name, **one dot** and a category (`blocked.<category>`); never an error text. **The list is not closed in the schema** (a pattern, not an enum; a new code needs no new `schema_version`). The **known codes** (worker, compiler, AI) are listed in "The five events". Frontend shows a **general message** for any code it does not know. | Worker codes: Backend (Abdo), 17 December. AI's codes: Zaid, 15 December. Frontend: 14 December. **The compiler's codes are proposed by Backend and not yet tied to the execution** |
 
 Decisions 13 and 14 were first choices of DE, inside the decisions of 13 December.
@@ -58,8 +58,8 @@ Decisions 13 and 14 were first choices of DE, inside the decisions of 13 Decembe
 | Event | `producer` / `source` | `platform` column | Properties |
 |---|---|---|---|
 | `skill_request_started` | `backend` / `api` | empty | `request_id` uuid **req**; `platforms` array **req** (1 to 4 of the four values, no duplicate); `domain` text (one value, optional; its rule is copied from the database, see below) |
-| `skill_request_completed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `duration_ms` int ≥ 0; `cost_usd` (the whole request, LLM only; left out if the price is unknown); `input_tokens` int ≥ 0; `output_tokens` int ≥ 0; `model` text |
-| `skill_request_failed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `failure_code` code **req** (pattern of decision 14); `duration_ms` int ≥ 0; `cost_usd` (only for `budget_exceeded`: what was spent until the stop) |
+| `skill_request_completed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `duration_ms` int ≥ 0; `cost_usd` (decimal string, at most 6 decimals, not negative; the whole request, LLM only; left out if the price is unknown); `input_tokens` int ≥ 0; `output_tokens` int ≥ 0; `model` text |
+| `skill_request_failed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `failure_code` code **req** (pattern of decision 14); `duration_ms` int ≥ 0; `cost_usd` (only for `budget_exceeded`: what was spent until the stop; same form, left out if the price is unknown) |
 | `skill_package_downloaded` | `frontend` or `backend` / `api` | **required** | `request_id` **req** |
 | `skill_rated` | `frontend` or `backend` / `api` | **required** | `request_id` **req**; `rating` int **req**, a whole number from 1 to 5 |
 
@@ -70,7 +70,7 @@ Decisions 13 and 14 were first choices of DE, inside the decisions of 13 Decembe
   - **A failure to clean up files is not a code.** It is extra information in the log, not a field in the event's `properties`.
 - **Names:** these five are the only names. The old names are gone: `skill_requested` is now `skill_request_started`; `skill_generated` is split into `skill_request_completed` and `skill_request_failed`; `skill_downloaded` is now `skill_package_downloaded`. `retrieval_called` and `crawl_run_finished` are **not part of this contract**: crawl health stays in `knowledge.crawl_runs` (DE-11).
 - **`rating`** is a whole number from 1 to 5. There is **no** feedback text and no flag about one: **no payload may carry personal data, the user's own text, or written feedback.**
-- **`cost_usd`** is the cost of the **LLM model calls only**, once per request, in **USD with 6 decimals**. It is not a cost per platform. Total model spend = the cost of the completed requests **plus** the cost of the `budget_exceeded` failures. Budget (AI): 1.50 USD per skill; when it is used up, the answer is `budget_exceeded`.
+- **`cost_usd`** is the cost of the **LLM model calls only**, once per request, in **USD, a decimal string with at most 6 decimals and not negative** (decision 13); it is left out when the price of the model is not known. It is not a cost per platform. Total model spend = the cost of the completed requests **plus** the cost of the `budget_exceeded` failures. Budget (AI): 1.50 USD per skill; when it is used up, the answer is `budget_exceeded`.
 - **Wiring Frontend to the events waits for the final schema.** The interface should not send these events before the pull request is approved and merged.
 
 ## Files (`data/contracts/analytics/v1/`)
@@ -219,7 +219,7 @@ An event with a wrong clock lands in the default partition, so a real dashboard 
 2. Where do events go: your service inserts into `analytics.events` (a role with `INSERT` only), or into a queue that a DE job reads? Which database role do the API and the worker use?
 3. A new schema `analytics` in the shared database: acceptable? Who owns migrations (which tool) and who runs the monthly partition job and the 13-month drop?
 4. Is `internal_user_id` neither an email nor a username? How is the HMAC secret rotated (a rotation makes old events anonymous: decision 10)?
-5. `failure_code`: when is the **compiler's** list tied to the execution (a structured `error_code`)? Do you confirm `cost_usd` as a decimal string (decision 13)? You are the only one who has not.
+5. `failure_code`: when is the **compiler's** list tied to the execution (a structured `error_code`)?
 6. Do you already log requests and costs somewhere? Two sources give two answers to the same question.
 
 **Frontend:**

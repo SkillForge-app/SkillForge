@@ -69,7 +69,7 @@
         "cost_usd": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]{1,6})?$",
-          "description": "Only for budget_exceeded: what was spent until the stop. Left out otherwise."
+          "description": "Only for budget_exceeded: what was spent until the stop (LLM only). A decimal string with at most 6 decimals and no sign (not negative). Left out otherwise, and when the price is not known."
         }
       },
       "required": [

@@ -64,7 +64,7 @@
         "cost_usd": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]{1,6})?$",
-          "description": "USD of LLM model calls only, a decimal string with at most 6 decimals (a JSON number would lose exactness)."
+          "description": "USD of LLM model calls only, for the whole request. A decimal string (a JSON number would lose exactness) with at most 6 decimals and no sign (not negative). Left out when the price of the model is not known."
         },
         "input_tokens": {
           "type": "integer",
