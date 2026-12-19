@@ -1,0 +1,7 @@
+# CodeQL config, referenced from .github/workflows/codeql.yml.
+# ai/tests/fixtures/pages/ holds saved third-party web pages used as scraper test input.
+# Their inline scripts are not our code, so CodeQL does not analyse them.
+name: SkillForge CodeQL config
+
+paths-ignore:
+  - ai/tests/fixtures/pages
