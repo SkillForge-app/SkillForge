@@ -2,13 +2,32 @@
 
 # Non-secret production.env lines, as String parameters. Standard tier: free.
 resource "aws_ssm_parameter" "setting" {
-  for_each = merge(var.settings, { S3_PUBLIC_ENDPOINT = var.s3_public_endpoint })
+  # S3_PUBLIC_ENDPOINT follows the ingress: the API signs download links for the files host. It reaches the stack at
+  # the next deploy (production.env is written at each one).
+  for_each = merge(var.settings, { S3_PUBLIC_ENDPOINT = "https://${local.files_host}" })
 
   name        = "${local.env_path}/${each.key}"
   type        = "String"
   tier        = "Standard"
   value       = each.value
   description = "production.env setting (devops/aws/terraform/staging.tfvars)"
+}
+
+# What the host's ingress turns on (files/skillforge-ingress.sh reads these every minute): sslip starts Caddy for
+# WEB_HOST and FILES_HOST and stops cloudflared; tunnel stops Caddy and starts cloudflared (which needs the
+# TUNNEL_TOKEN parameter). The security group changes in the same apply (network.tf).
+resource "aws_ssm_parameter" "ingress" {
+  for_each = {
+    MODE       = var.ingress_mode
+    WEB_HOST   = local.web_host
+    FILES_HOST = local.files_host
+  }
+
+  name        = "${local.ingress_path}/${each.key}"
+  type        = "String"
+  tier        = "Standard"
+  value       = each.value
+  description = "Ingress for the staging host (devops/aws/terraform, var.ingress_mode)"
 }
 
 # The only thing GitHub Actions may run on the instance (bootstrap.sh's role): deploy a release tag, roll back, or

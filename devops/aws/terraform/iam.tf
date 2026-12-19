@@ -44,12 +44,16 @@ data "aws_iam_policy_document" "host" {
     resources = ["*"]
   }
 
-  # production.env when a deploy runs, and the tunnel token when cloudflared starts. Decrypting uses the AWS
-  # managed key aws/ssm, whose key policy already allows this account's principals through SSM.
+  # production.env when a deploy runs, the ingress settings every minute, and the tunnel token when cloudflared
+  # starts (tunnel mode). Decrypting uses the AWS managed key aws/ssm, whose key policy already allows this
+  # account's principals through SSM.
   statement {
-    sid       = "ReadItsSettings"
-    actions   = ["ssm:GetParametersByPath"]
-    resources = ["arn:aws:ssm:${var.region}:${var.account_id}:parameter${local.env_path}"]
+    sid     = "ReadItsSettings"
+    actions = ["ssm:GetParametersByPath"]
+    resources = [
+      "arn:aws:ssm:${var.region}:${var.account_id}:parameter${local.env_path}",
+      "arn:aws:ssm:${var.region}:${var.account_id}:parameter${local.ingress_path}",
+    ]
   }
 
   statement {

@@ -13,8 +13,10 @@ data "aws_ssm_parameter" "ubuntu" {
 }
 
 locals {
-  # The first-boot script (files/user-data.sh), after its values as shell assignments and the skillforge-aws helper
-  # (files/skillforge-aws.py). Only fixed strings from this configuration: nothing a user types reaches the script.
+  # The first-boot script (files/user-data.sh), after its values as shell assignments and the two host tools
+  # (files/skillforge-aws.py, files/skillforge-ingress.sh). Only fixed strings from this configuration: nothing a
+  # user types reaches the script. The ingress MODE is NOT here: the host reads it from Parameter Store every
+  # minute, so changing var.ingress_mode never needs a new instance.
   user_data = join("\n", [
     "#!/bin/bash",
     "set -euo pipefail",
@@ -22,25 +24,34 @@ locals {
     "SKILLFORGE_SWAP_GB='${var.swap_gb}'",
     "SKILLFORGE_CLOUDFLARED_VERSION='${var.cloudflared_version}'",
     "SKILLFORGE_CLOUDFLARED_SHA256='${var.cloudflared_deb_sha256}'",
+    "SKILLFORGE_CADDY_VERSION='${var.caddy_version}'",
+    "SKILLFORGE_CADDY_SHA256='${var.caddy_deb_sha256}'",
     "SKILLFORGE_TUNNEL_TOKEN_PARAM='${local.tunnel_token_param}'",
+    "SKILLFORGE_INGRESS_PATH='${local.ingress_path}'",
     "install -d -m 0755 /usr/local/sbin",
     "cat > /usr/local/sbin/skillforge-aws << 'SKILLFORGE_AWS_PY'",
     trimsuffix(file("${path.module}/files/skillforge-aws.py"), "\n"),
     "SKILLFORGE_AWS_PY",
-    "chmod 0755 /usr/local/sbin/skillforge-aws",
+    "cat > /usr/local/sbin/skillforge-ingress << 'SKILLFORGE_INGRESS_SH'",
+    trimsuffix(file("${path.module}/files/skillforge-ingress.sh"), "\n"),
+    "SKILLFORGE_INGRESS_SH",
+    "chmod 0755 /usr/local/sbin/skillforge-aws /usr/local/sbin/skillforge-ingress",
     file("${path.module}/files/user-data.sh"),
   ])
 }
 
 resource "aws_instance" "host" {
-  ami                         = data.aws_ssm_parameter.ubuntu.insecure_value
-  instance_type               = var.instance_type
-  subnet_id                   = aws_subnet.public.id
-  vpc_security_group_ids      = [aws_security_group.host.id]
-  iam_instance_profile        = aws_iam_instance_profile.host.name
-  associate_public_ip_address = true  # outbound only; billed as one in-use public IPv4 address
-  monitoring                  = false # basic 5-minute metrics are free; detailed monitoring is not
-  user_data                   = local.user_data
+  ami                  = data.aws_ssm_parameter.ubuntu.insecure_value
+  instance_type        = var.instance_type
+  iam_instance_profile = aws_iam_instance_profile.host.name
+  monitoring           = false # basic 5-minute metrics are free; detailed monitoring is not
+  user_data            = local.user_data
+
+  # The interface with the Elastic IP and the security group (network.tf), so the address is there from the first
+  # boot and a mode change never replaces the instance.
+  primary_network_interface {
+    network_interface_id = aws_network_interface.host.id
+  }
 
   # Standard, not unlimited (t3's default): when the CPU credits run out the instance slows to its baseline instead
   # of billing surplus credits.
@@ -83,4 +94,7 @@ resource "aws_instance" "host" {
     # first): terraform apply -replace=aws_instance.host
     ignore_changes = [ami, user_data]
   }
+
+  # The first boot reads the ingress parameters and pulls through the Elastic IP: both exist before it starts.
+  depends_on = [aws_eip.host, aws_ssm_parameter.ingress]
 }

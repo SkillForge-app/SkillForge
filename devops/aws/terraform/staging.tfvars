@@ -9,9 +9,12 @@ swap_gb        = 2
 # The budget's custom period starts here and runs 210 days: the thresholds count everything spent since.
 budget_start = "2026-12-01_00:00"
 
-# The Cloudflare Tunnel hostname for package downloads (README.md, "Cloudflare"). Required: set it once the
-# hostname exists, then commit it (it is a public URL, not a secret).
-# s3_public_endpoint = "https://files-staging.example.org"
+# How browsers reach staging (README.md, "Ingress"). sslip: Caddy on 443 with Let's Encrypt, at
+# https://<elastic ip, dashed>.sslip.io (no domain needed). tunnel: Cloudflare Tunnel and no open port; set the two
+# hostnames and `secrets.sh --set TUNNEL_TOKEN` first (README.md, "Switching to tunnel mode").
+ingress_mode = "sslip"
+# tunnel_web_hostname   = "staging.example.org"
+# tunnel_files_hostname = "files-staging.example.org"
 
 # production.env's other settings (devops/deploy/production.env.example). fake + fake: the canned pipeline, no
 # model calls and no OpenRouter key. For real model calls, set real + litellm and add the key with

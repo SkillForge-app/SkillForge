@@ -96,13 +96,52 @@ variable "repository_url" {
   default     = "https://github.com/SkillForge-app/SkillForge.git"
 }
 
-variable "s3_public_endpoint" {
-  description = "The HTTPS URL browsers download packages from: the Cloudflare Tunnel hostname that forwards to the object store (README.md, Cloudflare). Set it in staging.tfvars."
+variable "ingress_mode" {
+  description = "How browsers reach staging (README.md, Ingress). sslip: Caddy on the host, port 443 open, Let's Encrypt certificates for <ip>.sslip.io names (no domain needed). tunnel: Cloudflare Tunnel, no inbound port at all (needs a domain on Cloudflare, the two hostnames below and the TUNNEL_TOKEN parameter)."
   type        = string
+  default     = "sslip"
 
   validation {
-    condition     = can(regex("^https://[a-z0-9.-]+$", var.s3_public_endpoint))
-    error_message = "An https:// URL with a host name and no path, for example https://files.staging.example.org."
+    condition     = contains(["sslip", "tunnel"], var.ingress_mode)
+    error_message = "ingress_mode is sslip or tunnel."
+  }
+}
+
+variable "tunnel_web_hostname" {
+  description = "tunnel mode only: the Cloudflare public hostname for the web app (to http://localhost:3000), for example staging.example.org."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ingress_mode != "tunnel" || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.tunnel_web_hostname))
+    error_message = "tunnel mode needs tunnel_web_hostname, a host name such as staging.example.org."
+  }
+}
+
+variable "tunnel_files_hostname" {
+  description = "tunnel mode only: the Cloudflare public hostname for package downloads (to http://localhost:9000), for example files-staging.example.org."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ingress_mode != "tunnel" || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.tunnel_files_hostname))
+    error_message = "tunnel mode needs tunnel_files_hostname, a host name such as files-staging.example.org."
+  }
+}
+
+variable "caddy_version" {
+  description = "Caddy release for sslip mode, pinned with the sha256 of its linux-amd64 .deb (GitHub release asset digest)."
+  type        = string
+  default     = "2.11.9"
+}
+
+variable "caddy_deb_sha256" {
+  type    = string
+  default = "bbea4aeaadc86b233c168cc33bad9daa1cbce756dc08949b783b45398f8e65cb"
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.caddy_deb_sha256))
+    error_message = "A sha256 in hex."
   }
 }
 
@@ -115,7 +154,7 @@ variable "settings" {
       "POSTGRES_PASSWORD", "JWT_SECRET_KEY", "AI_READER_PASSWORD", "S3_ACCESS_KEY", "S3_SECRET_KEY",
       "S3_LEDGER_ACCESS_KEY", "S3_LEDGER_SECRET_KEY", "OPENROUTER_API_KEY", "S3_PUBLIC_ENDPOINT",
     ])) == 0
-    error_message = "A secret is never a Terraform setting (it would be in git and in the state): use secrets.sh. S3_PUBLIC_ENDPOINT is its own variable."
+    error_message = "A secret is never a Terraform setting (it would be in git and in the state): use secrets.sh. S3_PUBLIC_ENDPOINT comes from the ingress (locals.tf)."
   }
 
   validation {

@@ -7,7 +7,15 @@ before Terraform can run, and Terraform for everything else.
 
 **Not applied yet.** Nothing here has run against AWS. Every step below is for a person, in order.
 
+Browsers reach staging one of two ways, chosen by one Terraform variable, `ingress_mode` ([Ingress](#ingress)):
+
 ```
+ sslip (now: no domain needed)
+ browser ── HTTPS :443 ──> Elastic IP ──> Caddy on the host (Let's Encrypt certificates)
+   https://<a-b-c-d>.sslip.io           ──> 127.0.0.1:3000  web (the API through its same-origin /api)
+   https://files-<a-b-c-d>.sslip.io     ──> 127.0.0.1:9000  object store: GET/HEAD /skillforge-packages/* only
+
+ tunnel (later, with a domain on Cloudflare): no inbound port at all
  browser ── HTTPS ──> Cloudflare ── tunnel (an OUTBOUND connection from the host) ──> cloudflared on the host
                                                                                        ├─> 127.0.0.1:3000  web
                                                                                        └─> 127.0.0.1:9000  object store (downloads)
@@ -27,7 +35,8 @@ before Terraform can run, and Terraform for everything else.
 | [secrets.sh](secrets.sh) | Run in CloudShell: the secrets, as SecureString parameters. Never printed, never in git or in Terraform's state |
 | [terraform/](terraform/) | Everything else: network, security group, instance and its role, ECR, settings, the deploy document, the budget |
 | [terraform/staging.tfvars](terraform/staging.tfvars) | Staging's choices that are neither secret nor personal |
-| [terraform/files/user-data.sh](terraform/files/user-data.sh) | The instance's first boot: swap, Docker, cloudflared, users |
+| [terraform/files/user-data.sh](terraform/files/user-data.sh) | The instance's first boot: swap, Docker, Caddy, cloudflared, users, the ingress timer |
+| [terraform/files/skillforge-ingress.sh](terraform/files/skillforge-ingress.sh) | On the host, every minute: runs Caddy (sslip) or cloudflared (tunnel), as Parameter Store's `MODE` says |
 | [terraform/files/deploy-command.sh](terraform/files/deploy-command.sh) | What the deploy document runs on the host |
 | [terraform/files/skillforge-aws.py](terraform/files/skillforge-aws.py) | The host's three AWS calls (parameters, ECR password), on Ubuntu's boto3 |
 | [build-images.sh](build-images.sh) | Builds a tag's images the way deploy.sh would, and pushes them to ECR (in the workflow) |
@@ -50,7 +59,7 @@ The instance is sized from measured memory, not from the compose limits (the wor
 | postgres | 77 MiB | OPS-13, max under load |
 | redis | ≤ 45 MiB | OPS-13 |
 | objectstore (SeaweedFS) | ~100–200 MiB | **not measured**: an estimate |
-| Ubuntu, dockerd, containerd, SSM agent, cloudflared | ~350–450 MiB | **not measured**: an estimate |
+| Ubuntu, dockerd, containerd, SSM agent, Caddy or cloudflared | ~350–450 MiB | **not measured**: an estimate |
 | **Total** | **≈ 1.2–1.4 GiB** | |
 
 So a **2 GiB** instance holds the running stack with about 0.5 GiB to spare, plus a 2 GiB swap file for peaks.
@@ -91,21 +100,25 @@ surplus credits, which t3's default `unlimited` would do. If 2 GiB turns out too
 |---|---|---:|---:|
 | EC2 t3.small, on demand | $0.0216 / hour | $15.77 | $21.77 |
 | EBS gp3, 30 GB, encrypted (3,000 IOPS and 125 MB/s are included) | $0.0836 / GB-month | $2.51 | $3.46 |
-| Public IPv4 address, in use | $0.005 / hour | $3.65 | $5.04 |
+| Public IPv4: one Elastic IP, attached and in use (kept in both modes) | $0.005 / hour | $3.65 | $5.04 |
 | ECR storage, ≤ 3 GB (5 versions × 4 images; estimate) | $0.10 / GB-month | ≤ $0.30 | ≤ $0.41 |
 | S3 state bucket (a few KB) | | < $0.01 | < $0.01 |
 | SSM Parameter Store (standard), Session Manager, Run Command | free | $0 | $0 |
 | KMS (AWS managed keys aws/ebs, aws/ssm only) | no key fee | $0 | $0 |
 | Budgets (one budget, no actions) | free | $0 | $0 |
-| Data out to the internet (Cloudflare) | first 100 GB/month free | $0 | $0 |
+| Data out to the internet (browsers, or Cloudflare in tunnel mode) | first 100 GB/month free | $0 | $0 |
+| sslip.io names, Let's Encrypt certificates, Caddy; Cloudflare Tunnel (tunnel mode) | free | $0 | $0 |
 | ECR to EC2 in the same region | free | $0 | $0 |
 | **Total** | | **≈ $22.23** | **≈ $30.69** |
 
 **$100 lasts about 137 days (4.5 months)**, inside the Free plan's 183. Six weeks use about **$31**.
 
 Not included: CPU surplus credits (off, see above), a NAT gateway (there is none: about $35/month would be most of
-the credits), EBS snapshots (none are made), and taxes. The public IPv4 charge is counted in full; the Free plan may
-cover part of it, but nothing here relies on that.
+the credits), EBS snapshots (none are made), a domain (none in sslip mode; tunnel mode needs one, paid yearly outside
+AWS), and taxes. The public IPv4 charge is counted in full; the Free plan
+may cover part of it, but nothing here relies on that. An Elastic IP costs the same $0.005 an hour as any public IPv4
+address while it is attached; **don't stop the instance for long**, because the address is billed attached or not.
+The two ingress modes cost the same.
 
 ### The budget alarm
 
@@ -120,9 +133,13 @@ refresh about three times a day, so an alert can be hours late.
 
 ## Security
 
-- **No inbound at all.** The security group has no ingress rule; outbound is limited to TCP 443, TCP 80 (Ubuntu's
-  mirrors) and TCP/UDP 7844 (Cloudflare Tunnel). Web traffic comes in through the tunnel, which the host opens
-  outward. Every compose port is published on 127.0.0.1 only, as on any deploy.sh host.
+- **One inbound port in sslip mode, none in tunnel mode.** In `sslip` mode the security group allows **TCP 443
+  only**, to Caddy; port 80 is not opened (see [Ingress](#ingress)). In `tunnel` mode it has **no ingress rule**:
+  web traffic comes in through the tunnel, which the host opens outward. Outbound is TCP 443 and TCP 80 (Ubuntu's
+  mirrors), plus TCP/UDP 7844 in tunnel mode only. Every compose port is published on 127.0.0.1 only, as on any
+  deploy.sh host, so the API, Postgres, Redis and the object store's admin and S3 ports are not reachable from
+  outside; Caddy forwards only to the web (3000) and, on the files host, only `GET`/`HEAD` under
+  `/skillforge-packages/` to the object store (9000).
 - **No SSH, no key pair.** A person gets a shell with **SSM Session Manager** (console or CloudShell), recorded
   in CloudTrail.
 - **No long-lived AWS key anywhere.** GitHub Actions gets a one-hour session from its OIDC token. The trust names
@@ -134,7 +151,7 @@ refresh about three times a day, so an alert can be hours late.
   read a parameter, or change any infrastructure. The document takes one value, and SSM checks it against
   `vX.Y.Z | vX.Y.Z-rc.N | rollback | status` before anything runs.
 - **The instance role** ([terraform/iam.tf](terraform/iam.tf)): the five SSM agent actions, its own parameters
-  (`/skillforge/staging/env`, the tunnel token), and pulling its four images. **IMDSv2 only, hop limit 1**:
+  (`/skillforge/staging/env`, `/skillforge/staging/ingress`, the tunnel token), and pulling its four images. **IMDSv2 only, hop limit 1**:
   containers can't reach the metadata service, so nothing in the stack can take the role's credentials.
 - **Secrets** are SecureString parameters under `/skillforge/staging/`, created by [secrets.sh](secrets.sh) in
   CloudShell. They are never in git, never in Terraform's state, never printed. The host writes `production.env`
@@ -143,10 +160,74 @@ refresh about three times a day, so an alert can be hours late.
   parameters, ECR and the state bucket. All use AWS managed keys, which have no monthly fee.
 - **Terraform runs only from CloudShell**, as a person: GitHub has no permission to change infrastructure.
 
+## Ingress
+
+One variable in [terraform/staging.tfvars](terraform/staging.tfvars), `ingress_mode`, picks how browsers reach the
+host. Both modes use the same instance, the same Elastic IP and the same cost; switching does not replace the
+instance.
+
+| | `sslip` (the default, for now) | `tunnel` (later, once there is a domain) |
+|---|---|---|
+| Web | `https://<a-b-c-d>.sslip.io` | `https://<tunnel_web_hostname>` |
+| Package downloads | `https://files-<a-b-c-d>.sslip.io` | `https://<tunnel_files_hostname>` |
+| TLS | Caddy on the host, Let's Encrypt certificates (automatic) | Cloudflare's edge |
+| Inbound ports | **TCP 443 only** | **none** |
+| Extra outbound | none | TCP/UDP 7844 to Cloudflare |
+| Needs | nothing (no domain, no account) | a domain on Cloudflare, a tunnel, its token |
+| Private staging? | no: public on the internet (sign-up still needed) | yes, with Cloudflare Access |
+
+`<a-b-c-d>` is the Elastic IP with dashes: sslip.io's DNS answers `3-120-45-67.sslip.io` with `3.120.45.67`, so there
+is nothing to register. `terraform output web_url files_url` prints both URLs.
+
+- **Port 80 is not opened.** Let's Encrypt checks control of a name with one of three challenges. HTTP-01 needs
+  port 80; **TLS-ALPN-01 runs on 443**, the port that is open anyway; DNS-01 needs control of the DNS, which
+  sslip.io doesn't give. Caddy tries TLS-ALPN-01 when HTTP-01 is turned off, and the Caddyfile turns it off and
+  turns off Caddy's HTTP-to-HTTPS redirect, so Caddy doesn't listen on 80 at all. Typing the site without
+  `https://` fails to connect instead of redirecting; share the full URL.
+- **Downloads use a subdomain, not a path.** Package links are presigned S3 URLs, path-style
+  (`<S3_PUBLIC_ENDPOINT>/skillforge-packages/<key>?X-Amz-Signature=...`). The signature covers the path, so the
+  object store must see the path unchanged: a `/files` prefix that Caddy strips would break every link. On
+  `files-<a-b-c-d>.sslip.io` Caddy passes only `GET` and `HEAD` under `/skillforge-packages/` to the object store and
+  answers 404 to everything else, so its other buckets and its API are not reachable even with a valid key.
+  Terraform sets `S3_PUBLIC_ENDPOINT` from the mode (you don't set it).
+- **How the host follows the mode.** Terraform writes `MODE`, `WEB_HOST` and `FILES_HOST` under
+  `/skillforge/staging/ingress/`. A timer on the host runs
+  [skillforge-ingress.sh](terraform/files/skillforge-ingress.sh) every minute: in `sslip` mode it writes the
+  Caddyfile (if it changed), stops cloudflared and starts or reloads Caddy; in `tunnel` mode it stops Caddy and
+  starts cloudflared. An unknown mode or a malformed host name changes nothing and logs why. Certificates are kept
+  in `/var/lib/caddy`, so a reboot or restart doesn't request new ones.
+- **Risk: sslip.io's shared limits.** sslip.io is not on the Public Suffix List, so for Let's Encrypt every
+  `*.sslip.io` certificate counts against one registered domain, `sslip.io`. Let's Encrypt has raised that limit for
+  sslip.io (its README thanks them for it), but the raised limit is shared with every other sslip.io user. If it
+  is reached, Caddy keeps retrying with back-off and the site has no certificate until it gets one. And if
+  sslip.io's DNS is down, the names stop resolving. Both are fine for a team staging site; neither has a fix except
+  a domain of our own, which is what tunnel mode is for.
+
+### Switching to tunnel mode (once there is a domain)
+
+A variable change and the tunnel token; no new instance.
+
+1. **Cloudflare (clicks)**: the domain on Cloudflare, then the tunnel as in [Cloudflare: the tunnel](#5-cloudflare-the-tunnel-tunnel-mode-only).
+2. CloudShell: `bash devops/aws/secrets.sh --set TUNNEL_TOKEN` (hidden prompt).
+3. In [terraform/staging.tfvars](terraform/staging.tfvars): `ingress_mode = "tunnel"`, and set
+   `tunnel_web_hostname` and `tunnel_files_hostname` to the two public hostnames (the plan refuses tunnel mode
+   without them). Commit that.
+4. `terraform plan` (with the exports from step 6): it **removes the 443 ingress rule** (80 was never open), adds the
+   two 7844 egress rules, and changes `MODE`, `WEB_HOST`, `FILES_HOST` and `S3_PUBLIC_ENDPOINT`. Nothing is
+   replaced. `terraform apply` it.
+5. Within a minute the host stops Caddy and starts cloudflared (`journalctl -u skillforge-ingress -n 20`). The
+   tunnel shows HEALTHY in Cloudflare.
+6. **Redeploy the running tag** (Actions → deploy-staging, action = the tag that runs now; `status` shows it), so
+   `production.env` gets the new `S3_PUBLIC_ENDPOINT`. Until then, download links still name the sslip.io host,
+   which no longer answers.
+
+Back to sslip: the same in reverse (`ingress_mode = "sslip"`, apply, redeploy the running tag). The token can stay in
+Parameter Store; cloudflared is stopped.
+
 ## Setting it up, step by step
 
-You need: the AWS account's root sign-in; a **Cloudflare account with a domain** on it (any domain whose DNS
-Cloudflare serves; the free plan is enough); and admin rights on the GitHub repository.
+You need: the AWS account's root sign-in and admin rights on the GitHub repository. In `sslip` mode (the default)
+that's all: no domain, no Cloudflare. Tunnel mode also needs a Cloudflare account with a domain on it (step 5).
 
 > **Don't** join this account to an AWS Organization or set up Control Tower: either one upgrades a Free plan
 > account and **ends its credits at once**.
@@ -206,7 +287,9 @@ The same settings in the web UI: (a) has no UI (API only); (b) is **Settings →
 Deployment branches and tags → Selected branches and tags → main**; (c) is **Settings → Secrets and variables →
 Actions → Variables → New repository variable**.
 
-### 5. Cloudflare: the tunnel (clicks)
+### 5. Cloudflare: the tunnel (tunnel mode only)
+
+**In `sslip` mode, skip this step**, and skip `--set TUNNEL_TOKEN` in step 6.
 
 1. **Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared**, name `skillforge-staging`.
 2. On the install page, **copy only the token** (the long string after `--token`). Don't run the install command:
@@ -227,7 +310,7 @@ Actions → Variables → New repository variable**.
 ```bash
 cd ~/SkillForge
 bash devops/aws/secrets.sh                      # the 7 generated secrets
-bash devops/aws/secrets.sh --set TUNNEL_TOKEN   # paste the token from step 5 (hidden)
+bash devops/aws/secrets.sh --set TUNNEL_TOKEN   # tunnel mode only: paste the token from step 5 (hidden)
 bash devops/aws/secrets.sh --list               # names and dates only
 
 # Terraform 1.17.3, checked against HashiCorp's signed checksums (uname -m: x86_64 or aarch64).
@@ -244,14 +327,16 @@ export TF_DATA_DIR=/tmp/skillforge-tf
 export TF_VAR_account_id="$(aws sts get-caller-identity --query Account --output text)"
 export TF_VAR_budget_emails='["you@example.org"]'      # who gets the budget alerts (not committed)
 cd devops/aws/terraform
-# In staging.tfvars, set s3_public_endpoint to https://files-staging.<your domain> (step 5) and commit it.
+# staging.tfvars says ingress_mode = "sslip". Tunnel mode: see "Switching to tunnel mode" first.
 terraform init -backend-config="bucket=skillforge-tfstate-${TF_VAR_account_id}"
 terraform plan -var-file=staging.tfvars -out=/tmp/skillforge.tfplan
 terraform apply /tmp/skillforge.tfplan
+terraform output web_url files_url     # the site's two URLs
 ```
 
-Read the plan before applying: 36 resources, all named `skillforge-staging*` or `skillforge-*`, plus the
-account setting "EBS encryption by default".
+Read the plan before applying: 40 resources in sslip mode (41 in tunnel mode), all named `skillforge-staging*` or
+`skillforge-*`, plus the account setting "EBS encryption by default". The security group has one ingress rule,
+TCP 443 from anywhere, in sslip mode, and none in tunnel mode.
 
 ### 7. Check the host
 
@@ -261,9 +346,16 @@ The first boot takes a few minutes. Then:
 aws ssm start-session --target "$(terraform output -raw instance_id)"
 # on the host:
 sudo tail -n 20 /var/log/skillforge-user-data.log    # ends with "done"
-systemctl status skillforge-cloudflared              # active (running); the tunnel shows HEALTHY in Cloudflare
+systemctl list-timers skillforge-ingress            # runs every minute
+journalctl -u skillforge-ingress -n 20              # once: "caddy.service started (mode sslip)" (or "... (mode tunnel)")
+systemctl status caddy                              # sslip: active (running)
+systemctl status skillforge-cloudflared             # tunnel: active (running), HEALTHY in Cloudflare
 free -m
 ```
+
+In sslip mode, `https://<a-b-c-d>.sslip.io` should already answer with a valid certificate (a 502 before the first
+deploy: Caddy is up, the web container isn't yet). The certificate takes up to a minute after Caddy starts;
+`journalctl -u caddy -n 50` shows it being obtained.
 
 ### 8. The first deploy
 
@@ -280,8 +372,8 @@ free -m
    sudo -iu skillforge
    docker exec -it skillforge-postgres-1 psql -U skillforge -d skillforge -c '\password skillforge_ai_reader'
    ```
-5. Check: open `https://staging.<your domain>`, sign up, run a design and a compile, and **download the package**.
-   That download is the check that `S3_PUBLIC_ENDPOINT` and the `files-staging` hostname work through the tunnel.
+5. Check: open the `web_url` output, sign up, run a design and a compile, and **download the package**. That
+   download is the check that `S3_PUBLIC_ENDPOINT` and the files host work (through Caddy, or through the tunnel).
 
 ## Running it
 
@@ -293,14 +385,15 @@ free -m
 | Get a shell | `aws ssm start-session --target <instance id>` (CloudShell), or **EC2 → the instance → Connect → Session Manager**; then `sudo -iu skillforge` |
 | Change a setting | edit `settings` in staging.tfvars, `terraform apply`, then deploy (production.env is written at each deploy) |
 | Use real LLM calls | `secrets.sh --set OPENROUTER_API_KEY`, then `SKILLFORGE_PIPELINE = "real"` and `SKILLFORGE_LLM_BACKEND = "litellm"` in staging.tfvars, apply, deploy. That money is OpenRouter's, not AWS's |
-| Save credits | **EC2 → Stop instance** when nobody uses staging (compute stops; the volume and the address are still billed, about $6/month). Start it again before a deploy |
+| Save credits | **EC2 → Stop instance** when nobody uses staging (compute stops; the volume and the Elastic IP are still billed, about $6/month). Start it again before a deploy; the address and the URLs stay the same |
+| Change the ingress mode | [Switching to tunnel mode](#switching-to-tunnel-mode-once-there-is-a-domain) |
 
 ### Rotating a secret
 
 `bash devops/aws/secrets.sh --set NAME`, then deploy. The exceptions are `POSTGRES_PASSWORD` and
 `AI_READER_PASSWORD`, because PostgreSQL keeps them in its volume: change them in the database first (`\password`,
-as in step 8), then in Parameter Store, then deploy. `TUNNEL_TOKEN`: after changing it, restart the service in a
-session (`sudo systemctl restart skillforge-cloudflared`).
+as in step 8), then in Parameter Store, then deploy. `TUNNEL_TOKEN` (tunnel mode): after changing it, restart the
+service in a session (`sudo systemctl restart skillforge-cloudflared`).
 
 ### Tearing it down (after about six weeks)
 
@@ -317,7 +410,8 @@ aws iam delete-open-id-connect-provider --open-id-connect-provider-arn "arn:aws:
 # The state bucket last; it is versioned, so empty it in the console (S3 → the bucket → Empty), then delete it.
 ```
 
-Then delete the repository variable `AWS_STAGING_ROLE_ARN`, which turns the workflow off, and the Cloudflare tunnel.
+Then delete the repository variable `AWS_STAGING_ROLE_ARN`, which turns the workflow off, and the Cloudflare tunnel
+if there is one. `terraform destroy` releases the Elastic IP, so the sslip.io names stop pointing at us.
 
 ## Troubleshooting
 
@@ -329,9 +423,18 @@ Then delete the repository variable `AWS_STAGING_ROLE_ARN`, which turns the work
 - **The instance is not in Session Manager** (Fleet Manager shows nothing after 10 minutes): the host role has only
   the five SSM agent actions AWS documents. Set `attach_ssm_managed_core = true` (AWS's
   AmazonSSMManagedInstanceCore), apply, and reboot the instance from the console.
-- **The site doesn't load:** the tunnel's status in Cloudflare; on the host, `systemctl status
-  skillforge-cloudflared` and `journalctl -u skillforge-cloudflared -n 50`. Until `TUNNEL_TOKEN` exists, the
-  service retries every 30 s.
+- **The site doesn't load:** first `journalctl -u skillforge-ingress -n 20` on the host: it says which mode it
+  applied, or why it changed nothing.
+  - *sslip mode*: `systemctl status caddy`, `journalctl -u caddy -n 50`. "Connection refused" or a timeout: the URL
+    lacks `https://` (port 80 is closed on purpose), or the security group has no 443 rule (check
+    `ingress_mode`). A certificate error: Caddy couldn't get one yet; its log names the reason (a Let's Encrypt
+    rate limit on `sslip.io` is the one we can't fix: wait, Caddy retries). The name doesn't resolve:
+    `dig +short <a-b-c-d>.sslip.io`; if sslip.io is down, the site is down until it's back. A 502: the web
+    container isn't running (`status` action).
+  - *tunnel mode*: the tunnel's status in Cloudflare; `systemctl status skillforge-cloudflared` and
+    `journalctl -u skillforge-cloudflared -n 50`. Until `TUNNEL_TOKEN` exists, the service retries every 30 s.
+- **Downloads fail after a mode switch:** the running tag wasn't redeployed, so `S3_PUBLIC_ENDPOINT` names the old
+  host. Redeploy it.
 - **A deploy refused (exit 1)**: its output names the missing setting or secret, the tag, or the image. A missing
   ECR repository means a new image name: add it to `images` in [terraform/locals.tf](terraform/locals.tf) (and it
   must start with `skillforge-`).
@@ -343,7 +446,13 @@ Then delete the repository variable `AWS_STAGING_ROLE_ARN`, which turns the work
 - **Nothing has run against AWS.** `terraform validate` passes and the scripts pass shellcheck; nothing has been
   planned against a real account (a plan needs credentials).
 - **Never run:** the bootstrap, the trust with the customized subject, the deploy document, the first boot on a
-  real instance, the tunnel, ECR pulls on the host, the budget with its filter.
+  real instance, the Elastic IP on its network interface, Caddy getting a Let's Encrypt certificate for an
+  sslip.io name, a mode switch on a real host, the tunnel, ECR pulls on the host, the budget with its filter.
+- **Tested in a container only:** the first boot script (Ubuntu 24.04, with stand-ins for systemd and the AWS
+  calls) installs Caddy from its checked .deb; the ingress script writes a Caddyfile that `caddy validate`
+  accepts (`caddy adapt`: ACME with the HTTP challenge off, a listener on :443 only), does nothing when nothing
+  changed, switches sslip → tunnel, and refuses an unknown mode and a malformed host name. Tunnel → sslip was not
+  run.
 - **Estimates, not measurements:** SeaweedFS's and the OS's memory, and the worker's in real mode; ECR's stored
   size (a version's four images are 3.5 GB unpacked: api and worker 1.45 GB each, web 387 MB, s3tools 251 MB,
   built locally with `build-images.sh --no-push` on 20 Dec 2026; ECR keeps compressed layers, shared between

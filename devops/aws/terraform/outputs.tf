@@ -1,3 +1,22 @@
+output "web_url" {
+  description = "The web app"
+  value       = "https://${local.web_host}"
+}
+
+output "files_url" {
+  description = "Package downloads (S3_PUBLIC_ENDPOINT): the API signs links for this host"
+  value       = "https://${local.files_host}"
+}
+
+output "ingress_mode" {
+  value = var.ingress_mode
+}
+
+output "public_ip" {
+  description = "The Elastic IP: outbound traffic always, and in sslip mode the site's address"
+  value       = aws_eip.host.public_ip
+}
+
 output "instance_id" {
   description = "Connect: aws ssm start-session --target <this>"
   value       = aws_instance.host.id
