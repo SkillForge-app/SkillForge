@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
 # The package retention job on a THROWAWAY stack: its own compose project, image tag, ports, secrets and volumes,
-# removed at the end (KEEP=1 keeps them). Postgres with Backend's real schema (its migrations at a pinned commit), the
-# SeaweedFS object store, the job's role and S3 identity, then the job itself, dry run and --apply.
+# removed at the end (KEEP=1 keeps them). Postgres with Backend's real schema (its migrations at a pinned commit) and
+# Backend's own grant (its backend/scripts/retention_permissions.sql), the SeaweedFS object store, the job's role and S3
+# identity, Backend's own mark_pending_deletion (its code, in the migrate image), then the job, dry run and --apply.
 #
 #   bash devops/package-retention/test-stack.sh            -> devops/package-retention/out/test/ (results.txt, *.jsonl)
 #
 # What it checks (each a PASS/FAIL line):
+#   - without Backend's EXECUTE grant the job deletes nothing and exits 1; db-init keeps the grant once it is there;
+#     without the function itself (a Backend before #146) it skips: exit 0, one `skipped` line, nothing deleted;
 #   - without the ledger bucket (a branch without #120), the job deletes nothing and exits 1;
-#   - 5 versions: nothing to delete; a dry run never changes a bucket;
-#   - version 6 removes version 1 (every platform); a version in use is kept; a takedown removes every version;
-#   - the ledger is untouched (keys, ETags, times and bodies) by every run, the role and identity included;
-#   - a skill with incomplete metadata is held (exit 3), a takedown the database lost is still done and reported;
+#   - 5 versions: Backend marks nothing, nothing to delete; a dry run never changes a bucket or a row;
+#   - version 6: Backend marks version 1, and the job waits out the 15 minutes; then it deletes version 1 (every
+#     platform) and reports each attempt, and the rows are `deleted`; a version in use is kept; a takedown goes only
+#     once its rows are marked;
+#   - a marked version the rule keeps (in use; incomplete metadata) is held, not deleted, not reported; a marked row
+#     whose object is already gone is reported deleted; the ledger is untouched by every run;
 #   - --max-deletes refuses the whole run; the schedule is a dry run unless PACKAGE_RETENTION_APPLY=true, refuses any
 #     other value, and is healthy after `up`;
-#   - the job's key and role are refused every write and every read they don't need.
+#   - the job's key and role are refused every write and every read they don't need, and Backend's function refuses
+#     what it should (read-only transaction, an active package, a conflicting attempt_id) and is idempotent.
 #
 # Needs bash, Docker with compose v2, python3 (or python), git. On Windows, Git Bash.
 #   PACKAGE_RETENTION_TEST_PROJECT   compose project (default skillforge-pkgret-test)
 #   SKILLFORGE_IMAGE_TAG             image tag for the images it builds (default pkgret-test; never `local`)
-#   BACKEND_REF                      Backend commit whose migrations make the schema (default: #123's merge, fb32ce4)
+#   BACKEND_REF                      Backend commit whose migrations, grant and marking code it uses (default: #146's
+#                                    merge, 7a20852)
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -26,7 +33,7 @@ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 HERE=devops/package-retention
 OUT="${HERE}/out/test"
 PROJECT="${PACKAGE_RETENTION_TEST_PROJECT:-skillforge-pkgret-test}"
-BACKEND_REF="${BACKEND_REF:-fb32ce40f3b9a81ba2da0c8c63e7a5a31fbd9a20}"
+BACKEND_REF="${BACKEND_REF:-7a20852b52e29f43d3193e0dbe85592eff2a025d}"
 export SKILLFORGE_IMAGE_TAG="${SKILLFORGE_IMAGE_TAG:-pkgret-test}"
 [ "${SKILLFORGE_IMAGE_TAG}" != local ] || { echo "test-stack: SKILLFORGE_IMAGE_TAG=local would overwrite the shared images" >&2; exit 2; }
 # .env.example's local values, never the user's .env; ports nothing else uses.
@@ -102,17 +109,35 @@ s = [l for l in lines if l.get("what") == "summary"]
 v = s[-1] if s else {}
 for part in sys.argv[2].split("."): v = v.get(part) if isinstance(v, dict) else None
 print(json.dumps(v, sort_keys=True), end="")' "${OUT}/$1.jsonl" "$2"; }
-# The keys a run planned ("delete" or "would_delete"), as "<skill letter> v<version> <reason>" lines, sorted, unique.
+# The keys of a run's lines of the given kinds (default: what it planned to delete), as "<skill letter> v<version>
+# <reason>", sorted, unique, comma-separated. `planned NAME reported` gives "<letter> v<version> <result>" instead.
 planned() { py -c 'import json, sys
 ids = {"5c111000-0000-4000-8000-00000000000%d" % n: c for n, c in enumerate("ABCDE", 1)}
+whats = sys.argv[2:] or ["delete", "would_delete"]
 out = set()
 for l in open(sys.argv[1], encoding="utf-8"):
     if not l.startswith("{"): continue
     e = json.loads(l)
-    if e.get("what") in ("delete", "would_delete"):
+    if e.get("what") in whats:
         s, v, p, _ = e["key"].split("/")
-        out.add("%s v%s %s" % (ids.get(s, s), v, e["reason"]))
-print(",".join(sorted(out)), end="")' "${OUT}/$1.jsonl"; }
+        out.add("%s v%s %s" % (ids.get(s, s), v, e.get("result") if e["what"] == "reported" else e.get("reason", "")))
+print(",".join(sorted(out)), end="")' "${OUT}/$1.jsonl" "${@:2}"; }
+# Backend's own mark_pending_deletion (Backend's code at BACKEND_REF, in the migrate image), committed. OUT/mark-<name>.log
+# gets the number of keys it marked, then the keys; OUT/mark-<name>.stderr compose's lines and any error. Its exit code
+# is the command's.
+backend_mark() {
+  compose --profile api run --rm --no-deps -T migrate python -c '
+from backend.app.db.session import SessionLocal
+from backend.app.services.retention_lifecycle import mark_pending_deletion
+with SessionLocal() as db:
+    marked = mark_pending_deletion(db)
+    db.commit()
+print(len(marked))
+print("\n".join(marked))' > "${OUT}/mark-$1.log" 2> "${OUT}/mark-$1.stderr"
+}
+# One SQL statement as the database owner (the throwaway stack's postgres).
+owner_sql() { compose exec -T postgres psql -U skillforge -d skillforge -v ON_ERROR_STOP=1 --no-psqlrc -q -c "$1"; }
+marked_count() { head -n 1 "${OUT}/mark-$1.log" | tr -d '\r'; }
 held() { py -c 'import json, sys
 ids = {"5c111000-0000-4000-8000-00000000000%d" % n: c for n, c in enumerate("ABCDE", 1)}
 print(",".join(sorted("%s %s" % (ids.get(e["skill_id"], e["skill_id"]), e["reason"]) for e in
@@ -163,6 +188,20 @@ compose --profile package-retention run --rm --no-deps -T package-retention-db-i
 compose --profile package-retention run --rm --no-deps -T package-retention-s3-init > "${OUT}/s3-init.log" 2>&1 || rc=$((rc + 10))
 check "the role and the S3 identity are set up (db-init and s3-init exit 0)" "${rc}" "0"
 [ "${rc}" = 0 ] || exit 1
+check "db-init says Backend's grant is not there yet" "$(grep -c 'report_package_deletion: NOT GRANTED YET' "${OUT}/db-init.log")" "1"
+
+# ------------------------------------------------------------------ Backend's grant (its retention_permissions.sql)
+rc="$(job 0-no-grant run --apply)"
+check "0. without Backend's EXECUTE grant: exit 1, nothing deleted" \
+  "${rc} $(summary 0-no-grant nothing_deleted) $(grep -c 'retention_permissions.sql' "${OUT}/0-no-grant.jsonl")" "1 true 1"
+rc=0
+compose exec -T postgres psql -U skillforge -d skillforge -v ON_ERROR_STOP=1 --no-psqlrc -q \
+  < "${src}/backend/scripts/retention_permissions.sql" > "${OUT}/backend-grant.log" 2>&1 || rc=$?
+check "Backend's retention_permissions.sql runs after db-init (exit 0)" "${rc}" "0"
+rc=0
+compose --profile package-retention run --rm --no-deps -T package-retention-db-init > "${OUT}/db-init-2.log" 2>&1 || rc=$?
+check "db-init again keeps Backend's grant (exit 0, execute)" \
+  "${rc} $(grep -c "report_package_deletion: execute (Backend's grant)" "${OUT}/db-init-2.log")" "0 1"
 
 # ------------------------------------------------------------------ 0. no ledger bucket: nothing deleted
 if admin keys skillforge-ledger > /dev/null 2>&1; then
@@ -174,54 +213,115 @@ fi
 
 # ------------------------------------------------------------------ 1. five versions
 admin seed1 > "${OUT}/seed1.log"
+backend_mark 1 || true
+check "1. five versions: Backend marks nothing" "$(marked_count 1)" "0"
 snap 1a
 rc="$(job 1-dry run)"
 snap 1b
 check "1. five versions, dry run: exit 0, nothing planned" "${rc} $(planned 1-dry)" "0 "
 check "1. the dry run changed no bucket" "$(same 1a 1b)" "same"
 rc="$(job 1-apply run --apply)"
-check "1. five versions, --apply: exit 0, nothing deleted" "${rc} $(summary 1-apply deleted)" "0 0"
+check "1. five versions, --apply: exit 0, nothing deleted or reported" \
+  "${rc} $(summary 1-apply deleted) $(summary 1-apply reported)" "0 0 0"
 check "1. A keeps versions 1-5" "$(versions A)" "1 2 3 4 5"
 
 # ------------------------------------------------------------------ 2. version 6, a version in use, a takedown
 admin seed2 > "${OUT}/seed2.log"
+backend_mark 2 || true
+check "2. Backend marks A v1 and C v2 (4 rows)" "$(marked_count 2)" "4"
 snap 2a
+rc="$(job 2-grace run --apply)"
+check "2. within the 15 minutes: exit 0, nothing deleted or reported" \
+  "${rc} $(summary 2-grace deleted) $(summary 2-grace reported) $(planned 2-grace)" "0 0 0 "
+check "2. waiting: A v1, C v2 (marked, grace not over), all of B (takedown, not marked)" "$(planned 2-grace waiting)" \
+  "A v1 retention,B v1 takedown,B v2 takedown,B v3 takedown,C v2 retention"
+check "2. A's rows: v1 pending, no attempt yet" "$(admin state A)" \
+  "1=pending_deletion/0 2=active/0 3=active/0 4=active/0 5=active/0 6=active/0"
+admin backdate 20 > "${OUT}/2-backdate.log"
 rc="$(job 2-dry run)"
 snap 2b
-expected="A v1 retention,B v1 takedown,B v2 takedown,B v3 takedown,C v2 retention"
-check "2. dry run: exit 0" "${rc}" "0"
-check "2. the plan: A v1 (retention), all of B (takedown, v3 in use), C v2 (C v1 is in use)" "$(planned 2-dry)" "${expected}"
-check "2. the dry run changed no bucket" "$(same 2a 2b)" "same"
+check "2. grace over, dry run: exit 0, plans A v1 and C v2 (C v1 is in use)" "${rc} $(planned 2-dry)" \
+  "0 A v1 retention,C v2 retention"
+check "2. the dry run changed no bucket and reported nothing" "$(same 2a 2b) $(admin reports)" "same deleted=0 failed=0"
 rc="$(job 2-apply run --apply)"
-snap 2c
-check "2. --apply: exit 0, 10 objects deleted" "${rc} $(summary 2-apply deleted)" "0 10"
-check "2. --apply deleted what the dry run planned" "$(planned 2-apply)" "${expected}"
+check "2. --apply: exit 0, 4 objects deleted, 4 attempts reported" \
+  "${rc} $(summary 2-apply deleted) $(summary 2-apply reported)" "0 4 4"
+check "2. --apply deleted what the dry run planned" "$(planned 2-apply)" "A v1 retention,C v2 retention"
+check "2. each report: deleted" "$(planned 2-apply reported)" "A v1 deleted,C v2 deleted"
 check "2. version 6 removed version 1: A has 2-6" "$(versions A)" "2 3 4 5 6"
-check "2. the takedown removed every version of B" "$(versions B)" "-"
 check "2. C kept version 1 (in use) and 3-7" "$(versions C)" "1 3 4 5 6 7"
+check "2. A's v1 rows are deleted, 1 attempt; Backend has 4 reports" "$(admin state A | cut -d' ' -f1) $(admin reports)" \
+  "1=deleted/1 deleted=4 failed=0"
+check "2. the takedown is not marked: B keeps every version" "$(versions B)" "1 2 3"
+admin mark B 1 2 3 > "${OUT}/2-mark-b.log"
+admin backdate 20 >> "${OUT}/2-mark-b.log"
+rc="$(job 2-takedown run --apply)"
+snap 2c
+check "2. B marked (as Backend's code does not yet), --apply: exit 0, 6 deleted and reported" \
+  "${rc} $(summary 2-takedown deleted) $(summary 2-takedown reported) $(planned 2-takedown)" \
+  "0 6 6 B v1 takedown,B v2 takedown,B v3 takedown"
+check "2. the takedown removed every version of B, in use too; its rows are deleted" "$(versions B) $(admin state B)" \
+  "- 1=deleted/1 2=deleted/1 3=deleted/1"
 check "2. the ledger is untouched (keys, ETags, times, bodies)" "$(same 2a 2c skillforge-ledger/)" "same"
 check "2. the ledger still holds its 1 event" "$(count_in 2c skillforge-ledger/)" "1"
 check "2. the raw bucket is untouched" "$(same 2a 2c skillforge-raw/)" "same"
 check "2. a key that is not a final package key is untouched" \
   "$(admin keys skillforge-packages 00000000-0000-0000-0000-000000000007/ | wc -l | tr -d ' ')" "1"
 
-# ------------------------------------------------------------------ 3. held: incomplete metadata; a takedown the DB lost
+# ------------------------------------------------------------------ 3. held marks, incomplete metadata, a lost report
 admin seed3 > "${OUT}/seed3.log"
+rc=0
+backend_mark 3 || rc=$?
+check "3. Backend's marking refuses while any version's metadata is NULL (D v3)" \
+  "$([ "${rc}" != 0 ] && echo refused) $(grep -q 'ValueError: Unverified retention metadata' "${OUT}/mark-3.stderr" && echo unverified)" \
+  "refused unverified"
+# Marks Backend's code would not make: a version in use (C v1), a skill with incomplete metadata (D v1).
+admin mark C 1 > "${OUT}/3-mark.log"
+admin mark D 1 >> "${OUT}/3-mark.log"
+# A run that deleted A v2's claude_code object and then crashed before reporting it.
+admin seed4 > "${OUT}/seed4.log"
+admin mark A 2 >> "${OUT}/3-mark.log"
+admin backdate 20 >> "${OUT}/3-mark.log"
+admin remove "$(skill A)/2/claude_code/package.zip"
 snap 3a
 rc="$(job 3-apply run --apply)"
 snap 3b
-check "3. --apply with a held skill: exit 3" "${rc}" "3"
-check "3. held: D (metadata incomplete), E (takedown not in the database)" "$(held 3-apply)" \
-  "D retention_metadata_incomplete,E takedown_not_in_database"
-check "3. D is untouched (7 versions)" "$(versions D)" "1 2 3 4 5 6 7"
-check "3. E's takedown from the ledger was done" "$(versions E)" "-"
+check "3. --apply with held skills: exit 3" "${rc}" "3"
+check "3. held: C and D marked but the rule keeps them, D's metadata, E's lost takedown" "$(held 3-apply)" \
+  "C marked_but_rule_keeps,D marked_but_rule_keeps,D retention_metadata_incomplete,E takedown_not_in_database"
+check "3. C v1 and D are untouched, objects and rows (no attempt)" \
+  "$(versions C) / $(versions D) / $(admin state C | cut -d' ' -f1) $(admin state D | cut -d' ' -f1)" \
+  "1 3 4 5 6 7 / 1 2 3 4 5 6 7 / 1=pending_deletion/0 1=pending_deletion/0"
+check "3. A v2: codex deleted; claude_code, already gone, reported deleted (1 deleted, 2 reported, 1 absent)" \
+  "$(summary 3-apply deleted) $(summary 3-apply reported) $(summary 3-apply absent) $(admin state A | cut -d' ' -f2)" \
+  "1 2 1 2=deleted/1"
+check "3. the absent one is A v2 claude_code" \
+  "$(grep '"report_absent"' "${OUT}/3-apply.jsonl" | grep -c "$(skill A)/2/claude_code/")" "1"
+check "3. E's takedown is not marked: E keeps its versions" "$(versions E)" "1 2"
 check "3. the ledger is untouched (2 events)" "$(same 3a 3b skillforge-ledger/) $(count_in 3b skillforge-ledger/)" "same 2"
 
 # ------------------------------------------------------------------ 4. the cap, and the schedule
-admin seed4 > "${OUT}/seed4.log"
+admin seed5 > "${OUT}/seed5.log"
+admin mark A 3 > "${OUT}/4-mark.log"
+admin backdate 20 >> "${OUT}/4-mark.log"
+# A Backend without #146: the function is not there (hidden by a rename, its grant kept), and A v3 is due.
+reports_before="$(admin reports)"
+owner_sql "ALTER FUNCTION public.report_package_deletion(uuid, uuid, text) RENAME TO report_package_deletion_hidden" \
+  > "${OUT}/4-hide.log" 2>&1
+rc="$(job 4-no-function run --apply)"
+check "4. without report_package_deletion: exit 0, one line, skipped" \
+  "${rc} $(py -c 'import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.startswith("{")]
+print(len(lines), " | ".join("%s: %s" % (l.get("what"), l.get("detail")) for l in lines), end="")' "${OUT}/4-no-function.jsonl")" \
+  "0 1 skipped: report_package_deletion not installed, skipping"
+check "4. ...and nothing deleted or reported: A v3 still there and pending" \
+  "$(versions A) $(admin state A | cut -d' ' -f3) $(admin reports)" "3 4 5 6 7 8 3=pending_deletion/0 ${reports_before}"
+owner_sql "ALTER FUNCTION public.report_package_deletion_hidden(uuid, uuid, text) RENAME TO report_package_deletion" \
+  >> "${OUT}/4-hide.log" 2>&1
 rc="$(job 4-cap run --apply --max-deletes 0)"
-check "4. over --max-deletes: exit 1, nothing deleted" "${rc} $(summary 4-cap nothing_deleted) $(versions A)" \
-  "1 true 2 3 4 5 6 7"
+check "4. over --max-deletes: exit 1, nothing deleted or reported" \
+  "${rc} $(summary 4-cap nothing_deleted) $(versions A) $(admin state A | cut -d' ' -f3)" \
+  "1 true 3 4 5 6 7 8 3=pending_deletion/0"
 rc=0
 compose run --rm --no-deps -T -e PACKAGE_RETENTION_APPLY=yes package-retention-schedule schedule --once \
   > "${OUT}/4-schedule-yes.log" 2>&1 || rc=$?
@@ -229,13 +329,14 @@ check "4. schedule with PACKAGE_RETENTION_APPLY=yes refuses to run" \
   "${rc} $(grep -c 'must be exactly true or false' "${OUT}/4-schedule-yes.log")" "1 1"
 rc=0
 compose run --rm --no-deps -T package-retention-schedule schedule --once > "${OUT}/4-schedule-default.jsonl" 2>&1 || rc=$?
-check "4. schedule by default: a dry run (exit 3 for D, A keeps 2-7)" \
-  "${rc} $(summary 4-schedule-default mode) $(versions A)" '3 "dry-run" 2 3 4 5 6 7'
+check "4. schedule by default: a dry run (exit 3 for C, D, E; A keeps 3-8)" \
+  "${rc} $(summary 4-schedule-default mode) $(versions A)" '3 "dry-run" 3 4 5 6 7 8'
 rc=0
 compose run --rm --no-deps -T -e PACKAGE_RETENTION_APPLY=true package-retention-schedule schedule --once \
   > "${OUT}/4-schedule-true.jsonl" 2>&1 || rc=$?
-check "4. schedule with PACKAGE_RETENTION_APPLY=true deletes: A v2 goes" \
-  "${rc} $(summary 4-schedule-true mode) $(versions A)" '3 "apply" 3 4 5 6 7'
+check "4. schedule with PACKAGE_RETENTION_APPLY=true deletes and reports: A v3 goes" \
+  "${rc} $(summary 4-schedule-true mode) $(versions A) $(admin state A | cut -d' ' -f3)" \
+  '3 "apply" 4 5 6 7 8 3=deleted/1'
 snap 4z
 check "4. the ledger is untouched by every run (2 events)" "$(same 3a 4z skillforge-ledger/) $(count_in 4z skillforge-ledger/)" "same 2"
 bash "${HERE}/package-retention.sh" up > "${OUT}/4-up.log" 2>&1 && rc=0 || rc=$?
@@ -244,13 +345,16 @@ check "4. package-retention.sh up: the schedule is healthy" "${rc}" "0"
 # ------------------------------------------------------------------ 5. the job's rights
 rc=0
 compose run --rm --no-deps -T --entrypoint /app/entrypoint.sh -v "${FIXTURE}" package-retention \
-  python /fixture/stack_fixture.py rights > "${OUT}/5-rights.jsonl" 2> "${OUT}/5-rights.stderr" || rc=$?
+  python /fixture/stack_fixture.py rights "$(skill C)/1/claude_code/package.zip" "$(skill A)/4/codex/package.zip" \
+  > "${OUT}/5-rights.jsonl" 2> "${OUT}/5-rights.stderr" || rc=$?
 check "5. the job's key and role: every refusal, and what it needs still works" \
   "${rc} $(py -c 'import json, sys; s=[json.loads(l) for l in open(sys.argv[1]) if "summary" in l]; print(s[-1]["failed"] if s else "crashed", end="")' "${OUT}/5-rights.jsonl")" \
   "0 0"
 grep -h '"ok": false' "${OUT}/5-rights.jsonl" >&2 || true
 snap 5z
 check "5. the ledger is untouched after the rights checks" "$(same 3a 5z skillforge-ledger/)" "same"
+check "5. the function counted the one failed attempt on C v1 claude_code" "$(admin state C | cut -d' ' -f1)" \
+  "1=claude_code:pending_deletion/1,codex:pending_deletion/0"
 
 note "${PASS} passed, ${FAIL} failed (${OUT}/results.txt)"
 [ "${FAIL}" = 0 ]

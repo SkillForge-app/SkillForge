@@ -3,10 +3,17 @@
 Runs inside the package retention image (boto3, psycopg), mounted by test-stack.sh, against a THROWAWAY compose project
 only: it writes ledger events, which nothing can delete once the ledger's no-delete policy (#120) is on.
 
-    seed1 | seed2 | seed3 | seed4    as the database owner and the admin S3 key (DATABASE_URL, S3_ACCESS_KEY/SECRET_KEY)
+    seed1 | ... | seed5              as the database owner and the admin S3 key (DATABASE_URL, S3_ACCESS_KEY/SECRET_KEY)
+    mark SKILL VERSION...            as the database owner: those versions' active rows -> pending_deletion, now (what
+                                     Backend's mark_pending_deletion does; for marks its code does not make yet)
+    backdate MINUTES                 every pending_deletion row's pending_deletion_at, MINUTES earlier (past the grace)
+    remove KEY                       deletes one object from skillforge-packages (a run that crashed before reporting)
+    state SKILL                      each version's rows: "<version>=<status>/<attempts>", per platform if they differ
+    reports                          package_deletion_reports by result: "deleted=N failed=N"
     snapshot                         to stdout: each object of the 4 buckets (key, size, ETag, time, body sha256)
     keys BUCKET [PREFIX]             one key per line
-    rights                           with the JOB's credentials (through entrypoint.sh): every refusal it must get
+    rights MARKED_KEY ACTIVE_KEY     with the JOB's credentials (through entrypoint.sh): every refusal it must get, and
+                                     report_package_deletion on MARKED_KEY's row (pending, due; the job keeps it)
 """
 
 import hashlib
@@ -151,6 +158,60 @@ def seed4() -> None:
         add_versions(conn, s3(), "A", {7: (True, False)})
 
 
+def seed5() -> None:
+    with db() as conn:
+        add_versions(conn, s3(), "A", {8: (True, False)})
+
+
+def mark(skill: str, *versions: str) -> None:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE packages p SET deletion_status = 'pending_deletion', pending_deletion_at = now()"
+            " FROM skill_versions v WHERE v.id = p.skill_version_id AND v.skill_id = %s"
+            " AND v.version_number = ANY(%s) AND p.deletion_status = 'active'",
+            (SKILL[skill], [int(v) for v in versions]),
+        )
+        print(f"fixture: marked {cur.rowcount} rows of {skill} {' '.join(versions)}")
+
+
+def backdate(minutes: str) -> None:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE packages SET pending_deletion_at = pending_deletion_at - make_interval(mins => %s)"
+            " WHERE deletion_status = 'pending_deletion'",
+            (int(minutes),),
+        )
+        print(f"fixture: backdated {cur.rowcount} pending rows by {minutes} minutes")
+
+
+def remove(k: str) -> None:
+    s3().delete_object(Bucket=PACKAGES, Key=k)
+
+
+def state(skill: str) -> None:
+    with db() as conn, conn.cursor() as cur:
+        rows = cur.execute(
+            "SELECT v.version_number, p.target_platform, p.deletion_status, p.deletion_attempts"
+            " FROM packages p JOIN skill_versions v ON v.id = p.skill_version_id WHERE v.skill_id = %s"
+            " ORDER BY 1, 2",
+            (SKILL[skill],),
+        ).fetchall()
+    by_version: dict[int, list[tuple[str, str]]] = {}
+    for version, platform, status, attempts in rows:
+        by_version.setdefault(version, []).append((platform, f"{status}/{attempts}"))
+    out = []
+    for version, rows_ in by_version.items():
+        values = {v for _, v in rows_}
+        out.append(f"{version}=" + (values.pop() if len(values) == 1 else ",".join(f"{p}:{v}" for p, v in rows_)))
+    print(" ".join(out), end="")
+
+
+def reports() -> None:
+    with db() as conn, conn.cursor() as cur:
+        counts = dict(cur.execute("SELECT result, count(*) FROM package_deletion_reports GROUP BY 1").fetchall())
+    print(f"deleted={counts.get('deleted', 0)} failed={counts.get('failed', 0)}", end="")
+
+
 def snapshot() -> None:
     s3c, out = s3(), {}
     for bucket in BUCKETS:
@@ -172,7 +233,7 @@ def keys(bucket: str, prefix: str = "") -> None:
             print(item["Key"])
 
 
-def rights() -> int:
+def rights(marked_key: str, active_key: str) -> int:
     """With the job's own key and role: each of these must be refused. One JSON line each, then a summary."""
     s3c, ledger_key, failed, checks = s3(), None, 0, 0
     page = s3c.list_objects_v2(Bucket=LEDGER, Prefix="ledger/")
@@ -231,6 +292,8 @@ def rights() -> int:
     refused("db: read users", sql("SELECT email FROM users"))
     refused("db: read the takedown reason", sql("SELECT takedown_reason FROM skills"))
     refused("db: read the audit log", sql("SELECT * FROM moderation_audit_log"))
+    refused("db: read the deletion reports", sql("SELECT * FROM package_deletion_reports"))
+    refused("db: read deletion_attempts", sql("SELECT deletion_attempts FROM packages"))
     refused("db: create a table", sql("CREATE TABLE public.retention_probe (x int)"))
     # The same writes with the read-only default switched off for the transaction: the privileges refuse them too.
     read_write = "SET TRANSACTION READ WRITE; "
@@ -254,6 +317,42 @@ def rights() -> int:
         sql(read_write + "CREATE TABLE public.retention_probe (x int)"),
         sqlstates=("42501",),
     )
+    refused(
+        "db: write a deletion report itself, in a read-write transaction",
+        sql(
+            read_write + "INSERT INTO package_deletion_reports (attempt_id, package_id, result)"
+            " SELECT gen_random_uuid(), id, 'deleted' FROM packages LIMIT 1"
+        ),
+        sqlstates=("42501",),
+    )
+    refused(
+        "db: mark a package deleted itself, in a read-write transaction",
+        sql(read_write + "UPDATE packages SET deletion_status = 'deleted', deleted_at = now()"),
+        sqlstates=("42501",),
+    )
+
+    # Backend's function, with the job's role. The marked row is one the job holds (the rule keeps it), so only these
+    # calls report on it.
+    def package_id(storage_key: str) -> str:
+        with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor() as cur:
+            return str(cur.execute("SELECT id FROM packages WHERE storage_key = %s", (storage_key,)).fetchone()[0])
+
+    marked, active, attempt = package_id(marked_key), package_id(active_key), str(uuid.uuid4())
+
+    def report(pid: str, attempt_id: str, result: str, read_write: bool = True):
+        def call():
+            with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+                conn.read_only = not read_write
+                with conn.transaction():
+                    return conn.execute(
+                        "SELECT public.report_package_deletion(%s::uuid, %s::uuid, %s)", (pid, attempt_id, result)
+                    ).fetchone()[0]
+
+        return call
+
+    refused("db: report in a read-only transaction", report(marked, attempt, "failed", False), sqlstates=("25006",))
+    refused("db: report on an active package", report(active, str(uuid.uuid4()), "deleted"), sqlstates=("P0001",))
+    refused("db: report an unknown result", report(marked, str(uuid.uuid4()), "gone"), sqlstates=("P0001",))
 
     def allowed(name: str, call, expect=None) -> None:
         nonlocal failed, checks
@@ -282,6 +381,11 @@ def rights() -> int:
         True,
     )
     allowed("db: every transaction is read-only by default", lambda: scalar("SHOW default_transaction_read_only"), "on")
+    allowed(
+        "db: report a failed attempt (the row stays pending)", report(marked, attempt, "failed"), "pending_deletion"
+    )
+    allowed("db: the same attempt again is a no-op", report(marked, attempt, "failed"), "pending_deletion")
+    refused("db: the same attempt_id with another result", report(marked, attempt, "deleted"), sqlstates=("P0001",))
     print(json.dumps({"summary": True, "checks": checks, "failed": failed}))
     return 1 if failed else 0
 
@@ -294,7 +398,7 @@ def _batch_errors(response: dict) -> None:
 
 if __name__ == "__main__":
     command, args = sys.argv[1], sys.argv[2:]
-    steps = {"seed1": seed1, "seed2": seed2, "seed3": seed3, "seed4": seed4}
+    steps = {"seed1": seed1, "seed2": seed2, "seed3": seed3, "seed4": seed4, "seed5": seed5}
     if command in steps:
         steps[command]()
     elif command == "snapshot":
@@ -302,6 +406,8 @@ if __name__ == "__main__":
     elif command == "keys":
         keys(*args)
     elif command == "rights":
-        sys.exit(rights())
+        sys.exit(rights(*args))
+    elif command in ("mark", "backdate", "remove", "state", "reports"):
+        {"mark": mark, "backdate": backdate, "remove": remove, "state": state, "reports": reports}[command](*args)
     else:
         sys.exit(f"unknown command {command}")
