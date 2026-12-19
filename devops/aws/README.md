@@ -1,0 +1,357 @@
+# Staging on AWS (OPS-04)
+
+SkillForge's staging environment: **one EC2 instance in eu-north-1 running the same compose stack and the same
+`devops/deploy/deploy.sh` as any Compose host** (OPS-07), for about six weeks on the team's AWS Free plan account
+($100 of credits, about 183 days). Created from code only: a one-time bootstrap script for the parts GitHub needs
+before Terraform can run, and Terraform for everything else.
+
+**Not applied yet.** Nothing here has run against AWS. Every step below is for a person, in order.
+
+```
+ browser ── HTTPS ──> Cloudflare ── tunnel (an OUTBOUND connection from the host) ──> cloudflared on the host
+                                                                                       ├─> 127.0.0.1:3000  web
+                                                                                       └─> 127.0.0.1:9000  object store (downloads)
+
+ GitHub Actions ── OIDC token ──> AWS STS ──> role skillforge-staging-deploy
+ (main, environment staging)                   ├─> push skillforge-* images to ECR
+                                               └─> SSM Run Command: ONLY the document skillforge-staging-deploy,
+                                                   ONLY on the instance tagged skillforge-deploy=staging
+                                                   └─> on the host: the tag's deploy.sh, pulling the images from ECR
+
+ a person ── AWS console / CloudShell ──> SSM Session Manager ──> a shell on the host (no SSH, no key pair)
+```
+
+| File | What it is |
+|---|---|
+| [bootstrap.sh](bootstrap.sh) | Run **once** in CloudShell: the Terraform state bucket, GitHub's OIDC provider, the deploy role. Nothing else |
+| [secrets.sh](secrets.sh) | Run in CloudShell: the secrets, as SecureString parameters. Never printed, never in git or in Terraform's state |
+| [terraform/](terraform/) | Everything else: network, security group, instance and its role, ECR, settings, the deploy document, the budget |
+| [terraform/staging.tfvars](terraform/staging.tfvars) | Staging's choices that are neither secret nor personal |
+| [terraform/files/user-data.sh](terraform/files/user-data.sh) | The instance's first boot: swap, Docker, cloudflared, users |
+| [terraform/files/deploy-command.sh](terraform/files/deploy-command.sh) | What the deploy document runs on the host |
+| [terraform/files/skillforge-aws.py](terraform/files/skillforge-aws.py) | The host's three AWS calls (parameters, ECR password), on Ubuntu's boto3 |
+| [build-images.sh](build-images.sh) | Builds a tag's images the way deploy.sh would, and pushes them to ECR (in the workflow) |
+| [../../.github/workflows/deploy-staging.yml](../../.github/workflows/deploy-staging.yml) | Deploy, roll back or check staging, by hand, from main. **Off** until `AWS_STAGING_ROLE_ARN` exists |
+| [../../.github/workflows/aws.yml](../../.github/workflows/aws.yml) | PR check: terraform fmt and validate, shellcheck. No AWS credentials |
+
+## Sizing and cost
+
+### Memory: what the stack really uses
+
+The instance is sized from measured memory, not from the compose limits (the workers' `mem_limit` of 2 GiB and
+1 GiB are caps, not reservations).
+
+| Container | Memory | Where it was measured |
+|---|---:|---|
+| api | 172 MiB | OPS-13 load test, max under load ([perf/README.md](../perf/README.md)) |
+| worker | 158 MiB | OPS-13, max under load, **fake** LLM mode |
+| compile-worker | 142 MiB | OPS-13, max under load |
+| web (Next.js) | 134 MiB | codespace, idle ([demo-codespaces.md](../../docs/devops/demo-codespaces.md)) |
+| postgres | 77 MiB | OPS-13, max under load |
+| redis | ≤ 45 MiB | OPS-13 |
+| objectstore (SeaweedFS) | ~100–200 MiB | **not measured**: an estimate |
+| Ubuntu, dockerd, containerd, SSM agent, cloudflared | ~350–450 MiB | **not measured**: an estimate |
+| **Total** | **≈ 1.2–1.4 GiB** | |
+
+So a **2 GiB** instance holds the running stack with about 0.5 GiB to spare, plus a 2 GiB swap file for peaks.
+Two things would not fit, and the design keeps both off the host:
+
+- **Building the images** (Next.js and the Python images) on a 2 GiB host next to the running stack. So the
+  `deploy-staging` workflow builds them on a GitHub runner and pushes them to ECR, and the host only pulls
+  (deploy.sh's `SKILLFORGE_DEPLOY_REGISTRY`).
+- **Monitoring** (Prometheus, Grafana and the rest: ≈ 0.4 GiB measured, [monitoring.md](../monitoring.md)).
+  deploy.sh never starts it, and staging doesn't either.
+
+Not measured: the worker in **real** LLM mode, which loads the ONNX embedding model (fastembed; no torch). Staging
+starts in fake mode. Before switching to real, watch `free -m` on the host during a design run.
+
+### Which instance
+
+A Free plan account can launch **only the free-tier-eligible types**: t3.micro, t3.small, t4g.micro, t4g.small,
+c7i-flex.large and m7i-flex.large. t3.medium needs a paid plan. On-demand Linux prices in eu-north-1 (AWS's
+public price list, read 19 Dec 2026), with 730 hours a month:
+
+| Type | vCPU / RAM | $/hour | Instance $/month | + 30 GB gp3 + IPv4 + ECR | $100 lasts |
+|---|---|---:|---:|---:|---:|
+| **t3.small** (chosen) | 2 / 2 GiB | 0.0216 | 15.77 | **22.23** | **≈ 4.5 months** |
+| t3.medium (paid plan only) | 2 / 4 GiB | 0.0432 | 31.54 | 38.00 | ≈ 11 weeks |
+| c7i-flex.large | 2 / 4 GiB | 0.09077 | 66.26 | 72.72 | ≈ 6.0 weeks: no margin |
+| m7i-flex.large | 2 / 8 GiB | 0.10175 | 74.28 | 80.74 | ≈ 5.4 weeks: too short |
+
+The t4g types are cheaper but arm64, and our images and CI are amd64.
+
+**t3.small** is the only Free plan type that fits the stack and lasts six weeks with room to spare. It runs with
+**standard** CPU credits: when its credits run out it slows to its baseline (20% of each vCPU) instead of billing
+surplus credits, which t3's default `unlimited` would do. If 2 GiB turns out too small: c7i-flex.large (change
+`instance_type`; it is replaced, and the data with it), which only lasts six weeks if it is stopped at night.
+
+### The bill, item by item (t3.small)
+
+| Item | Price in eu-north-1 | Per month | Six weeks (1,008 h) |
+|---|---|---:|---:|
+| EC2 t3.small, on demand | $0.0216 / hour | $15.77 | $21.77 |
+| EBS gp3, 30 GB, encrypted (3,000 IOPS and 125 MB/s are included) | $0.0836 / GB-month | $2.51 | $3.46 |
+| Public IPv4 address, in use | $0.005 / hour | $3.65 | $5.04 |
+| ECR storage, ≤ 3 GB (5 versions × 4 images; estimate) | $0.10 / GB-month | ≤ $0.30 | ≤ $0.41 |
+| S3 state bucket (a few KB) | | < $0.01 | < $0.01 |
+| SSM Parameter Store (standard), Session Manager, Run Command | free | $0 | $0 |
+| KMS (AWS managed keys aws/ebs, aws/ssm only) | no key fee | $0 | $0 |
+| Budgets (one budget, no actions) | free | $0 | $0 |
+| Data out to the internet (Cloudflare) | first 100 GB/month free | $0 | $0 |
+| ECR to EC2 in the same region | free | $0 | $0 |
+| **Total** | | **≈ $22.23** | **≈ $30.69** |
+
+**$100 lasts about 137 days (4.5 months)**, inside the Free plan's 183. Six weeks use about **$31**.
+
+Not included: CPU surplus credits (off, see above), a NAT gateway (there is none: about $35/month would be most of
+the credits), EBS snapshots (none are made), and taxes. The public IPv4 charge is counted in full; the Free plan may
+cover part of it, but nothing here relies on that.
+
+### The budget alarm
+
+[terraform/budget.tf](terraform/budget.tf): one budget of $100 over a **custom period** (from `budget_start` for 210
+days, so the thresholds add up across months like the credits do), emailing at **$25, $50 and $80** of actual
+spend.
+
+It measures **gross** spend: credits and refunds are filtered out. A budget counts credits by default, and while
+the credits cover the bill the net cost is $0, so a default budget would never fire. At about $22 a month, **$25
+arrives around week 5**. If $50 arrives within the six weeks, something other than this design is running. Budgets
+refresh about three times a day, so an alert can be hours late.
+
+## Security
+
+- **No inbound at all.** The security group has no ingress rule; outbound is limited to TCP 443, TCP 80 (Ubuntu's
+  mirrors) and TCP/UDP 7844 (Cloudflare Tunnel). Web traffic comes in through the tunnel, which the host opens
+  outward. Every compose port is published on 127.0.0.1 only, as on any deploy.sh host.
+- **No SSH, no key pair.** A person gets a shell with **SSM Session Manager** (console or CloudShell), recorded
+  in CloudTrail.
+- **No long-lived AWS key anywhere.** GitHub Actions gets a one-hour session from its OIDC token. The trust names
+  the repository by its immutable IDs and requires **environment `staging` AND ref `main`**:
+  `repo:SkillForge-app@349914269/SkillForge@1438762792:environment:staging:ref:refs/heads/main`.
+- **The deploy role can do almost nothing** ([bootstrap.sh](bootstrap.sh)): push to the `skillforge-*` ECR
+  repositories; list instances; run **one** SSM document, `skillforge-staging-deploy`, on instances tagged
+  `skillforge-deploy=staging` only; read that command's result. It cannot open a shell, run another command,
+  read a parameter, or change any infrastructure. The document takes one value, and SSM checks it against
+  `vX.Y.Z | vX.Y.Z-rc.N | rollback | status` before anything runs.
+- **The instance role** ([terraform/iam.tf](terraform/iam.tf)): the five SSM agent actions, its own parameters
+  (`/skillforge/staging/env`, the tunnel token), and pulling its four images. **IMDSv2 only, hop limit 1**:
+  containers can't reach the metadata service, so nothing in the stack can take the role's credentials.
+- **Secrets** are SecureString parameters under `/skillforge/staging/`, created by [secrets.sh](secrets.sh) in
+  CloudShell. They are never in git, never in Terraform's state, never printed. The host writes `production.env`
+  (mode 600) from them at each deploy. The tunnel token is only ever in cloudflared's environment.
+- **Encryption:** the root volume (and, as an account setting, every new EBS volume in the region), the
+  parameters, ECR and the state bucket. All use AWS managed keys, which have no monthly fee.
+- **Terraform runs only from CloudShell**, as a person: GitHub has no permission to change infrastructure.
+
+## Setting it up, step by step
+
+You need: the AWS account's root sign-in; a **Cloudflare account with a domain** on it (any domain whose DNS
+Cloudflare serves; the free plan is enough); and admin rights on the GitHub repository.
+
+> **Don't** join this account to an AWS Organization or set up Control Tower: either one upgrades a Free plan
+> account and **ends its credits at once**.
+
+### 1. Console: lock the root user (clicks)
+
+1. Sign in as root. **IAM → Security credentials** (top right, your name): **Assign MFA device**.
+2. Check there is **no access key** for root. There should be none.
+
+### 2. Console: an admin user for yourself (clicks)
+
+1. **IAM → Users → Create user**: for example `staging-admin`, **Provide user access to the AWS Management Console**,
+   with a password you choose.
+2. **Attach policies directly → AdministratorAccess**. Create.
+3. Sign in as that user, then **Security credentials → Assign MFA device**. **Do not create access keys.**
+
+Use this user from now on; `bootstrap.sh` refuses the root user.
+
+### 3. CloudShell: the bootstrap (once)
+
+Top right of the console, set the region to **Europe (Stockholm) eu-north-1**, then open **CloudShell** (the `>_`
+icon). Then:
+
+```bash
+git clone https://github.com/SkillForge-app/SkillForge.git ~/SkillForge   # after this PR is merged into main
+cd ~/SkillForge
+bash devops/aws/bootstrap.sh
+```
+
+It prints the state bucket (`skillforge-tfstate-<account id>`) and the role ARN
+(`arn:aws:iam::<account id>:role/skillforge-staging-deploy`). `bash devops/aws/bootstrap.sh --check` shows what
+exists without changing anything.
+
+### 4. GitHub settings
+
+From any machine with `gh`, signed in as a repository admin:
+
+```bash
+# (a) The OIDC subject also says the ref, so AWS can require main AND staging. Repository-wide; no other workflow
+#     uses OIDC today. Then check: the prefix stays repo:SkillForge-app@349914269/SkillForge@1438762792
+gh api -X PUT repos/SkillForge-app/SkillForge/actions/oidc/customization/sub \
+  -F use_default=false -F use_immutable_subject=true \
+  -f 'include_claim_keys[]=repo' -f 'include_claim_keys[]=context' -f 'include_claim_keys[]=ref'
+gh api repos/SkillForge-app/SkillForge/actions/oidc/customization/sub
+
+# (b) Only main may deploy to the staging environment (GitHub's side of the same rule).
+gh api -X PUT repos/SkillForge-app/SkillForge/environments/staging --input - << 'EOF'
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+EOF
+gh api -X POST repos/SkillForge-app/SkillForge/environments/staging/deployment-branch-policies -f name=main -f type=branch
+
+# (c) The workflow's on/off switch: the role ARN from step 3 (an address, not a secret).
+gh variable set AWS_STAGING_ROLE_ARN --repo SkillForge-app/SkillForge --body 'arn:aws:iam::<account id>:role/skillforge-staging-deploy'
+```
+
+The same settings in the web UI: (a) has no UI (API only); (b) is **Settings → Environments → staging →
+Deployment branches and tags → Selected branches and tags → main**; (c) is **Settings → Secrets and variables →
+Actions → Variables → New repository variable**.
+
+### 5. Cloudflare: the tunnel (clicks)
+
+1. **Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared**, name `skillforge-staging`.
+2. On the install page, **copy only the token** (the long string after `--token`). Don't run the install command:
+   the host installs cloudflared itself.
+3. **Public hostnames → Add a public hostname**, twice:
+
+   | Hostname (example) | Service |
+   |---|---|
+   | `staging.<your domain>` | `HTTP` `localhost:3000` |
+   | `files-staging.<your domain>` | `HTTP` `localhost:9000` |
+
+4. Optional but recommended: **Zero Trust → Access → Applications**, a self-hosted application on
+   `staging.<your domain>` that allows only the team's emails, so staging isn't open to the internet. Leave
+   `files-staging` without Access: package downloads are presigned URLs.
+
+### 6. CloudShell: secrets, then Terraform
+
+```bash
+cd ~/SkillForge
+bash devops/aws/secrets.sh                      # the 7 generated secrets
+bash devops/aws/secrets.sh --set TUNNEL_TOKEN   # paste the token from step 5 (hidden)
+bash devops/aws/secrets.sh --list               # names and dates only
+
+# Terraform 1.17.3, checked against HashiCorp's signed checksums (uname -m: x86_64 or aarch64).
+case "$(uname -m)" in
+  x86_64)  arch=amd64; sum=c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510 ;;
+  aarch64) arch=arm64; sum=f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db ;;
+esac
+curl -fsSLo /tmp/tf.zip "https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_${arch}.zip"
+echo "${sum}  /tmp/tf.zip" | sha256sum -c - && mkdir -p ~/bin && unzip -o -q /tmp/tf.zip terraform -d ~/bin
+
+# The AWS provider is ~800 MB unpacked and CloudShell's home keeps only 1 GB: Terraform's data goes in /tmp
+# (gone when the session ends; `terraform init` again next time).
+export TF_DATA_DIR=/tmp/skillforge-tf
+export TF_VAR_account_id="$(aws sts get-caller-identity --query Account --output text)"
+export TF_VAR_budget_emails='["you@example.org"]'      # who gets the budget alerts (not committed)
+cd devops/aws/terraform
+# In staging.tfvars, set s3_public_endpoint to https://files-staging.<your domain> (step 5) and commit it.
+terraform init -backend-config="bucket=skillforge-tfstate-${TF_VAR_account_id}"
+terraform plan -var-file=staging.tfvars -out=/tmp/skillforge.tfplan
+terraform apply /tmp/skillforge.tfplan
+```
+
+Read the plan before applying: 36 resources, all named `skillforge-staging*` or `skillforge-*`, plus the
+account setting "EBS encryption by default".
+
+### 7. Check the host
+
+The first boot takes a few minutes. Then:
+
+```bash
+aws ssm start-session --target "$(terraform output -raw instance_id)"
+# on the host:
+sudo tail -n 20 /var/log/skillforge-user-data.log    # ends with "done"
+systemctl status skillforge-cloudflared              # active (running); the tunnel shows HEALTHY in Cloudflare
+free -m
+```
+
+### 8. The first deploy
+
+1. This PR has to reach **main**: the workflow must be on main, and AWS trusts only main.
+2. A **release tag** made after OPS-07 reached main (deploy.sh refuses older tags; `v0.1.0-rc.1` is older). See
+   [release.md](../release.md).
+3. **Actions → deploy-staging → Run workflow**, branch **main**, action = the tag. It builds and pushes the images,
+   then runs the deploy on the host and shows deploy.sh's output.
+4. Once, after the first deploy (deploy.sh's README, "Host setup", step 5), in a Session Manager shell. The password
+   is the `AI_READER_PASSWORD` parameter: open it in the console (Systems Manager → Parameter Store → Show
+   decrypted value) and type it at the prompt:
+
+   ```bash
+   sudo -iu skillforge
+   docker exec -it skillforge-postgres-1 psql -U skillforge -d skillforge -c '\password skillforge_ai_reader'
+   ```
+5. Check: open `https://staging.<your domain>`, sign up, run a design and a compile, and **download the package**.
+   That download is the check that `S3_PUBLIC_ENDPOINT` and the `files-staging` hostname work through the tunnel.
+
+## Running it
+
+| To | Do |
+|---|---|
+| Deploy a tag | **Actions → deploy-staging → Run workflow** (from main), action = `vX.Y.Z` |
+| Roll back | the same, action = `rollback` (deploy.sh rollback: the previous tag, without its migrations) |
+| See what runs | the same, action = `status` |
+| Get a shell | `aws ssm start-session --target <instance id>` (CloudShell), or **EC2 → the instance → Connect → Session Manager**; then `sudo -iu skillforge` |
+| Change a setting | edit `settings` in staging.tfvars, `terraform apply`, then deploy (production.env is written at each deploy) |
+| Use real LLM calls | `secrets.sh --set OPENROUTER_API_KEY`, then `SKILLFORGE_PIPELINE = "real"` and `SKILLFORGE_LLM_BACKEND = "litellm"` in staging.tfvars, apply, deploy. That money is OpenRouter's, not AWS's |
+| Save credits | **EC2 → Stop instance** when nobody uses staging (compute stops; the volume and the address are still billed, about $6/month). Start it again before a deploy |
+
+### Rotating a secret
+
+`bash devops/aws/secrets.sh --set NAME`, then deploy. The exceptions are `POSTGRES_PASSWORD` and
+`AI_READER_PASSWORD`, because PostgreSQL keeps them in its volume: change them in the database first (`\password`,
+as in step 8), then in Parameter Store, then deploy. `TUNNEL_TOKEN`: after changing it, restart the service in a
+session (`sudo systemctl restart skillforge-cloudflared`).
+
+### Tearing it down (after about six weeks)
+
+In CloudShell, with the exports from step 6:
+
+```bash
+cd ~/SkillForge/devops/aws/terraform
+terraform init -backend-config="bucket=skillforge-tfstate-${TF_VAR_account_id}"
+terraform destroy -var-file=staging.tfvars        # instance, volume and its data, ECR images, everything Terraform made
+aws ssm delete-parameters --names $(aws ssm get-parameters-by-path --path /skillforge/staging --recursive --query 'Parameters[].Name' --output text)
+aws iam delete-role-policy --role-name skillforge-staging-deploy --policy-name staging-deploy
+aws iam delete-role --role-name skillforge-staging-deploy
+aws iam delete-open-id-connect-provider --open-id-connect-provider-arn "arn:aws:iam::${TF_VAR_account_id}:oidc-provider/token.actions.githubusercontent.com"
+# The state bucket last; it is versioned, so empty it in the console (S3 → the bucket → Empty), then delete it.
+```
+
+Then delete the repository variable `AWS_STAGING_ROLE_ARN`, which turns the workflow off, and the Cloudflare tunnel.
+
+## Troubleshooting
+
+- **"Not authorized to perform sts:AssumeRoleWithWebIdentity".** The workflow prints the subject GitHub sent.
+  If it differs from the trusted one (`bash devops/aws/bootstrap.sh --check`): first check step 4 (a). The exact
+  form of a customized immutable subject is GitHub's, and not every part of it is in GitHub's docs. If the printed
+  subject names this repository, `environment:staging` and `ref:refs/heads/main`, run again:
+  `GITHUB_OIDC_SUB='<the printed subject>' bash devops/aws/bootstrap.sh`.
+- **The instance is not in Session Manager** (Fleet Manager shows nothing after 10 minutes): the host role has only
+  the five SSM agent actions AWS documents. Set `attach_ssm_managed_core = true` (AWS's
+  AmazonSSMManagedInstanceCore), apply, and reboot the instance from the console.
+- **The site doesn't load:** the tunnel's status in Cloudflare; on the host, `systemctl status
+  skillforge-cloudflared` and `journalctl -u skillforge-cloudflared -n 50`. Until `TUNNEL_TOKEN` exists, the
+  service retries every 30 s.
+- **A deploy refused (exit 1)**: its output names the missing setting or secret, the tag, or the image. A missing
+  ECR repository means a new image name: add it to `images` in [terraform/locals.tf](terraform/locals.tf) (and it
+  must start with `skillforge-`).
+- **Memory:** `free -m` and `docker stats --no-stream` in a session. Swapping all the time means 2 GiB is too small:
+  see "Which instance".
+
+## What this does not do, and what is not verified
+
+- **Nothing has run against AWS.** `terraform validate` passes and the scripts pass shellcheck; nothing has been
+  planned against a real account (a plan needs credentials).
+- **Never run:** the bootstrap, the trust with the customized subject, the deploy document, the first boot on a
+  real instance, the tunnel, ECR pulls on the host, the budget with its filter.
+- **Estimates, not measurements:** SeaweedFS's and the OS's memory, and the worker's in real mode; ECR's stored
+  size (a version's four images are 3.5 GB unpacked: api and worker 1.45 GB each, web 387 MB, s3tools 251 MB,
+  built locally with `build-images.sh --no-push` on 20 Dec 2026; ECR keeps compressed layers, shared between
+  versions).
+- **`build-images.sh` was run locally** (`--no-push`, a scratch clone tagged `v0.0.0-rc.1`, never pushed): it built
+  the four images this README names. Its push path and the workflow have not run.
+- **One instance, no high availability:** losing it loses staging's data. deploy.sh's `pg_dump` before each
+  migration is on the same disk. Fine for six weeks of staging; not a production design.
+- **Only GitHub's side of "main only" can be checked before applying.** AWS's side holds only if the subject
+  customization (step 4 a) is in place; without it the role refuses every run (fail closed).
+- OPS-06's "deploy on every merge to main" is not here: deploys are by hand, with a release tag.

@@ -1,0 +1,28 @@
+output "instance_id" {
+  description = "Connect: aws ssm start-session --target <this>"
+  value       = aws_instance.host.id
+}
+
+output "session_command" {
+  description = "A shell on the host (Session Manager), from CloudShell. Then: sudo -iu skillforge"
+  value       = "aws ssm start-session --region ${var.region} --target ${aws_instance.host.id}"
+}
+
+output "registry" {
+  description = "Where the release images live (SKILLFORGE_DEPLOY_REGISTRY on the host)"
+  value       = local.registry
+}
+
+output "deploy_role_arn" {
+  description = "The GitHub repository variable AWS_STAGING_ROLE_ARN (README.md, GitHub settings)"
+  value       = data.aws_iam_role.deploy.arn
+}
+
+output "deploy_document" {
+  value = aws_ssm_document.deploy.name
+}
+
+output "secret_parameters" {
+  description = "SecureString parameters secrets.sh creates; a deploy refuses while one is missing"
+  value       = concat([for n in local.secret_names : "${local.env_path}/${n}"], [local.tunnel_token_param])
+}
