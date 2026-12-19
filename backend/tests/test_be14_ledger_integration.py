@@ -142,3 +142,75 @@ def test_invalid_ledger_is_rejected(published_skill):
         replay_takedown_ledger(
             db, StringIO('{"invalid":true}\n')
         )
+
+
+def test_replay_with_missing_admin(published_skill):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    _, db, _, _, skill = published_skill
+
+    skill_id = UUID(skill["id"])
+    missing_admin_id = uuid4()
+
+    event = TakedownLedgerEvent(
+        schema_version=1,
+        event_id=uuid4(),
+        action="takedown",
+        skill_id=skill_id,
+        admin_id=missing_admin_id,
+        spec_fingerprints=("c" * 64,),
+        package_checksums=("d" * 64,),
+        reason="Restore with missing administrator",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    assert not db.execute(
+        text("SELECT EXISTS (SELECT 1 FROM users WHERE id = :id)"),
+        {"id": missing_admin_id},
+    ).scalar_one()
+
+    for _ in range(2):
+        assert replay_takedown_ledger(
+            db, StringIO(event.model_dump_json() + "\n")
+        ) == 1
+
+    row = db.execute(
+        text("""
+            SELECT is_public, taken_down_at, taken_down_by
+            FROM skills WHERE id = :id
+        """),
+        {"id": skill_id},
+    ).one()
+
+    assert row.is_public is False
+    assert row.taken_down_at == event.created_at
+    assert row.taken_down_by == missing_admin_id
+
+    assert db.execute(
+        text("""
+            SELECT admin_id FROM moderation_audit_log
+            WHERE id = :id
+        """),
+        {"id": event.event_id},
+    ).scalar_one() == missing_admin_id
+
+    assert db.execute(
+        text("""
+            SELECT EXISTS (
+                SELECT 1 FROM moderation_blocklist
+                WHERE fingerprint = :fingerprint
+            )
+        """),
+        {"fingerprint": "c" * 64},
+    ).scalar_one()
+
+    assert db.execute(
+        text("""
+            SELECT EXISTS (
+                SELECT 1 FROM moderation_package_blocklist
+                WHERE checksum = :checksum
+            )
+        """),
+        {"checksum": "d" * 64},
+    ).scalar_one()
