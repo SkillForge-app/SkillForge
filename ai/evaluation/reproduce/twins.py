@@ -38,6 +38,8 @@ RENDERERS = {
     "architect": ("evaluation.architect.evaluate", "ArchitectReport"),  # AI-07
     "ai15": ("evaluation.ai15.evaluate", "AI15Report"),  # AI-15 (E19)
     "harness": ("evaluation.harness.evaluate", "HarnessReport"),  # AI-16
+    # AI-16 judge calibration (E21): a harness report whose report_type is "calibration"
+    "harness_calibration": ("evaluation.harness.calibration_report", "CalibrationReport"),
 }
 # Run in the tree at recorded_at: the .json must hold exactly the report's fields plus `run`.
 _SCRIPT = """
@@ -122,6 +124,8 @@ def markdown_issues(entry: Entry, repo: Path) -> list[Issue]:
         data = loads_unique(json_text)
     except DuplicateKeyError:
         return []  # reported by check itself
+    if area == "harness" and data.get("report_type") == "calibration":
+        area = "harness_calibration"
     if _matches(render_current(area, data), md, entry.md_addendum):
         return []
     try:

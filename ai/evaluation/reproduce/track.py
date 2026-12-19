@@ -31,6 +31,12 @@ expected = {} (the rubric is the release's at recorded_at); predicted = with_ski
 with_skill_failed, without_skill_passed and without_skill_failed (the judge's rubric decisions
 as sorted rubric ids, each matching RUBRIC_ID; all null for a failed prompt); error = the
 prompt's error_code as a class. Never the prompt, an answer, a rationale or a model name.
+The AI-16 judge calibration (`calibrate`, E21) keeps, per test prompt, the same id; expected =
+{}; predicted = per arm, the number of human-labelled rubric decisions, of those the judge
+matched, and of those whose judge call failed (`<arm>_decisions`, `<arm>_matches`,
+`<arm>_judge_failed`; null for an arm without labels); error = the first failed call's
+error_code as a class. Counts only: never a human label, a judge decision, a rubric id or a
+rationale, so the labels stay out of Git.
 Its raw run can hold a first try and a retry for one request: the last line counts (as in the
 report), and the tracked lines follow the run manifest's order, so the metrics re-score in the
 same order.
@@ -132,6 +138,10 @@ AI15_FLAGS = ("refined", "baseline_valid", "package_valid", "structure_ok", "ske
 # ("<skill>/r-<n>"); rescore.py checks each against the rubric at recorded_at.
 HARNESS_ARMS = ("with_skill", "without_skill")
 HARNESS_FIELDS = tuple(f"{arm}_{part}" for arm in HARNESS_ARMS for part in ("passed", "failed"))
+# AI-16 calibration: per arm, counts of human-labelled decisions, judge matches and failed calls.
+CALIBRATION_FIELDS = tuple(
+    f"{arm}_{part}" for arm in HARNESS_ARMS for part in ("decisions", "matches", "judge_failed")
+)
 RUBRIC_ID = re.compile(r"[a-z0-9-]{1,60}/r-[0-9]{1,3}")
 MAX_RUBRIC_ITEMS = 64
 VOCAB: dict[str, set[Any]] = {
@@ -165,6 +175,8 @@ VOCAB: dict[str, set[Any]] = {
     # AI-15 (E19): one compiled package per line
     **{name: set(range(MAX_PACKAGE_FILES + 1)) for name in AI15_COUNTS},
     **{name: {True, False, None} for name in AI15_FLAGS},
+    # AI-16 calibration (E21): bounded counts per arm
+    **{name: {*range(MAX_RUBRIC_ITEMS + 1), None} for name in CALIBRATION_FIELDS},
 }
 # Fields whose values must also have the exact type (in Python True == 1, so a set alone would
 # let 1 pass for True, or True for 1).
@@ -189,6 +201,7 @@ TYPES: dict[str, type | tuple[type, ...]] = {
     "trigger": bool,
     **dict.fromkeys(AI15_COUNTS, int),
     **dict.fromkeys(AI15_FLAGS, bool),
+    **dict.fromkeys(CALIBRATION_FIELDS, int),
 }
 LISTS: dict[str, set[str]] = {
     "conditions": set(get_args(SafetyCondition)),
@@ -231,6 +244,11 @@ NAMES = frozenset(
         "expected",
         "should_load",
         "error_code",
+        "condition",
+        "human_passed",
+        "judge_passed",
+        "match",
+        "reviewer",
     }
 )
 
@@ -378,6 +396,51 @@ def _harness_line(row: dict[str, Any], known: Collection[str]) -> dict[str, Any]
     }
 
 
+def is_calibration_row(row: dict[str, Any]) -> bool:
+    return row.get("record_type") == "calibration_decision"
+
+
+def calibration_lines(rows: list[dict[str, Any]], known: Collection[str]) -> list[dict[str, Any]]:
+    """AI-16 calibration (comparisons.jsonl, one row per labelled rubric decision): one line
+    per test prompt, in first-seen order, with per-arm counts only (no label, no rubric id)."""
+    by_prompt: dict[str, dict[str, Any]] = {}
+    seen: set[tuple[str, str, str]] = set()
+    for n, row in enumerate(rows, 1):
+        prompt_id, arm, rubric_id = row.get("prompt_id"), row.get("condition"), row.get("rubric_id")
+        if not isinstance(prompt_id, str) or "/" not in prompt_id:
+            raise TrackError(f"line {n}: prompt_id: not a release prompt id (value not shown)")
+        if arm not in HARNESS_ARMS:
+            raise TrackError(f"line {n}: condition: not an arm (value not shown)")
+        if not isinstance(rubric_id, str) or not RUBRIC_ID.fullmatch(rubric_id):
+            raise TrackError(f"line {n}: rubric_id: not a rubric id (value not shown)")
+        if (prompt_id, arm, rubric_id) in seen:  # two reviewers: one count would hide it
+            raise TrackError(f"line {n}: a rubric decision twice (value not shown)")
+        seen.add((prompt_id, arm, rubric_id))
+        failed = row.get("status") == "failed"
+        if row.get("status") not in ("completed", "failed") or type(row.get("match")) is not bool:
+            raise TrackError(f"line {n}: status: not a calibration decision (value not shown)")
+        if failed and row.get("match") is not False:
+            raise TrackError(f"line {n}: match: a failed call cannot match (value not shown)")
+        line_id = f"harness_{_trigger_slug(prompt_id.split('/', 1)[0])}:{prompt_id}"
+        problem = id_problem(line_id, known)
+        if problem:
+            raise TrackError(f"line {n}: {problem}")
+        empty = dict.fromkeys(CALIBRATION_FIELDS)
+        line = by_prompt.setdefault(
+            prompt_id, {"id": line_id, "expected": {}, "predicted": empty, "error": None}
+        )
+        counts = line["predicted"]
+        adds = {"decisions": 1, "matches": int(row["match"]), "judge_failed": int(failed)}
+        for part, add in adds.items():
+            counts[f"{arm}_{part}"] = (counts[f"{arm}_{part}"] or 0) + add
+        if failed and line["error"] is None:
+            line["error"] = trigger_error_class(row.get("error_code")) or "other"
+    lines = list(by_prompt.values())
+    for line in lines:
+        line["predicted"] = _labels(line["predicted"])
+    return lines
+
+
 def _in_vocab(value: object, vocab: set[Any]) -> bool:
     try:
         return value in vocab
@@ -499,7 +562,9 @@ def convert(source: Path, target: Path, known: Collection[str]) -> dict[str, Any
     if rows and all(is_architect_row(r) for r in rows):
         rows = architect_rows(rows, source.parent / "manifest.json")
     lines = []
-    for n, row in enumerate(rows, 1):
+    if rows and all(is_calibration_row(r) for r in rows):  # AI-16 calibration: per prompt
+        lines = calibration_lines(rows, known)
+    for n, row in enumerate([] if lines else rows, 1):
         try:
             lines.append(convert_line(row, known))
         except TrackError as exc:
@@ -565,11 +630,13 @@ __all__ = [
     "TrackError",
     "architect_rows",
     "bad_fields",
+    "calibration_lines",
     "canonical",
     "convert",
     "convert_line",
     "id_problem",
     "is_architect_row",
+    "is_calibration_row",
     "is_harness_row",
     "parse_lines",
 ]

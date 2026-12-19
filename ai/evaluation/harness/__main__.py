@@ -20,6 +20,8 @@ from pathlib import Path
 
 from core.llm import load_prompt, track_usage
 from evaluation.common import AI_ROOT, git_provenance, model_for, text_sha256
+from evaluation.harness.calibration_report import CalibrationReport
+from evaluation.harness.calibration_report import render_markdown as render_calibration_md
 from evaluation.harness.comparison import ReportComparisonError, compare_reports
 from evaluation.harness.data import load_calibration, load_skill
 from evaluation.harness.evaluate import (
@@ -140,6 +142,8 @@ def _calibrate(args: argparse.Namespace) -> int:
     }
     with (out / "calibration.json").open("x", encoding="utf-8", newline="\n") as file:
         file.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    with (out / "calibration.md").open("x", encoding="utf-8", newline="\n") as file:
+        file.write(render_calibration_md(CalibrationReport(**report)))
     with (out / "comparisons.jsonl").open("x", encoding="utf-8", newline="\n") as file:
         for row in rows:
             file.write(json.dumps(row, ensure_ascii=False) + "\n")
