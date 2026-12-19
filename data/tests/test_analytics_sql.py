@@ -126,7 +126,7 @@ def test_the_writer_writes_once_and_says_so_when_it_is_asked_again(analytics):
 # ----------------------------------------------------------------------------------------------------------------- the dashboard queries
 @pytest.fixture
 def week(analytics):
-    """Request A asks for two platforms and costs 0.25; B (codex) fails on the budget at 1.50; C (claude_code) costs 0.10.
+    """Request A asks for two platforms and costs 0.25; B (codex) fails on the budget after a spend of 1.50 (test data, not the budget: that is in ai/core/ops/environments.yaml); C (claude_code) costs 0.10.
     A is downloaded and rated 5 on claude_code, C is rated 3 on claude_code."""
     a = request(analytics, ["claude_code", "codex"], finished="completed", cost="0.250000")
     request(analytics, ["codex"], finished="failed", cost="1.500000", code="budget_exceeded")
