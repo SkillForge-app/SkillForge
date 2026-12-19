@@ -115,6 +115,10 @@ A reader sees the old set or the new set. Backend's tables are not touched (no r
 4. A 304 answer would store nothing. Validators live in memory only today, so this needs a crawler that already holds them.
 5. An accepted page with unchanged content is processed again under the new config (`_find_document` finds no chunks for it). A **rejected** one is not (case 4); it was not in search anyway.
 
+**Removed URLs (10 December 2026): the rebuild must honour the list of `remove-url`.** A page removed on request must not come back: step 2 already
+does (the re-fetch job reads the list and does not run without it). **Step 5 and the load of step 8 must also skip a removed URL** (the live database may
+no longer hold it while the copy of step 4 still does). That code is not written.
+
 ## The four cases
 
 | # | Today | Handled by |

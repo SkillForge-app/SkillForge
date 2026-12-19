@@ -2,7 +2,8 @@
 
 Status: **written on 2 December 2026 from the files of the branch `Data-Engineering` (commit `0c18b03`) and what the files say about other branches. Nothing was run to write it.**
 **Updated on 5 December 2026** for the command that runs the jobs (`python -m skillforge_data.daily`) and for `remove-url`; the rest was not checked again.
-**Updated on 10 December 2026** for the content removal decision of 8 December; the rest was not checked again.
+**Updated on 10 December 2026** for the content removal decision of 8 December, and for the deny-list that the crawler and the re-fetch job now read by
+themselves; the rest was not checked again.
 Every claim names its file. Where I found nothing, it says **unknown**. This is a map, not a legal opinion: whether any number below is enough is not decided here.
 
 ## How to read the table: four different things
@@ -57,7 +58,7 @@ Not covered because they are not DE's tables: the user's request, accounts and d
 
 ## Removing one URL
 
-`python -m skillforge_data.takedown URL --deny-list FILE --audit FILE` (`takedown.py`; `docs/remove-url.md`) removes one URL: with `--apply` it deletes the `sources` row and adds the sha256 of the URL to a deny-list file; without it it is a dry run. The raw and clean objects go later, at the orphan sweep, **if the job runs**. **It is not connected to the crawler by itself**: whoever builds the crawler and the fetcher has to hand them the deny-list file, and **nothing does that automatically**. It was tried only on throwaway databases, not on real data, a real store, or during a running crawl. Takedown requests are in scope since 8 December (next section).
+`python -m skillforge_data.takedown URL --deny-list FILE --audit FILE` (`takedown.py`; `docs/remove-url.md`) removes one URL: with `--apply` it deletes the `sources` row and adds the sha256 of the URL to a deny-list file; without it it is a dry run. The raw and clean objects go later, at the orphan sweep, **if the job runs**. **Since 10 December the crawler and the re-fetch job read that file by themselves** (path: `SKILLFORGE_DENY_LIST`), once when they start, and do not run without it. The pipeline and the GitHub collector do not check it, and nothing builds a crawler in production yet. It was tried only on throwaway databases, not on real data, a real store, or during a running crawl. Takedown requests are in scope since 8 December (next section).
 
 ## Content removal requests (decision of 8 December 2026, Zaid)
 
@@ -70,7 +71,7 @@ Question 9 of `proposals/de-13-user-data.md` is **closed**.
 | Time to answer | **7 days** |
 | The page that explains it | written by Omar; DE links it to DE-13 |
 
-**On our side** a request is carried out with `remove-url` (above). **`remove-url` is still not connected to the crawler by itself.** On 10 December the
+**On our side** a request is carried out with `remove-url` (above). **The crawler and the re-fetch job read what it writes** (10 December). On 10 December the
 issue template was not yet in `.github/ISSUE_TEMPLATE/` on `main`. Who reviews the skills is not said.
 
 ## What I could not find (unknown)
