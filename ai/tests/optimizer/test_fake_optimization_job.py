@@ -56,10 +56,10 @@ async def test_fake_optimization_job_completes_for_ai_engineer(release: str) -> 
     comparison = compare_reports(asdict(baseline), asdict(challenger))
     first_publish = publish_gate(asdict(challenger))
 
-    # The same canned scores on both sides: no skill effect, so the baseline is kept, and a fake
-    # run is never evidence (not live, no calibration).
+    # The same canned scores on both sides: no skill effect, so the baseline is kept (and a first
+    # publish is blocked), and a fake run is never evidence (not live, no calibration).
     assert comparison["status"] == "baseline_retained"
-    assert first_publish["status"] == "baseline_retained"
+    assert first_publish["status"] == "publish_blocked"
     assert {"benchmark_errors", "llm_call_errors"}.isdisjoint(
         {reason["code"] for reason in comparison["reasons"]}
     )

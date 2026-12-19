@@ -669,7 +669,9 @@ def test_publish_gate_cli_writes_input_and_output_sha256(
     digest = hashlib.sha256(rendered).hexdigest()
 
     assert seen == [({"report_type": "benchmark"}, None)]
-    assert result["provenance"]["report"]["sha256"] == hashlib.sha256(report.read_bytes()).hexdigest()
+    assert (
+        result["provenance"]["report"]["sha256"] == hashlib.sha256(report.read_bytes()).hexdigest()
+    )
     assert result["provenance"]["calibration_report"] is None
     assert (tmp_path / "publish-gate.json.sha256").read_text(encoding="ascii") == (
         f"{digest}  publish-gate.json\n"

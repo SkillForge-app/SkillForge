@@ -84,14 +84,24 @@ candidate gates directly to one completed report, including both arms for all ei
 zero benchmark and LLM errors, the 50% overall threshold, at least 10 percentage points of uplift,
 100% on every critical item, and matching passed calibration. The CLI equivalent is
 `python -m evaluation.harness publish-gate --report report.json --calibration calibration.json`;
-`--calibration` may be omitted; if the measured gates pass, the result is `evidence_pending`. Its output uses the same
-`status` and `reasons` contract as comparisons and is validated by the `publishGateOutput` schema.
+`--calibration` may be omitted; if the measured gates pass, the result is `evidence_pending`. Its
+output uses the same `reasons` contract as comparisons and is validated by the `publishGateOutput`
+schema. Its `status` is one of three values:
+
+- `candidate_eligible`: every criterion and evidence gate passed. This is the only status that
+  allows publishing.
+- `evidence_pending`: the measured criteria passed but the evidence is not ready (for example a
+  fake run, or a missing or failed calibration). Publishing is blocked.
+- `publish_blocked`: at least one criterion failed. Publishing is blocked. There is no baseline on
+  first publication, so the gate never returns `baseline_retained`.
 
 For structurally readable benchmark reports, missing or nonzero `metrics.errors` produces the stable
 reason code `benchmark_errors`; missing or nonzero `usage.errors` produces `llm_call_errors`. These
-conditions return `baseline_retained` with the reason instead of throwing `ReportComparisonError`,
-so the Backend can relay the blocker. A non-completed benchmark pair returns `baseline_retained`
-with `benchmark_incomplete` (plus any available error reasons). Invalid JSON, unreadable inputs, and
+conditions return `baseline_retained` from a comparison (`publish_blocked` from the publish gate)
+with the reason instead of throwing `ReportComparisonError`, so the Backend can relay the blocker.
+A non-completed benchmark pair returns `baseline_retained` with `benchmark_incomplete` (plus any
+available error reasons); a non-completed or incomplete single report given to the publish gate
+returns `publish_blocked` with `benchmark_incomplete`. Invalid JSON, unreadable inputs, and
 structurally incompatible comparison pairs remain CLI errors and exit with code 2.
 
 Benchmark and calibration reports include `max_cost_usd` (null for smoke runs without a cap) and

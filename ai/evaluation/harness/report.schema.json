@@ -511,7 +511,7 @@
       "required": ["report_type", "status", "reasons", "evidence_ready", "criteria", "provenance"],
       "properties": {
         "report_type": { "const": "optimizer_publish_gate" },
-        "status": { "enum": ["baseline_retained", "evidence_pending", "candidate_eligible"] },
+        "status": { "enum": ["publish_blocked", "evidence_pending", "candidate_eligible"] },
         "reasons": { "type": "array", "items": { "type": "object" } },
         "evidence_ready": { "type": "boolean" },
         "criteria": {

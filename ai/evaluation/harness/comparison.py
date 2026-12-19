@@ -195,11 +195,7 @@ def _benchmark_error_reasons(report: Mapping[str, Any], label: str) -> list[dict
 
     usage = report.get("usage")
     usage_errors = usage.get("errors") if isinstance(usage, Mapping) else None
-    if (
-        isinstance(usage_errors, bool)
-        or not isinstance(usage_errors, int)
-        or usage_errors != 0
-    ):
+    if isinstance(usage_errors, bool) or not isinstance(usage_errors, int) or usage_errors != 0:
         reasons.append({"code": "llm_call_errors", "run": label, "errors": usage_errors})
     return reasons
 
@@ -267,9 +263,7 @@ def publish_gate(
         without_skill_rate = _rate(report, "without_skill", "pass_rate")
         skill_uplift = candidate_with_skill_rate - without_skill_rate
         for rubric_id in sorted(rubric_ids):
-            passed = sum(
-                outcomes[prompt_id]["with_skill"][rubric_id] for prompt_id in outcomes
-            )
+            passed = sum(outcomes[prompt_id]["with_skill"][rubric_id] for prompt_id in outcomes)
             critical_items.append(
                 {
                     "rubric_id": rubric_id,
@@ -313,7 +307,7 @@ def publish_gate(
     evidence_reasons = _evidence_reasons(report, report, calibration)
     criteria_passed = not criteria_reasons
     if not criteria_passed:
-        status = "baseline_retained"
+        status = "publish_blocked"
     elif evidence_reasons:
         status = "evidence_pending"
     else:
@@ -384,7 +378,9 @@ def _blocked_comparison(
         if isinstance(calibration, Mapping)
         else "missing",
         "rates": {},
-        "interpretation": "The benchmark report was incomplete or had errors; promotion was blocked.",
+        "interpretation": (
+            "The benchmark report was incomplete or had errors; promotion was blocked."
+        ),
     }
 
 

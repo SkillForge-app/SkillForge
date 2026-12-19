@@ -159,7 +159,7 @@ def test_publish_gate_fails_closed_when_an_arm_is_missing() -> None:
 
     result = publish_gate(candidate, calibration=calibration_report())
 
-    assert result["status"] == "baseline_retained"
+    assert result["status"] == "publish_blocked"
     assert "benchmark_incomplete" in [reason["code"] for reason in result["reasons"]]
 
 
@@ -520,5 +520,51 @@ def test_publish_gate_returns_stable_error_reasons(target: str, reason: str) -> 
 
     result = publish_gate(candidate, calibration=calibration_report())
 
-    assert result["status"] == "baseline_retained"
+    assert result["status"] == "publish_blocked"
     assert reason in [entry["code"] for entry in result["reasons"]]
+
+
+@pytest.mark.parametrize(
+    ("with_rate", "without_rate", "critical", "reason"),
+    [
+        (0.49, 0.30, 8, "overall_pass_rate_below_threshold"),
+        (0.70, 0.61, 8, "skill_uplift_below_threshold"),
+        (0.80, 0.50, 7, "critical_item_below_100_percent"),
+    ],
+)
+def test_publish_gate_threshold_failures_block_publication(
+    with_rate: float, without_rate: float, critical: int, reason: str
+) -> None:
+    candidate = report(
+        instructions_hash="c" * 64,
+        with_skill_rate=with_rate,
+        without_skill_rate=without_rate,
+        critical_passed=critical,
+    )
+
+    result = publish_gate(candidate, calibration=calibration_report())
+
+    # First publication has no baseline to keep: a failed criterion blocks publishing.
+    assert result["status"] == "publish_blocked"
+    assert result["criteria"]["passed"] is False
+    assert reason in [entry["code"] for entry in result["reasons"]]
+
+
+def test_publish_gate_schema_accepts_only_publish_gate_statuses() -> None:
+    candidate = report(instructions_hash="c" * 64, critical_passed=7)
+    result = publish_gate(candidate, calibration=calibration_report())
+    result["provenance"] = {
+        "code": {"code_commit": "a" * 40, "working_tree_dirty": False},
+        "report": {"name": "candidate.json", "sha256": "b" * 64},
+        "calibration_report": {"name": "calibration.json", "sha256": "c" * 64},
+    }
+    schema_path = (
+        Path(__file__).resolve().parents[2] / "evaluation" / "harness" / "report.schema.json"
+    )
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
+
+    assert result["status"] == "publish_blocked"
+    assert validator.is_valid(result)
+    result["status"] = "baseline_retained"
+    assert not validator.is_valid(result)
