@@ -8,6 +8,7 @@
 #
 # What it checks (each a PASS/FAIL line):
 #   - without Backend's EXECUTE grant the job deletes nothing and exits 1; db-init keeps the grant once it is there;
+#     without the function itself (a Backend before #146) it skips: exit 0, one `skipped` line, nothing deleted;
 #   - without the ledger bucket (a branch without #120), the job deletes nothing and exits 1;
 #   - 5 versions: Backend marks nothing, nothing to delete; a dry run never changes a bucket or a row;
 #   - version 6: Backend marks version 1, and the job waits out the 15 minutes; then it deletes version 1 (every
@@ -134,6 +135,8 @@ with SessionLocal() as db:
 print(len(marked))
 print("\n".join(marked))' > "${OUT}/mark-$1.log" 2> "${OUT}/mark-$1.stderr"
 }
+# One SQL statement as the database owner (the throwaway stack's postgres).
+owner_sql() { compose exec -T postgres psql -U skillforge -d skillforge -v ON_ERROR_STOP=1 --no-psqlrc -q -c "$1"; }
 marked_count() { head -n 1 "${OUT}/mark-$1.log" | tr -d '\r'; }
 held() { py -c 'import json, sys
 ids = {"5c111000-0000-4000-8000-00000000000%d" % n: c for n, c in enumerate("ABCDE", 1)}
@@ -301,6 +304,20 @@ check "3. the ledger is untouched (2 events)" "$(same 3a 3b skillforge-ledger/) 
 admin seed5 > "${OUT}/seed5.log"
 admin mark A 3 > "${OUT}/4-mark.log"
 admin backdate 20 >> "${OUT}/4-mark.log"
+# A Backend without #146: the function is not there (hidden by a rename, its grant kept), and A v3 is due.
+reports_before="$(admin reports)"
+owner_sql "ALTER FUNCTION public.report_package_deletion(uuid, uuid, text) RENAME TO report_package_deletion_hidden" \
+  > "${OUT}/4-hide.log" 2>&1
+rc="$(job 4-no-function run --apply)"
+check "4. without report_package_deletion: exit 0, one line, skipped" \
+  "${rc} $(py -c 'import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.startswith("{")]
+print(len(lines), " | ".join("%s: %s" % (l.get("what"), l.get("detail")) for l in lines), end="")' "${OUT}/4-no-function.jsonl")" \
+  "0 1 skipped: report_package_deletion not installed, skipping"
+check "4. ...and nothing deleted or reported: A v3 still there and pending" \
+  "$(versions A) $(admin state A | cut -d' ' -f3) $(admin reports)" "3 4 5 6 7 8 3=pending_deletion/0 ${reports_before}"
+owner_sql "ALTER FUNCTION public.report_package_deletion_hidden(uuid, uuid, text) RENAME TO report_package_deletion" \
+  >> "${OUT}/4-hide.log" 2>&1
 rc="$(job 4-cap run --apply --max-deletes 0)"
 check "4. over --max-deletes: exit 1, nothing deleted or reported" \
   "${rc} $(summary 4-cap nothing_deleted) $(versions A) $(admin state A | cut -d' ' -f3)" \

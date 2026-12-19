@@ -41,10 +41,12 @@ Dry run by default: it plans and logs what it would delete and report. Deletion 
     python package_retention.py schedule [--once]       once a day at PACKAGE_RETENTION_AT (UTC)
     python package_retention.py healthcheck
 
-Exit codes of `run`: 0 done; 1 nothing or not everything was deleted and reported because of an error (an input could
-not be read completely, a ledger event is not understood, the role cannot execute report_package_deletion, the plan is
-over --max-deletes, a delete or a report failed); 3 done, but some skills were held for a human (see the `held`
-lines). Every line on stdout is one JSON object (event "package_retention"); the last is the summary.
+Exit codes of `run`: 0 done, or skipped because report_package_deletion is not installed (a Backend without #146: one
+`skipped` line, nothing read or deleted); 1 nothing or not everything was deleted and reported because of an error (an
+input could not be read completely, a ledger event is not understood, the function exists but the role cannot execute
+it, the plan is over --max-deletes, a delete or a report failed); 3 done, but some skills were held for a human (see the
+`held` lines). Every line on stdout is one JSON object (event "package_retention"); the last is the summary, except
+for a skipped run.
 
 Environment: DATABASE_URL, S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION (default us-east-1),
 PACKAGE_RETENTION_MAX_DELETES (default 1000). The schedule: PACKAGE_RETENTION_AT (HH:MM UTC, default 05:00),
@@ -369,6 +371,22 @@ SQL_CAN_REPORT = """
 SQL_REPORT = "SELECT public.report_package_deletion(%s::uuid, %s::uuid, %s)"
 
 
+def report_function_state() -> str:
+    """'missing' (Backend without #146: the run skips), 'not_granted' (the run exits 1) or 'ok'. Read first, before any
+    other input, so a Backend without the function costs nothing but this one query."""
+    import psycopg
+
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise InputError("DATABASE_URL is not set")
+    with psycopg.connect(url, connect_timeout=10, options="-c statement_timeout=120000") as conn:
+        conn.read_only = True
+        exists, can = conn.execute(SQL_CAN_REPORT, {"fn": REPORT_FUNCTION}).fetchone()
+    if not exists:
+        return "missing"
+    return "ok" if can else "not_granted"
+
+
 def read_database() -> dict[str, SkillRecord]:
     """One read-only, repeatable-read transaction: a consistent snapshot of the three tables."""
     import psycopg
@@ -509,6 +527,17 @@ def delete_and_report(
 def run(apply: bool, max_deletes: int) -> int:
     mode = "apply" if apply else "dry-run"
     summary: dict[str, Any] = {"mode": mode, "deleted": 0, "reported": 0}
+    try:
+        state = report_function_state()
+    except Exception as exc:  # noqa: BLE001 - the database can't be read: no deletion at all
+        log("input_error", error=type(exc).__name__, detail=str(exc)[:500])
+        log("summary", **summary, exit_code=EXIT_ERROR, nothing_deleted=True)
+        return EXIT_ERROR
+    if state == "missing":
+        # Backend's #146 is not deployed yet: nothing can be reported, so nothing is deleted. A clean skip, not a red
+        # run. A function that exists but is not granted goes on, and read_database refuses it (exit 1).
+        log("skipped", mode=mode, detail="report_package_deletion not installed, skipping", nothing_deleted=True)
+        return EXIT_OK
     try:
         s3 = s3_client()
         objects = list_keys(s3, PACKAGES_BUCKET)

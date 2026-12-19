@@ -84,8 +84,12 @@ time, never the reason.
 - **Backend's mark first.** Nothing is deleted unless Backend marked the row `pending_deletion` at least 15 minutes
   ago, and nothing is reported that the job didn't just delete or confirm gone.
 - **Inputs complete, or nothing goes.** If the database, the bucket listing or any ledger file can't be read, the
-  run deletes nothing and exits 1. That includes a missing ledger bucket, a missing `report_package_deletion`, and a
-  role that can't execute it. The dry run checks the function too.
+  run deletes nothing and exits 1. That includes a missing ledger bucket, and a `report_package_deletion` the role
+  can't execute. The dry run checks the function too.
+- **No function, no run.** If `report_package_deletion` isn't installed at all (a Backend without #146), the run
+  skips: one `skipped` line ("report_package_deletion not installed, skipping"), exit 0, nothing read or deleted. The
+  schedule stays healthy. It's checked first, before the buckets. A function that exists without Backend's grant is
+  still an error (exit 1).
 - **Held, not guessed.** A skill whose metadata is incomplete is held: nothing of it is deleted, and the run exits
   3. That covers a version with `retention_successful` or `retention_in_use` NULL, a package row whose
   `storage_key` isn't its final key, or an unknown `deletion_status`. Other skills go ahead.
@@ -132,8 +136,8 @@ docker compose -f compose.yaml -f compose.package-retention.yaml run --rm packag
 `package-retention.sh up`. The service turns `unhealthy` after a run that didn't exit 0, and stays that way until a
 run does. A held skill (exit 3) shows up there too.
 
-**Exit codes of `run`:** 0 done; 1 nothing, or not everything, deleted because of an error; 3 done, but some skills
-held.
+**Exit codes of `run`:** 0 done, or skipped because `report_package_deletion` isn't installed; 1 nothing, or not
+everything, deleted because of an error; 3 done, but some skills held.
 
 **Output:** one JSON object per line on stdout (`"event": "package_retention"`), with these `what` values:
 
@@ -145,6 +149,7 @@ held.
 - `waiting`, for each key the rule removes that Backend hasn't marked yet (or marked less than 15 minutes ago);
 - `held` and `note`, for each skill, with a `reason`;
 - `input_error` and `refused`, when the run stops;
+- `skipped`, the only line of a run on a Backend without `report_package_deletion`;
 - `summary`, last, with the counts and `exit_code`.
 
 Keys hold ids, version numbers and platforms only.

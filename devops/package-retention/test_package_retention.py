@@ -376,22 +376,85 @@ class Reporter(unittest.TestCase):
         self.assertEqual(sent, [("i1", "a1", "deleted"), ("i1", "a1", "deleted")])
 
 
+class FunctionState(unittest.TestCase):
+    def state(self, exists, can):
+        import contextlib
+        import types
+
+        conn = types.SimpleNamespace(
+            read_only=None, execute=lambda sql, args: types.SimpleNamespace(fetchone=lambda: (exists, can))
+        )
+        fake = types.SimpleNamespace(connect=lambda *a, **k: contextlib.nullcontext(conn))
+        with (
+            unittest.mock.patch.dict(sys.modules, {"psycopg": fake}),
+            unittest.mock.patch.dict("os.environ", {"DATABASE_URL": "postgresql://unused"}),
+        ):
+            return pr.report_function_state()
+
+    def test_the_three_states(self):
+        self.assertEqual(self.state(False, False), "missing")
+        self.assertEqual(self.state(True, False), "not_granted")
+        self.assertEqual(self.state(True, True), "ok")
+
+
 class Run(unittest.TestCase):
-    def run_job(self, apply, db, objs, reporter=None, max_deletes=1000):
+    def run_job(self, apply, db, objs, reporter=None, max_deletes=1000, function="ok", read_database=None):
         s3 = FakeS3(objs)
         reporter = reporter or FakeReporter()
         lines = []
+        s3_opened = []
+
+        def s3_client():
+            s3_opened.append(True)
+            return s3
+
         with unittest.mock.patch.multiple(
             pr,
-            s3_client=lambda: s3,
+            report_function_state=lambda: function,
+            s3_client=s3_client,
             list_keys=lambda _s3, _bucket, prefix="": sorted(s3.keys),
             read_takedowns=lambda _s3: {},
-            read_database=lambda: db,
+            read_database=read_database or (lambda: db),
             Reporter=lambda _url: types_ns(reporter),
             log=lambda what, **f: lines.append({"what": what, **f}),
         ):
             code = pr.run(apply, max_deletes)
+        self.s3_opened = bool(s3_opened)
         return code, s3, reporter, lines
+
+    def test_without_the_function_the_run_skips_cleanly(self):
+        # A Backend without #146: exit 0, one line, no bucket or ledger read, nothing deleted or reported.
+        for apply in (False, True):
+            with self.subTest(apply=apply):
+                db = {A: mark(record(A, ok(6)), {1})}
+                code, s3, rep, lines = self.run_job(apply, db, objects(A, range(1, 7)), function="missing")
+                self.assertEqual((code, s3.deleted, rep.calls, self.s3_opened), (0, [], [], False))
+                self.assertEqual(len(lines), 1)
+                self.assertEqual(lines[0]["what"], "skipped")
+                self.assertEqual(lines[0]["detail"], "report_package_deletion not installed, skipping")
+
+    def test_a_function_without_the_grant_still_exits_1(self):
+        def refused():
+            raise pr.InputError("this role cannot execute public.report_package_deletion(uuid, uuid, text)")
+
+        db = {A: mark(record(A, ok(6)), {1})}
+        code, s3, rep, lines = self.run_job(
+            True, db, objects(A, range(1, 7)), function="not_granted", read_database=refused
+        )
+        self.assertEqual((code, s3.deleted, rep.calls), (1, [], []))
+        self.assertNotIn("skipped", [line["what"] for line in lines])
+        self.assertEqual(lines[-1]["what"], "summary")
+        self.assertTrue(lines[-1]["nothing_deleted"])
+
+    def test_an_unreadable_database_exits_1_not_skip(self):
+        def down():
+            raise pr.InputError("connection refused")
+
+        with unittest.mock.patch.object(pr, "report_function_state", down):
+            lines = []
+            with unittest.mock.patch.object(pr, "log", lambda what, **f: lines.append(what)):
+                self.assertEqual(pr.run(True, 1000), 1)
+        self.assertEqual(lines, ["input_error", "summary"])
 
     def test_a_dry_run_deletes_and_reports_nothing(self):
         code, s3, rep, lines = self.run_job(False, {A: mark(record(A, ok(6)), {1})}, objects(A, range(1, 7)))

@@ -162,7 +162,7 @@ WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', '
 GROUP BY c.relname ORDER BY c.relname;
 SELECT 'package-retention-db-init: ' || CASE
     WHEN to_regprocedure('public.report_package_deletion(uuid, uuid, text)') IS NULL
-        THEN 'report_package_deletion is MISSING (Backend''s migration be_retention_results, #146): the job exits 1 until it exists'
+        THEN 'report_package_deletion is not installed (Backend''s migration be_retention_results, #146): every run skips (exit 0, nothing deleted) until it is'
     WHEN has_function_privilege('skillforge_package_retention', 'public.report_package_deletion(uuid, uuid, text)', 'EXECUTE')
         THEN 'report_package_deletion: execute (Backend''s grant)'
     ELSE 'report_package_deletion: NOT GRANTED YET: run Backend''s backend/scripts/retention_permissions.sql as the database owner; the job exits 1 until then'
