@@ -29,6 +29,67 @@
         "title": "AnswerIn",
         "type": "object"
       },
+      "ArmMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "critical_items": {
+            "minimum": 0.0,
+            "title": "Critical Items",
+            "type": "integer"
+          },
+          "critical_pass_rate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critical Pass Rate"
+          },
+          "critical_passed": {
+            "minimum": 0.0,
+            "title": "Critical Passed",
+            "type": "integer"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Rate"
+          },
+          "passed": {
+            "minimum": 0.0,
+            "title": "Passed",
+            "type": "integer"
+          },
+          "rubric_items": {
+            "minimum": 0.0,
+            "title": "Rubric Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rubric_items",
+          "passed",
+          "pass_rate",
+          "critical_items",
+          "critical_passed",
+          "critical_pass_rate"
+        ],
+        "title": "ArmMetrics",
+        "type": "object"
+      },
       "AuthResponse": {
         "properties": {
           "token": {
@@ -43,6 +104,77 @@
           "token"
         ],
         "title": "AuthResponse",
+        "type": "object"
+      },
+      "BenchmarkMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "completed": {
+            "minimum": 0.0,
+            "title": "Completed",
+            "type": "integer"
+          },
+          "critical_items_by_prompt": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "additionalProperties": {
+                      "type": "boolean"
+                    },
+                    "type": "object"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critical Items By Prompt"
+          },
+          "errors": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Errors",
+            "type": "object"
+          },
+          "n": {
+            "minimum": 0.0,
+            "title": "N",
+            "type": "integer"
+          },
+          "uplift": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": -1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uplift"
+          },
+          "with_skill": {
+            "$ref": "#/components/schemas/ArmMetrics"
+          },
+          "without_skill": {
+            "$ref": "#/components/schemas/ArmMetrics"
+          }
+        },
+        "required": [
+          "n",
+          "completed",
+          "with_skill",
+          "without_skill",
+          "uplift",
+          "errors"
+        ],
+        "title": "BenchmarkMetrics",
         "type": "object"
       },
       "BenchmarkRunCreate": {
@@ -450,6 +582,277 @@
         "title": "BrowserAuthResponse",
         "type": "object"
       },
+      "CalibrationIdentityReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "calibration_identity_mismatch",
+            "title": "Code",
+            "type": "string"
+          },
+          "field": {
+            "enum": [
+              "dataset",
+              "dataset_version",
+              "dataset_sha256",
+              "skill",
+              "judge_model",
+              "judge_prompt_version"
+            ],
+            "title": "Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "field"
+        ],
+        "title": "CalibrationIdentityReason",
+        "type": "object"
+      },
+      "CalibrationLabelsReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "calibration_labels_insufficient",
+            "title": "Code",
+            "type": "string"
+          },
+          "labels": {
+            "title": "Labels"
+          },
+          "minimum_labels": {
+            "minimum": 16.0,
+            "title": "Minimum Labels",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "labels",
+          "minimum_labels"
+        ],
+        "title": "CalibrationLabelsReason",
+        "type": "object"
+      },
+      "CalibrationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "agreement": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreement"
+          },
+          "cohen_kappa": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": -1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cohen Kappa"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labels"
+          },
+          "matches": {
+            "minimum": 0.0,
+            "title": "Matches",
+            "type": "integer"
+          },
+          "minimum_labels": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum Labels"
+          },
+          "n": {
+            "minimum": 0.0,
+            "title": "N",
+            "type": "integer"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "not_calibrated",
+              "passed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "threshold": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Threshold",
+            "type": "number"
+          }
+        },
+        "required": [
+          "n",
+          "matches",
+          "agreement",
+          "threshold",
+          "passed",
+          "reason",
+          "cohen_kappa",
+          "status"
+        ],
+        "title": "CalibrationResult",
+        "type": "object"
+      },
+      "CandidateComparisonSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "critical_items": {
+            "items": {
+              "$ref": "#/components/schemas/CriticalItemComparison"
+            },
+            "title": "Critical Items",
+            "type": "array"
+          },
+          "priority_rank": {
+            "minimum": 1.0,
+            "title": "Priority Rank",
+            "type": "integer"
+          },
+          "reasons": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "benchmark_runs_not_live": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_calls_failed": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_identity_mismatch": "#/components/schemas/CalibrationIdentityReason",
+                  "calibration_labels_insufficient": "#/components/schemas/CalibrationLabelsReason",
+                  "calibration_missing": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_not_live": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_not_passed": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_result_missing": "#/components/schemas/SimpleComparisonReason",
+                  "calibration_result_not_passed": "#/components/schemas/SimpleComparisonReason",
+                  "critical_item_regressed": "#/components/schemas/CriticalItemRegressionReason",
+                  "skill_effect_below_threshold": "#/components/schemas/SkillEffectReason",
+                  "skill_not_reviewed": "#/components/schemas/SimpleComparisonReason"
+                },
+                "propertyName": "code"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/SimpleComparisonReason"
+                },
+                {
+                  "$ref": "#/components/schemas/SkillEffectReason"
+                },
+                {
+                  "$ref": "#/components/schemas/CriticalItemRegressionReason"
+                },
+                {
+                  "$ref": "#/components/schemas/CalibrationLabelsReason"
+                },
+                {
+                  "$ref": "#/components/schemas/CalibrationIdentityReason"
+                }
+              ]
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "baseline_retained",
+              "evidence_pending",
+              "candidate_eligible"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "priority_rank",
+          "status",
+          "reasons",
+          "critical_items"
+        ],
+        "title": "CandidateComparisonSummary",
+        "type": "object"
+      },
+      "CandidateSafety": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "verdict": {
+            "enum": [
+              "allow",
+              "block"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "conditions"
+        ],
+        "title": "CandidateSafety",
+        "type": "object"
+      },
       "ClarifyingQuestion": {
         "properties": {
           "about": {
@@ -481,6 +884,99 @@
           "about"
         ],
         "title": "ClarifyingQuestion",
+        "type": "object"
+      },
+      "ComparisonRates": {
+        "additionalProperties": false,
+        "properties": {
+          "with_skill_critical_pass_rate": {
+            "$ref": "#/components/schemas/RateComparison"
+          },
+          "with_skill_pass_rate": {
+            "$ref": "#/components/schemas/RateComparison"
+          },
+          "without_skill_critical_pass_rate": {
+            "$ref": "#/components/schemas/RateComparison"
+          },
+          "without_skill_pass_rate": {
+            "$ref": "#/components/schemas/RateComparison"
+          }
+        },
+        "required": [
+          "with_skill_pass_rate",
+          "with_skill_critical_pass_rate",
+          "without_skill_pass_rate",
+          "without_skill_critical_pass_rate"
+        ],
+        "title": "ComparisonRates",
+        "type": "object"
+      },
+      "CriticalItemComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline_passed_prompts": {
+            "minimum": 0.0,
+            "title": "Baseline Passed Prompts",
+            "type": "integer"
+          },
+          "candidate_passed_prompts": {
+            "minimum": 0.0,
+            "title": "Candidate Passed Prompts",
+            "type": "integer"
+          },
+          "delta_passed_prompts": {
+            "title": "Delta Passed Prompts",
+            "type": "integer"
+          },
+          "non_regressed": {
+            "title": "Non Regressed",
+            "type": "boolean"
+          },
+          "rubric_id": {
+            "title": "Rubric Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rubric_id",
+          "baseline_passed_prompts",
+          "candidate_passed_prompts",
+          "delta_passed_prompts",
+          "non_regressed"
+        ],
+        "title": "CriticalItemComparison",
+        "type": "object"
+      },
+      "CriticalItemRegressionReason": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline_passed_prompts": {
+            "minimum": 0.0,
+            "title": "Baseline Passed Prompts",
+            "type": "integer"
+          },
+          "candidate_passed_prompts": {
+            "minimum": 0.0,
+            "title": "Candidate Passed Prompts",
+            "type": "integer"
+          },
+          "code": {
+            "const": "critical_item_regressed",
+            "title": "Code",
+            "type": "string"
+          },
+          "rubric_id": {
+            "title": "Rubric Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "rubric_id",
+          "baseline_passed_prompts",
+          "candidate_passed_prompts"
+        ],
+        "title": "CriticalItemRegressionReason",
         "type": "object"
       },
       "DesignRunAnswers": {
@@ -767,6 +1263,627 @@
           "rubric"
         ],
         "title": "Evaluation",
+        "type": "object"
+      },
+      "EvaluationReport": {
+        "additionalProperties": false,
+        "properties": {
+          "calibration": {
+            "$ref": "#/components/schemas/CalibrationResult"
+          },
+          "created": {
+            "format": "date-time",
+            "title": "Created",
+            "type": "string"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "dataset_sha256": {
+            "title": "Dataset Sha256",
+            "type": "string"
+          },
+          "dataset_version": {
+            "title": "Dataset Version",
+            "type": "string"
+          },
+          "instructions_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions Hash"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "max_cost_usd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cost Usd"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/BenchmarkMetrics"
+          },
+          "models": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "models_answered": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "type": "object"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "answer",
+                    "judge"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models Answered"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "enum": [
+                  "claude_code",
+                  "codex"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "prompt_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Ids"
+          },
+          "prompt_limit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Limit"
+          },
+          "prompts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Prompts",
+            "type": "object"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
+          },
+          "report_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Sha256"
+          },
+          "report_type": {
+            "const": "benchmark",
+            "title": "Report Type",
+            "type": "string"
+          },
+          "review_status": {
+            "title": "Review Status",
+            "type": "string"
+          },
+          "skill": {
+            "title": "Skill",
+            "type": "string"
+          },
+          "skill_instructions_sha256": {
+            "title": "Skill Instructions Sha256",
+            "type": "string"
+          },
+          "spend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationSpend"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "completed_with_errors",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/EvaluationUsage"
+          }
+        },
+        "required": [
+          "report_type",
+          "status",
+          "created",
+          "live",
+          "dataset",
+          "dataset_version",
+          "dataset_sha256",
+          "skill",
+          "skill_instructions_sha256",
+          "review_status",
+          "prompts",
+          "models",
+          "metrics",
+          "calibration",
+          "usage"
+        ],
+        "title": "EvaluationReport",
+        "type": "object"
+      },
+      "EvaluationRunCreate": {
+        "description": "Request to start a skill evaluation.",
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Id"
+          },
+          "live": {
+            "default": false,
+            "title": "Live",
+            "type": "boolean"
+          },
+          "platform": {
+            "enum": [
+              "claude_code",
+              "codex"
+            ],
+            "title": "Platform",
+            "type": "string"
+          },
+          "repository_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository Id"
+          },
+          "spec_version_id": {
+            "format": "uuid",
+            "title": "Spec Version Id",
+            "type": "string"
+          },
+          "split": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Split"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "spec_version_id",
+          "platform"
+        ],
+        "title": "EvaluationRunCreate",
+        "type": "object"
+      },
+      "EvaluationRunResponse": {
+        "description": "Evaluation run status and typed AI-16 results.",
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Id"
+          },
+          "gates": {
+            "additionalProperties": true,
+            "title": "Gates",
+            "type": "object"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instructions_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions Hash"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "report_available": {
+            "default": false,
+            "title": "Report Available",
+            "type": "boolean"
+          },
+          "report_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repository_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository Id"
+          },
+          "spec_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Version Id"
+          },
+          "split": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Split"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "usage": {
+            "additionalProperties": true,
+            "title": "Usage",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "experiment_id",
+          "spec_version_id",
+          "repository_id",
+          "platform",
+          "instructions_hash",
+          "status",
+          "split",
+          "live",
+          "config",
+          "report_data",
+          "summary",
+          "usage",
+          "gates",
+          "error_message",
+          "started_at",
+          "completed_at",
+          "created_at"
+        ],
+        "title": "EvaluationRunResponse",
+        "type": "object"
+      },
+      "EvaluationSpend": {
+        "additionalProperties": false,
+        "properties": {
+          "max_cost_usd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cost Usd"
+          },
+          "spent_usd": {
+            "minimum": 0.0,
+            "title": "Spent Usd",
+            "type": "number"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "stopped_at_cap": {
+            "title": "Stopped At Cap",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "max_cost_usd",
+          "spent_usd",
+          "stopped_at_cap",
+          "stop_reason"
+        ],
+        "title": "EvaluationSpend",
+        "type": "object"
+      },
+      "EvaluationTaskResponse": {
+        "description": "Benchmark task metadata available to authenticated users.",
+        "properties": {
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "task_type": {
+            "title": "Task Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "task_type",
+          "description",
+          "dataset_version"
+        ],
+        "title": "EvaluationTaskResponse",
+        "type": "object"
+      },
+      "EvaluationUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "minimum": 0.0,
+            "title": "Calls",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "minimum": 0.0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "errors": {
+            "minimum": 0.0,
+            "title": "Errors",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "calls",
+          "errors",
+          "input_tokens",
+          "output_tokens",
+          "cost_usd"
+        ],
+        "title": "EvaluationUsage",
         "type": "object"
       },
       "Expertise": {
@@ -1136,6 +2253,524 @@
           }
         },
         "title": "Knowledge",
+        "type": "object"
+      },
+      "OptimizationCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/OptimizationComparison"
+          },
+          "generation_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priority_rank": {
+            "minimum": 1.0,
+            "title": "Priority Rank",
+            "type": "integer"
+          },
+          "report": {
+            "$ref": "#/components/schemas/EvaluationReport"
+          },
+          "safety": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateSafety"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screening_usage": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screening Usage"
+          },
+          "spec_data": {
+            "additionalProperties": true,
+            "title": "Spec Data",
+            "type": "object"
+          },
+          "status": {
+            "const": "accepted",
+            "default": "accepted",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "priority_rank",
+          "area",
+          "spec_data",
+          "report",
+          "comparison"
+        ],
+        "title": "OptimizationCandidate",
+        "type": "object"
+      },
+      "OptimizationComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline_instructions_sha256": {
+            "title": "Baseline Instructions Sha256",
+            "type": "string"
+          },
+          "candidate_instructions_sha256": {
+            "title": "Candidate Instructions Sha256",
+            "type": "string"
+          },
+          "criteria": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimizationCriteria"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "dataset_sha256": {
+            "title": "Dataset Sha256",
+            "type": "string"
+          },
+          "dataset_version": {
+            "title": "Dataset Version",
+            "type": "string"
+          },
+          "evidence_ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ready"
+          },
+          "interpretation": {
+            "title": "Interpretation",
+            "type": "string"
+          },
+          "judge_calibration": {
+            "enum": [
+              "missing",
+              "not_calibrated",
+              "passed",
+              "failed"
+            ],
+            "title": "Judge Calibration",
+            "type": "string"
+          },
+          "models": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "prompt_count": {
+            "minimum": 1.0,
+            "title": "Prompt Count",
+            "type": "integer"
+          },
+          "prompt_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Ids"
+          },
+          "prompt_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Prompt Versions",
+            "type": "object"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
+          },
+          "rates": {
+            "$ref": "#/components/schemas/ComparisonRates"
+          },
+          "reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "benchmark_runs_not_live": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_calls_failed": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_identity_mismatch": "#/components/schemas/CalibrationIdentityReason",
+                      "calibration_labels_insufficient": "#/components/schemas/CalibrationLabelsReason",
+                      "calibration_missing": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_not_live": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_not_passed": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_result_missing": "#/components/schemas/SimpleComparisonReason",
+                      "calibration_result_not_passed": "#/components/schemas/SimpleComparisonReason",
+                      "critical_item_regressed": "#/components/schemas/CriticalItemRegressionReason",
+                      "skill_effect_below_threshold": "#/components/schemas/SkillEffectReason",
+                      "skill_not_reviewed": "#/components/schemas/SimpleComparisonReason"
+                    },
+                    "propertyName": "code"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SimpleComparisonReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SkillEffectReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CriticalItemRegressionReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CalibrationLabelsReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CalibrationIdentityReason"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasons"
+          },
+          "report_type": {
+            "const": "optimizer_comparison",
+            "title": "Report Type",
+            "type": "string"
+          },
+          "skill": {
+            "title": "Skill",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "baseline_retained",
+              "evidence_pending",
+              "candidate_eligible"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_type",
+          "status",
+          "dataset",
+          "dataset_version",
+          "dataset_sha256",
+          "skill",
+          "prompt_count",
+          "prompt_versions",
+          "models",
+          "baseline_instructions_sha256",
+          "candidate_instructions_sha256",
+          "judge_calibration",
+          "rates",
+          "interpretation"
+        ],
+        "title": "OptimizationComparison",
+        "type": "object"
+      },
+      "OptimizationCriteria": {
+        "additionalProperties": false,
+        "properties": {
+          "critical_items": {
+            "items": {
+              "$ref": "#/components/schemas/CriticalItemComparison"
+            },
+            "title": "Critical Items",
+            "type": "array"
+          },
+          "minimum_skill_effect_delta": {
+            "title": "Minimum Skill Effect Delta",
+            "type": "number"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "skill_effect_delta": {
+            "title": "Skill Effect Delta",
+            "type": "number"
+          }
+        },
+        "required": [
+          "minimum_skill_effect_delta",
+          "skill_effect_delta",
+          "passed",
+          "critical_items"
+        ],
+        "title": "OptimizationCriteria",
+        "type": "object"
+      },
+      "OptimizationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline_evaluation_id": {
+            "title": "Baseline Evaluation Id",
+            "type": "string"
+          },
+          "candidates": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/OptimizationCandidate"
+                },
+                {
+                  "$ref": "#/components/schemas/RejectedOptimizationCandidate"
+                }
+              ]
+            },
+            "title": "Candidates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidates",
+          "baseline_evaluation_id"
+        ],
+        "title": "OptimizationResult",
+        "type": "object"
+      },
+      "OptimizationRunCreate": {
+        "additionalProperties": false,
+        "description": "Request to start a skill optimization.",
+        "properties": {
+          "evaluation_run_id": {
+            "format": "uuid",
+            "title": "Evaluation Run Id",
+            "type": "string"
+          },
+          "spec_version_id": {
+            "format": "uuid",
+            "title": "Spec Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spec_version_id",
+          "evaluation_run_id"
+        ],
+        "title": "OptimizationRunCreate",
+        "type": "object"
+      },
+      "OptimizationRunResponse": {
+        "description": "Optimization job status and results.",
+        "properties": {
+          "best_spec_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null in fake mode. Automatic promotion is disabled.",
+            "title": "Best Spec Version Id"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "evaluation_run_id": {
+            "format": "uuid",
+            "title": "Evaluation Run Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "result_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimizationResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spec_version_id": {
+            "format": "uuid",
+            "title": "Spec Version Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimizationSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage": {
+            "additionalProperties": true,
+            "title": "Usage",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "spec_version_id",
+          "evaluation_run_id",
+          "status",
+          "created_at"
+        ],
+        "title": "OptimizationRunResponse",
+        "type": "object"
+      },
+      "OptimizationSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_count": {
+            "description": "Number of accepted candidates successfully evaluated and compared.",
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Candidate Count",
+            "type": "integer"
+          },
+          "comparisons": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateComparisonSummary"
+            },
+            "title": "Comparisons",
+            "type": "array"
+          },
+          "decision": {
+            "const": "baseline_retained",
+            "title": "Decision",
+            "type": "string"
+          },
+          "mode": {
+            "const": "fake",
+            "title": "Mode",
+            "type": "string"
+          },
+          "promotion_allowed": {
+            "const": false,
+            "title": "Promotion Allowed",
+            "type": "boolean"
+          },
+          "rejected_count": {
+            "default": 0,
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Rejected Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "candidate_count",
+          "mode",
+          "decision",
+          "promotion_allowed"
+        ],
+        "title": "OptimizationSummary",
         "type": "object"
       },
       "Output": {
@@ -1518,6 +3153,36 @@
         "title": "ProjectUpdate",
         "type": "object"
       },
+      "RateComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Baseline",
+            "type": "number"
+          },
+          "candidate": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Candidate",
+            "type": "number"
+          },
+          "delta": {
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Delta",
+            "type": "number"
+          }
+        },
+        "required": [
+          "baseline",
+          "candidate",
+          "delta"
+        ],
+        "title": "RateComparison",
+        "type": "object"
+      },
       "RatingCreate": {
         "additionalProperties": false,
         "properties": {
@@ -1700,6 +3365,47 @@
           "sources"
         ],
         "title": "Reference",
+        "type": "object"
+      },
+      "RejectedOptimizationCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "priority_rank": {
+            "minimum": 1.0,
+            "title": "Priority Rank",
+            "type": "integer"
+          },
+          "rejection_code": {
+            "title": "Rejection Code",
+            "type": "string"
+          },
+          "safety": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateSafety"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "const": "rejected",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "priority_rank",
+          "area",
+          "status",
+          "rejection_code"
+        ],
+        "title": "RejectedOptimizationCandidate",
         "type": "object"
       },
       "RepositoryCreate": {
@@ -2176,6 +3882,30 @@
         "title": "ScorecardResponse",
         "type": "object"
       },
+      "SimpleComparisonReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "benchmark_runs_not_live",
+              "skill_not_reviewed",
+              "calibration_missing",
+              "calibration_not_passed",
+              "calibration_result_missing",
+              "calibration_result_not_passed",
+              "calibration_calls_failed",
+              "calibration_not_live"
+            ],
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "SimpleComparisonReason",
+        "type": "object"
+      },
       "SkillCreate": {
         "additionalProperties": false,
         "properties": {
@@ -2187,6 +3917,31 @@
           "spec"
         ],
         "title": "SkillCreate",
+        "type": "object"
+      },
+      "SkillEffectReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "skill_effect_below_threshold",
+            "title": "Code",
+            "type": "string"
+          },
+          "observed": {
+            "title": "Observed",
+            "type": "number"
+          },
+          "required": {
+            "title": "Required",
+            "type": "number"
+          }
+        },
+        "required": [
+          "code",
+          "observed",
+          "required"
+        ],
+        "title": "SkillEffectReason",
         "type": "object"
       },
       "SkillMeta": {
@@ -4717,6 +6472,667 @@
         "summary": "Get Gap Check",
         "tags": [
           "Design Runs"
+        ]
+      }
+    },
+    "/api/v1/evaluations": {
+      "get": {
+        "description": "List evaluations accessible to the current user.",
+        "operationId": "get_evaluations_api_v1_evaluations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "spec_version_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spec Version Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EvaluationRunResponse"
+                  },
+                  "title": "Response Get Evaluations Api V1 Evaluations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Spec version not found or inaccessible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Evaluations",
+        "tags": [
+          "Evaluations"
+        ]
+      },
+      "post": {
+        "description": "Queue an evaluation for an accessible project.",
+        "operationId": "create_evaluation_api_v1_evaluations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationRunCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Live mode or custom configuration requires admin access"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or inaccessible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Skill content is under moderation"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SafetyErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                    }
+                  ],
+                  "title": "Response 422 Create Evaluation Api V1 Evaluations Post"
+                }
+              }
+            },
+            "description": "Invalid request, configuration or safety rejection"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SafetyErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    }
+                  ],
+                  "title": "Response 429 Create Evaluation Api V1 Evaluations Post"
+                }
+              }
+            },
+            "description": "Budget or usage quota exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SafetyErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    }
+                  ],
+                  "title": "Response 503 Create Evaluation Api V1 Evaluations Post"
+                }
+              }
+            },
+            "description": "Safety provider or worker queue unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Evaluation",
+        "tags": [
+          "Evaluations"
+        ]
+      }
+    },
+    "/api/v1/evaluations/tasks": {
+      "get": {
+        "description": "List reusable evaluation task metadata.",
+        "operationId": "get_evaluation_tasks_api_v1_evaluations_tasks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EvaluationTaskResponse"
+                  },
+                  "title": "Response Get Evaluation Tasks Api V1 Evaluations Tasks Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Evaluation Tasks",
+        "tags": [
+          "Evaluations"
+        ]
+      }
+    },
+    "/api/v1/evaluations/{run_id}": {
+      "get": {
+        "description": "Track an accessible evaluation run.",
+        "operationId": "get_evaluation_api_v1_evaluations__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Evaluation not found or inaccessible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Evaluation",
+        "tags": [
+          "Evaluations"
+        ]
+      }
+    },
+    "/api/v1/optimizations": {
+      "get": {
+        "description": "List optimization jobs.",
+        "operationId": "get_optimizations_api_v1_optimizations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "spec_version_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spec Version Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OptimizationRunResponse"
+                  },
+                  "title": "Response Get Optimizations Api V1 Optimizations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Spec version not found or inaccessible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Optimizations",
+        "tags": [
+          "Optimizations"
+        ]
+      },
+      "post": {
+        "description": "Validate and start an optimization job.",
+        "operationId": "create_optimization_api_v1_optimizations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptimizationRunCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptimizationRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Spec or evaluation not found or inaccessible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid baseline evaluation or unsupported live mode"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Usage quota exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Optimizer, quota service or queue unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Optimization",
+        "tags": [
+          "Optimizations"
+        ]
+      }
+    },
+    "/api/v1/optimizations/{run_id}": {
+      "get": {
+        "description": "Track an optimization job.",
+        "operationId": "get_optimization_api_v1_optimizations__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptimizationRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Optimization not found or inaccessible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Optimization",
+        "tags": [
+          "Optimizations"
         ]
       }
     },

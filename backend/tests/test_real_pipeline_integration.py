@@ -30,7 +30,8 @@ def test_real_pipeline_generates_valid_skill():
     from core.llm import FakeGateway, use_fake
 
     async def run():
-        with use_fake(FakeGateway()):
+        gateway = FakeGateway()
+        with use_fake(gateway):
             state = await start(
                 CorePipeline(fake=False),
                 RunState(skill_id="be07-real-test"),
@@ -42,7 +43,13 @@ def test_real_pipeline_generates_valid_skill():
             assert state.error_code is None
             assert state.spec is not None
             assert validate_spec(state.spec).ok
-            assert state.usage["calls"] == 3
+            assert state.usage["calls"] == 4
+            assert [call.prompt_id for call in gateway.calls] == [
+                "analysis/safety",
+                "analysis/request",
+                "architect/generate",
+                "writers/triggers",
+            ]
             assert len(state.progress) == 3
 
     asyncio.run(run())
