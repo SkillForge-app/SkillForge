@@ -9,6 +9,7 @@ import json
 import sys
 import unittest
 import unittest.mock
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,6 +36,17 @@ def record(
     return rec
 
 
+def mark(rec: pr.SkillRecord, versions, due=True, status="pending_deletion") -> pr.SkillRecord:
+    """As Backend's mark_pending_deletion (and the grace period over when due): these versions' rows."""
+    rec.packages = [
+        pr.PackageRow(p.version, p.platform, p.storage_key, status, f"id-{p.storage_key}", due and status != "deleted")
+        if p.version in versions
+        else p
+        for p in rec.packages
+    ]
+    return rec
+
+
 def objects(skill: str, versions, platforms=("claude_code", "codex")) -> list[str]:
     return [key(skill, v, p) for v in versions for p in platforms]
 
@@ -50,31 +62,31 @@ def takedown(skill: str) -> dict[str, pr.Takedown]:
 class Retention(unittest.TestCase):
     def test_five_versions_delete_nothing(self):
         p = pr.plan(objects(A, range(1, 6)), {}, {A: record(A, ok(5))})
-        self.assertEqual(p.deletes, {})
+        self.assertEqual(p.rule, {})
         self.assertEqual(p.held, [])
 
     def test_version_6_removes_version_1_on_every_platform(self):
         p = pr.plan(objects(A, range(1, 7)), {}, {A: record(A, ok(6))})
-        self.assertEqual(p.deletes, {key(A, 1): "retention", key(A, 1, "codex"): "retention"})
+        self.assertEqual(p.rule, {key(A, 1): "retention", key(A, 1, "codex"): "retention"})
 
     def test_versions_are_numbers_not_text(self):
         p = pr.plan(objects(A, range(1, 11)), {}, {A: record(A, ok(10))})
-        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.deletes}), [1, 2, 3, 4, 5])
+        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [1, 2, 3, 4, 5])
 
     def test_a_version_in_use_is_kept(self):
         p = pr.plan(objects(A, range(1, 8)), {}, {A: record(A, ok(7, in_use={1}))})
-        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.deletes}), [2])
+        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [2])
 
     def test_an_unsuccessful_version_is_neither_counted_nor_deleted(self):
         versions = ok(7)
         versions[7] = (False, False)
         p = pr.plan(objects(A, range(1, 8)), {}, {A: record(A, versions)})
         # successful: 1..6, the 5 highest are 2..6 -> 1 goes; 7 (failed) stays.
-        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.deletes}), [1])
+        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [1])
 
     def test_skills_are_independent(self):
         p = pr.plan(objects(A, range(1, 7)) + objects(B, range(1, 6)), {}, {A: record(A, ok(6)), B: record(B, ok(5))})
-        self.assertTrue(all(k.startswith(A) for k in p.deletes))
+        self.assertTrue(all(k.startswith(A) for k in p.rule))
 
     def test_incomplete_metadata_holds_that_skill_only(self):
         versions = ok(7)
@@ -83,51 +95,48 @@ class Retention(unittest.TestCase):
             objects(A, range(1, 8)) + objects(B, range(1, 7)), {}, {A: record(A, versions), B: record(B, ok(6))}
         )
         self.assertEqual([h["reason"] for h in p.held], ["retention_metadata_incomplete"])
-        self.assertTrue(p.deletes and all(k.startswith(B) for k in p.deletes))
+        self.assertTrue(p.rule and all(k.startswith(B) for k in p.rule))
 
     def test_in_use_unknown_holds(self):
         versions = ok(7)
         versions[1] = (True, None)
         p = pr.plan(objects(A, range(1, 8)), {}, {A: record(A, versions)})
-        self.assertEqual(p.deletes, {})
+        self.assertEqual(p.rule, {})
         self.assertEqual(p.held[0]["versions"], [1])
 
     def test_a_storage_key_that_is_not_the_final_key_holds(self):
         rec = record(A, ok(6))
         rec.packages[0] = pr.PackageRow(1, "claude_code", "some/other/key/package.zip", "active")
         p = pr.plan(objects(A, range(1, 7)), {}, {A: rec})
-        self.assertEqual(p.deletes, {})
+        self.assertEqual(p.rule, {})
         self.assertEqual(p.held[0]["reason"], "package_row_not_understood")
 
     def test_another_platform_keeps_its_version_whole(self):
         rec = record(A, ok(7))
         rec.packages.append(pr.PackageRow(1, "chatgpt", key(A, 1, "chatgpt"), "active"))
         p = pr.plan(objects(A, range(1, 8)) + [key(A, 1, "chatgpt")], {}, {A: rec})
-        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.deletes}), [2])
-        self.assertNotIn(key(A, 1, "chatgpt"), p.deletes)
+        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [2])
+        self.assertNotIn(key(A, 1, "chatgpt"), p.rule)
 
     def test_an_object_on_another_platform_without_a_row_keeps_its_version(self):
         p = pr.plan(objects(A, range(1, 7)) + [key(A, 1, "generic")], {}, {A: record(A, ok(6))})
-        self.assertEqual(p.deletes, {})
+        self.assertEqual(p.rule, {})
 
-    def test_a_version_backend_started_to_delete_is_kept(self):
-        rec = record(A, ok(6))
-        rec.packages = [
-            pr.PackageRow(p.version, p.platform, p.storage_key, "pending_deletion" if p.version == 1 else "active")
-            for p in rec.packages
-        ]
+    def test_the_rule_ignores_deletion_status(self):
+        # It checks Backend's marks, so a version Backend marked must still be one the rule removes.
+        rec = mark(record(A, ok(6)), {1})
         p = pr.plan(objects(A, range(1, 7)), {}, {A: rec})
-        self.assertEqual(p.deletes, {})
+        self.assertEqual(p.rule, {key(A, 1): "retention", key(A, 1, "codex"): "retention"})
 
     def test_objects_without_database_rows_are_kept(self):
         p = pr.plan(objects(A, range(1, 9)), {}, {A: record(A, ok(6))})
-        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.deletes}), [1])
+        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [1])
         self.assertEqual(p.notes[0]["reason"], "versions_without_database_row")
         self.assertEqual(p.notes[0]["versions"], [7, 8])
 
     def test_a_skill_unknown_to_the_database_is_kept(self):
         p = pr.plan(objects(A, range(1, 9)), {}, {})
-        self.assertEqual(p.deletes, {})
+        self.assertEqual(p.rule, {})
         self.assertEqual(p.notes[0]["reason"], "no_database_record")
 
     def test_keys_that_are_not_package_keys_are_never_touched(self):
@@ -143,51 +152,275 @@ class Retention(unittest.TestCase):
         p = pr.plan(
             odd + objects(A, range(1, 8)), takedown(B), {A: record(A, ok(7)), B: record(B, {}, taken_down=True)}
         )
-        self.assertFalse(set(odd) & set(p.deletes))
+        self.assertFalse(set(odd) & set(p.rule))
 
 
 class Takedowns(unittest.TestCase):
     def test_a_takedown_removes_every_version_and_platform_even_in_use(self):
         rec = record(A, ok(3, in_use={3}), taken_down=True)
         p = pr.plan(objects(A, range(1, 4)), takedown(A), {A: rec})
-        self.assertEqual(p.deletes, {k: "takedown" for k in objects(A, range(1, 4))})
+        self.assertEqual(p.rule, {k: "takedown" for k in objects(A, range(1, 4))})
         self.assertEqual(p.held, [])
 
     def test_a_takedown_does_not_need_complete_metadata(self):
         rec = record(A, {1: (None, None), 2: (True, None)}, taken_down=True)
         p = pr.plan(objects(A, [1, 2]), takedown(A), {A: rec})
-        self.assertEqual(len(p.deletes), 4)
+        self.assertEqual(len(p.rule), 4)
 
     def test_a_ledger_takedown_the_database_lost_still_deletes_and_is_held(self):
         p = pr.plan(objects(A, range(1, 4)), takedown(A), {A: record(A, ok(3))})
-        self.assertEqual(len(p.deletes), 6)
+        self.assertEqual(len(p.rule), 6)
         self.assertEqual([h["reason"] for h in p.held], ["takedown_not_in_database"])
 
     def test_a_database_takedown_without_a_ledger_event_is_held_not_acted_on(self):
         p = pr.plan(objects(A, range(1, 7)), {}, {A: record(A, ok(6), taken_down=True)})
         self.assertEqual([h["reason"] for h in p.held], ["takedown_without_ledger_event"])
-        self.assertEqual(set(p.deletes.values()), {"retention"})  # retention only: version 1
+        self.assertEqual(set(p.rule.values()), {"retention"})  # retention only: version 1
 
     def test_keys_a_takedown_cannot_delete_are_held(self):
         rec = record(A, ok(2), taken_down=True)
         p = pr.plan(objects(A, [1, 2]) + [key(A, 2, "chatgpt")], takedown(A), {A: rec})
-        self.assertNotIn(key(A, 2, "chatgpt"), p.deletes)
+        self.assertNotIn(key(A, 2, "chatgpt"), p.rule)
         self.assertEqual(p.held[0]["reason"], "takedown_left_other_keys")
+
+
+class BackendMarks(unittest.TestCase):
+    def test_nothing_is_deleted_until_backend_marks_it(self):
+        p = pr.plan(objects(A, range(1, 7)), {}, {A: record(A, ok(6))})
+        self.assertEqual(p.deletes, {})
+        self.assertEqual(p.waiting, {key(A, 1): "retention", key(A, 1, "codex"): "retention"})
+
+    def test_marked_within_the_grace_period_waits(self):
+        p = pr.plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {1}, due=False)})
+        self.assertEqual(p.deletes, {})
+        self.assertEqual(len(p.waiting), 2)
+
+    def test_marked_and_due_is_deleted_with_its_row_id(self):
+        p = pr.plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {1})})
+        self.assertEqual(p.deletes, {key(A, 1): "retention", key(A, 1, "codex"): "retention"})
+        self.assertEqual(p.ids[key(A, 1)], f"id-{key(A, 1)}")
+        self.assertEqual((p.waiting, p.held), ({}, []))
+
+    def test_a_marked_version_the_rule_keeps_is_held_not_deleted(self):
+        # Backend marked version 3, which is among the 5 highest: the rule keeps it.
+        p = pr.plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {3})})
+        self.assertNotIn(key(A, 3), p.deletes)
+        self.assertEqual([h["reason"] for h in p.held], ["marked_but_rule_keeps"])
+        self.assertEqual(p.held[0]["keys"], [key(A, 3), key(A, 3, "codex")])
+
+    def test_a_marked_version_now_in_use_is_held(self):
+        p = pr.plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6, in_use={1})), {1})})
+        self.assertEqual(p.deletes, {})
+        self.assertEqual(p.held[0]["reason"], "marked_but_rule_keeps")
+
+    def test_a_marked_skill_with_incomplete_metadata_is_held_not_deleted(self):
+        versions = ok(7)
+        versions[4] = (None, False)
+        p = pr.plan(objects(A, range(1, 8)), {}, {A: mark(record(A, versions), {1})})
+        self.assertEqual(p.deletes, {})
+        self.assertEqual(
+            sorted(h["reason"] for h in p.held), ["marked_but_rule_keeps", "retention_metadata_incomplete"]
+        )
+
+    def test_a_marked_row_whose_object_is_gone_is_reported_absent(self):
+        # An earlier run deleted the object, then could not report it.
+        objs = [k for k in objects(A, range(1, 7)) if k != key(A, 1)]
+        p = pr.plan(objs, {}, {A: mark(record(A, ok(6)), {1})})
+        self.assertEqual(p.deletes, {key(A, 1, "codex"): "retention"})
+        self.assertEqual(p.absent, [key(A, 1)])
+        self.assertEqual(p.ids[key(A, 1)], f"id-{key(A, 1)}")
+
+    def test_a_skill_with_no_objects_left_still_reports_absent_rows(self):
+        p = pr.plan([], {}, {A: mark(record(A, ok(6)), {1})})
+        self.assertEqual(p.absent, [key(A, 1), key(A, 1, "codex")])
+
+    def test_a_row_with_a_wrong_storage_key_is_never_reported(self):
+        rec = mark(record(A, ok(6)), {1})
+        rec.packages[0] = pr.PackageRow(1, "claude_code", "x/1/claude_code/package.zip", "pending_deletion", "i", True)
+        p = pr.plan(objects(A, range(2, 7)), {}, {A: rec})
+        self.assertNotIn("x/1/claude_code/package.zip", p.absent)
+        self.assertEqual(p.held[0]["reason"], "package_row_not_understood")
+
+    def test_a_marked_takedown_is_deleted_every_version(self):
+        rec = mark(record(A, ok(3, in_use={3}), taken_down=True), {1, 2, 3})
+        p = pr.plan(objects(A, range(1, 4)), takedown(A), {A: rec})
+        self.assertEqual(p.deletes, {k: "takedown" for k in objects(A, range(1, 4))})
+
+    def test_an_unmarked_takedown_waits(self):
+        p = pr.plan(objects(A, range(1, 4)), takedown(A), {A: record(A, ok(3), taken_down=True)})
+        self.assertEqual(p.deletes, {})
+        self.assertEqual(set(p.waiting.values()), {"takedown"})
+
+    def test_the_object_of_a_deleted_row_is_kept_and_noted(self):
+        p = pr.plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {1}, status="deleted")})
+        self.assertNotIn(key(A, 1), p.deletes)
+        self.assertEqual(p.notes[0]["reason"], "object_of_deleted_row")
 
 
 class Recheck(unittest.TestCase):
     def test_only_keys_both_plans_agree_on(self):
-        first = pr.Plan(deletes={"a": "retention", "b": "retention", "c": "takedown"})
-        second = pr.Plan(deletes={"a": "retention", "c": "retention"})
-        keep, dropped = pr.recheck(first, second)
+        ids = {"a": "1", "b": "2", "c": "3", "d": "4"}
+        first = pr.Plan(deletes={"a": "retention", "b": "retention", "c": "takedown", "d": "retention"}, ids=ids)
+        second = pr.Plan(deletes={"a": "retention", "c": "retention", "d": "retention"}, ids=ids | {"d": "other"})
+        keep, absent, dropped = pr.recheck(first, second)
         self.assertEqual(keep, {"a": "retention"})
-        self.assertEqual(dropped, ["b", "c"])
+        self.assertEqual(dropped, ["b", "c", "d"])
+
+    def test_absent_keys_must_be_absent_in_both(self):
+        first = pr.Plan(absent=["a", "b"], ids={"a": "1", "b": "2"})
+        second = pr.Plan(absent=["a"], ids={"a": "1"})
+        self.assertEqual(pr.recheck(first, second)[1:], (["a"], ["b"]))
 
     def test_a_version_put_in_use_between_the_reads_is_not_deleted(self):
         objs = objects(A, range(1, 7))
-        first = pr.plan(objs, {}, {A: record(A, ok(6))})
-        second = pr.plan(objs, {}, {A: record(A, ok(6, in_use={1}))})
+        first = pr.plan(objs, {}, {A: mark(record(A, ok(6)), {1})})
+        second = pr.plan(objs, {}, {A: mark(record(A, ok(6, in_use={1})), {1})})
         self.assertEqual(pr.recheck(first, second)[0], {})
+
+
+class FakeS3:
+    def __init__(self, keys, fail=()):
+        self.keys, self.fail, self.deleted = set(keys), set(fail), []
+
+    def delete_object(self, Bucket, Key):  # noqa: N803 - boto3's names
+        assert Bucket == pr.PACKAGES_BUCKET
+        if Key in self.fail:
+            raise RuntimeError("boom")
+        self.deleted.append(Key)
+        self.keys.discard(Key)
+
+    def list_objects_v2(self, Bucket, Prefix, MaxKeys):  # noqa: N803
+        return {"Contents": [{"Key": k} for k in sorted(self.keys) if k.startswith(Prefix)]}
+
+
+class FakeReporter:
+    def __init__(self, broken=0, refuse=()):
+        self.calls, self.broken, self.refuse = [], broken, set(refuse)
+
+    def report(self, package_id, attempt_id, result):
+        self.calls.append((package_id, attempt_id, result))
+        if package_id in self.refuse:
+            raise RuntimeError("Package is not pending deletion\nCONTEXT: ...")
+        return "deleted" if result == "deleted" else "pending_deletion"
+
+
+class DeleteAndReport(unittest.TestCase):
+    def setUp(self):
+        patcher = unittest.mock.patch.object(pr, "log", lambda *a, **k: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_each_attempt_is_reported_with_its_own_attempt_id(self):
+        s3 = FakeS3(["k1", "k2", "k3"], fail={"k2"})
+        rep = FakeReporter()
+        out = pr.delete_and_report(
+            s3, rep, {"k1": "retention", "k2": "retention"}, ["k9"], {"k1": "i1", "k2": "i2", "k9": "i9"}
+        )
+        self.assertEqual([(c[0], c[2]) for c in rep.calls], [("i1", "deleted"), ("i2", "failed"), ("i9", "deleted")])
+        self.assertEqual(len({c[1] for c in rep.calls}), 3)
+        for call in rep.calls:
+            self.assertEqual(str(uuid.UUID(call[1])), call[1])
+        self.assertEqual((out["deleted"], out["failed"], out["reported"]), (1, 1, 3))
+        self.assertEqual(out["problems"], ["k2"])
+        self.assertEqual(s3.keys, {"k2", "k3"})  # k3 was not planned: untouched
+
+    def test_a_refused_report_is_a_problem_and_the_rest_go_on(self):
+        rep = FakeReporter(refuse={"i1"})
+        out = pr.delete_and_report(
+            FakeS3(["k1", "k2"]), rep, {"k1": "retention", "k2": "retention"}, [], {"k1": "i1", "k2": "i2"}
+        )
+        self.assertEqual((out["deleted"], out["reported"], out["problems"]), (2, 1, ["k1"]))
+
+    def test_an_absent_key_that_came_back_is_not_reported(self):
+        rep = FakeReporter()
+        out = pr.delete_and_report(FakeS3(["k9"]), rep, {}, ["k9"], {"k9": "i9"})
+        self.assertEqual((rep.calls, out["problems"]), ([], ["k9"]))
+
+
+class Reporter(unittest.TestCase):
+    def test_a_broken_connection_resends_the_same_attempt_id(self):
+        import types
+
+        sent = []
+
+        class Conn:
+            def __init__(self, fail):
+                self.fail = fail
+
+            def transaction(self):
+                import contextlib
+
+                return contextlib.nullcontext()
+
+            def execute(self, sql, args):
+                sent.append(args)
+                if self.fail:
+                    raise FakeOperationalError("server closed the connection")
+                return types.SimpleNamespace(fetchone=lambda: ("deleted",))
+
+            def close(self):
+                pass
+
+        class FakeOperationalError(Exception):
+            pass
+
+        conns = iter([Conn(True), Conn(False)])
+        fake = types.SimpleNamespace(OperationalError=FakeOperationalError)
+        rep = pr.Reporter("postgresql://unused")
+        with (
+            unittest.mock.patch.dict(sys.modules, {"psycopg": fake}),
+            unittest.mock.patch.object(pr.Reporter, "_connect", lambda self: next(conns)),
+            unittest.mock.patch.object(pr.time, "sleep"),
+        ):
+            self.assertEqual(rep.report("i1", "a1", "deleted"), "deleted")
+        self.assertEqual(sent, [("i1", "a1", "deleted"), ("i1", "a1", "deleted")])
+
+
+class Run(unittest.TestCase):
+    def run_job(self, apply, db, objs, reporter=None, max_deletes=1000):
+        s3 = FakeS3(objs)
+        reporter = reporter or FakeReporter()
+        lines = []
+        with unittest.mock.patch.multiple(
+            pr,
+            s3_client=lambda: s3,
+            list_keys=lambda _s3, _bucket, prefix="": sorted(s3.keys),
+            read_takedowns=lambda _s3: {},
+            read_database=lambda: db,
+            Reporter=lambda _url: types_ns(reporter),
+            log=lambda what, **f: lines.append({"what": what, **f}),
+        ):
+            code = pr.run(apply, max_deletes)
+        return code, s3, reporter, lines
+
+    def test_a_dry_run_deletes_and_reports_nothing(self):
+        code, s3, rep, lines = self.run_job(False, {A: mark(record(A, ok(6)), {1})}, objects(A, range(1, 7)))
+        self.assertEqual((code, s3.deleted, rep.calls), (0, [], []))
+        self.assertEqual(sum(1 for line in lines if line["what"] == "would_delete"), 2)
+
+    def test_apply_deletes_and_reports_only_marked_keys(self):
+        db = {A: mark(record(A, ok(7)), {1})}  # the rule removes 1 and 2; Backend marked 1
+        code, s3, rep, lines = self.run_job(True, db, objects(A, range(1, 8)))
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(s3.deleted), [key(A, 1), key(A, 1, "codex")])
+        self.assertEqual([c[2] for c in rep.calls], ["deleted", "deleted"])
+        self.assertEqual(
+            sorted(line["key"] for line in lines if line["what"] == "waiting"), [key(A, 2), key(A, 2, "codex")]
+        )
+
+    def test_the_cap_refuses_before_any_delete_or_report(self):
+        code, s3, rep, _ = self.run_job(True, {A: mark(record(A, ok(6)), {1})}, objects(A, range(1, 7)), max_deletes=1)
+        self.assertEqual((code, s3.deleted, rep.calls), (1, [], []))
+
+    def test_a_failed_report_exits_1(self):
+        db = {A: mark(record(A, ok(6)), {1})}
+        code, *_ = self.run_job(True, db, objects(A, range(1, 7)), reporter=FakeReporter(refuse={f"id-{key(A, 1)}"}))
+        self.assertEqual(code, 1)
+
+
+def types_ns(reporter):
+    reporter.close = lambda: None
+    return reporter
 
 
 class Ledger(unittest.TestCase):

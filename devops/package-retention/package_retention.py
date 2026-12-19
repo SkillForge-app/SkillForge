@@ -1,18 +1,33 @@
 """Package retention (DevOps): deletes old and taken-down skill packages from skillforge-packages.
 
 The packages bucket is DevOps's to prune (data/docs/object-storage.md, sections 4 and 5: "Backend never deletes").
-Keys: <skill_id>/<version>/<platform>/package.zip (the final key approved on 8 December 2026). The rule:
+Keys: <skill_id>/<version>/<platform>/package.zip (the final key approved on 8 December 2026).
 
-  retention  per skill, keep the 5 highest successful versions and every version in use; delete the other
-             successful versions, all their platforms together. A version that is not successful is never deleted
-             by retention. This is Backend's rule (backend/app/services/retention.py, Backend fb32ce4, #123),
-             applied per skill: a skill whose metadata is incomplete is held, not guessed.
-  takedown   overrides retention: every version and every platform of a taken-down skill goes, in use or not.
+Backend decides, this job carries out (Backend #146, 7a20852). Backend marks a package row pending_deletion
+(backend/app/services/retention_lifecycle.py, mark_pending_deletion) and stops signing links to it. After a grace period
+of 15 minutes the job deletes the object and reports each attempt through Backend's SECURITY DEFINER function
+public.report_package_deletion(package_id, attempt_id, result): 'deleted' moves the row to deleted, 'failed' keeps it
+pending_deletion for the next run. The job never writes a table: its role, skillforge_package_retention, has SELECT on
+the columns it reads and EXECUTE on that one function (Backend's backend/scripts/retention_permissions.sql).
 
-Where it reads that from, all read-only:
+A key is deleted only when both agree:
+  Backend    its package row is pending_deletion, and pending_deletion_at is at least 15 minutes old (the database's
+             clock, the check the function makes again);
+  the rule   this job's own reading of the same inputs says the key goes:
+    retention  per skill, keep the 5 highest successful versions and every version in use; delete the other
+               successful versions, all their platforms together. A version that is not successful is never deleted
+               by retention. This is Backend's rule (backend/app/services/retention.py, #123), applied per skill: a
+               skill whose metadata is incomplete is held, not guessed.
+    takedown   overrides retention: every version and every platform of a taken-down skill goes, in use or not.
+A key the rule deletes but Backend has not marked (or not 15 minutes ago) waits. A key Backend marked that the rule
+keeps is held for a human, and not reported. A marked row whose object is already gone (an earlier run deleted it but
+could not report) is reported 'deleted'.
+
+Where it reads from, all read-only:
   Backend's database   skills.taken_down_at; skill_versions (version_number, retention_successful,
-                       retention_in_use); packages (target_platform, storage_key, deletion_status). Its own role,
-                       skillforge_package_retention, has SELECT on those columns and nothing else (init/db-init.sh).
+                       retention_in_use); packages (id, target_platform, storage_key, deletion_status,
+                       pending_deletion_at). Its own role has SELECT on those columns and nothing else
+                       (init/db-init.sh), and EXECUTE on report_package_deletion.
   skillforge-ledger    the takedown events (ledger/<yyyy>/<mm>/<event_id>.json, Backend's BE-14 TakedownLedgerEvent).
                        Backend writes the event before its database commit, and a database restored from a backup can
                        lose a takedown the ledger kept (backend/app/services/moderation_ledger.py replays it), so a
@@ -20,16 +35,16 @@ Where it reads that from, all read-only:
                        has no put or delete on the ledger (init/s3-init.sh), and no code here writes to it.
   skillforge-packages  the objects themselves (list). The only bucket anything is deleted from.
 
-Dry run by default: it plans and logs what it would delete. Deletion only with --apply.
+Dry run by default: it plans and logs what it would delete and report. Deletion and reports only with --apply.
 
     python package_retention.py run [--apply] [--max-deletes N]
     python package_retention.py schedule [--once]       once a day at PACKAGE_RETENTION_AT (UTC)
     python package_retention.py healthcheck
 
-Exit codes of `run`: 0 done; 1 nothing or not everything was deleted because of an error (an input could not be read
-completely, a ledger event is not understood, the plan is over --max-deletes, a delete failed); 3 done, but some
-skills were held for a human (see the `held` lines). Every line on stdout is one JSON object (event
-"package_retention"); the last is the summary.
+Exit codes of `run`: 0 done; 1 nothing or not everything was deleted and reported because of an error (an input could
+not be read completely, a ledger event is not understood, the role cannot execute report_package_deletion, the plan is
+over --max-deletes, a delete or a report failed); 3 done, but some skills were held for a human (see the `held`
+lines). Every line on stdout is one JSON object (event "package_retention"); the last is the summary.
 
 Environment: DATABASE_URL, S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION (default us-east-1),
 PACKAGE_RETENTION_MAX_DELETES (default 1000). The schedule: PACKAGE_RETENTION_AT (HH:MM UTC, default 05:00),
@@ -47,6 +62,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -61,6 +77,10 @@ MAX_VERSION = 2147483647
 PLATFORMS = ("claude_code", "codex")  # DE's closed list (object-storage.md, "The final package key")
 STATUSES = ("active", "pending_deletion", "deleted")  # Backend's packages.deletion_status
 LEDGER_MAX_BYTES = 1 << 20
+# Backend's grace period (be_retention_results: report_package_deletion refuses a report before it is over).
+GRACE = "15 minutes"
+REPORT_FUNCTION = "public.report_package_deletion(uuid, uuid, text)"
+REPORT_TRIES = 3
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _VERSION = r"[1-9][0-9]{0,9}"
@@ -100,6 +120,8 @@ class PackageRow:
     platform: str
     storage_key: str
     status: str
+    package_id: str = ""
+    due: bool = False  # pending_deletion, and pending_deletion_at at least GRACE ago (the database's clock)
 
 
 @dataclass
@@ -118,7 +140,11 @@ class Takedown:
 
 @dataclass
 class Plan:
-    deletes: dict[str, str] = field(default_factory=dict)  # key -> "retention" or "takedown"
+    rule: dict[str, str] = field(default_factory=dict)  # key -> "retention" or "takedown": what the rule removes
+    deletes: dict[str, str] = field(default_factory=dict)  # the part of `rule` Backend has marked, grace over
+    waiting: dict[str, str] = field(default_factory=dict)  # the rest of `rule`: Backend has not marked it (yet)
+    absent: list[str] = field(default_factory=list)  # marked, grace over, object already gone: reported 'deleted'
+    ids: dict[str, str] = field(default_factory=dict)  # key -> packages.id, for every key in deletes and absent
     held: list[dict[str, Any]] = field(default_factory=list)  # needs a human: the run exits 3
     notes: list[dict[str, Any]] = field(default_factory=list)  # kept on purpose, for the record
 
@@ -165,7 +191,12 @@ def parse_takedown(key: str, body: bytes) -> Takedown:
 
 # ------------------------------------------------------------------ the plan (pure: no I/O)
 def plan(objects: Iterable[str], takedowns: dict[str, Takedown], db: dict[str, SkillRecord]) -> Plan:
-    """Which keys of skillforge-packages to delete, and which skills to hold. Never raises on data."""
+    """Which keys of skillforge-packages to delete and report, and which skills to hold. Never raises on data.
+
+    First the rule (`rule`: what retention and takedowns remove), then Backend's marks: a key is deleted only if the
+    rule removes it AND its row is due (pending_deletion, grace over).
+    """
+    objects = list(objects)
     final: dict[str, dict[int, list[str]]] = defaultdict(lambda: defaultdict(list))
     other: dict[str, list[str]] = defaultdict(list)  # keys under a skill's prefix that are not final keys
     result = Plan()
@@ -182,7 +213,7 @@ def plan(objects: Iterable[str], takedowns: dict[str, Takedown], db: dict[str, S
         if skill in takedowns:
             for keys in final[skill].values():
                 for key in keys:
-                    result.deletes[key] = "takedown"
+                    result.rule[key] = "takedown"
             if record is None or not record.taken_down:
                 # Backend writes the event first; a failed commit or a restored database leaves the DB without it.
                 result.hold(
@@ -222,24 +253,62 @@ def plan(objects: Iterable[str], takedowns: dict[str, Takedown], db: dict[str, S
         successful = sorted((v for v, meta in record.versions.items() if meta.successful), reverse=True)
         protected = set(successful[:KEEP])
         protected |= {v for v, meta in record.versions.items() if meta.in_use}
-        # As Backend's rule: a version with a package on another platform, or one Backend has already started to
-        # delete (deletion_status not active), is kept whole.
-        protected |= {p.version for p in record.packages if p.platform not in PLATFORMS or p.status != "active"}
+        # As Backend's rule: a version with a package on another platform is kept whole. Unlike Backend's marking,
+        # deletion_status does not protect a version here: this is the check of Backend's marks, so a version Backend
+        # marked must still be one the rule removes.
+        protected |= {p.version for p in record.packages if p.platform not in PLATFORMS}
         protected |= {int(m[2]) for key in other[skill] if (m := UNDER_VERSION.fullmatch(key)) is not None}
         for version in successful:
             if version not in protected:
                 for key in final[skill].get(version, []):
-                    result.deletes[key] = "retention"
+                    result.rule[key] = "retention"
         unknown = sorted(set(final[skill]) - set(record.versions))
         if unknown:
             result.note(skill, "versions_without_database_row", versions=unknown, kept=True)
+    select_marked(result, set(objects), db)
     return result
 
 
-def recheck(first: Plan, second: Plan) -> tuple[dict[str, str], list[str]]:
-    """Delete only what both plans agree on (the database read again just before deleting)."""
-    keep = {key: why for key, why in first.deletes.items() if second.deletes.get(key) == why}
-    return keep, sorted(set(first.deletes) - set(keep))
+def select_marked(result: Plan, present: set[str], db: dict[str, SkillRecord]) -> None:
+    """Backend's marks against the rule: fills deletes, waiting, absent and ids, and holds what they disagree on."""
+    for skill in sorted(db):
+        disagree, deleted_present = [], []
+        for row in db[skill].packages:
+            key = row.storage_key
+            if key != f"{skill}/{row.version}/{row.platform}/package.zip":
+                continue  # held as package_row_not_understood; never deleted, never reported
+            if row.status == "deleted" and key in present:
+                deleted_present.append(key)
+            if not row.due:
+                continue
+            if key in result.rule:
+                result.deletes[key] = result.rule[key]
+                result.ids[key] = row.package_id
+            elif key not in present:
+                result.absent.append(key)
+                result.ids[key] = row.package_id
+            else:
+                disagree.append(key)
+        if disagree:
+            # Backend marked it; the rule keeps it. Nothing deleted, nothing reported: the row stays pending_deletion.
+            result.hold(skill, "marked_but_rule_keeps", keys=sorted(disagree))
+        if deleted_present:
+            result.note(skill, "object_of_deleted_row", keys=sorted(deleted_present), kept=True)
+    result.waiting = {key: why for key, why in result.rule.items() if key not in result.deletes}
+    result.absent.sort()
+
+
+def recheck(first: Plan, second: Plan) -> tuple[dict[str, str], list[str], list[str]]:
+    """Delete and report only what both plans agree on (the database read again just before deleting): the same key,
+    reason and package row. Returns (deletes, absent, dropped)."""
+    keep = {
+        key: why
+        for key, why in first.deletes.items()
+        if second.deletes.get(key) == why and second.ids.get(key) == first.ids[key]
+    }
+    absent = [key for key in first.absent if key in second.absent and second.ids.get(key) == first.ids[key]]
+    dropped = sorted((set(first.deletes) - set(keep)) | (set(first.absent) - set(absent)))
+    return keep, absent, dropped
 
 
 # ------------------------------------------------------------------ reading the inputs
@@ -285,10 +354,19 @@ def read_takedowns(s3: Any) -> dict[str, Takedown]:
 
 SQL_SKILLS = "SELECT id::text, taken_down_at IS NOT NULL FROM skills"
 SQL_VERSIONS = "SELECT skill_id::text, version_number, retention_successful, retention_in_use FROM skill_versions"
+# `due` uses the database's clock, as report_package_deletion does (clock_timestamp()).
 SQL_PACKAGES = """
-    SELECT v.skill_id::text, v.version_number, p.target_platform, p.storage_key, p.deletion_status
+    SELECT v.skill_id::text, v.version_number, p.target_platform, p.storage_key, p.deletion_status, p.id::text,
+           coalesce(p.deletion_status = 'pending_deletion'
+                    AND p.pending_deletion_at <= clock_timestamp() - interval '{grace}', false)
     FROM packages p JOIN skill_versions v ON v.id = p.skill_version_id
+""".format(grace=GRACE)
+# Backend's function exists, and this role may execute it. Checked by every run, the dry run too.
+SQL_CAN_REPORT = """
+    SELECT to_regprocedure(%(fn)s) IS NOT NULL,
+           coalesce(has_function_privilege(to_regprocedure(%(fn)s), 'EXECUTE'), false)
 """
+SQL_REPORT = "SELECT public.report_package_deletion(%s::uuid, %s::uuid, %s)"
 
 
 def read_database() -> dict[str, SkillRecord]:
@@ -303,35 +381,134 @@ def read_database() -> dict[str, SkillRecord]:
         conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         conn.read_only = True
         with conn.transaction(), conn.cursor() as cur:
+            exists, can = cur.execute(SQL_CAN_REPORT, {"fn": REPORT_FUNCTION}).fetchone()
+            if not exists:
+                raise InputError(f"{REPORT_FUNCTION} is missing: Backend's migration be_retention_results (#146)")
+            if not can:
+                raise InputError(
+                    f"this role cannot execute {REPORT_FUNCTION}: run Backend's"
+                    " backend/scripts/retention_permissions.sql as the database owner, after package-retention-db-init"
+                )
             for skill, taken_down in cur.execute(SQL_SKILLS):
                 db[skill].taken_down = bool(taken_down)
             for skill, version, successful, in_use in cur.execute(SQL_VERSIONS):
                 db[skill].versions[int(version)] = Version(successful, in_use)
-            for skill, version, platform, key, status in cur.execute(SQL_PACKAGES):
-                db[skill].packages.append(PackageRow(int(version), platform, key, status))
+            for skill, version, platform, key, status, package_id, due in cur.execute(SQL_PACKAGES):
+                db[skill].packages.append(PackageRow(int(version), platform, key, status, package_id, bool(due)))
     return dict(db)
 
 
-def delete_keys(s3: Any, keys: list[str]) -> list[str]:
-    """Deletes from skillforge-packages, one key at a time, then lists to confirm. Returns the keys still there."""
-    failed: list[str] = []
-    for key in keys:
+class Reporter:
+    """Reports each deletion attempt through Backend's report_package_deletion, one transaction per report.
+
+    The role's transactions are read-only by default; these are opened READ WRITE, which lets the SECURITY DEFINER
+    function write. The role itself still has no write right on any table. A report whose connection breaks is sent
+    again with the SAME attempt_id: the function records an attempt once and answers a repeat with the row's status.
+    """
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.conn: Any = None
+
+    def _connect(self) -> Any:
+        import psycopg
+
+        conn = psycopg.connect(self.url, connect_timeout=10, options="-c statement_timeout=60000")
+        conn.read_only = False
+        return conn
+
+    def report(self, package_id: str, attempt_id: str, result: str) -> str:
+        import psycopg
+
+        for attempt in range(1, REPORT_TRIES + 1):
+            try:
+                if self.conn is None:
+                    self.conn = self._connect()
+                with self.conn.transaction():
+                    return str(self.conn.execute(SQL_REPORT, (package_id, attempt_id, result)).fetchone()[0])
+            except psycopg.OperationalError:
+                self.close()
+                if attempt == REPORT_TRIES:
+                    raise
+                time.sleep(2 * attempt)
+        raise AssertionError("unreachable")
+
+    def close(self) -> None:
+        if self.conn is not None:
+            try:
+                self.conn.close()
+            finally:
+                self.conn = None
+
+
+def still_listed(s3: Any, key: str) -> bool:
+    """Whether the key is in skillforge-packages (a list: the job's identity has no get or head on packages)."""
+    page = s3.list_objects_v2(Bucket=PACKAGES_BUCKET, Prefix=key, MaxKeys=10)
+    return any(item["Key"] == key for item in page.get("Contents", []))
+
+
+def delete_and_report(
+    s3: Any, reporter: Any, deletes: dict[str, str], absent: list[str], ids: dict[str, str]
+) -> dict[str, Any]:
+    """Each key: delete it from skillforge-packages, list to confirm, and report the attempt (a fresh attempt_id).
+    Absent keys: confirm they are not listed, and report 'deleted'. Returns the counts and the problems."""
+    out: dict[str, Any] = {"deleted": 0, "failed": 0, "reported": 0, "problems": []}
+
+    def send(key: str, result: str, **fields: Any) -> None:
+        attempt_id = str(uuid.uuid4())
+        try:
+            status = reporter.report(ids[key], attempt_id, result)
+        except Exception as exc:  # noqa: BLE001 - the row stays pending_deletion; the next run reports it again
+            log(
+                "report_failed",
+                key=key,
+                package_id=ids[key],
+                attempt_id=attempt_id,
+                result=result,
+                error=type(exc).__name__,
+                detail=str(exc).splitlines()[0][:300] if str(exc) else "",
+            )
+            out["problems"].append(key)
+            return
+        out["reported"] += 1
+        log("reported", key=key, package_id=ids[key], attempt_id=attempt_id, result=result, status=status, **fields)
+
+    for key in sorted(deletes):
         try:
             s3.delete_object(Bucket=PACKAGES_BUCKET, Key=key)
-            log("deleted", key=key)
+            gone = not still_listed(s3, key)
+            if not gone:
+                log("delete_failed", key=key, detail="still listed after the delete")
         except Exception as exc:  # noqa: BLE001 - every failure is reported and the run exits 1
             log("delete_failed", key=key, error=type(exc).__name__, detail=str(exc)[:300])
-            failed.append(key)
-    remaining = set()
-    for skill in sorted({key.split("/", 1)[0] for key in keys}):
-        remaining |= set(list_keys(s3, PACKAGES_BUCKET, f"{skill}/"))
-    return sorted(set(failed) | (set(keys) & remaining))
+            gone = False
+        if gone:
+            out["deleted"] += 1
+            log("deleted", key=key, reason=deletes[key])
+        else:
+            out["failed"] += 1
+            out["problems"].append(key)
+        send(key, "deleted" if gone else "failed", reason=deletes[key])
+
+    for key in absent:
+        try:
+            listed = still_listed(s3, key)
+        except Exception as exc:  # noqa: BLE001
+            log("absent_check_failed", key=key, error=type(exc).__name__, detail=str(exc)[:300])
+            out["problems"].append(key)
+            continue
+        if listed:  # it came back since the first listing: not reported, the next run plans it again
+            log("absent_reappeared", key=key)
+            out["problems"].append(key)
+            continue
+        send(key, "deleted", reason="already_absent")
+    return out
 
 
 # ------------------------------------------------------------------ run
 def run(apply: bool, max_deletes: int) -> int:
     mode = "apply" if apply else "dry-run"
-    summary: dict[str, Any] = {"mode": mode, "deleted": 0}
+    summary: dict[str, Any] = {"mode": mode, "deleted": 0, "reported": 0}
     try:
         s3 = s3_client()
         objects = list_keys(s3, PACKAGES_BUCKET)
@@ -347,15 +524,23 @@ def run(apply: bool, max_deletes: int) -> int:
         "takedown_events": len(takedowns),
         "held": len(first.held),
         "notes": len(first.notes),
+        "waiting": len(first.waiting),
     }
     for item in first.held:
         log("held", **item)
     for item in first.notes:
         log("note", **item)
-    deletes = dict(first.deletes)
-    if apply and deletes:
+    for key in sorted(first.waiting):
+        log(
+            "waiting",
+            key=key,
+            reason=first.waiting[key],
+            detail="not marked pending_deletion by Backend, or the grace period is not over",
+        )
+    deletes, absent = dict(first.deletes), list(first.absent)
+    if apply and (deletes or absent):
         try:
-            deletes, dropped = recheck(first, plan(objects, takedowns, read_database()))
+            deletes, absent, dropped = recheck(first, plan(objects, takedowns, read_database()))
         except Exception as exc:  # noqa: BLE001
             log("input_error", error=type(exc).__name__, detail=f"re-reading the database: {str(exc)[:400]}")
             log("summary", **summary, exit_code=EXIT_ERROR, nothing_deleted=True)
@@ -365,6 +550,7 @@ def run(apply: bool, max_deletes: int) -> int:
         summary["dropped_on_recheck"] = len(dropped)
     by_reason = {why: sum(1 for r in deletes.values() if r == why) for why in ("retention", "takedown")}
     summary["planned"] = by_reason
+    summary["absent"] = len(absent)
     if len(deletes) > max_deletes:
         log(
             "refused",
@@ -375,17 +561,19 @@ def run(apply: bool, max_deletes: int) -> int:
         log("summary", **summary, exit_code=EXIT_ERROR, nothing_deleted=True)
         return EXIT_ERROR
     for key in sorted(deletes):
-        log("delete" if apply else "would_delete", key=key, reason=deletes[key])
+        log("delete" if apply else "would_delete", key=key, reason=deletes[key], package_id=first.ids[key])
+    for key in absent:
+        log("report_absent" if apply else "would_report_absent", key=key, package_id=first.ids[key])
     code = EXIT_HELD if first.held else EXIT_OK
-    if apply and deletes:
+    if apply and (deletes or absent):
+        reporter = Reporter(os.environ.get("DATABASE_URL", ""))
         try:
-            left = delete_keys(s3, sorted(deletes))
-        except Exception as exc:  # noqa: BLE001 - the confirming list failed: some deletes may have happened
-            log("verify_error", error=type(exc).__name__, detail=str(exc)[:500])
-            left = sorted(deletes)
-        summary["deleted"] = len(deletes) - len(left)
-        if left:
-            summary["not_deleted"] = left
+            done = delete_and_report(s3, reporter, deletes, absent, first.ids)
+        finally:
+            reporter.close()
+        summary |= {"deleted": done["deleted"], "failed": done["failed"], "reported": done["reported"]}
+        if done["problems"]:
+            summary["not_done"] = sorted(set(done["problems"]))
             code = EXIT_ERROR
     log("summary", **summary, exit_code=code)
     return code
