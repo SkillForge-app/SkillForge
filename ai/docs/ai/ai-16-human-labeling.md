@@ -57,6 +57,13 @@ twice in judge calibration. Compare the reviewers' decisions per rubric item.
 Do not use an LLM to draft, score, validate, revise, or fill in any label. Labels must represent
 the reviewers' own decisions. Do not ask the judge to create the reference labels.
 
+The one exception is the cross-model route the AI lead approved on 14 Dec 2026 (option b): a
+second, non-Anthropic model labels every answer, and a person decides each rubric item where that
+model and the judge disagree. These labels are not pure human labels. Every record names its
+source in `labels_source` and lists the person-decided rubric ids in `human_decided`, so a report
+built on them can say so. See
+[the evaluation-harness documentation](evaluation-harness.md#cross-model-labels).
+
 The harness's 80% acceptance gate is raw agreement per rubric decision, not per answer. Cohen's
 kappa is reported for information only; it is not part of the gate. See
 [the evaluation-harness documentation](evaluation-harness.md) for the calibration procedure.

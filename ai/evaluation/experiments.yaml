@@ -1078,3 +1078,39 @@ experiments:
       - "One skill (review-nda), Claude Code only, one run of 8 prompts: no variance estimate. The answer and judge are the same model (Sonnet 5.5), so self-preference is possible."
       - "Instructions: the CLAUDE.md of E15's review-nda spec (run 20261129T230704Z, predictions sha256 b5427d28...) compiled with Backend's ClaudeCompiler at 6401120 (offline git archive, as in E19), unrefined; validate_package passed. The compiled file is not tracked; its sha256 is in the report."
       - "Spend: $0.3380 in 32 calls (16 answer, 16 judge), cap $1.00, not stopped; every call answered by the configured model (fallback 0)."
+  - id: E21:calibration-review-nda-2026-12-19
+    experiment: E21
+    task: AI-16
+    question: "AI-16 gate: on review-nda's E20 baseline answers (8 test prompts x 2 arms, seed release 1.0.0), does the judge agree with human rubric labels on at least 80% of rubric decisions?"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/harness/reports/calibration-review-nda-2026-12-19.json
+    recorded_at: e20daf494321496cbf9284951d89bc9f4fbb3995
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked counts (per test prompt and arm: labelled decisions, judge matches, failed judge calls) with calibrate_judge's own rule: status, n, matches, agreement, threshold, passed, labels, minimum_labels and reason match (90/112 = 80.4%, passed). Cohen's kappa needs the labels, which are not tracked."
+    tracked_run:
+      path: ai/evaluation/harness/reports/runs/20261219T003348001173Z-calibration/predictions.jsonl
+      source_sha256: 74b50b8a8b9cb83770097ee298924d50fe5f9cc6e84e6f3343afb3c37a1d031f
+      sha256: 67d9fd062fc890fa7bdea219af51a45323f05df153031822a4704affdf6366a5
+      lines: 8
+    not_recomputable:
+      - metric: result.cohen_kappa
+        reason: "kappa needs each decision's human and judge label; only per-arm counts are tracked, so the human labels stay out of Git"
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: evaluation/judge v1
+    cost_usd: 0.1526
+    command: ["python", "-m", "evaluation.harness", "calibrate", "--release", "evaluation/benchmarks/seed/releases/1.0.0", "--skill", "review-nda", "--labels", "<human labels JSONL, sha256 1980dba793cb46f40c558507d9f31746e3d4ce45ec829addefe7fb0c54fe36ff>", "--concurrency", "1", "--max-cost", "0.50", "--live"]
+    inputs:
+      - path: ai/prompts/evaluation/judge.md
+        sha256: 5bf2e14c8b5602c2813e2dfdf2942eb29e75bbfe5280c15e9bf0c04870a5ff1d
+      - path: ai/core/llm/models.yaml
+        sha256: 3306a939c90bc5511720b04f8698082f83a09172df7ff71c440d392e8fccc0fd
+      - path: ai/evaluation/benchmarks/seed/releases/1.0.0/manifest.json
+        sha256: e06c7fd1d39b1b0a46dc96b0fbd724e26eb25747f89d89a5c2d32ea5660b4ed5
+    limitations:
+      - "Labels: labels_source \"human: Yousef (all), Ziad (23 adjudicated), no AI\". Yousef labelled all 16 answers x 7 items by hand, and his labels are the calibration file. Ziad separately decided the 23 items where the second model (gpt-6.2-sol) and the E20 judge disagreed (the cross-model route); those decisions are not in the calibration file. Neither reviewer used AI. The labels file is local and git-ignored; only its sha256 is recorded."
+      - "Human-human agreement on Ziad's 23 items: 5 of 23 (22%). These are the items where the second model and the judge disagreed, so they are the hardest ones, not a sample; there is no human-human figure on the other 89. Yousef vs the second model on all 112: 83 (74.1%, kappa 0.507)."
+      - "Narrow pass: 90 of 112 is 80.4%; one fewer match (89) would have been 79.5% and failed. One skill (review-nda), one judge run, no variance estimate; the E20 answers were made and judged by the same model (Sonnet 5.5)."
+      - "One label record (tp-7, without_skill): Yousef's saved answer had 6 stray capital letters inserted; at the user's decision, the record carries the run's exact answer with Yousef's 7 labels."
+      - "Spend: $0.1526 in 16 judge calls, cap $0.50, not stopped; every call answered by the configured model (fallback 0)."
