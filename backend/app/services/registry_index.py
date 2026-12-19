@@ -21,8 +21,11 @@ class RegistrySkillIndex:
     def __init__(
         self,
         session_factory: Callable[[], Session],
+        *,
+        pin_versions: bool = False,
     ) -> None:
         self.session_factory = session_factory
+        self.pin_versions = pin_versions
 
     def info(self) -> Any:
         gap = import_module("core.analysis.gap_checker")
@@ -95,6 +98,8 @@ class RegistrySkillIndex:
             rows = db.execute(
                 text("""
                     SELECT
+                        s.id AS skill_id,
+                        v.id AS version_id,
                         v.spec_data,
                         1 - (
                             e.embedding <=>
@@ -136,6 +141,13 @@ class RegistrySkillIndex:
                 json.dumps(row["spec_data"])
             )
             card = gap.SkillCard.from_spec(spec)
+
+            if self.pin_versions:
+                card = card.model_copy(
+                    update={
+                        "id": f"registry:{row['skill_id']}/{row['version_id']}"
+                    }
+                )
 
             score = max(
                 -1.0,

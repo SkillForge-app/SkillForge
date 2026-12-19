@@ -245,6 +245,19 @@ class DesignRun(Base):
 
     __tablename__ = "design_runs"
 
+    gap_check_enabled: Mapped[bool] = mapped_column(
+        nullable=False,
+        server_default=text("false"),
+    )
+    gap_result: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+    gap_decision: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+
     safety_conditions: Mapped[list[str]] = mapped_column(
         JSONB,
         nullable=False,
@@ -300,7 +313,7 @@ class DesignRun(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('queued', 'running', 'needs_input', 'completed', "
+            "status IN ('queued', 'running', 'needs_input', 'awaiting_decision', 'completed', "
             "'blocked', 'retry_later', 'failed')",
             name="chk_design_run_status",
         ),
@@ -1001,4 +1014,34 @@ class OptimizationRun(Base):
         ),
         Index("idx_optimization_runs_status", "status"),
         Index("idx_optimization_runs_created_at", "created_at"),
+    )
+
+
+class PackageDeletionReport(Base):
+    """Durable record of a package deletion attempt."""
+
+    __tablename__ = "package_deletion_reports"
+
+    __table_args__ = (
+        CheckConstraint(
+            "result IN ('deleted', 'failed')",
+            name="chk_package_deletion_report_result",
+        ),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        primary_key=True,
+    )
+    package_id: Mapped[UUID] = mapped_column(
+        ForeignKey("packages.id"),
+        nullable=False,
+    )
+    result: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+    reported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
     )

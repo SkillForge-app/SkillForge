@@ -12,7 +12,7 @@ from backend.app.pipeline.runner import TERMINAL_STATUSES
 
 POLL_INTERVAL = 0.5
 HEARTBEAT_INTERVAL = 15.0
-STREAM_END_STATUSES = TERMINAL_STATUSES | {"needs_input"}
+STREAM_END_STATUSES = TERMINAL_STATUSES | {"needs_input", "awaiting_decision"}
 
 
 def encode_event(

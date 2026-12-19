@@ -554,6 +554,34 @@
         "title": "BenchmarkTaskResponse",
         "type": "object"
       },
+      "BrowserAuthResponse": {
+        "properties": {
+          "csrf_token": {
+            "title": "Csrf Token",
+            "type": "string"
+          },
+          "expires_in": {
+            "exclusiveMinimum": 0.0,
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "return_to": {
+            "default": "/skills/new",
+            "title": "Return To",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserResponse"
+          }
+        },
+        "required": [
+          "user",
+          "csrf_token",
+          "expires_in"
+        ],
+        "title": "BrowserAuthResponse",
+        "type": "object"
+      },
       "CalibrationIdentityReason": {
         "additionalProperties": false,
         "properties": {
@@ -970,6 +998,11 @@
       },
       "DesignRunCreate": {
         "properties": {
+          "gap_check_enabled": {
+            "default": false,
+            "title": "Gap Check Enabled",
+            "type": "boolean"
+          },
           "project_id": {
             "format": "uuid",
             "title": "Project Id",
@@ -1035,6 +1068,23 @@
             ],
             "title": "Error Code"
           },
+          "gap_check_enabled": {
+            "default": false,
+            "title": "Gap Check Enabled",
+            "type": "boolean"
+          },
+          "gap_decision": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Decision"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -1083,6 +1133,7 @@
               "queued",
               "running",
               "needs_input",
+              "awaiting_decision",
               "completed",
               "blocked",
               "retry_later",
@@ -1855,6 +1906,162 @@
           "principles"
         ],
         "title": "Expertise",
+        "type": "object"
+      },
+      "GapCheckResponse": {
+        "properties": {
+          "exists_threshold": {
+            "title": "Exists Threshold",
+            "type": "number"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/GapMatchResponse"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "settings_version": {
+            "title": "Settings Version",
+            "type": "string"
+          },
+          "similar_threshold": {
+            "title": "Similar Threshold",
+            "type": "number"
+          },
+          "verdict": {
+            "enum": [
+              "exists",
+              "similar",
+              "new"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "matches",
+          "exists_threshold",
+          "similar_threshold",
+          "model",
+          "settings_version"
+        ],
+        "title": "GapCheckResponse",
+        "type": "object"
+      },
+      "GapDecisionRequest": {
+        "properties": {
+          "action": {
+            "enum": [
+              "use_existing",
+              "customize",
+              "generate"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "skill_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Id"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "GapDecisionRequest",
+        "type": "object"
+      },
+      "GapMatchResponse": {
+        "properties": {
+          "score": {
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Score",
+            "type": "number"
+          },
+          "skill": {
+            "additionalProperties": true,
+            "title": "Skill",
+            "type": "object"
+          },
+          "skill_id": {
+            "format": "uuid",
+            "title": "Skill Id",
+            "type": "string"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "skill_id",
+          "version_id",
+          "skill",
+          "score"
+        ],
+        "title": "GapMatchResponse",
         "type": "object"
       },
       "Guardrail": {
@@ -4727,6 +4934,124 @@
         ]
       }
     },
+    "/api/v1/auth/browser/login": {
+      "post": {
+        "operationId": "browser_login_api_v1_auth_browser_login_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "return_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Return To"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserAuthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Browser Login",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/browser/register": {
+      "post": {
+        "operationId": "browser_register_api_v1_auth_browser_register_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "return_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Return To"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserRegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserAuthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Browser Register",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "login_api_v1_auth_login_post",
@@ -4763,6 +5088,20 @@
           }
         },
         "summary": "Login",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "browser_logout_api_v1_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Browser Logout",
         "tags": [
           "Authentication"
         ]
@@ -4835,6 +5174,27 @@
         ]
       }
     },
+    "/api/v1/auth/session": {
+      "get": {
+        "operationId": "browser_session_api_v1_auth_session_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserAuthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Browser Session",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/v1/auth/{provider}/callback": {
       "get": {
         "operationId": "oauth_callback_api_v1_auth__provider__callback_get",
@@ -4896,6 +5256,32 @@
               ],
               "title": "Provider",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "browser",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Browser",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "return_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Return To"
             }
           }
         ],
@@ -5857,6 +6243,79 @@
         ]
       }
     },
+    "/api/v1/design-runs/{run_id}/decision": {
+      "post": {
+        "operationId": "submit_gap_decision_api_v1_design_runs__run_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GapDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Design run not found"
+          },
+          "409": {
+            "description": "Decision not available"
+          },
+          "422": {
+            "description": "Invalid decision or unsafe spec"
+          },
+          "429": {
+            "description": "Budget or quota exceeded"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit Gap Decision",
+        "tags": [
+          "Design Runs"
+        ]
+      }
+    },
     "/api/v1/design-runs/{run_id}/events": {
       "get": {
         "description": "Stream persisted design run progress in chronological order.",
@@ -5944,6 +6403,73 @@
           }
         ],
         "summary": "Design Run Events",
+        "tags": [
+          "Design Runs"
+        ]
+      }
+    },
+    "/api/v1/design-runs/{run_id}/gap-check": {
+      "get": {
+        "operationId": "get_gap_check_api_v1_design_runs__run_id__gap_check_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GapCheckResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Design run not found"
+          },
+          "409": {
+            "description": "Gap check unavailable for this run"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Gap check service unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Gap Check",
         "tags": [
           "Design Runs"
         ]

@@ -81,7 +81,7 @@ def test_design_run_status_enum():
     expected = {
         "queued",
         "running",
-        "needs_input",
+        "needs_input", "awaiting_decision",
         "completed",
         "blocked",
         "retry_later",
