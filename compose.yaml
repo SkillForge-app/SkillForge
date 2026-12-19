@@ -137,6 +137,11 @@ services:
     logging: *json-logs
     environment:
       <<: *backend-env
+      # The LLM backend for what the API asks of AI itself: Backend screens a spec at compile time
+      # (POST /runs -> AI-06 core.analysis.screen_spec). Same source and default as the worker (fake:
+      # no model calls). The api gets NO provider key (OPS-05: only the worker holds it), so a
+      # live-mode compile screen has no key here until that is decided.
+      SKILLFORGE_LLM_BACKEND: ${SKILLFORGE_LLM_BACKEND:-fake}
       # Signs the login tokens (Backend refuses one under 32 bytes). Local placeholder in .env.example.
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
     ports:

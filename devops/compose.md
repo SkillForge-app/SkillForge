@@ -271,6 +271,10 @@ Fake by default everywhere in compose: `SKILLFORGE_PIPELINE=fake` (AI's FakePipe
 scripts), or `SKILLFORGE_PIPELINE=real SKILLFORGE_LLM_BACKEND=openrouter` by hand. **Model calls cost money on
 the key**; the integration check refuses to run unless the worker logged FAKE.
 
+`SKILLFORGE_LLM_BACKEND` goes to the worker and to the api (same variable, same fake default): Backend
+screens a spec in the API at compile time (`POST /runs` -> AI-06 `core.analysis.screen_spec`). Only the
+worker gets `OPENROUTER_API_KEY`; the api never does, so in live mode the api's screen has no key.
+
 ## The Python images
 `devops/docker/python.Dockerfile` builds every Python image from the repo root through an allow-list
 (`python.Dockerfile.dockerignore`), with `backend/` as the named build context `backend`
