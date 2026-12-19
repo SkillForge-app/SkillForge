@@ -20,10 +20,12 @@ A key is deleted only when both agree:
     retention  per skill, keep the 5 highest successful versions and every version in use; delete the other
                successful versions, all their platforms together. A version that is not successful is never deleted
                by retention. This is Backend's rule (backend/app/services/retention.py, #123), applied per skill: a
-               skill whose metadata is incomplete is held, not guessed. retention_successful and retention_in_use are
-               Backend's: read from its skill_versions, never worked out here;
+               version whose metadata is incomplete is held (kept), not guessed, and the skill's other versions go
+               on, as Backend's worker does (#156). retention_successful and retention_in_use are Backend's: read
+               from its skill_versions, never worked out here;
     takedown   overrides retention, after Backend's 30 days (TAKEDOWN_RETENTION): every version and every platform of a
-               taken-down skill goes, in use or not. Until then, nothing of it goes.
+               taken-down skill goes, in use or not, but a version whose metadata is incomplete (held, as Backend
+               does). Until then, nothing of it goes.
 A key the rule deletes but Backend has not marked (or not a grace period ago) waits. A key Backend marked that the rule
 keeps is held for a human, and not reported. A marked row whose object is already gone (an earlier run deleted it but
 could not report) is reported 'deleted'.
@@ -61,8 +63,10 @@ Dry run by default: it plans and logs what it would delete and report. Deletion 
     python package_retention.py healthcheck
 
 `mark` runs in Backend's image with Backend's own DATABASE_URL (compose.package-retention.yaml,
-package-retention-mark-schedule), never with this job's credentials. It runs Backend's worker only when the deletion
-pass can follow it: exit 0 and a `mark_skipped` line when the worker module is not in this Backend (before #156) or
+package-retention-mark-schedule), never with this job's credentials. Off by default, like deletion: unless
+PACKAGE_RETENTION_MARKING_APPLY=true it logs one `marking_disabled` line, runs nothing and exits 0 (Backend's worker
+has no mode that writes nothing). Real marking and deletion need both flags. When on, it runs Backend's worker only
+when the deletion pass can follow it: exit 0 and a `mark_skipped` line when the worker module is not in this Backend (before #156) or
 report_package_deletion is not installed (before #146); exit 1, nothing marked, when the function is there but
 skillforge_package_retention cannot execute it; otherwise the worker's own result (0, or 1 when it failed). The marking
 schedule runs at least the grace period before the deletion pass, so what it marks is due by then.
@@ -78,7 +82,8 @@ Environment: DATABASE_URL, S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION 
 PACKAGE_RETENTION_MAX_DELETES (default 1000), PACKAGE_RETENTION_PRESIGN_TTL_SECONDS (default 900),
 PACKAGE_RETENTION_GRACE_MARGIN_SECONDS (default 300). The schedules: PACKAGE_RETENTION_AT (HH:MM UTC, default 05:00),
 PACKAGE_RETENTION_MARK_AT (HH:MM UTC, default 04:30; at least the grace before PACKAGE_RETENTION_AT),
-PACKAGE_RETENTION_APPLY (exactly true or false), PACKAGE_RETENTION_TIMEOUT (seconds, default 3600).
+PACKAGE_RETENTION_APPLY (deletion) and PACKAGE_RETENTION_MARKING_APPLY (Backend's marking), each exactly true or false
+(default false), PACKAGE_RETENTION_TIMEOUT (seconds, default 3600).
 How to run it, and the tests: devops/package-retention/README.md.
 """
 
@@ -346,9 +351,14 @@ def plan(
             if not (ledger_due and database_due):
                 result.protected[skill] = "takedown_retention_period"
                 continue
-            for keys in final[skill].values():
-                for key in keys:
-                    result.rule[key] = "takedown"
+            # As Backend's takedown marking: a version whose metadata is incomplete is held, the others go.
+            incomplete = incomplete_versions(record) if record is not None else []
+            if incomplete:
+                result.hold(skill, "retention_metadata_incomplete", versions=incomplete)
+            for version, keys in final[skill].items():
+                if version not in incomplete:
+                    for key in keys:
+                        result.rule[key] = "takedown"
             continue
 
         if record is None:
@@ -363,10 +373,12 @@ def plan(
                 result.protected[skill] = "takedown_retention_period"
                 continue
 
-        incomplete = sorted(v for v, meta in record.versions.items() if meta.successful is None or meta.in_use is None)
+        # A version whose metadata is incomplete is held (kept, never deleted); the skill's other versions go on, as in
+        # Backend's verified_candidates (#156). A successful one still counts among the 5 highest: whatever its
+        # missing value turns out to be, that keeps at least as much as the full metadata would.
+        incomplete = incomplete_versions(record)
         if incomplete:
             result.hold(skill, "retention_metadata_incomplete", versions=incomplete)
-            continue
         bad = sorted(
             {
                 p.version
@@ -381,6 +393,7 @@ def plan(
         successful = sorted((v for v, meta in record.versions.items() if meta.successful), reverse=True)
         protected = set(successful[:KEEP])
         protected |= {v for v, meta in record.versions.items() if meta.in_use}
+        protected |= set(incomplete)
         # As Backend's rule: a version with a package on another platform is kept whole. Unlike Backend's marking,
         # deletion_status does not protect a version here: this is the check of Backend's marks, so a version Backend
         # marked must still be one the rule removes.
@@ -404,6 +417,11 @@ def plan(
             result.protected[skill] = "takedown_retention_period"
     select_marked(result, set(objects), db)
     return result
+
+
+def incomplete_versions(record: SkillRecord) -> list[int]:
+    """Versions with retention_successful or retention_in_use NULL (Backend's to fill in)."""
+    return sorted(v for v, meta in record.versions.items() if meta.successful is None or meta.in_use is None)
 
 
 def select_marked(result: Plan, present: set[str], db: dict[str, SkillRecord]) -> None:
@@ -914,9 +932,31 @@ def pending_keys(url: str) -> set[str]:
         return {row[0] for row in conn.execute(SQL_PENDING)}
 
 
+MARKING_APPLY_ENV = "PACKAGE_RETENTION_MARKING_APPLY"
+
+
+def marking_apply(env: dict[str, str] | None = None) -> bool:
+    """PACKAGE_RETENTION_MARKING_APPLY: exactly true or false (unset or empty: false). Anything else is a ConfigError."""
+    env = os.environ if env is None else env
+    flag = env.get(MARKING_APPLY_ENV, "false")
+    if flag not in ("true", "false", ""):
+        raise ConfigError(f"{MARKING_APPLY_ENV} must be exactly true or false, got {flag!r}")
+    return flag == "true"
+
+
 def mark() -> int:
     """Backend's marking worker, once: `python -m backend.app.services.retention_worker`, as Backend wrote it. Runs in
-    Backend's image with Backend's DATABASE_URL. Fails closed as the deletion pass does."""
+    Backend's image with Backend's DATABASE_URL. Off unless PACKAGE_RETENTION_MARKING_APPLY=true: Backend's worker has
+    no mode that writes nothing (#156, 6a50c3e), so when off it is not run at all, and nothing is read. Fails closed as
+    the deletion pass does."""
+    try:
+        if not marking_apply():
+            log("marking_disabled", detail=f"{MARKING_APPLY_ENV} is not true: Backend's worker not run, nothing marked")
+            return EXIT_OK
+    except ConfigError as exc:
+        log("mark_error", detail=str(exc))
+        log("mark_summary", exit_code=EXIT_ERROR, nothing_marked=True)
+        return EXIT_ERROR
     log("mark_start", module=MARK_MODULE)
     if not mark_module_present():
         log("mark_skipped", detail=f"{MARK_MODULE} is not in this Backend (before #156), skipping", nothing_marked=True)
@@ -979,6 +1019,7 @@ def schedule_settings(step: str = "delete") -> tuple[tuple[int, int], bool, int]
         raise SystemExit(f"schedule: PACKAGE_RETENTION_TIMEOUT must be a positive number of seconds, got {timeout!r}")
     try:
         grace = grace_from_env()
+        marking_apply()
     except ConfigError as exc:
         raise SystemExit(f"schedule: {exc}; nothing was run") from None
     # Minutes from the marking run to the deletion pass, around the clock.
@@ -1019,7 +1060,7 @@ def scheduled_run(apply: bool, timeout: int, step: str = "delete") -> int:
     if step == "mark":
         # In Backend's image, with Backend's own DATABASE_URL from the environment (as its API and migrate have it).
         argv = [sys.executable, str(Path(__file__).resolve()), "mark"]
-        mode = "mark"
+        mode = "mark" if marking_apply() else "mark-disabled"
     else:
         # Through the entrypoint every time: it reads the secret files again, so a rotated key is used by the next run.
         argv = [ENTRYPOINT, sys.executable, str(Path(__file__).resolve()), "run"] + (["--apply"] if apply else [])
@@ -1057,7 +1098,10 @@ def next_run(now: datetime, at: tuple[int, int]) -> datetime:
 
 def schedule(once: bool, step: str = "delete") -> int:
     at, apply, timeout = schedule_settings(step)
-    mode = "mark" if step == "mark" else ("apply" if apply else "dry-run")
+    if step == "mark":
+        mode = "mark" if marking_apply() else "mark-disabled"
+    else:
+        mode = "apply" if apply else "dry-run"
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
     try:

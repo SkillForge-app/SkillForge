@@ -24,7 +24,7 @@
 #   - a takedown: within Backend's 30 days Backend marks nothing and the job keeps every version; past them Backend
 #     marks every version (in use too) and the job deletes them;
 #   - missing metadata: Backend's worker skips the version (retention and takedown) and goes on with the others; the
-#     job deletes nothing of a retention skill with a NULL version (held), and only the verified versions of a takedown;
+#     job holds that version only (retention_metadata_incomplete) and deletes the skill's other marked versions;
 #   - a marked version the rule keeps is held, not deleted, not reported; a marked row whose object is already gone is
 #     reported deleted; the ledger is untouched by every run;
 #   - a hold set (Backend's set_retention_hold) after marking: nothing deleted or reported, and Backend marks nothing
@@ -32,6 +32,8 @@
 #     skill skipped on the re-check, nothing reported;
 #   - two jobs racing on Backend's lock over the same rows: each key deleted and reported once, skipped by the other;
 #   - end to end: the marking schedule runs Backend's worker, then the deletion schedule deletes and reports;
+#   - marking is off by default (PACKAGE_RETENTION_MARKING_APPLY): the mark step and the marking schedule log one
+#     marking_disabled line, exit 0 and mark nothing; any value but true or false refuses both schedules;
 #   - --max-deletes refuses the whole run; the schedule is a dry run unless PACKAGE_RETENTION_APPLY=true, refuses any
 #     other value and a marking time less than the grace before it, and both schedules are healthy after `up`;
 #   - the job's key and role are refused every write and every read they don't need, and Backend's function refuses
@@ -183,11 +185,13 @@ for l in open(sys.argv[1], encoding="utf-8"):
         out.add(("%s v%s %s" % (ids.get(s, s), v, tail or "")).strip())
 print(",".join(sorted(out)), end="")' "${OUT}/$1.jsonl" "${@:2}"; }
 # Backend's marking worker through the job's `mark` step (package_retention.py mark, in Backend's image with Backend's
-# DATABASE_URL), as package-retention-mark-schedule runs it, committed. Prints its exit code. OUT/mark-<name>.jsonl:
-# the step's lines (`marked` per key, `mark_summary` with the count); OUT/mark-<name>.stderr: Backend's warnings.
+# DATABASE_URL), as package-retention-mark-schedule runs it with PACKAGE_RETENTION_MARKING_APPLY=true, committed.
+# Prints its exit code. OUT/mark-<name>.jsonl: the step's lines (`marked` per key, `mark_summary` with the count);
+# OUT/mark-<name>.stderr: Backend's warnings.
 backend_mark() {
   local rc=0
-  compose --profile package-retention run --rm --no-deps -T package-retention-mark-schedule mark \
+  compose --profile package-retention run --rm --no-deps -T -e PACKAGE_RETENTION_MARKING_APPLY=true \
+    package-retention-mark-schedule mark \
     > "${OUT}/mark-$1.jsonl" 2> "${OUT}/mark-$1.stderr" || rc=$?
   echo "${rc}"
 }
@@ -212,6 +216,8 @@ owner_sql() { compose exec -T postgres psql -U skillforge -d skillforge -v ON_ER
 owner_value() {
   compose exec -T postgres psql -U skillforge -d skillforge -v ON_ERROR_STOP=1 --no-psqlrc -q -t -A -c "$1" | tr -d '\r'
 }
+# How many package rows are pending_deletion.
+pending_rows() { owner_value "SELECT count(*) FROM packages WHERE deletion_status = 'pending_deletion'"; }
 held() { py -c 'import json, sys
 ids = {"5c111000-0000-4000-8000-00000000000%d" % n: c for n, c in enumerate("ABCDEFGH", 1)}
 print(",".join(sorted("%s %s" % (ids.get(e["skill_id"], e["skill_id"]), e["reason"]) for e in
@@ -420,15 +426,16 @@ snap 3a
 rc="$(job 3-apply run --apply)"
 snap 3b
 check "3. --apply with held skills: exit 3" "${rc}" "3"
-check "3. held: C and D marked but the rule keeps them, D's metadata, E's lost takedown" "$(held 3-apply)" \
-  "C marked_but_rule_keeps,D marked_but_rule_keeps,D retention_metadata_incomplete,E takedown_not_in_database"
-check "3. C v1 and D are untouched, objects and rows (no attempt)" \
-  "$(versions C) / $(versions D) / $(admin state C | cut -d' ' -f1) $(admin state D | cut -d' ' -f1)" \
-  "1 3 4 5 6 7 / 1 2 3 4 5 6 7 / 1=pending_deletion/0 1=pending_deletion/0"
-check "3. D v3 (NULL metadata): never marked, never deleted" "$(admin state D | cut -d' ' -f3)" "3=active/0"
-check "3. A v2: codex deleted; claude_code, already gone, reported deleted (1 deleted, 2 reported, 1 absent)" \
+check "3. held: C v1 marked but the rule keeps it, D v3's metadata (that version only), E's lost takedown" \
+  "$(held 3-apply)" "C marked_but_rule_keeps,D retention_metadata_incomplete,E takedown_not_in_database"
+check "3. C v1 is untouched, objects and rows (no attempt)" "$(versions C) / $(admin state C | cut -d' ' -f1)" \
+  "1 3 4 5 6 7 / 1=pending_deletion/0"
+check "3. D v1 (marked by Backend) deleted and reported, D v3 (NULL metadata) kept: never marked, never deleted" \
+  "$(versions D) / $(admin state D | cut -d' ' -f1) $(admin state D | cut -d' ' -f3)" \
+  "2 3 4 5 6 7 / 1=deleted/1 3=active/0"
+check "3. A v2 codex and D v1 deleted; A v2 claude_code, already gone, reported deleted (3 deleted, 4 reported, 1 absent)" \
   "$(summary 3-apply deleted) $(summary 3-apply reported) $(summary 3-apply absent) $(admin state A | cut -d' ' -f2)" \
-  "1 2 1 2=deleted/1"
+  "3 4 1 2=deleted/1"
 check "3. the absent one is A v2 claude_code" \
   "$(grep '"report_absent"' "${OUT}/3-apply.jsonl" | grep -c "$(skill A)/2/claude_code/")" "1"
 check "3. E's takedown (ledger only, today) is in its 30 days: E keeps its versions" \
@@ -437,6 +444,33 @@ check "3. the ledger is untouched (2 events)" "$(same 3a 3b skillforge-ledger/) 
 
 # ------------------------------------------------------------------ 4. the cap, and the schedules
 admin seed5 > "${OUT}/seed5.log"
+# Marking off (the default): neither the mark step nor the marking schedule runs Backend's worker; A v3 is due
+# for it, and stays active.
+pending_before="$(pending_rows)"
+rc=0
+compose --profile package-retention run --rm --no-deps -T package-retention-mark-schedule mark \
+  > "${OUT}/mark-4-disabled.jsonl" 2> "${OUT}/mark-4-disabled.stderr" || rc=$?
+# Backend's worker writes its warnings to stderr; compose writes only its own "Container ..." lines there.
+check "4. the mark step without PACKAGE_RETENTION_MARKING_APPLY: exit 0, one marking_disabled line, no output from Backend's worker" \
+  "${rc} $(whats mark-4-disabled) $(
+    { grep -v '^ Container ' "${OUT}/mark-4-disabled.stderr" || true; } | wc -l | tr -d ' ')" "0 marking_disabled 0"
+rc=0
+compose --profile package-retention run --rm --no-deps -T package-retention-mark-schedule schedule --step mark --once \
+  > "${OUT}/4-mark-schedule-default.jsonl" 2> "${OUT}/4-mark-schedule-default.stderr" || rc=$?
+check "4. the marking schedule by default: runs the step as mark-disabled, one marking_disabled line, exit 0" \
+  "${rc} $(field 4-mark-schedule-default schedule_run mode) $(grep -c '"marking_disabled"' "${OUT}/4-mark-schedule-default.jsonl") $(
+    field 4-mark-schedule-default schedule_done exit_code)" '0 "mark-disabled" 1 0'
+rc1=0
+rc2=0
+compose --profile package-retention run --rm --no-deps -T -e PACKAGE_RETENTION_MARKING_APPLY=yes \
+  package-retention-mark-schedule schedule --step mark --once > "${OUT}/4-mark-schedule-yes.log" 2>&1 || rc1=$?
+compose run --rm --no-deps -T -e PACKAGE_RETENTION_MARKING_APPLY=yes package-retention-schedule schedule --once \
+  > "${OUT}/4-schedule-marking-yes.log" 2>&1 || rc2=$?
+check "4. PACKAGE_RETENTION_MARKING_APPLY=yes: both schedules refuse to run" \
+  "${rc1} ${rc2} $(cat "${OUT}/4-mark-schedule-yes.log" "${OUT}/4-schedule-marking-yes.log" | grep -c 'MARKING_APPLY must be exactly true or false.*nothing was run')" \
+  "1 1 2"
+check "4. nothing marked while marking is off: A v3 (due for Backend) still active, no pending row added" \
+  "$(admin state A | cut -d' ' -f3) $(pending_rows)" "3=active/0 ${pending_before}"
 rc="$(backend_mark 4)"
 check "4. version 8: Backend's worker marks A v3" "${rc} $(planned mark-4 marked)" "0 A v3"
 admin backdate 21 > "${OUT}/4-mark.log"
@@ -590,8 +624,8 @@ check "6c. G v1's rows: deleted, one attempt each; Backend has exactly 2 new rep
 # 6d. End to end through both schedules: Backend's worker, then the deletion; a takedown with missing metadata.
 admin seed8 > "${OUT}/seed8.log"
 rc=0
-compose --profile package-retention run --rm --no-deps -T package-retention-mark-schedule schedule --step mark --once \
-  > "${OUT}/6d-mark-schedule.jsonl" 2> "${OUT}/6d-mark-schedule.stderr" || rc=$?
+compose --profile package-retention run --rm --no-deps -T -e PACKAGE_RETENTION_MARKING_APPLY=true \
+  package-retention-mark-schedule schedule --step mark --once > "${OUT}/6d-mark-schedule.jsonl" 2> "${OUT}/6d-mark-schedule.stderr" || rc=$?
 check "6d. the marking schedule runs Backend's worker: H v1 marked, H v2 (in_use NULL) skipped" \
   "${rc} $(planned 6d-mark-schedule marked) $(field 6d-mark-schedule schedule_done exit_code) $(
     grep -q "Skipping unverified takedown retention metadata: skill_id=$(skill H) version=2" "${OUT}/6d-mark-schedule.stderr" \
@@ -601,9 +635,10 @@ admin backdate 21 > "${OUT}/6d-backdate.log"
 rc=0
 compose run --rm --no-deps -T -e PACKAGE_RETENTION_APPLY=true package-retention-schedule schedule --once \
   > "${OUT}/6d-schedule.jsonl" 2> "${OUT}/6d-schedule.stderr" || rc=$?
-check "6d. then the deletion schedule deletes and reports H v1 (takedown); H v2 waits for a mark Backend won't make" \
-  "${rc} $(planned 6d-schedule) / $(planned 6d-schedule reported) / $(planned 6d-schedule waiting)" \
-  "3 H v1 takedown / H v1 deleted / H v2 takedown"
+check "6d. then the deletion schedule deletes and reports H v1 (takedown); H v2 (in_use NULL) is held, not waiting" \
+  "${rc} $(planned 6d-schedule) / $(planned 6d-schedule reported) / $(planned 6d-schedule waiting) / $(
+    held 6d-schedule | tr ',' '\n' | grep '^H ')" \
+  "3 H v1 takedown / H v1 deleted /  / H retention_metadata_incomplete"
 check "6d. H keeps v2, its row active; v1's rows deleted" "$(versions H) $(admin state H)" "2 1=deleted/1 2=active/0"
 snap 6z
 check "6. the ledger is untouched by every run (the 3 events written by the fixture)" \

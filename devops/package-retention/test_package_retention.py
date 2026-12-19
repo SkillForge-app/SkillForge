@@ -110,21 +110,42 @@ class Retention(unittest.TestCase):
         p = plan(objects(A, range(1, 7)) + objects(B, range(1, 6)), {}, {A: record(A, ok(6)), B: record(B, ok(5))})
         self.assertTrue(all(k.startswith(A) for k in p.rule))
 
-    def test_incomplete_metadata_holds_that_skill_only(self):
+    def test_incomplete_metadata_holds_that_version_only(self):
+        # As Backend's verified_candidates (#156): v3's success unknown -> v3 held and not counted; successful
+        # 1,2,4,5,6,7, the 5 highest are 2,4,5,6,7 -> v1 goes, as Backend marks it. The other skill is untouched.
         versions = ok(7)
         versions[3] = (None, False)
         p = plan(
             objects(A, range(1, 8)) + objects(B, range(1, 7)), {}, {A: record(A, versions), B: record(B, ok(6))}
         )
-        self.assertEqual([h["reason"] for h in p.held], ["retention_metadata_incomplete"])
-        self.assertTrue(p.rule and all(k.startswith(B) for k in p.rule))
+        self.assertEqual([(h["skill_id"], h["reason"], h["versions"]) for h in p.held],
+                         [(A, "retention_metadata_incomplete", [3])])
+        self.assertEqual(sorted({k.split("/")[0] + " v" + k.split("/")[1] for k in p.rule}), [f"{B} v1", f"{A} v1"])
 
-    def test_in_use_unknown_holds(self):
+    def test_in_use_unknown_holds_that_version_only(self):
+        # v1's use unknown: held. It is known successful, so it still counts among the 5 highest only if it is one.
         versions = ok(7)
         versions[1] = (True, None)
         p = plan(objects(A, range(1, 8)), {}, {A: record(A, versions)})
-        self.assertEqual(p.rule, {})
+        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [2])
         self.assertEqual(p.held[0]["versions"], [1])
+
+    def test_a_held_version_never_goes_even_if_old(self):
+        # The NULL version is the oldest: it would be removed with full metadata, but is kept until Backend fills it.
+        versions = ok(8)
+        versions[1] = (True, None)
+        versions[2] = (None, None)
+        p = plan(objects(A, range(1, 9)), {}, {A: record(A, versions)})
+        # successful known: 1,3..8 -> the 5 highest 4..8; 3 goes; 1 and 2 held.
+        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [3])
+        self.assertEqual(p.held[0]["versions"], [1, 2])
+
+    def test_a_successful_version_with_unknown_use_still_counts_among_the_five(self):
+        # Matches Backend: v7 (successful, in_use NULL) is among the 5 highest, so 1 and 2 go, not only 1.
+        versions = ok(7)
+        versions[7] = (True, None)
+        p = plan(objects(A, range(1, 8)), {}, {A: record(A, versions)})
+        self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [1, 2])
 
     def test_a_storage_key_that_is_not_the_final_key_holds(self):
         rec = record(A, ok(6))
@@ -184,10 +205,18 @@ class Takedowns(unittest.TestCase):
         self.assertEqual(p.rule, {k: "takedown" for k in objects(A, range(1, 4))})
         self.assertEqual(p.held, [])
 
-    def test_a_takedown_does_not_need_complete_metadata(self):
-        rec = record(A, {1: (None, None), 2: (True, None)}, taken_down=True)
+    def test_a_takedown_holds_only_the_versions_with_incomplete_metadata(self):
+        # As Backend's takedown marking (#156): v2 and v3 are held, v1 goes (in use or not).
+        rec = record(A, {1: (True, True), 2: (None, None), 3: (True, None)}, taken_down=True)
+        p = plan(objects(A, [1, 2, 3]), takedown(A), {A: rec})
+        self.assertEqual(p.rule, {key(A, 1): "takedown", key(A, 1, "codex"): "takedown"})
+        self.assertEqual([(h["reason"], h["versions"]) for h in p.held], [("retention_metadata_incomplete", [2, 3])])
+
+    def test_a_marked_takedown_version_with_incomplete_metadata_is_not_deleted(self):
+        rec = mark(record(A, {1: (True, False), 2: (True, None)}, taken_down=True), {1, 2})
         p = plan(objects(A, [1, 2]), takedown(A), {A: rec})
-        self.assertEqual(len(p.rule), 4)
+        self.assertEqual(p.deletes, {key(A, 1): "takedown", key(A, 1, "codex"): "takedown"})
+        self.assertEqual(sorted(h["reason"] for h in p.held), ["marked_but_rule_keeps", "retention_metadata_incomplete"])
 
     def test_a_ledger_takedown_the_database_lost_still_deletes_and_is_held(self):
         p = plan(objects(A, range(1, 4)), takedown(A), {A: record(A, ok(3))})
@@ -235,14 +264,20 @@ class BackendMarks(unittest.TestCase):
         self.assertEqual(p.deletes, {})
         self.assertEqual(p.held[0]["reason"], "marked_but_rule_keeps")
 
-    def test_a_marked_skill_with_incomplete_metadata_is_held_not_deleted(self):
+    def test_a_skill_with_one_null_version_still_deletes_its_other_marked_versions(self):
+        # Backend marks v1 (v4's success unknown); the job deletes it and holds v4 only.
         versions = ok(7)
         versions[4] = (None, False)
         p = plan(objects(A, range(1, 8)), {}, {A: mark(record(A, versions), {1})})
+        self.assertEqual(p.deletes, {key(A, 1): "retention", key(A, 1, "codex"): "retention"})
+        self.assertEqual([(h["reason"], h["versions"]) for h in p.held], [("retention_metadata_incomplete", [4])])
+
+    def test_a_marked_null_version_is_held_not_deleted(self):
+        versions = ok(7)
+        versions[1] = (True, None)
+        p = plan(objects(A, range(1, 8)), {}, {A: mark(record(A, versions), {1})})
         self.assertEqual(p.deletes, {})
-        self.assertEqual(
-            sorted(h["reason"] for h in p.held), ["marked_but_rule_keeps", "retention_metadata_incomplete"]
-        )
+        self.assertEqual(sorted(h["reason"] for h in p.held), ["marked_but_rule_keeps", "retention_metadata_incomplete"])
 
     def test_a_marked_row_whose_object_is_gone_is_reported_absent(self):
         # An earlier run deleted the object, then could not report it.
@@ -627,7 +662,7 @@ class Mark(unittest.TestCase):
             ran.append(argv)
             return types.SimpleNamespace(returncode=worker_exit)
 
-        env = {"DATABASE_URL": "postgresql+psycopg://u@h/d"} if env is None else env
+        env = {"DATABASE_URL": "postgresql+psycopg://u@h/d", pr.MARKING_APPLY_ENV: "true"} if env is None else env
         with (
             unittest.mock.patch.object(pr, "mark_module_present", lambda: module),
             unittest.mock.patch.object(pr, "mark_database", lambda url: (exists, granted, set(before))),
@@ -637,6 +672,29 @@ class Mark(unittest.TestCase):
         ):
             code = pr.mark()
         return code, ran
+
+    def test_off_by_default_one_line_and_nothing_run_or_read(self):
+        for env in ({"DATABASE_URL": "postgresql+psycopg://u@h/d"}, {pr.MARKING_APPLY_ENV: "false"}, {pr.MARKING_APPLY_ENV: ""}):
+            with self.subTest(env):
+                self.lines.clear()
+                read = []
+                with (
+                    unittest.mock.patch.object(pr, "mark_module_present", lambda: read.append("module") or True),
+                    unittest.mock.patch.object(pr, "mark_database", lambda url: read.append("db") or (True, True, set())),
+                    unittest.mock.patch.object(pr.subprocess, "run", lambda *a, **k: read.append("worker")),
+                    unittest.mock.patch.dict("os.environ", env, clear=True),
+                ):
+                    self.assertEqual(pr.mark(), 0)
+                self.assertEqual(read, [])
+                self.assertEqual([line["what"] for line in self.lines], ["marking_disabled"])
+
+    def test_marking_apply_must_be_exactly_true_or_false(self):
+        for value in ("True", "1", "yes", " true"):
+            with self.subTest(value):
+                self.lines.clear()
+                code, ran = self.mark(env={"DATABASE_URL": "postgresql://u@h/d", pr.MARKING_APPLY_ENV: value})
+                self.assertEqual((code, ran), (1, []))
+                self.assertEqual([line["what"] for line in self.lines], ["mark_error", "mark_summary"])
 
     def test_without_the_worker_module_it_skips(self):
         code, ran = self.mark(module=False)
@@ -654,7 +712,7 @@ class Mark(unittest.TestCase):
         self.assertEqual([line["what"] for line in self.lines], ["mark_start", "mark_refused", "mark_summary"])
 
     def test_without_a_database_url_it_exits_1(self):
-        code, ran = self.mark(env={})
+        code, ran = self.mark(env={pr.MARKING_APPLY_ENV: "true"})
         self.assertEqual((code, ran), (1, []))
 
     def test_it_runs_backends_worker_and_logs_what_it_marked(self):
@@ -673,7 +731,11 @@ class Mark(unittest.TestCase):
         with (
             unittest.mock.patch.object(pr, "mark_module_present", lambda: True),
             unittest.mock.patch.object(pr, "mark_database", lambda url: seen.append(url) or (False, False, set())),
-            unittest.mock.patch.dict("os.environ", {"DATABASE_URL": "postgresql+psycopg://u@h:5432/d"}, clear=True),
+            unittest.mock.patch.dict(
+                "os.environ",
+                {"DATABASE_URL": "postgresql+psycopg://u@h:5432/d", pr.MARKING_APPLY_ENV: "true"},
+                clear=True,
+            ),
         ):
             pr.mark()
         self.assertEqual(seen, ["postgresql://u@h:5432/d"])
@@ -919,6 +981,22 @@ class Schedule(unittest.TestCase):
         with unittest.mock.patch.dict("os.environ", env | {"PACKAGE_RETENTION_MARK_AT": "03:30"}, clear=True):
             self.assertEqual(pr.schedule_settings()[0], (5, 0))
 
+    def test_a_bad_marking_flag_refuses_both_schedules(self):
+        for step in ("mark", "delete"):
+            with self.subTest(step), unittest.mock.patch.dict("os.environ", {pr.MARKING_APPLY_ENV: "yes"}, clear=True):
+                with self.assertRaises(SystemExit) as caught:
+                    pr.schedule_settings(step)
+                self.assertIn("PACKAGE_RETENTION_MARKING_APPLY must be exactly true or false", str(caught.exception))
+
+    def test_the_two_flags_are_independent(self):
+        env = {"PACKAGE_RETENTION_APPLY": "true"}
+        with unittest.mock.patch.dict("os.environ", env, clear=True):
+            self.assertTrue(pr.schedule_settings()[1])
+            self.assertFalse(pr.marking_apply())
+        with unittest.mock.patch.dict("os.environ", {pr.MARKING_APPLY_ENV: "true"}, clear=True):
+            self.assertFalse(pr.schedule_settings()[1])
+            self.assertTrue(pr.marking_apply())
+
     def test_a_bad_marking_time_refuses_to_start(self):
         with unittest.mock.patch.dict("os.environ", {"PACKAGE_RETENTION_MARK_AT": "4:3x"}, clear=True):
             with self.assertRaises(SystemExit) as caught:
@@ -946,6 +1024,26 @@ class Schedule(unittest.TestCase):
         self.assertEqual(seen[0][0], sys.executable)  # no entrypoint.sh: Backend's image, Backend's own URL
         self.assertEqual(seen[1][0], pr.ENTRYPOINT)
         self.assertEqual(seen[1][-1], "run")
+
+    def test_the_marking_run_is_logged_as_disabled_unless_the_flag_is_true(self):
+        class Child:
+            def __init__(self, argv):
+                pass
+
+            def wait(self, timeout):
+                return 0
+
+        for env, mode in (({}, "mark-disabled"), ({pr.MARKING_APPLY_ENV: "true"}, "mark")):
+            lines = []
+            with (
+                self.subTest(env),
+                unittest.mock.patch.object(pr.subprocess, "Popen", Child),
+                unittest.mock.patch.object(pr, "log", lambda what, **f: lines.append((what, f.get("mode")))),
+                unittest.mock.patch.object(pr, "write_state"),
+                unittest.mock.patch.dict("os.environ", env, clear=True),
+            ):
+                pr.scheduled_run(False, 60, "mark")
+            self.assertEqual(lines, [("schedule_run", mode), ("schedule_done", mode)])
 
     def test_invalid_grace_settings_refuse_to_start(self):
         for env in ({pr.GRACE_MARGIN_ENV: "0"}, {pr.PRESIGN_TTL_ENV: "abc"}):
