@@ -403,23 +403,29 @@ class Run(unittest.TestCase):
         reporter = reporter or FakeReporter()
         lines = []
         s3_opened = []
+        state_checked = []
 
         def s3_client():
             s3_opened.append(True)
             return s3
 
+        def report_function_state():
+            state_checked.append(True)
+            return function
+
         with unittest.mock.patch.multiple(
             pr,
-            report_function_state=lambda: function,
+            report_function_state=report_function_state,
             s3_client=s3_client,
             list_keys=lambda _s3, _bucket, prefix="": sorted(s3.keys),
             read_takedowns=lambda _s3: {},
-            read_database=read_database or (lambda: db),
+            read_database=read_database or (lambda _grace: db),
             Reporter=lambda _url: types_ns(reporter),
             log=lambda what, **f: lines.append({"what": what, **f}),
         ):
             code = pr.run(apply, max_deletes)
         self.s3_opened = bool(s3_opened)
+        self.state_checked = bool(state_checked)
         return code, s3, reporter, lines
 
     def test_without_the_function_the_run_skips_cleanly(self):
@@ -429,12 +435,12 @@ class Run(unittest.TestCase):
                 db = {A: mark(record(A, ok(6)), {1})}
                 code, s3, rep, lines = self.run_job(apply, db, objects(A, range(1, 7)), function="missing")
                 self.assertEqual((code, s3.deleted, rep.calls, self.s3_opened), (0, [], [], False))
-                self.assertEqual(len(lines), 1)
-                self.assertEqual(lines[0]["what"], "skipped")
-                self.assertEqual(lines[0]["detail"], "report_package_deletion not installed, skipping")
+                self.assertEqual([line["what"] for line in lines], ["start", "skipped"])
+                self.assertEqual(lines[0]["grace_seconds"], 1200)
+                self.assertEqual(lines[1]["detail"], "report_package_deletion not installed, skipping")
 
     def test_a_function_without_the_grant_still_exits_1(self):
-        def refused():
+        def refused(_grace):
             raise pr.InputError("this role cannot execute public.report_package_deletion(uuid, uuid, text)")
 
         db = {A: mark(record(A, ok(6)), {1})}
@@ -454,7 +460,41 @@ class Run(unittest.TestCase):
             lines = []
             with unittest.mock.patch.object(pr, "log", lambda what, **f: lines.append(what)):
                 self.assertEqual(pr.run(True, 1000), 1)
-        self.assertEqual(lines, ["input_error", "summary"])
+        self.assertEqual(lines, ["start", "input_error", "summary"])
+
+    def test_the_first_line_is_the_effective_grace(self):
+        with unittest.mock.patch.dict("os.environ", {pr.PRESIGN_TTL_ENV: "1800", pr.GRACE_MARGIN_ENV: "120"}):
+            seen = []
+
+            def read_database(grace):
+                seen.append(grace)
+                return {A: mark(record(A, ok(6)), {1})}
+
+            code, _s3, _rep, lines = self.run_job(False, {}, objects(A, range(1, 7)), read_database=read_database)
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, [1920])
+        start = lines[0]
+        self.assertEqual(
+            {k: start[k] for k in ("what", "grace_seconds", "grace", "presign_ttl_seconds", "grace_margin_seconds")},
+            {
+                "what": "start",
+                "grace_seconds": 1920,
+                "grace": "0:32:00",
+                "presign_ttl_seconds": 1800,
+                "grace_margin_seconds": 120,
+            },
+        )
+
+    def test_invalid_grace_settings_fail_closed(self):
+        # Nothing read (not even the function check), nothing deleted or reported: exit 1.
+        for env in ({pr.GRACE_MARGIN_ENV: "0"}, {pr.PRESIGN_TTL_ENV: "-900"}, {pr.PRESIGN_TTL_ENV: "300"}):
+            with self.subTest(env), unittest.mock.patch.dict("os.environ", env):
+                code, s3, rep, lines = self.run_job(True, {A: mark(record(A, ok(6)), {1})}, objects(A, range(1, 7)))
+                self.assertEqual(
+                    (code, s3.deleted, rep.calls, self.s3_opened, self.state_checked), (1, [], [], False, False)
+                )
+                self.assertEqual([line["what"] for line in lines], ["config_error", "summary"])
+                self.assertTrue(lines[-1]["nothing_deleted"])
 
     def test_a_dry_run_deletes_and_reports_nothing(self):
         code, s3, rep, lines = self.run_job(False, {A: mark(record(A, ok(6)), {1})}, objects(A, range(1, 7)))
@@ -539,6 +579,44 @@ class Schedule(unittest.TestCase):
             self.assertTrue(pr.schedule_settings()[1])
         with unittest.mock.patch.dict("os.environ", {}, clear=True):
             self.assertFalse(pr.schedule_settings()[1])
+
+    def test_invalid_grace_settings_refuse_to_start(self):
+        for env in ({pr.GRACE_MARGIN_ENV: "0"}, {pr.PRESIGN_TTL_ENV: "abc"}):
+            with self.subTest(env), unittest.mock.patch.dict("os.environ", env, clear=True):
+                with self.assertRaises(SystemExit) as caught:
+                    pr.schedule_settings()
+                self.assertIn("nothing was run", str(caught.exception))
+
+
+class GraceSettings(unittest.TestCase):
+    def test_defaults_are_ttl_900_plus_margin_300(self):
+        grace = pr.grace_from_env({})
+        self.assertEqual((grace.presign_ttl, grace.margin, grace.seconds), (900, 300, 1200))
+        self.assertEqual(grace.fields()["grace"], "0:20:00")
+        self.assertEqual(pr.grace_from_env({pr.PRESIGN_TTL_ENV: "", pr.GRACE_MARGIN_ENV: " "}).seconds, 1200)
+
+    def test_both_come_from_the_environment(self):
+        env = {pr.PRESIGN_TTL_ENV: "3600", pr.GRACE_MARGIN_ENV: " 600 "}
+        self.assertEqual(pr.grace_from_env(env).seconds, 4200)
+        # Exactly Backend's 15 minutes is allowed.
+        self.assertEqual(pr.grace_from_env({pr.PRESIGN_TTL_ENV: "600", pr.GRACE_MARGIN_ENV: "300"}).seconds, 900)
+
+    def test_invalid_settings_are_refused(self):
+        cases = {
+            "margin 0": {pr.GRACE_MARGIN_ENV: "0"},
+            "ttl 0": {pr.PRESIGN_TTL_ENV: "0"},
+            "negative ttl": {pr.PRESIGN_TTL_ENV: "-1"},
+            "negative margin": {pr.GRACE_MARGIN_ENV: "-300"},
+            "not a number": {pr.PRESIGN_TTL_ENV: "15m"},
+            "a fraction": {pr.GRACE_MARGIN_ENV: "300.5"},
+            "not ascii digits": {pr.GRACE_MARGIN_ENV: "\u0663\u0660\u0660"},
+            "under Backend's 15 minutes": {pr.PRESIGN_TTL_ENV: "600", pr.GRACE_MARGIN_ENV: "299"},
+            "over 7 days": {pr.PRESIGN_TTL_ENV: "604800", pr.GRACE_MARGIN_ENV: "1"},
+            "absurdly long": {pr.PRESIGN_TTL_ENV: "9" * 40},
+        }
+        for name, env in cases.items():
+            with self.subTest(name), self.assertRaises(pr.ConfigError):
+                pr.grace_from_env(env)
 
 
 if __name__ == "__main__":
