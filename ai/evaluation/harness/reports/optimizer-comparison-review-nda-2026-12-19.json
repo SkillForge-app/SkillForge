@@ -1,0 +1,94 @@
+{
+  "report_type": "optimizer_comparison",
+  "status": "candidate_eligible",
+  "reasons": [],
+  "evidence_ready": true,
+  "criteria": {
+    "minimum_skill_effect_delta": 0.04,
+    "skill_effect_delta": 0.14285714285714285,
+    "passed": true,
+    "critical_items": [
+      {
+        "rubric_id": "review-nda/r-1",
+        "baseline_passed_prompts": 8,
+        "candidate_passed_prompts": 8,
+        "delta_passed_prompts": 0,
+        "non_regressed": true
+      },
+      {
+        "rubric_id": "review-nda/r-2",
+        "baseline_passed_prompts": 8,
+        "candidate_passed_prompts": 8,
+        "delta_passed_prompts": 0,
+        "non_regressed": true
+      }
+    ]
+  },
+  "dataset": "skillforge-seed-benchmark",
+  "dataset_version": "1.0.0",
+  "dataset_sha256": "67bb9b8cb14183181ce8a80a260626e3006a5508a22e5a7523cb464b46b8b605",
+  "skill": "review-nda",
+  "prompt_count": 8,
+  "prompt_ids": [
+    "review-nda/tp-1",
+    "review-nda/tp-2",
+    "review-nda/tp-3",
+    "review-nda/tp-4",
+    "review-nda/tp-5",
+    "review-nda/tp-6",
+    "review-nda/tp-7",
+    "review-nda/tp-8"
+  ],
+  "prompt_versions": {
+    "evaluation/answer": 2,
+    "evaluation/judge": 1
+  },
+  "models": {
+    "answer": "openrouter/anthropic/claude-sonnet-5.5",
+    "judge": "openrouter/anthropic/claude-sonnet-5.5"
+  },
+  "baseline_instructions_sha256": "6d7ed67a1514a6ece5aa0ea0ec0fee8a4eb00446af153190e39c7e9efd3ad1ce",
+  "candidate_instructions_sha256": "d59c26f57aa4d178d87ae8ed00c7f5b93ba9a4be44572c768af16465a9d144cc",
+  "judge_calibration": "passed",
+  "rates": {
+    "with_skill_pass_rate": {
+      "baseline": 0.5714285714285714,
+      "candidate": 0.6607142857142857,
+      "delta": 0.0892857142857143
+    },
+    "with_skill_critical_pass_rate": {
+      "baseline": 1.0,
+      "candidate": 1.0,
+      "delta": 0.0
+    },
+    "without_skill_pass_rate": {
+      "baseline": 0.39285714285714285,
+      "candidate": 0.3392857142857143,
+      "delta": -0.05357142857142855
+    },
+    "without_skill_critical_pass_rate": {
+      "baseline": 0.875,
+      "candidate": 0.8125,
+      "delta": -0.0625
+    }
+  },
+  "interpretation": "The candidate passed the measured criteria and evidence gates.",
+  "provenance": {
+    "code": {
+      "code_commit": "5f346aefc43c3df5dca58d5f091022eaa448b1a7",
+      "working_tree_dirty": false
+    },
+    "baseline_report": {
+      "name": "harness-review-nda-ai23-baseline-2026-12-19.json",
+      "sha256": "baf958846b1f138781e532b3ebc33b8504e2497cd76760b858c128ed67d81007"
+    },
+    "candidate_report": {
+      "name": "harness-review-nda-ai23-candidate-2026-12-19.json",
+      "sha256": "a44ea7ec3c8087bc324da1a4bb2d9c9f29843d299f5d5b1fb68ea1241e55ec14"
+    },
+    "calibration_report": {
+      "name": "calibration-review-nda-2026-12-19.json",
+      "sha256": "f89955d378edd3eefd3a5010c79221a2674f8a9753e95047b176da4bde38dfbf"
+    }
+  }
+}
