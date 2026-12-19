@@ -6,7 +6,10 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.db.models import Package, SkillVersion
+from backend.app.db.models import Package, Skill, SkillVersion
+from backend.app.services.moderation_blocklist import (
+    lock_moderation_transaction,
+)
 from backend.app.services.package_storage import PackageStorage
 from backend.app.services.retention import (
     RegistryPackage,
@@ -17,6 +20,20 @@ from backend.app.services.retention import (
 
 def mark_pending_deletion(db: Session) -> list[str]:
     """Mark verified retention candidates without deleting objects."""
+
+    skills = list(
+        db.scalars(
+            select(Skill)
+            .order_by(Skill.id)
+            .with_for_update()
+        )
+    )
+
+    taken_down_skill_ids = {
+        skill.id
+        for skill in skills
+        if skill.taken_down_at is not None
+    }
 
     versions = list(
         db.scalars(
@@ -65,7 +82,16 @@ def mark_pending_deletion(db: Session) -> list[str]:
     ]
 
     candidates = set(
-        verified_candidates(records, metadata)
+        verified_candidates(
+            [
+                record for record in records
+                if record.skill_id not in taken_down_skill_ids
+            ],
+            [
+                item for item in metadata
+                if item.skill_id not in taken_down_skill_ids
+            ],
+        )
     )
 
     now = datetime.now(timezone.utc)
@@ -97,10 +123,23 @@ def registry_download_url(
 ) -> str:
     """Sign a registry package only while it is active."""
 
+    lock_moderation_transaction(db)
+
     package = db.scalar(
         select(Package)
-        .where(Package.id == package_id)
-        .with_for_update()
+        .join(
+            SkillVersion,
+            Package.skill_version_id == SkillVersion.id,
+        )
+        .join(
+            Skill,
+            SkillVersion.skill_id == Skill.id,
+        )
+        .where(
+            Package.id == package_id,
+            Skill.taken_down_at.is_(None),
+        )
+        .with_for_update(of=Package)
         .execution_options(populate_existing=True)
     )
 
