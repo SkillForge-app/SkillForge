@@ -64,6 +64,21 @@ each completed prompt ID to both arms, then each critical rubric ID to its judge
 This per-item detail is required by AI-23 compare; aggregate critical pass rates alone cannot
 establish that no individual critical item regressed.
 
+## Promotion gates (AI-18 and AI-23)
+
+Comparison is fail-closed: baseline and candidate must both be completed runs with all eight
+prompts in both arms, no benchmark errors, and zero reported LLM call errors. Missing or malformed
+metrics cannot be treated as a passing result. AI-18 requires the candidate `with_skill` overall
+pass rate to be at least 50%, its `with_skill` rate to exceed `without_skill` by at least 10
+percentage points, and every critical rubric item to pass on all eight candidate prompts.
+Separately, AI-23 requires a skill-effect delta of at least 0.04 and forbids regression in any
+critical item against the baseline. All applicable gates must pass before the candidate is eligible.
+
+Calibration evidence is reusable across skills and datasets only for the same judge model and
+`evaluation/judge` prompt version. A passed calibration must still meet its minimum-label,
+agreement, live-run, and zero-error checks; a missing, failed, mismatched, or incomplete calibration
+keeps the comparison unverified and blocks promotion.
+
 Benchmark and calibration reports include `max_cost_usd` (null for smoke runs without a cap) and
 source `provenance` (`code_commit` and `working_tree_dirty`). Live CLI runs require a finite,
 positive `--max-cost`; calls are serialized while capped. The budget guard may allow one already
