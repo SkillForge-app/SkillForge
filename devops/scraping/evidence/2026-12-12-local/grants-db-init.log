@@ -1,0 +1,19 @@
+ Container skillforge-ops09-scraping-db-init-run-5134ac757c13 Creating 
+ Container skillforge-ops09-scraping-db-init-run-5134ac757c13 Created 
+scraping-db-init: r knowledge.active_config: select,insert,update,delete
+scraping-db-init: v knowledge.chunk_provenance: select
+scraping-db-init: r knowledge.chunk_quarantine: nothing (quarantine: never)
+scraping-db-init: r knowledge.chunks: select,insert,update,delete
+scraping-db-init: r knowledge.crawl_runs: select,insert,update,delete
+scraping-db-init: r knowledge.documents: select,insert,update,delete
+scraping-db-init: r knowledge.embeddings: select,insert,update,delete
+scraping-db-init: v knowledge.knowledge_chunks: select
+scraping-db-init: r knowledge.ops09_future_table: nothing (not listed in db-init.sh)
+scraping-db-init: r knowledge.quarantine_blocks: nothing (quarantine: never)
+scraping-db-init: r knowledge.quarantine_findings: nothing (quarantine: never)
+scraping-db-init: r knowledge.quarantine_reviews: nothing (quarantine: never)
+scraping-db-init: v knowledge.retrievable_chunks: select
+scraping-db-init: r knowledge.source_domains: select,insert,update,delete
+scraping-db-init: r knowledge.sources: select,insert,update,delete
+scraping-db-init: schema public: usage (for the vector type)
+scraping-db-init: skillforge_crawler is ready

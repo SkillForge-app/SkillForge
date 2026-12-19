@@ -1,0 +1,30 @@
+ Container skillforge-ops09-remove-url-run-34ef55ab09b5 Creating 
+ Container skillforge-ops09-remove-url-run-34ef55ab09b5 Created 
+no source is stored under this URL: check the spelling (http or https, www, query)
+{
+ "applied": true,
+ "found": false,
+ "url_sha256": "37808c047a2ec4e9881f61e3b8710b62eb00d6c61984a5b264efc9614ac57dcd",
+ "documents": 0,
+ "chunks": 0,
+ "embeddings": 0,
+ "raw_objects": 0,
+ "clean_objects": 0,
+ "raw_shared": 0,
+ "visible_copies": []
+}
+ Container skillforge-ops09-remove-url-run-b5233427a71b Creating 
+ Container skillforge-ops09-remove-url-run-b5233427a71b Created 
+no source is stored under this URL: check the spelling (http or https, www, query)
+{
+ "applied": true,
+ "found": false,
+ "url_sha256": "87f7013553b6d19aa15c5084fc877708fca1a9579b0b19c4a703e37e180f4b2d",
+ "documents": 0,
+ "chunks": 0,
+ "embeddings": 0,
+ "raw_objects": 0,
+ "clean_objects": 0,
+ "raw_shared": 0,
+ "visible_copies": []
+}

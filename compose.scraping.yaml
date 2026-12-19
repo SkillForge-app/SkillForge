@@ -10,7 +10,12 @@
 #                        docker compose -f compose.yaml -f compose.scraping.yaml run --rm crawler <command>
 #                      Its default command checks the database, the object store and the way out, then exits.
 #   crawler-schedule   the same container setup, running DE-14's `python -m skillforge_data.daily --retention`
-#                      once a day (dry run unless SCRAPING_RETENTION_APPLY=true).
+#                      once a day (dry run unless SCRAPING_RETENTION_APPLY=true) and `... --checks` (DE's data
+#                      monitoring, read-only, never --apply) once a day at 04:00 UTC.
+#   remove-url         DE-13's "remove this URL" (skillforge_data.takedown), run on demand:
+#                        docker compose -f compose.yaml -f compose.scraping.yaml run --rm remove-url '<url>' [--apply]
+#                      The only writer of the deny-list (volume scraping-deny-list); the crawler and the schedule
+#                      read the same file, read-only (SKILLFORGE_DENY_LIST).
 #   scraping-proxy     the crawler's only way to the internet: refuses private, loopback, link-local and other
 #                      non-public addresses (SSRF), and the model API hosts.
 #   scraping-s3-relay  the crawler's only way to the object store: the S3 port and nothing else.
@@ -21,7 +26,7 @@
 # with the API, the workers, Redis, the web app or the object store:
 #
 #   scraping         internal  crawler, crawler-schedule, scraping-proxy
-#   scraping-data    internal  crawler, crawler-schedule, postgres, scraping-s3-relay
+#   scraping-data    internal  crawler, crawler-schedule, remove-url, postgres, scraping-s3-relay
 #   scraping-egress  bridge    scraping-proxy only: the one route to the internet
 #   default          bridge    compose.yaml's: api, workers, web, redis, postgres, objectstore, and the relay and
 #                              the two init jobs. Never the crawler.
@@ -30,6 +35,9 @@
 # never `environment:`, which `docker inspect` shows. Not env-sourced secrets: compose copies those into the
 # container's file system, which a read-only root refuses. The crawler gets its own database password and its own
 # S3 key, and nothing else: not POSTGRES_PASSWORD, the admin S3 key, JWT_SECRET_KEY or the OpenRouter key.
+#
+# Volume. scraping-deny-list holds DE-13's deny-list (one sha256 per removed URL) and remove-url's audit lines. Not
+# in the database, so devops/backup/backup.sh saves it on its own (scraping/deny-list.tar) and restore.sh merges it.
 
 x-logging: &json-logs
   driver: json-file
@@ -64,6 +72,8 @@ x-crawler-env: &crawler-env
   # The object store, through the relay. The key comes from the secrets (entrypoint.sh).
   S3_ENDPOINT: http://scraping-s3-relay:8333
   S3_REGION: us-east-1
+  # DE-13's deny-list of removed URLs, on the scraping-deny-list volume (read-only here; remove-url writes it).
+  SKILLFORGE_DENY_LIST: /var/lib/skillforge/deny/deny-list.txt
 
 x-crawler: &crawler
   <<: *hardening
@@ -75,6 +85,8 @@ x-crawler: &crawler
     - scraping_db_password
     - scraping_s3_access_key
     - scraping_s3_secret_key
+  volumes:
+    - scraping-deny-list:/var/lib/skillforge/deny:ro
   mem_limit: 1g
   memswap_limit: 1g
   cpus: 1.0
@@ -117,8 +129,9 @@ services:
     command: ["python", "/opt/scraping/schedule.py"]
     environment:
       <<: *crawler-env
-      # When, in UTC (HH:MM).
+      # When, in UTC (HH:MM): retention, then DE's monitoring checks (read-only, never --apply).
       SCRAPING_DAILY_AT: ${SCRAPING_DAILY_AT:-03:30}
+      SCRAPING_CHECKS_AT: ${SCRAPING_CHECKS_AT:-04:00}
       # exactly `true`: the job deletes (--apply). Anything but true or false: the service refuses to start.
       SCRAPING_RETENTION_APPLY: ${SCRAPING_RETENTION_APPLY:-false}
       SCRAPING_JOB_TIMEOUT: ${SCRAPING_JOB_TIMEOUT:-3600}
@@ -131,7 +144,34 @@ services:
       start_period: 30s
     stop_grace_period: 40s
 
-  # ---------------------------------------------------------------- the ways out
+  # DE-13's "remove this URL". On demand only (its own profile; `run` starts it). The database and nothing else: no
+  # S3 key (DE's command deletes no object; the orphan sweep does), no proxy, no internet. The deny-list's only
+  # writer: the volume is read-write here and read-only in the crawler and the schedule.
+  remove-url:
+    <<: *hardening
+    profiles: [scraping-remove-url]
+    image: skillforge-crawler:${SKILLFORGE_IMAGE_TAG:-local}
+    pull_policy: never  # built by `crawler`
+    entrypoint: ["/opt/scraping/entrypoint.sh", "/opt/scraping/remove-url.sh"]
+    command: ["--help"]
+    networks: [scraping-data]
+    environment:
+      SCRAPING_DB_HOST: postgres
+      SCRAPING_DB_PORT: "5432"
+      SCRAPING_DB_NAME: skillforge
+      SCRAPING_S3: none
+      SKILLFORGE_DENY_LIST: /var/lib/skillforge/deny/deny-list.txt
+      SKILLFORGE_REMOVE_URL_AUDIT: /var/lib/skillforge/deny/remove-url-audit.jsonl
+    secrets: [scraping_db_password]
+    volumes:
+      - scraping-deny-list:/var/lib/skillforge/deny
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    pids_limit: 64
+    restart: "no"
+    # No depends_on: the services it would wait for are in the `scraping` profile, which `run` does not activate.
+    # Run it after `scraping.sh up` (postgres running, skillforge_crawler made); otherwise it cannot connect.
   scraping-proxy:
     <<: *hardening
     profiles: [scraping]
@@ -252,6 +292,11 @@ networks:
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
   scraping-egress: {}
+
+volumes:
+  # DE-13's deny-list and remove-url's audit lines (see the top of this file). Seeded from the crawler image (an empty
+  # deny-list.txt owned by uid 10001) on its first mount.
+  scraping-deny-list: {}
 
 secrets:
   scraping_db_password:

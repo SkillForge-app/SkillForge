@@ -15,6 +15,10 @@
 #                   must still have no objects: empty buckets, or no objectstore volume at all
 #   --keep-buckets  with --db-only: leave the target's buckets as they are, even with objects in them. Only when
 #                   you know they belong to this backup
+# The deny-list of removed URLs (scraping/deny-list.tar, OPS-09), when the backup has it, is restored in every mode,
+# --db-only included: it is MERGED into the target's volume <project>_scraping-deny-list (created if missing), never
+# replaced, because a removal recorded after the backup must survive the restore. It is written first, before the
+# database, as remove-url does, so a crawl cannot bring back a removed page while the restore runs.
 # Report (gitignored): backups/restore-<project>-<UTC time>/ (fingerprints, diffs, timings), or -r DIR.
 set -euo pipefail
 BK_NAME=restore
@@ -34,7 +38,7 @@ while [ $# -gt 0 ]; do
     --into-main) into_main=yes; shift ;;
     --db-only) db_only=yes; shift ;;
     --keep-buckets) keep_buckets=yes; shift ;;
-    -h | --help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,22p' "$0"; exit 0 ;;
     -*) bk_die "unknown argument: $1 (see --help)" ;;
     *) [ -z "$backup" ] || bk_die "one backup directory only"; backup="$1"; shift ;;
   esac
@@ -132,6 +136,36 @@ if [ "$mode" = main ]; then
   [ "$answer" = "restore $project" ] || bk_die "not confirmed"
 fi
 
+# The deny-list first (see the top): the union of the target's keys and the backup's, and the audit lines of both
+# (the target's first, then the backup's that it lacks). Owned by uid 10001, the crawler image's remove-url.
+deny_tar="$backup/scraping/deny-list.tar"
+if [ -f "$deny_tar" ]; then
+  t=$(bk_now)
+  deny_volume="$(bk_deny_volume "$project")"
+  if ! docker volume inspect "$deny_volume" > /dev/null 2>&1; then
+    # With compose's labels, so `docker compose -p $project ... up` adopts it instead of warning.
+    docker volume create --label "com.docker.compose.project=$project" \
+      --label "com.docker.compose.volume=$BK_DENY_VOLUME" "$deny_volume" > /dev/null
+  fi
+  docker run --rm -i --network none -v "$deny_volume:/deny" --entrypoint sh "$(bk_tool_image "$project" "$mode")" -c '
+    set -eu
+    mkdir /tmp/b
+    tar -C /tmp/b -xf -
+    for f in /deny/deny-list.txt /tmp/b/deny-list.txt; do
+      [ -f "$f" ] || continue
+      if grep -v -x -E "[0-9a-f]{64}|" "$f" > /dev/null; then echo "$f: a line is not a sha256" >&2; exit 3; fi
+    done
+    touch /deny/deny-list.txt /tmp/b/deny-list.txt /deny/remove-url-audit.jsonl /tmp/b/remove-url-audit.jsonl
+    cat /deny/deny-list.txt /tmp/b/deny-list.txt | { grep . || true; } | sort -u > /deny/.deny-list.new
+    awk "NF && !seen[\$0]++" /deny/remove-url-audit.jsonl /tmp/b/remove-url-audit.jsonl > /deny/.audit.new
+    chown 10001:10001 /deny /deny/.deny-list.new /deny/.audit.new
+    chmod 0644 /deny/.deny-list.new /deny/.audit.new
+    mv /deny/.deny-list.new /deny/deny-list.txt
+    mv /deny/.audit.new /deny/remove-url-audit.jsonl' < "$deny_tar" 2> "$report/deny-list.log" ||
+    { cat "$report/deny-list.log" >&2; bk_die "restoring the deny-list failed (the database was not touched)"; }
+  printf 'deny-list (merged into %s)\t%s\n' "$deny_volume" "$(bk_since "$t")" >> "$timings"
+fi
+
 # Roles first: the database's owners and grants refer to them. CREATE ROLE becomes create-if-missing (the server's
 # own user, and on a fresh main volume the init's roles, already exist); the ALTER ROLE lines then set the
 # attributes and password hashes from the backup.
@@ -191,6 +225,23 @@ if [ "$with_objects" = yes ]; then
   fi
 else
   bk_say "objects: not restored and not compared (--db-only)"
+fi
+if [ -f "$deny_tar" ]; then
+  # Every key of the backup must be in the target now (it may hold more: removals made after the backup).
+  missing="$(docker run --rm -i --network none -v "$(bk_deny_volume "$project"):/deny:ro" --entrypoint sh \
+    "$(bk_tool_image "$project" "$mode")" -c 'set -eu; mkdir /tmp/b; tar -C /tmp/b -xf - ./deny-list.txt
+      { grep . /tmp/b/deny-list.txt || true; } | sort -u > /tmp/b/keys
+      sort -u /deny/deny-list.txt > /tmp/b/now
+      comm -23 /tmp/b/keys /tmp/b/now | wc -l' < "$deny_tar" | tr -d '\r ')"
+  bk_deny_fingerprint "$project" "$mode" > "$report/deny-list-fingerprint.tsv"
+  backup_keys="$(awk -F'\t' '$1 == "keys" { print $2 }' "$backup/scraping/fingerprint.tsv")"
+  now_keys="$(awk -F'\t' '$1 == "keys" { print $2 }' "$report/deny-list-fingerprint.tsv")"
+  if [ "$missing" = 0 ]; then
+    bk_say "deny-list: all $backup_keys key(s) of the backup are in $(bk_deny_volume "$project") ($now_keys there now)"
+  else
+    bk_say "deny-list: ${missing:-?} key(s) of the backup are MISSING from $(bk_deny_volume "$project")"
+    failed=yes
+  fi
 fi
 printf 'verify (fingerprints)\t%s\n' "$(bk_since "$t")" >> "$timings"
 

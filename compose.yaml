@@ -316,8 +316,8 @@ services:
     # Both: --profile api --profile web.
 
   # ---------------------------------------------------------------- object storage
-  # S3-compatible object storage (SeaweedFS, Apache-2.0) with Data Engineering's three buckets. Only with the
-  # `objectstore` profile:
+  # S3-compatible object storage (SeaweedFS, Apache-2.0) with Data Engineering's three buckets and the write-once
+  # skillforge-ledger. Only with the `objectstore` profile:
   #   docker compose --profile objectstore up -d --build
   # Not MinIO: its community edition is source-only and unmaintained (devops/compose.md, "Object storage").
   objectstore:
@@ -327,16 +327,33 @@ services:
     # (expiry) jobs, in one process. Without credentials SeaweedFS lets anyone in, so it refuses to start.
     # `:-` and not `:?`: Compose checks `:?` even when this profile is off, which would break a plain
     # `docker compose up` for every .env made before these settings existed.
+    # Two identities: the admin from AWS_ACCESS_KEY_ID (S3_ACCESS_KEY), and `ledger-writer` from the identity
+    # file written to /tmp/s3.json at every start: Read and Write on skillforge-ledger alone. SeaweedFS's Write
+    # includes DeleteObject, so the bucket policy that objectstore-init sets denies deletes (devops/compose.md,
+    # "The ledger bucket"). The file is rebuilt from the environment each start, so a changed key replaces the old.
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
         if [ -z "$$AWS_ACCESS_KEY_ID" ] || [ -z "$$AWS_SECRET_ACCESS_KEY" ];
         then echo "objectstore: S3_ACCESS_KEY and S3_SECRET_KEY must be set: copy them from .env.example to .env" >&2;
         exit 1; fi;
-        exec /entrypoint.sh mini -dir=/data
+        if [ -z "$$S3_LEDGER_ACCESS_KEY" ] || [ -z "$$S3_LEDGER_SECRET_KEY" ];
+        then echo "objectstore: S3_LEDGER_ACCESS_KEY and S3_LEDGER_SECRET_KEY must be set: copy them from .env.example to .env" >&2;
+        exit 1; fi;
+        case "$$S3_LEDGER_ACCESS_KEY$$S3_LEDGER_SECRET_KEY" in *[!A-Za-z0-9_+/=.-]*)
+        echo "objectstore: S3_LEDGER_ACCESS_KEY and S3_LEDGER_SECRET_KEY may hold only letters, digits and _+/=.-" >&2;
+        exit 1;; esac;
+        if [ "$$S3_LEDGER_ACCESS_KEY" = "$$AWS_ACCESS_KEY_ID" ];
+        then echo "objectstore: S3_LEDGER_ACCESS_KEY must differ from S3_ACCESS_KEY" >&2; exit 1; fi;
+        (umask 077 && printf '{"identities":[{"name":"ledger-writer","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Read:skillforge-ledger","Write:skillforge-ledger"]}]}\n'
+        "$$S3_LEDGER_ACCESS_KEY" "$$S3_LEDGER_SECRET_KEY" > /tmp/s3.json) && chown seaweed:seaweed /tmp/s3.json || exit 1;
+        unset S3_LEDGER_ACCESS_KEY S3_LEDGER_SECRET_KEY;
+        exec /entrypoint.sh mini -dir=/data -s3.config=/tmp/s3.json
     environment:
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-}
       AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-}
+      S3_LEDGER_ACCESS_KEY: ${S3_LEDGER_ACCESS_KEY:-}
+      S3_LEDGER_SECRET_KEY: ${S3_LEDGER_SECRET_KEY:-}
     ports:
       # S3 only. The admin UI (12535), master (9333) and filer (8888) stay inside the container.
       - "127.0.0.1:${S3_PORT:-9000}:8333"
@@ -350,8 +367,10 @@ services:
       retries: 24
       start_period: 20s
 
-  # One-shot: creates skillforge-raw, skillforge-clean and skillforge-packages, sets the raw bucket's
-  # 35-day expiry and reads it back (devops/objectstore/s3tool.py). Idempotent: safe on every `up`.
+  # One-shot: creates skillforge-raw, skillforge-clean, skillforge-packages and skillforge-ledger, sets the raw
+  # bucket's 35-day expiry, the ledger's no-delete policy and its versioning, reads them back, and checks with the
+  # ledger key that it can read the ledger but not delete there or touch another bucket (devops/objectstore/s3tool.py).
+  # It writes no object. Idempotent: safe on every `up`.
   objectstore-init:
     profiles: [objectstore]
     build:
@@ -363,6 +382,8 @@ services:
       S3_ENDPOINT: http://objectstore:8333
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      S3_LEDGER_ACCESS_KEY: ${S3_LEDGER_ACCESS_KEY:-}
+      S3_LEDGER_SECRET_KEY: ${S3_LEDGER_SECRET_KEY:-}
     depends_on:
       objectstore:
         condition: service_healthy

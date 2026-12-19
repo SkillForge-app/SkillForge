@@ -1,0 +1,137 @@
+# Deploys a release tag to the production host over SSH (OPS-07, devops/deploy/README.md). The host runs
+# devops/deploy/deploy.sh <tag>: fetch the tag, build the images, back up and migrate the database, compose up with
+# the production profile, wait for every health check, and roll back to the running tag by itself if they fail.
+#
+# OFF until the REPOSITORY secret PRODUCTION_SSH_HOST exists: until then each run stops in `gate` with a notice and
+# nothing waits for approval. Once it exists, a pushed v* tag (or Actions > deploy > Run workflow, with the TAG under
+# "Use workflow from") waits for the release workflow's `staging` job of that tag to pass, then for a reviewer to
+# approve `production`, then deploys. The SSH key and the host's public key are `production` environment secrets.
+name: deploy
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; a second one waits (deploy.sh also holds a lock on the host).
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-24.04
+    # The release workflow's ci and staging take about 5 minutes; its staging limit is 60.
+    timeout-minutes: 90
+    permissions:
+      actions: read # the release workflow's runs and jobs
+    outputs:
+      enabled: ${{ steps.enabled.outputs.enabled }}
+    steps:
+      - name: Runs on a release tag only
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "${REF_TYPE}" != tag ] \
+            || [[ ! "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
+            echo "::error::deploy runs on a vX.Y.Z or vX.Y.Z-rc.N tag, not on ${REF_TYPE} '${TAG}': choose the tag under 'Use workflow from'"
+            exit 1
+          fi
+      - name: Is a production host configured?
+        id: enabled
+        env:
+          HOST: ${{ secrets.PRODUCTION_SSH_HOST }}
+        run: |
+          if [ -n "${HOST}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::deploy is off: there is no repository secret PRODUCTION_SSH_HOST (devops/deploy/README.md). Nothing was deployed."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Wait for the release workflow's staging job on this tag
+        if: steps.enabled.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          # Any release run of this tag whose `staging` passed will do (a re-run counts). Stops when one has passed,
+          # or when every run has finished without it.
+          for _ in $(seq 1 170); do
+            runs="$(gh run list --workflow release.yml --commit "${SHA}" --limit 20 \
+              --json databaseId,headBranch,status --jq ".[] | select(.headBranch == \"${TAG}\") | \"\(.databaseId) \(.status)\"")"
+            open=0
+            while read -r run status; do
+              [ -n "${run}" ] || continue
+              staging="$(gh api "repos/${GH_REPO}/actions/runs/${run}/jobs" --jq '.jobs[] | select(.name == "staging") | .conclusion // "running"')"
+              if [ "${staging}" = success ]; then
+                echo "release run ${run}: staging passed"
+                exit 0
+              fi
+              { [ "${status}" = completed ] && [ -n "${staging}" ]; } || open=1
+            done <<< "${runs}"
+            if [ -n "${runs}" ] && [ "${open}" = 0 ]; then
+              echo "::error::the release workflow ran for ${TAG} but its staging job did not pass: fix it and tag the next release (devops/release.md)"
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::no passing staging job of the release workflow for ${TAG} after 85 minutes"
+          exit 1
+
+  deploy:
+    name: deploy
+    needs: gate
+    if: needs.gate.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    # The first deploy builds every image on the host and downloads the model; deploy.sh waits up to 10 minutes
+    # for health, then for the rollback.
+    timeout-minutes: 60
+    # Waits here until a reviewer approves (devops/secrets.md, GitHub environments).
+    environment:
+      name: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The SSH key and the host's public key
+        env:
+          KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
+        run: |
+          if [ -z "${KEY}" ] || [ -z "${KNOWN_HOSTS}" ]; then
+            echo "::error::the production environment needs the secrets PRODUCTION_SSH_KEY and PRODUCTION_SSH_KNOWN_HOSTS (devops/deploy/README.md)"
+            exit 1
+          fi
+          install -d -m 700 "${RUNNER_TEMP}/ssh"
+          (umask 077 && printf '%s\n' "${KEY}" > "${RUNNER_TEMP}/ssh/key" \
+            && printf '%s\n' "${KNOWN_HOSTS}" > "${RUNNER_TEMP}/ssh/known_hosts")
+      - name: Deploy over SSH
+        env:
+          HOST: ${{ secrets.PRODUCTION_SSH_HOST }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The host runs deploy.sh from THIS tag, read from stdin. The host's key must be in known_hosts: no
+          # trust-on-first-use. TAG was checked in `gate` (vX.Y.Z or vX.Y.Z-rc.N), so it is safe in the command.
+          code=0
+          ssh -i "${RUNNER_TEMP}/ssh/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="${RUNNER_TEMP}/ssh/known_hosts" \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
+            "${HOST}" "bash -s -- ${TAG}" < devops/deploy/deploy.sh || code=$?
+          case "${code}" in
+            0) echo "### Deployed ${TAG}" >> "$GITHUB_STEP_SUMMARY" ;;
+            2) echo "::error::${TAG} was not healthy. The host rolled back to the tag that was running, which is healthy. Migrations are not undone." ;;
+            3) echo "::error::${TAG} was not healthy, and there was no healthy rollback: someone must look (deploy.sh status on the host)" ;;
+            255) echo "::error::ssh failed (exit 255): the host, the key or known_hosts" ;;
+            *) echo "::error::deploy.sh refused or failed before the running stack changed (exit ${code})" ;;
+          esac
+          exit "${code}"
+      - name: Remove the key
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/ssh"

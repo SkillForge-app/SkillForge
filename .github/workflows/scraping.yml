@@ -17,6 +17,9 @@ on:
       - devops/docker/s3tools.Dockerfile
       - data/skillforge_data/**
       - data/db/**
+      # AI's normalise_url, copied into the crawler image.
+      - ai/core/__init__.py
+      - ai/core/knowledge/urls.py
       - .github/workflows/scraping.yml
   workflow_dispatch:
 
@@ -82,10 +85,14 @@ jobs:
             echo '```'; table "$out/crawler.jsonl"; echo '```'
             echo "### From compose.yaml's default network (the API's)"
             echo '```'; table "$out/peer.jsonl"; echo '```'
-            echo '### From the host (docker inspect, secrets)'
+            echo '### The database rights on the probe database (quarantine and unlisted tables)'
+            echo '```'; table "$out/grants.jsonl"; echo '```'
+            echo '### The deny-list (inside crawler-schedule) and DE'"'"'s Crawler with AI'"'"'s normalise_url'
+            echo '```'; table "$out/deny-schedule.jsonl"; table "$out/crawl-blocked.jsonl"; table "$out/crawl.jsonl"; echo '```'
+            echo '### From the host (docker inspect, compose config, secrets)'
             echo '```'; table "$out/inspect.jsonl"; echo '```'
-            echo '### DE-14 retention, once, as scheduled (dry run)'
-            echo '```'; grep -E '"scraping.schedule"|daily.step|DRY RUN' "$out/schedule-once.log" 2> /dev/null || echo "(no output)"; echo '```'
+            echo '### DE-14 retention (dry run) and monitoring checks, once each, as scheduled'
+            echo '```'; grep -h -E '"scraping.schedule"|daily.step|DRY RUN' "$out/schedule-once.log" "$out/schedule-checks.log" 2> /dev/null || echo "(no output)"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Logs
         if: failure()

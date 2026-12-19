@@ -44,6 +44,11 @@ updates:
       python-major:
         patterns: ["*"]
         update-types: [major]
+    # en-core-web-sm is a direct URL dependency (a GitHub release wheel, hash-pinned in ai/uv.lock),
+    # not on PyPI: Dependabot's fetch of it fails the whole /ai job. Skipped here, so the rest of
+    # ai/ still gets update PRs; AI moves it by hand, with spacy (its 3.8 line must match).
+    ignore:
+      - dependency-name: en-core-web-sm
     labels: [dependencies, ai]
     commit-message:
       prefix: chore
