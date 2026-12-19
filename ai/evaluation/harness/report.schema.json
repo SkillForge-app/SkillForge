@@ -432,8 +432,21 @@
         "evidence_ready": { "type": "boolean" },
         "criteria": {
           "type": "object",
-          "required": ["minimum_skill_effect_delta", "skill_effect_delta", "passed", "critical_items"],
+          "required": [
+            "minimum_with_skill_pass_rate",
+            "candidate_with_skill_pass_rate",
+            "minimum_skill_uplift",
+            "candidate_skill_uplift",
+            "minimum_skill_effect_delta",
+            "skill_effect_delta",
+            "passed",
+            "critical_items"
+          ],
           "properties": {
+            "minimum_with_skill_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "candidate_with_skill_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "minimum_skill_uplift": { "type": "number", "minimum": 0, "maximum": 1 },
+            "candidate_skill_uplift": { "type": "number", "minimum": -1, "maximum": 1 },
             "minimum_skill_effect_delta": { "type": "number" },
             "skill_effect_delta": { "type": "number" },
             "passed": { "type": "boolean" },
@@ -446,6 +459,8 @@
                   "baseline_passed_prompts",
                   "candidate_passed_prompts",
                   "delta_passed_prompts",
+                  "candidate_pass_rate",
+                  "candidate_meets_100_percent",
                   "non_regressed"
                 ],
                 "properties": {
@@ -453,6 +468,8 @@
                   "baseline_passed_prompts": { "type": "integer", "minimum": 0 },
                   "candidate_passed_prompts": { "type": "integer", "minimum": 0 },
                   "delta_passed_prompts": { "type": "integer" },
+                  "candidate_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "candidate_meets_100_percent": { "type": "boolean" },
                   "non_regressed": { "type": "boolean" }
                 },
                 "additionalProperties": false

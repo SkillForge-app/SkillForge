@@ -48,6 +48,7 @@ def report(
         "metrics": {
             "n": 8,
             "completed": 8,
+            "errors": {},
             "critical_items_by_prompt": critical_results(critical_passed),
             "with_skill": {
                 "pass_rate": with_skill_rate,
@@ -55,6 +56,7 @@ def report(
             },
             "without_skill": {"pass_rate": without_skill_rate, "critical_pass_rate": 0.5},
         },
+        "usage": {"errors": 0},
     }
 
 
@@ -100,12 +102,16 @@ def test_compare_reports_applies_skill_effect_and_critical_item_gates() -> None:
     assert comparison["evidence_ready"] is True
     assert comparison["criteria"]["skill_effect_delta"] == pytest.approx(0.125)
     assert comparison["criteria"]["passed"] is True
+    assert comparison["criteria"]["candidate_with_skill_pass_rate"] == pytest.approx(0.875)
+    assert comparison["criteria"]["candidate_skill_uplift"] == pytest.approx(0.375)
     assert comparison["criteria"]["critical_items"] == [
         {
             "rubric_id": CRITICAL_ID,
             "baseline_passed_prompts": 6,
             "candidate_passed_prompts": 8,
             "delta_passed_prompts": 2,
+            "candidate_pass_rate": 1.0,
+            "candidate_meets_100_percent": True,
             "non_regressed": True,
         }
     ]
@@ -141,6 +147,7 @@ def test_comparison_output_with_provenance_matches_report_schema() -> None:
     [
         ({"labels": 15}, {"errors": 0}, "calibration_labels_insufficient"),
         ({"passed": False}, {"errors": 0}, "calibration_result_not_passed"),
+        ({"agreement": 1.01}, {"errors": 0}, "calibration_result_not_passed"),
         ({}, {"errors": 1}, "calibration_calls_failed"),
     ],
 )
@@ -164,7 +171,7 @@ def test_exact_four_percentage_point_skill_effect_passes() -> None:
         instructions_hash="c" * 64,
         with_skill_rate=0.8,
         without_skill_rate=0.51,
-        critical_passed=6,
+        critical_passed=8,
     )
 
     comparison = compare_reports(baseline, candidate, calibration=calibration_report())
@@ -179,7 +186,7 @@ def test_candidate_retains_baseline_when_net_skill_effect_is_below_threshold() -
         instructions_hash="c" * 64,
         with_skill_rate=0.8,
         without_skill_rate=0.6,
-        critical_passed=6,
+        critical_passed=8,
     )
 
     comparison = compare_reports(baseline, candidate, calibration=calibration_report())
@@ -357,3 +364,63 @@ def test_compare_reports_requires_matching_calibration_prompt_version() -> None:
         "code": "calibration_identity_mismatch",
         "field": "judge_prompt_version",
     } in comparison["reasons"]
+
+
+@pytest.mark.parametrize(
+    ("with_rate", "without_rate", "critical", "reason"),
+    [
+        (0.49, 0.30, 8, "overall_pass_rate_below_threshold"),
+        (0.70, 0.61, 8, "skill_uplift_below_threshold"),
+        (0.80, 0.50, 7, "critical_item_below_100_percent"),
+    ],
+)
+def test_ai18_threshold_failures_retain_baseline(
+    with_rate: float, without_rate: float, critical: int, reason: str
+) -> None:
+    baseline = report(instructions_hash="b" * 64)
+    candidate = report(
+        instructions_hash="c" * 64,
+        with_skill_rate=with_rate,
+        without_skill_rate=without_rate,
+        critical_passed=critical,
+    )
+    result = compare_reports(baseline, candidate, calibration=calibration_report())
+    assert result["status"] == "baseline_retained"
+    assert reason in [entry["code"] for entry in result["reasons"]]
+
+
+def test_exact_ai18_boundaries_pass() -> None:
+    baseline = report(
+        instructions_hash="b" * 64,
+        with_skill_rate=0.40,
+        without_skill_rate=0.40,
+    )
+    candidate = report(
+        instructions_hash="c" * 64,
+        with_skill_rate=0.50,
+        without_skill_rate=0.40,
+        critical_passed=8,
+    )
+    result = compare_reports(baseline, candidate, calibration=calibration_report())
+    assert result["criteria"]["candidate_with_skill_pass_rate"] == 0.50
+    assert result["criteria"]["candidate_skill_uplift"] == pytest.approx(0.10)
+    assert result["status"] == "candidate_eligible"
+
+
+def test_calibration_is_reusable_across_skill_and_dataset_when_judge_pair_matches() -> None:
+    baseline, candidate = eligible_pair()
+    calibration = calibration_report()
+    calibration.update(dataset="other-dataset", dataset_version="9", skill="other-skill")
+    result = compare_reports(baseline, candidate, calibration=calibration)
+    assert result["status"] == "candidate_eligible"
+
+
+@pytest.mark.parametrize("target", ["metrics", "usage"])
+def test_benchmark_errors_fail_closed(target: str) -> None:
+    baseline, candidate = eligible_pair()
+    if target == "metrics":
+        candidate["metrics"]["errors"] = {"provider_unavailable": 1}
+    else:
+        candidate["usage"]["errors"] = 1
+    with pytest.raises(ReportComparisonError, match="candidate report has missing or nonzero"):
+        compare_reports(baseline, candidate, calibration=calibration_report())

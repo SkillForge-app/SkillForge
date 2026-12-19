@@ -5,6 +5,8 @@ from collections.abc import Mapping
 from typing import Any
 
 MINIMUM_SKILL_EFFECT_DELTA = 0.04
+MINIMUM_WITH_SKILL_PASS_RATE = 0.50
+MINIMUM_SKILL_UPLIFT = 0.10
 REQUIRED_PROMPT_COUNT = 8
 MINIMUM_CALIBRATION_LABELS = 16
 
@@ -134,6 +136,7 @@ def _evidence_reasons(
             or isinstance(agreement, bool)
             or not isinstance(agreement, (int, float))
             or not math.isfinite(agreement)
+            or not 0 <= agreement <= 1
             or isinstance(threshold, bool)
             or not isinstance(threshold, (int, float))
             or not math.isfinite(threshold)
@@ -147,9 +150,6 @@ def _evidence_reasons(
         reasons.append({"code": "calibration_calls_failed"})
     if calibration.get("live") is not True:
         reasons.append({"code": "calibration_not_live"})
-    for field in ("dataset", "dataset_version", "dataset_sha256", "skill"):
-        if calibration.get(field) != baseline.get(field):
-            reasons.append({"code": "calibration_identity_mismatch", "field": field})
     judge_model = baseline.get("models", {}).get("judge")
     if not isinstance(judge_model, str) or calibration.get("judge_model") != judge_model:
         reasons.append({"code": "calibration_identity_mismatch", "field": "judge_model"})
@@ -186,6 +186,16 @@ def compare_reports(
         raise ReportComparisonError("reports must be AI-16 benchmark reports")
     if baseline.get("status") != "completed" or candidate.get("status") != "completed":
         raise ReportComparisonError("both reports must have status=completed")
+
+    for label, report in (("baseline", baseline), ("candidate", candidate)):
+        metrics = report.get("metrics")
+        errors = metrics.get("errors") if isinstance(metrics, Mapping) else None
+        usage = report.get("usage")
+        usage_errors = usage.get("errors") if isinstance(usage, Mapping) else None
+        if not isinstance(errors, Mapping) or errors:
+            raise ReportComparisonError(f"{label} report has missing or nonzero benchmark errors")
+        if isinstance(usage_errors, bool) or not isinstance(usage_errors, int) or usage_errors != 0:
+            raise ReportComparisonError(f"{label} report has missing or nonzero judge/LLM errors")
 
     try:
         baseline_n = baseline["metrics"]["n"]
@@ -263,6 +273,8 @@ def compare_reports(
     skill_effect_delta = (
         rates["with_skill_pass_rate"]["delta"] - rates["without_skill_pass_rate"]["delta"]
     )
+    candidate_with_skill_rate = _rate(candidate, "with_skill", "pass_rate")
+    skill_uplift = candidate_with_skill_rate - _rate(candidate, "without_skill", "pass_rate")
     critical_items = []
     for rubric_id in sorted(baseline_rubric_ids):
         baseline_passed = sum(
@@ -278,11 +290,27 @@ def compare_reports(
                 "baseline_passed_prompts": baseline_passed,
                 "candidate_passed_prompts": candidate_passed,
                 "delta_passed_prompts": candidate_passed - baseline_passed,
+                "candidate_pass_rate": candidate_passed / REQUIRED_PROMPT_COUNT,
+                "candidate_meets_100_percent": candidate_passed == REQUIRED_PROMPT_COUNT,
                 "non_regressed": candidate_passed >= baseline_passed,
             }
         )
 
     reasons: list[dict[str, Any]] = []
+    if candidate_with_skill_rate < MINIMUM_WITH_SKILL_PASS_RATE:
+        reasons.append({
+            "code": "overall_pass_rate_below_threshold",
+            "observed": candidate_with_skill_rate,
+            "required": MINIMUM_WITH_SKILL_PASS_RATE,
+        })
+    if skill_uplift < MINIMUM_SKILL_UPLIFT and not math.isclose(
+        skill_uplift, MINIMUM_SKILL_UPLIFT, abs_tol=1e-12
+    ):
+        reasons.append({
+            "code": "skill_uplift_below_threshold",
+            "observed": skill_uplift,
+            "required": MINIMUM_SKILL_UPLIFT,
+        })
     if skill_effect_delta < MINIMUM_SKILL_EFFECT_DELTA and not math.isclose(
         skill_effect_delta, MINIMUM_SKILL_EFFECT_DELTA, abs_tol=1e-12
     ):
@@ -294,6 +322,13 @@ def compare_reports(
             }
         )
     for item in critical_items:
+        if not item["candidate_meets_100_percent"]:
+            reasons.append({
+                "code": "critical_item_below_100_percent",
+                "rubric_id": item["rubric_id"],
+                "candidate_passed_prompts": item["candidate_passed_prompts"],
+                "required_prompts": REQUIRED_PROMPT_COUNT,
+            })
         if not item["non_regressed"]:
             reasons.append(
                 {
@@ -319,6 +354,10 @@ def compare_reports(
         "reasons": all_reasons,
         "evidence_ready": not evidence_reasons,
         "criteria": {
+            "minimum_with_skill_pass_rate": MINIMUM_WITH_SKILL_PASS_RATE,
+            "candidate_with_skill_pass_rate": candidate_with_skill_rate,
+            "minimum_skill_uplift": MINIMUM_SKILL_UPLIFT,
+            "candidate_skill_uplift": skill_uplift,
             "minimum_skill_effect_delta": MINIMUM_SKILL_EFFECT_DELTA,
             "skill_effect_delta": skill_effect_delta,
             "passed": criteria_passed,
