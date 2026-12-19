@@ -68,6 +68,10 @@ locals {
   }
 }
 
+# Trivy AWS-0104 (egress to any address) is accepted here, on purpose: the destinations (SSM, ECR's S3 storage,
+# GitHub, Docker Hub, Ubuntu's mirrors, Cloudflare's tunnel edge, the LLM API) publish no stable address ranges to
+# narrow to, and the rules are already limited to these ports. The host has no inbound rule at all.
+#trivy:ignore:AWS-0104
 resource "aws_vpc_security_group_egress_rule" "host" {
   for_each = local.egress
 
