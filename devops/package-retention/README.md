@@ -9,7 +9,8 @@ Since Backend #146 (`7a20852`), each package row has a lifecycle: `active`, then
 
 1. Backend marks a row `pending_deletion` and stops signing links to it (`mark_pending_deletion` in
    `backend/app/services/retention_lifecycle.py`).
-2. After a **grace period of 15 minutes**, the job deletes the object, lists to confirm it's gone, and reports
+2. After a **grace period** (20 minutes by default, [below](#the-grace-period)), the job deletes the object, lists
+   to confirm it's gone, and reports
    the attempt through Backend's SECURITY DEFINER function `public.report_package_deletion(package_id, attempt_id,
    result)`. `deleted` moves the row to `deleted`. `failed` keeps it `pending_deletion`, and the next run tries
    again. Each attempt counts in `deletion_attempts`.
@@ -21,17 +22,41 @@ The job never writes a table, and never updates a package row itself. Its role h
 anywhere, only EXECUTE on that one function.
 
 **A key is deleted only when Backend and the job's own rule agree.** Its row must be `pending_deletion` with
-`pending_deletion_at` at least 15 minutes old, by the database's clock (the check the function makes again). And
+`pending_deletion_at` at least a grace period old, by the database's clock (the function checks its own 15 minutes
+again). And
 the job's own reading of the same inputs (the rule below) must say the key goes. The job reads the database a second
 time just before deleting, and keeps only what both reads agree on: the same key, reason and row.
 
 | Backend's row | The rule | What the job does |
 |---|---|---|
-| `pending_deletion`, 15 minutes old | deletes it | Deletes the object, then reports `deleted` (or `failed`) |
-| `pending_deletion`, 15 minutes old, object already gone | (any) | Reports `deleted` (`report_absent`). This happens when an earlier run deleted the object but couldn't report it |
-| `pending_deletion`, 15 minutes old | keeps it | **Holds** the skill (`marked_but_rule_keeps`). Nothing is deleted or reported, and the row stays pending |
-| `active`, or marked less than 15 minutes ago | deletes it | Waits (`waiting` lines). Nothing is deleted |
+| `pending_deletion`, grace over | deletes it | Deletes the object, then reports `deleted` (or `failed`) |
+| `pending_deletion`, grace over, object already gone | (any) | Reports `deleted` (`report_absent`). This happens when an earlier run deleted the object but couldn't report it |
+| `pending_deletion`, grace over | keeps it | **Holds** the skill (`marked_but_rule_keeps`). Nothing is deleted or reported, and the row stays pending |
+| `active`, or marked less than a grace period ago | deletes it | Waits (`waiting` lines). Nothing is deleted |
 | `deleted`, object still there | (any) | Keeps it, and notes it (`object_of_deleted_row`) |
+
+### The grace period
+
+Backend stops signing links when it marks a row, but a link it signed just before stays valid for its whole TTL. So
+the grace period is **the presigned-link TTL plus a margin**, both from the environment (`.env`, or the shell for a
+one-off `run`):
+
+| Setting | Default | What it is |
+|---|---|---|
+| `PACKAGE_RETENTION_PRESIGN_TTL_SECONDS` | 900 | The longest TTL Backend signs download links for: `DOWNLOAD_TTL_SECONDS` in `backend/app/services/package_storage.py` (900 at `7a20852`). Never set it below Backend's value |
+| `PACKAGE_RETENTION_GRACE_MARGIN_SECONDS` | 300 | Room for clock skew and a download that starts just before the link expires |
+
+The default grace is 900 + 300 = 1200 seconds, 20 minutes. Each run logs the grace it uses on its first line:
+
+```json
+{"event": "package_retention", "what": "start", "mode": "apply", "grace_seconds": 1200, "grace": "0:20:00", "presign_ttl_seconds": 900, "grace_margin_seconds": 300, ...}
+```
+
+**Invalid settings fail closed.** Each value must be a whole number of seconds above 0 (unset or empty means the
+default). The sum must be at least 900 seconds, because `report_package_deletion` refuses any report earlier than 15
+minutes after the mark (Backend's `be_retention_results`), and at most 7 days. Anything else, such as a margin of 0, a
+negative TTL, `15m`, or 600 + 200, and the run logs `config_error`, reads and deletes nothing, and exits 1. The
+schedule refuses to start.
 
 ## What it deletes
 
@@ -81,13 +106,15 @@ time, never the reason.
 
 - **Dry run by default.** `run` plans and logs `would_delete` and `would_report_absent` lines. Only `run --apply`
   deletes and reports.
-- **Backend's mark first.** Nothing is deleted unless Backend marked the row `pending_deletion` at least 15 minutes
-  ago, and nothing is reported that the job didn't just delete or confirm gone.
+- **Backend's mark first.** Nothing is deleted unless Backend marked the row `pending_deletion` at least a grace
+  period ago, and nothing is reported that the job didn't just delete or confirm gone.
+- **A grace it can trust.** Invalid grace settings stop the run before it reads anything (exit 1, `config_error`).
 - **Inputs complete, or nothing goes.** If the database, the bucket listing or any ledger file can't be read, the
   run deletes nothing and exits 1. That includes a missing ledger bucket, and a `report_package_deletion` the role
   can't execute. The dry run checks the function too.
 - **No function, no run.** If `report_package_deletion` isn't installed at all (a Backend without #146), the run
-  skips: one `skipped` line ("report_package_deletion not installed, skipping"), exit 0, nothing read or deleted. The
+  skips: the `start` line, then one `skipped` line ("report_package_deletion not installed, skipping"), exit 0,
+  nothing read or deleted. The
   schedule stays healthy. It's checked first, before the buckets. A function that exists without Backend's grant is
   still an error (exit 1).
 - **Held, not guessed.** A skill whose metadata is incomplete is held: nothing of it is deleted, and the run exits
@@ -106,21 +133,29 @@ time, never the reason.
 
 ## Running it
 
-Once, from the repo root, with `.env` in place and Backend's tables migrated (`docker compose --profile api up migrate`):
+Once, from the repo root, with `.env` in place, Backend's tables migrated (`docker compose --profile api up migrate`),
+and Backend's source where migrate is built from (`SKILLFORGE_BACKEND_SRC`, default `./backend`):
 
 ```bash
 bash devops/package-retention/package-retention.sh secrets   # the role's password and the S3 key, in .secrets/ (gitignored)
-bash devops/package-retention/package-retention.sh up        # the role, the S3 identity, the daily schedule
+bash devops/package-retention/package-retention.sh up        # the role, Backend's grant, the S3 identity, the daily schedule
 ```
 
-Then, once, Backend's grant, as the database owner. It names the role, so it runs **after** the first `up`:
+**Backend's grant is a deployment step, not a manual one.** On every `up`, after `package-retention-db-init` has
+created the role, the one-shot `package-retention-backend-grant` ([init/backend-grant.sh](init/backend-grant.sh)) runs
+Backend's own `backend/scripts/retention_permissions.sql` (#146) as the database owner, unchanged. The file comes from
+`SKILLFORGE_BACKEND_SRC`, mounted read-only, so it always matches the migrations that made the function. The SQL is
+one transaction and idempotent, so later runs change nothing. The schedule starts only after the step exits 0. What it
+prints:
 
-```bash
-docker compose exec -T postgres psql -U skillforge -d skillforge -v ON_ERROR_STOP=1 \
-  < backend/scripts/retention_permissions.sql      # Backend's file (#146), from a Backend checkout
-```
+| Line | Exit | When |
+|---|---|---|
+| `package-retention-backend-grant: granted: ...` | 0 | The SQL ran, and the role can execute `report_package_deletion` |
+| `package-retention-backend-grant: skipped: ...` | 0 | `report_package_deletion` isn't installed (a Backend without #146). Nothing is granted, and the job skips too |
+| an error | 1 | The function is there but the role or Backend's file is missing, the SQL failed (rolled back), or the role still can't execute the function. The schedule doesn't start |
 
-`package-retention-db-init` keeps that grant on every later `up`, and its last line says whether the grant is there.
+If `SKILLFORGE_BACKEND_SRC` (or `./backend`) doesn't exist, compose stops with an error rather than creating it.
+`package-retention-db-init` keeps the grant on every later `up`, and its last line says whether the grant is there.
 Until it is, every run exits 1 and deletes nothing.
 
 A run now:
@@ -137,19 +172,21 @@ docker compose -f compose.yaml -f compose.package-retention.yaml run --rm packag
 run does. A held skill (exit 3) shows up there too.
 
 **Exit codes of `run`:** 0 done, or skipped because `report_package_deletion` isn't installed; 1 nothing, or not
-everything, deleted because of an error; 3 done, but some skills held.
+everything, deleted because of an error (invalid grace settings included); 3 done, but some skills held.
 
 **Output:** one JSON object per line on stdout (`"event": "package_retention"`), with these `what` values:
 
+- `start`, first, with the mode, `max_deletes` and the grace (`grace_seconds`, `grace`, `presign_ttl_seconds`,
+  `grace_margin_seconds`);
 - `would_delete` or `delete`, then `deleted` (or `delete_failed`), for each key, with its `reason` (`retention` or
   `takedown`) and `package_id`;
 - `reported` for each attempt, with `package_id`, `attempt_id`, `result` (`deleted` or `failed`) and the row's new
   `status`; `report_failed` when the function refused or couldn't be reached;
 - `would_report_absent` or `report_absent`, for a marked row whose object is already gone;
-- `waiting`, for each key the rule removes that Backend hasn't marked yet (or marked less than 15 minutes ago);
+- `waiting`, for each key the rule removes that Backend hasn't marked yet (or marked less than a grace period ago);
 - `held` and `note`, for each skill, with a `reason`;
-- `input_error` and `refused`, when the run stops;
-- `skipped`, the only line of a run on a Backend without `report_package_deletion`;
+- `config_error`, `input_error` and `refused`, when the run stops;
+- `skipped`, the only line after `start` on a Backend without `report_package_deletion`;
 - `summary`, last, with the counts and `exit_code`.
 
 Keys hold ids, version numbers and platforms only.
@@ -174,7 +211,9 @@ bash devops/package-retention/test-stack.sh                             # a thro
 
 `test-stack.sh` uses its own compose project (`skillforge-pkgret-test`), image tag, ports, secrets and volumes, and
 removes them at the end. Set `KEEP=1` to keep them. Postgres gets Backend's real schema from Backend's migrations at
-a pinned commit (`BACKEND_REF`, default `7a20852`, #146), and Backend's own `retention_permissions.sql`. Backend's own
+a pinned commit (`BACKEND_REF`, default `7a20852`, #146), and Backend's own `retention_permissions.sql`, run by
+`package-retention-backend-grant` as a deployment would (twice, to show it's idempotent, and once more without the
+function, to show it skips). It also runs the job with a longer grace and with invalid grace settings. Backend's own
 `mark_pending_deletion` marks the packages, run from the migrate image. The fixture ([stack_fixture.py](stack_fixture.py))
 seeds the tables and the buckets as Backend would, and writes ledger events with `If-None-Match`. It also makes the
 marks Backend's code doesn't make yet (takedowns, and marks the rule must refuse), and moves `pending_deletion_at` back
@@ -190,7 +229,7 @@ past the grace period. The checks are listed at the top of the script. Results g
   `pending_deletion`, and the job deletes nothing.
 - **One skill's NULL metadata stops all marking.** `mark_pending_deletion` raises for the whole database if any
   version's `retention_successful` or `retention_in_use` is NULL. The job holds only that skill.
-- **Who runs Backend's grant.** `retention_permissions.sql` isn't part of Backend's migrations, and it has to run after
-  `package-retention-db-init` creates the role. Today it's a manual step (above).
+- **Backend's TTL and the job's are two settings.** If Backend raises `DOWNLOAD_TTL_SECONDS`, raise
+  `PACKAGE_RETENTION_PRESIGN_TTL_SECONDS` with it. Nothing checks that they match.
 - **Backups keep deleted packages** until the backups expire. After a restore of the bucket alone, the rows say
   `deleted`, and the job keeps those objects (`object_of_deleted_row`). Deleting them again needs a new mark.

@@ -1,6 +1,7 @@
 # Package retention (DevOps): deletes old and taken-down skill packages from skillforge-packages. An overlay on
 # compose.yaml (which it does not change). From the repo root, after `bash devops/package-retention/package-retention.sh
-# secrets` once, with Backend's tables migrated (`migrate`, profile api or worker):
+# secrets` once, with Backend's tables migrated (`migrate`, profile api or worker) and Backend's source where migrate
+# builds it from (SKILLFORGE_BACKEND_SRC, default ./backend):
 #
 #   docker compose -f compose.yaml -f compose.package-retention.yaml --profile objectstore --profile package-retention up -d --build
 #
@@ -12,7 +13,11 @@
 #                               PACKAGE_RETENTION_APPLY=true. `unhealthy` after a run that did not exit 0.
 #   package-retention-db-init   one-shot: the job's database role, skillforge_package_retention (SELECT on the columns
 #                               it reads in Backend's tables, no table writes; it keeps Backend's EXECUTE grant on
-#                               report_package_deletion, which Backend's retention_permissions.sql gives, once, after).
+#                               report_package_deletion, which package-retention-backend-grant gives, after).
+#   package-retention-backend-grant
+#                               one-shot, after db-init: runs Backend's own backend/scripts/retention_permissions.sql
+#                               (EXECUTE on report_package_deletion) from SKILLFORGE_BACKEND_SRC. Idempotent; skips
+#                               (exit 0) while the function is not installed, as the job does.
 #   package-retention-s3-init   one-shot: the job's S3 identity (list and delete in skillforge-packages; list and get in
 #                               skillforge-ledger; nothing else).
 #
@@ -46,6 +51,12 @@ x-retention-env: &retention-env
   S3_REGION: us-east-1
   # More planned deletions than this: the run deletes nothing and exits 1 (a dry run shows the plan).
   PACKAGE_RETENTION_MAX_DELETES: ${PACKAGE_RETENTION_MAX_DELETES:-1000}
+  # The grace period: a package row must have been pending_deletion for the presigned links' TTL + this margin before
+  # its object is deleted (default 900 + 300 s = 20 minutes). The TTL must be at least Backend's DOWNLOAD_TTL_SECONDS
+  # (backend/app/services/package_storage.py). Whole seconds above 0, sum at least 900 (Backend's own 15 minutes) and
+  # at most 7 days: anything else and the job deletes nothing and exits 1, and the schedule does not start.
+  PACKAGE_RETENTION_PRESIGN_TTL_SECONDS: ${PACKAGE_RETENTION_PRESIGN_TTL_SECONDS:-900}
+  PACKAGE_RETENTION_GRACE_MARGIN_SECONDS: ${PACKAGE_RETENTION_GRACE_MARGIN_SECONDS:-300}
 
 x-retention: &retention
   <<: *hardening
@@ -104,6 +115,8 @@ services:
     depends_on:
       package-retention-db-init:
         condition: service_completed_successfully
+      package-retention-backend-grant:
+        condition: service_completed_successfully
       package-retention-s3-init:
         condition: service_completed_successfully
 
@@ -129,6 +142,32 @@ services:
       migrate:
         condition: service_completed_successfully
         required: false
+
+  # Backend's grant, after db-init has created the role it names. Its own SQL, as Backend wrote it: init/backend-grant.sh.
+  package-retention-backend-grant:
+    <<: *hardening
+    profiles: [package-retention]
+    image: pgvector/pgvector:0.8.6-pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
+    entrypoint: ["/bin/sh", "/retention-init/backend-grant.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: skillforge
+      PGDATABASE: skillforge
+      PGPASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+    volumes:
+      - ./devops/package-retention/init:/retention-init:ro
+      # Backend's source, the one migrate is built from (compose.yaml's `backend` context); only
+      # scripts/retention_permissions.sql is read. Not created when missing: compose stops with an error instead.
+      - type: bind
+        source: ${SKILLFORGE_BACKEND_SRC:-./backend}
+        target: /backend-src
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: "no"
+    depends_on:
+      package-retention-db-init:
+        condition: service_completed_successfully
 
   package-retention-s3-init:
     <<: *hardening
