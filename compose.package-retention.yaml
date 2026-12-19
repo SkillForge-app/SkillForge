@@ -10,8 +10,9 @@
 #                                 docker compose -f compose.yaml -f compose.package-retention.yaml run --rm package-retention run [--apply]
 #   package-retention-schedule  the same job once a day at PACKAGE_RETENTION_AT (05:00 UTC): a dry run unless
 #                               PACKAGE_RETENTION_APPLY=true. `unhealthy` after a run that did not exit 0.
-#   package-retention-db-init   one-shot: the job's database role, skillforge_package_retention (read-only, the columns
-#                               it reads in Backend's tables and nothing else).
+#   package-retention-db-init   one-shot: the job's database role, skillforge_package_retention (SELECT on the columns
+#                               it reads in Backend's tables, no table writes; it keeps Backend's EXECUTE grant on
+#                               report_package_deletion, which Backend's retention_permissions.sql gives, once, after).
 #   package-retention-s3-init   one-shot: the job's S3 identity (list and delete in skillforge-packages; list and get in
 #                               skillforge-ledger; nothing else).
 #

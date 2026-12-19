@@ -181,7 +181,11 @@ dc ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' | tr -d
 for service in api worker compile-worker web objectstore; do
   healthy "${service}" || fail "${service} is not healthy (docker compose logs ${service})"
 done
-dc logs --no-log-prefix worker 2> /dev/null | grep -q 'worker: LLM mode FAKE' \
+# Logs are read into a variable first and never piped into `grep -q`: grep -q stops at the first
+# match, docker compose logs then dies of SIGPIPE, and pipefail turns that into a failed check even
+# though the line is there (a flake, seen 15 Dec 2026). The same for the worker-log check in step 2.
+worker_log="$(dc logs --no-log-prefix worker 2> /dev/null)" || fail "could not read the worker's log"
+grep -qF 'worker: LLM mode FAKE' <<< "${worker_log}" \
   || fail "the worker is not in fake LLM mode: this check never calls a model"
 [ "$(dc exec -T compile-worker printenv PACKAGE_STORAGE_ENABLED < /dev/null | tr -d '\r')" = true ] \
   || fail "PACKAGE_STORAGE_ENABLED is not true in compile-worker"
@@ -214,8 +218,9 @@ wait_for 120 "design run ${DESIGN} completed" design_is "${DESIGN}" completed
 get "/api/v1/design-runs/${DESIGN}" > "${WORK}/design.json"
 SPEC="$(field spec_version_id < "${WORK}/design.json")"
 [ -n "${SPEC}" ] || fail "the completed design run has no spec version"
-dc logs --no-log-prefix worker | tr -d '\r' | grep -F "('${DESIGN}')" | cut -c1-160
-dc logs --no-log-prefix worker | grep -qF "Successfully completed backend.app.services.design_runs.execute_start_job('${DESIGN}')" \
+worker_log="$(dc logs --no-log-prefix worker | tr -d '\r')" || fail "could not read the worker's log"
+grep -F "('${DESIGN}')" <<< "${worker_log}" | cut -c1-160 || true
+grep -qF "Successfully completed backend.app.services.design_runs.execute_start_job('${DESIGN}')" <<< "${worker_log}" \
   || fail "the worker's log does not show the job"
 pass "design run ${DESIGN} completed by the RQ worker: spec version ${SPEC} (v$(field version_number < "${WORK}/design.json"))"
 

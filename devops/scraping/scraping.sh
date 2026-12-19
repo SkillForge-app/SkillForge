@@ -296,7 +296,12 @@ cmd_check() {
     log "  monitoring checks: FAILED (${OUT}/schedule-checks.log)"
     failures=$((failures + 1))
   fi
-  if compose logs --no-color --no-log-prefix crawler-schedule 2>&1 | grep '"what": "waiting"' | grep -q '"job": "retention"'; then
+  # The log is read into a variable, never piped into `grep -q`: grep -q stops at the first match,
+  # the writer dies of SIGPIPE, and pipefail made that a false FAILED.
+  local schedule_log waiting_lines
+  schedule_log="$(compose logs --no-color --no-log-prefix crawler-schedule 2>&1)" || true  # keeps what was read if logs exits non-zero
+  waiting_lines="$(grep -F '"what": "waiting"' <<< "${schedule_log}")" || true  # no line: empty
+  if grep -qF '"job": "retention"' <<< "${waiting_lines}"; then
     log "  crawler-schedule is waiting for its next run: ok"
   else
     log "  crawler-schedule logged no 'waiting' line: FAILED"
