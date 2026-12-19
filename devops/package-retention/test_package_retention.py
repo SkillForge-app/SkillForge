@@ -5,11 +5,15 @@
 The throwaway-stack test (real SeaweedFS, real Backend schema) is test-stack.sh.
 """
 
+import contextlib
+import dataclasses
 import json
 import sys
+import types
 import unittest
 import unittest.mock
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -19,6 +23,7 @@ import package_retention as pr  # noqa: E402
 A = "3f2b9c1e-8a4d-4e6f-9b2a-7c5d1e0f4a6b"
 B = "0b5e6a52-1d4f-4c1b-8f3e-2a9d7c6b5e41"
 EVENT = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
+NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 
 
 def key(skill: str, version: int, platform: str = "claude_code") -> str:
@@ -26,9 +31,20 @@ def key(skill: str, version: int, platform: str = "claude_code") -> str:
 
 
 def record(
-    skill: str, versions: dict[int, tuple], platforms=("claude_code", "codex"), taken_down=False, status="active"
+    skill: str,
+    versions: dict[int, tuple],
+    platforms=("claude_code", "codex"),
+    taken_down=False,
+    status="active",
+    hold=False,
+    takedown_due=None,
 ) -> pr.SkillRecord:
-    rec = pr.SkillRecord(taken_down=taken_down)
+    """A skill as read from Backend's tables. A takedown is past its 30 days unless takedown_due=False."""
+    rec = pr.SkillRecord(
+        taken_down=taken_down,
+        takedown_due=taken_down if takedown_due is None else takedown_due,
+        retention_hold=hold,
+    )
     for v, (ok, used) in versions.items():
         rec.versions[v] = pr.Version(ok, used)
         for p in platforms:
@@ -55,43 +71,49 @@ def ok(n: int, in_use=()) -> dict[int, tuple]:
     return {v: (True, v in in_use) for v in range(1, n + 1)}
 
 
-def takedown(skill: str) -> dict[str, pr.Takedown]:
-    return {skill: pr.Takedown(EVENT, skill, f"ledger/2026/12/{EVENT}.json")}
+def takedown(skill: str, days_ago: int = 45) -> dict[str, pr.Takedown]:
+    """A ledger takedown event, by default older than the 30 days."""
+    when = NOW - timedelta(days=days_ago)
+    return {skill: pr.Takedown(EVENT, skill, f"ledger/{when:%Y/%m}/{EVENT}.json", when)}
+
+
+def plan(objs, takedowns, db) -> pr.Plan:
+    return pr.plan(objs, takedowns, db, now=NOW)
 
 
 class Retention(unittest.TestCase):
     def test_five_versions_delete_nothing(self):
-        p = pr.plan(objects(A, range(1, 6)), {}, {A: record(A, ok(5))})
+        p = plan(objects(A, range(1, 6)), {}, {A: record(A, ok(5))})
         self.assertEqual(p.rule, {})
         self.assertEqual(p.held, [])
 
     def test_version_6_removes_version_1_on_every_platform(self):
-        p = pr.plan(objects(A, range(1, 7)), {}, {A: record(A, ok(6))})
+        p = plan(objects(A, range(1, 7)), {}, {A: record(A, ok(6))})
         self.assertEqual(p.rule, {key(A, 1): "retention", key(A, 1, "codex"): "retention"})
 
     def test_versions_are_numbers_not_text(self):
-        p = pr.plan(objects(A, range(1, 11)), {}, {A: record(A, ok(10))})
+        p = plan(objects(A, range(1, 11)), {}, {A: record(A, ok(10))})
         self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [1, 2, 3, 4, 5])
 
     def test_a_version_in_use_is_kept(self):
-        p = pr.plan(objects(A, range(1, 8)), {}, {A: record(A, ok(7, in_use={1}))})
+        p = plan(objects(A, range(1, 8)), {}, {A: record(A, ok(7, in_use={1}))})
         self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [2])
 
     def test_an_unsuccessful_version_is_neither_counted_nor_deleted(self):
         versions = ok(7)
         versions[7] = (False, False)
-        p = pr.plan(objects(A, range(1, 8)), {}, {A: record(A, versions)})
+        p = plan(objects(A, range(1, 8)), {}, {A: record(A, versions)})
         # successful: 1..6, the 5 highest are 2..6 -> 1 goes; 7 (failed) stays.
         self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [1])
 
     def test_skills_are_independent(self):
-        p = pr.plan(objects(A, range(1, 7)) + objects(B, range(1, 6)), {}, {A: record(A, ok(6)), B: record(B, ok(5))})
+        p = plan(objects(A, range(1, 7)) + objects(B, range(1, 6)), {}, {A: record(A, ok(6)), B: record(B, ok(5))})
         self.assertTrue(all(k.startswith(A) for k in p.rule))
 
     def test_incomplete_metadata_holds_that_skill_only(self):
         versions = ok(7)
         versions[3] = (None, False)
-        p = pr.plan(
+        p = plan(
             objects(A, range(1, 8)) + objects(B, range(1, 7)), {}, {A: record(A, versions), B: record(B, ok(6))}
         )
         self.assertEqual([h["reason"] for h in p.held], ["retention_metadata_incomplete"])
@@ -100,42 +122,42 @@ class Retention(unittest.TestCase):
     def test_in_use_unknown_holds(self):
         versions = ok(7)
         versions[1] = (True, None)
-        p = pr.plan(objects(A, range(1, 8)), {}, {A: record(A, versions)})
+        p = plan(objects(A, range(1, 8)), {}, {A: record(A, versions)})
         self.assertEqual(p.rule, {})
         self.assertEqual(p.held[0]["versions"], [1])
 
     def test_a_storage_key_that_is_not_the_final_key_holds(self):
         rec = record(A, ok(6))
         rec.packages[0] = pr.PackageRow(1, "claude_code", "some/other/key/package.zip", "active")
-        p = pr.plan(objects(A, range(1, 7)), {}, {A: rec})
+        p = plan(objects(A, range(1, 7)), {}, {A: rec})
         self.assertEqual(p.rule, {})
         self.assertEqual(p.held[0]["reason"], "package_row_not_understood")
 
     def test_another_platform_keeps_its_version_whole(self):
         rec = record(A, ok(7))
         rec.packages.append(pr.PackageRow(1, "chatgpt", key(A, 1, "chatgpt"), "active"))
-        p = pr.plan(objects(A, range(1, 8)) + [key(A, 1, "chatgpt")], {}, {A: rec})
+        p = plan(objects(A, range(1, 8)) + [key(A, 1, "chatgpt")], {}, {A: rec})
         self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [2])
         self.assertNotIn(key(A, 1, "chatgpt"), p.rule)
 
     def test_an_object_on_another_platform_without_a_row_keeps_its_version(self):
-        p = pr.plan(objects(A, range(1, 7)) + [key(A, 1, "generic")], {}, {A: record(A, ok(6))})
+        p = plan(objects(A, range(1, 7)) + [key(A, 1, "generic")], {}, {A: record(A, ok(6))})
         self.assertEqual(p.rule, {})
 
     def test_the_rule_ignores_deletion_status(self):
         # It checks Backend's marks, so a version Backend marked must still be one the rule removes.
         rec = mark(record(A, ok(6)), {1})
-        p = pr.plan(objects(A, range(1, 7)), {}, {A: rec})
+        p = plan(objects(A, range(1, 7)), {}, {A: rec})
         self.assertEqual(p.rule, {key(A, 1): "retention", key(A, 1, "codex"): "retention"})
 
     def test_objects_without_database_rows_are_kept(self):
-        p = pr.plan(objects(A, range(1, 9)), {}, {A: record(A, ok(6))})
+        p = plan(objects(A, range(1, 9)), {}, {A: record(A, ok(6))})
         self.assertEqual(sorted({int(k.split("/")[1]) for k in p.rule}), [1])
         self.assertEqual(p.notes[0]["reason"], "versions_without_database_row")
         self.assertEqual(p.notes[0]["versions"], [7, 8])
 
     def test_a_skill_unknown_to_the_database_is_kept(self):
-        p = pr.plan(objects(A, range(1, 9)), {}, {})
+        p = plan(objects(A, range(1, 9)), {}, {})
         self.assertEqual(p.rule, {})
         self.assertEqual(p.notes[0]["reason"], "no_database_record")
 
@@ -149,7 +171,7 @@ class Retention(unittest.TestCase):
             # Backend's provisional compile key: <project_id>/<compilation_id>/<checksum>/package.zip
             f"{B}/{A}/{'a' * 64}/package.zip",
         ]
-        p = pr.plan(
+        p = plan(
             odd + objects(A, range(1, 8)), takedown(B), {A: record(A, ok(7)), B: record(B, {}, taken_down=True)}
         )
         self.assertFalse(set(odd) & set(p.rule))
@@ -158,65 +180,65 @@ class Retention(unittest.TestCase):
 class Takedowns(unittest.TestCase):
     def test_a_takedown_removes_every_version_and_platform_even_in_use(self):
         rec = record(A, ok(3, in_use={3}), taken_down=True)
-        p = pr.plan(objects(A, range(1, 4)), takedown(A), {A: rec})
+        p = plan(objects(A, range(1, 4)), takedown(A), {A: rec})
         self.assertEqual(p.rule, {k: "takedown" for k in objects(A, range(1, 4))})
         self.assertEqual(p.held, [])
 
     def test_a_takedown_does_not_need_complete_metadata(self):
         rec = record(A, {1: (None, None), 2: (True, None)}, taken_down=True)
-        p = pr.plan(objects(A, [1, 2]), takedown(A), {A: rec})
+        p = plan(objects(A, [1, 2]), takedown(A), {A: rec})
         self.assertEqual(len(p.rule), 4)
 
     def test_a_ledger_takedown_the_database_lost_still_deletes_and_is_held(self):
-        p = pr.plan(objects(A, range(1, 4)), takedown(A), {A: record(A, ok(3))})
+        p = plan(objects(A, range(1, 4)), takedown(A), {A: record(A, ok(3))})
         self.assertEqual(len(p.rule), 6)
         self.assertEqual([h["reason"] for h in p.held], ["takedown_not_in_database"])
 
     def test_a_database_takedown_without_a_ledger_event_is_held_not_acted_on(self):
-        p = pr.plan(objects(A, range(1, 7)), {}, {A: record(A, ok(6), taken_down=True)})
+        p = plan(objects(A, range(1, 7)), {}, {A: record(A, ok(6), taken_down=True)})
         self.assertEqual([h["reason"] for h in p.held], ["takedown_without_ledger_event"])
         self.assertEqual(set(p.rule.values()), {"retention"})  # retention only: version 1
 
     def test_keys_a_takedown_cannot_delete_are_held(self):
         rec = record(A, ok(2), taken_down=True)
-        p = pr.plan(objects(A, [1, 2]) + [key(A, 2, "chatgpt")], takedown(A), {A: rec})
+        p = plan(objects(A, [1, 2]) + [key(A, 2, "chatgpt")], takedown(A), {A: rec})
         self.assertNotIn(key(A, 2, "chatgpt"), p.rule)
         self.assertEqual(p.held[0]["reason"], "takedown_left_other_keys")
 
 
 class BackendMarks(unittest.TestCase):
     def test_nothing_is_deleted_until_backend_marks_it(self):
-        p = pr.plan(objects(A, range(1, 7)), {}, {A: record(A, ok(6))})
+        p = plan(objects(A, range(1, 7)), {}, {A: record(A, ok(6))})
         self.assertEqual(p.deletes, {})
         self.assertEqual(p.waiting, {key(A, 1): "retention", key(A, 1, "codex"): "retention"})
 
     def test_marked_within_the_grace_period_waits(self):
-        p = pr.plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {1}, due=False)})
+        p = plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {1}, due=False)})
         self.assertEqual(p.deletes, {})
         self.assertEqual(len(p.waiting), 2)
 
     def test_marked_and_due_is_deleted_with_its_row_id(self):
-        p = pr.plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {1})})
+        p = plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {1})})
         self.assertEqual(p.deletes, {key(A, 1): "retention", key(A, 1, "codex"): "retention"})
         self.assertEqual(p.ids[key(A, 1)], f"id-{key(A, 1)}")
         self.assertEqual((p.waiting, p.held), ({}, []))
 
     def test_a_marked_version_the_rule_keeps_is_held_not_deleted(self):
         # Backend marked version 3, which is among the 5 highest: the rule keeps it.
-        p = pr.plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {3})})
+        p = plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {3})})
         self.assertNotIn(key(A, 3), p.deletes)
         self.assertEqual([h["reason"] for h in p.held], ["marked_but_rule_keeps"])
         self.assertEqual(p.held[0]["keys"], [key(A, 3), key(A, 3, "codex")])
 
     def test_a_marked_version_now_in_use_is_held(self):
-        p = pr.plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6, in_use={1})), {1})})
+        p = plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6, in_use={1})), {1})})
         self.assertEqual(p.deletes, {})
         self.assertEqual(p.held[0]["reason"], "marked_but_rule_keeps")
 
     def test_a_marked_skill_with_incomplete_metadata_is_held_not_deleted(self):
         versions = ok(7)
         versions[4] = (None, False)
-        p = pr.plan(objects(A, range(1, 8)), {}, {A: mark(record(A, versions), {1})})
+        p = plan(objects(A, range(1, 8)), {}, {A: mark(record(A, versions), {1})})
         self.assertEqual(p.deletes, {})
         self.assertEqual(
             sorted(h["reason"] for h in p.held), ["marked_but_rule_keeps", "retention_metadata_incomplete"]
@@ -225,57 +247,166 @@ class BackendMarks(unittest.TestCase):
     def test_a_marked_row_whose_object_is_gone_is_reported_absent(self):
         # An earlier run deleted the object, then could not report it.
         objs = [k for k in objects(A, range(1, 7)) if k != key(A, 1)]
-        p = pr.plan(objs, {}, {A: mark(record(A, ok(6)), {1})})
+        p = plan(objs, {}, {A: mark(record(A, ok(6)), {1})})
         self.assertEqual(p.deletes, {key(A, 1, "codex"): "retention"})
         self.assertEqual(p.absent, [key(A, 1)])
         self.assertEqual(p.ids[key(A, 1)], f"id-{key(A, 1)}")
 
     def test_a_skill_with_no_objects_left_still_reports_absent_rows(self):
-        p = pr.plan([], {}, {A: mark(record(A, ok(6)), {1})})
+        p = plan([], {}, {A: mark(record(A, ok(6)), {1})})
         self.assertEqual(p.absent, [key(A, 1), key(A, 1, "codex")])
 
     def test_a_row_with_a_wrong_storage_key_is_never_reported(self):
         rec = mark(record(A, ok(6)), {1})
         rec.packages[0] = pr.PackageRow(1, "claude_code", "x/1/claude_code/package.zip", "pending_deletion", "i", True)
-        p = pr.plan(objects(A, range(2, 7)), {}, {A: rec})
+        p = plan(objects(A, range(2, 7)), {}, {A: rec})
         self.assertNotIn("x/1/claude_code/package.zip", p.absent)
         self.assertEqual(p.held[0]["reason"], "package_row_not_understood")
 
     def test_a_marked_takedown_is_deleted_every_version(self):
         rec = mark(record(A, ok(3, in_use={3}), taken_down=True), {1, 2, 3})
-        p = pr.plan(objects(A, range(1, 4)), takedown(A), {A: rec})
+        p = plan(objects(A, range(1, 4)), takedown(A), {A: rec})
         self.assertEqual(p.deletes, {k: "takedown" for k in objects(A, range(1, 4))})
 
     def test_an_unmarked_takedown_waits(self):
-        p = pr.plan(objects(A, range(1, 4)), takedown(A), {A: record(A, ok(3), taken_down=True)})
+        p = plan(objects(A, range(1, 4)), takedown(A), {A: record(A, ok(3), taken_down=True)})
         self.assertEqual(p.deletes, {})
         self.assertEqual(set(p.waiting.values()), {"takedown"})
 
     def test_the_object_of_a_deleted_row_is_kept_and_noted(self):
-        p = pr.plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {1}, status="deleted")})
+        p = plan(objects(A, range(1, 7)), {}, {A: mark(record(A, ok(6)), {1}, status="deleted")})
         self.assertNotIn(key(A, 1), p.deletes)
         self.assertEqual(p.notes[0]["reason"], "object_of_deleted_row")
 
 
-class Recheck(unittest.TestCase):
-    def test_only_keys_both_plans_agree_on(self):
-        ids = {"a": "1", "b": "2", "c": "3", "d": "4"}
-        first = pr.Plan(deletes={"a": "retention", "b": "retention", "c": "takedown", "d": "retention"}, ids=ids)
-        second = pr.Plan(deletes={"a": "retention", "c": "retention", "d": "retention"}, ids=ids | {"d": "other"})
-        keep, absent, dropped = pr.recheck(first, second)
-        self.assertEqual(keep, {"a": "retention"})
-        self.assertEqual(dropped, ["b", "c", "d"])
+class Holds(unittest.TestCase):
+    def test_a_held_skill_loses_nothing_even_rows_marked_before_the_hold(self):
+        rec = mark(record(A, ok(7), hold=True), {1, 2})
+        objs = [k for k in objects(A, range(1, 8)) if k != key(A, 2)]  # A v2 claude_code already gone
+        p = plan(objs, {}, {A: rec})
+        self.assertEqual((p.rule, p.deletes, p.absent, p.waiting, p.held), ({}, {}, [], {}, []))
+        self.assertEqual(p.protected, {A: "retention_hold"})
+        note = next(n for n in p.notes if n["reason"] == "retention_hold")
+        self.assertEqual(note["skipped_marked"], sorted([key(A, 1), key(A, 1, "codex"), key(A, 2), key(A, 2, "codex")]))
 
-    def test_absent_keys_must_be_absent_in_both(self):
-        first = pr.Plan(absent=["a", "b"], ids={"a": "1", "b": "2"})
-        second = pr.Plan(absent=["a"], ids={"a": "1"})
-        self.assertEqual(pr.recheck(first, second)[1:], (["a"], ["b"]))
+    def test_a_held_skill_with_no_object_left_reports_nothing(self):
+        # Every object gone (an earlier run deleted them, then could not report): rows only, and a hold.
+        p = plan([], {}, {A: mark(record(A, ok(6), hold=True), {1})})
+        self.assertEqual((p.absent, p.deletes), ([], {}))
+        self.assertEqual(p.protected, {A: "retention_hold"})
+        # The same without the hold is reported absent, as before.
+        self.assertEqual(plan([], {}, {A: mark(record(A, ok(6)), {1})}).absent, [key(A, 1), key(A, 1, "codex")])
 
-    def test_a_version_put_in_use_between_the_reads_is_not_deleted(self):
-        objs = objects(A, range(1, 7))
-        first = pr.plan(objs, {}, {A: mark(record(A, ok(6)), {1})})
-        second = pr.plan(objs, {}, {A: mark(record(A, ok(6, in_use={1})), {1})})
-        self.assertEqual(pr.recheck(first, second)[0], {})
+    def test_a_takedown_in_its_30_days_with_no_object_left_reports_nothing(self):
+        rec = mark(record(A, ok(6), taken_down=True, takedown_due=False), {1})
+        self.assertEqual(plan([], {}, {A: rec}).absent, [])
+
+    def test_a_hold_wins_over_a_takedown_past_its_30_days(self):
+        rec = mark(record(A, ok(3), taken_down=True, hold=True), {1, 2, 3})
+        p = plan(objects(A, range(1, 4)), takedown(A), {A: rec})
+        self.assertEqual((p.rule, p.deletes, p.held), ({}, {}, []))
+        self.assertEqual(p.protected, {A: "retention_hold"})
+
+    def test_a_hold_on_one_skill_does_not_stop_another(self):
+        db = {A: mark(record(A, ok(6), hold=True), {1}), B: mark(record(B, ok(6)), {1})}
+        p = plan(objects(A, range(1, 7)) + objects(B, range(1, 7)), {}, db)
+        self.assertEqual(p.deletes, {key(B, 1): "retention", key(B, 1, "codex"): "retention"})
+
+    def test_a_ledger_takedown_the_database_lost_is_still_held_for_a_human_under_a_hold(self):
+        p = plan(objects(A, range(1, 4)), takedown(A), {A: record(A, ok(3), hold=True)})
+        self.assertEqual([h["reason"] for h in p.held], ["takedown_not_in_database"])
+        self.assertEqual(p.rule, {})
+
+
+class TakedownPeriod(unittest.TestCase):
+    def test_within_30_days_by_the_database_nothing_goes(self):
+        rec = mark(record(A, ok(3), taken_down=True, takedown_due=False), {1, 2, 3})
+        p = plan(objects(A, range(1, 4)), takedown(A), {A: rec})
+        self.assertEqual((p.rule, p.deletes, p.waiting, p.held), ({}, {}, {}, []))
+        self.assertEqual(p.protected, {A: "takedown_retention_period"})
+
+    def test_within_30_days_by_the_ledger_nothing_goes(self):
+        # The later of the two times counts: the database says 30 days, the ledger's event is 29 days old.
+        rec = mark(record(A, ok(3), taken_down=True), {1, 2, 3})
+        p = plan(objects(A, range(1, 4)), takedown(A, days_ago=29), {A: rec})
+        self.assertEqual(p.deletes, {})
+        self.assertEqual(p.protected, {A: "takedown_retention_period"})
+
+    def test_exactly_30_days_by_the_ledger_goes(self):
+        rec = mark(record(A, ok(3), taken_down=True), {1, 2, 3})
+        p = plan(objects(A, range(1, 4)), takedown(A, days_ago=30), {A: rec})
+        self.assertEqual(p.deletes, {k: "takedown" for k in objects(A, range(1, 4))})
+
+    def test_a_retention_mark_made_before_the_takedown_waits_out_the_30_days(self):
+        # Backend marked version 1 for retention; then the skill was taken down. Not deleted, and not held: a note.
+        rec = mark(record(A, ok(6), taken_down=True, takedown_due=False), {1})
+        p = plan(objects(A, range(1, 7)), takedown(A, days_ago=1), {A: rec})
+        self.assertEqual((p.deletes, p.held), ({}, []))
+        note = next(n for n in p.notes if n["reason"] == "takedown_retention_period")
+        self.assertEqual(note["skipped_marked"], [key(A, 1), key(A, 1, "codex")])
+
+    def test_a_ledger_only_takedown_counts_its_30_days_from_the_ledger(self):
+        p = plan(objects(A, range(1, 4)), takedown(A, days_ago=2), {A: record(A, ok(3))})
+        self.assertEqual(p.rule, {})
+        self.assertEqual([h["reason"] for h in p.held], ["takedown_not_in_database"])
+        self.assertEqual(p.protected, {A: "takedown_retention_period"})
+
+    def test_a_database_takedown_without_a_ledger_event_in_its_30_days_keeps_everything(self):
+        rec = mark(record(A, ok(6), taken_down=True, takedown_due=False), {1})
+        p = plan(objects(A, range(1, 7)), {}, {A: rec})
+        self.assertEqual((p.rule, p.deletes), ({}, {}))
+        self.assertEqual([h["reason"] for h in p.held], ["takedown_without_ledger_event"])
+        self.assertEqual(p.protected, {A: "takedown_retention_period"})
+
+    def test_the_latest_ledger_event_sets_the_time(self):
+        def body(event_id, created):
+            return json.dumps(
+                {
+                    "schema_version": 1,
+                    "event_id": event_id,
+                    "action": "takedown",
+                    "skill_id": A,
+                    "created_at": created,
+                }
+            ).encode()
+
+        old, new = str(uuid.UUID(int=1)), str(uuid.UUID(int=2))
+        files = {
+            f"ledger/2026/10/{old}.json": body(old, "2026-10-01T00:00:00Z"),
+            f"ledger/2026/12/{new}.json": body(new, "2026-12-10T00:00:00Z"),
+        }
+        s3 = types.SimpleNamespace(
+            get_object=lambda Bucket, Key: {"Body": types.SimpleNamespace(read=lambda n: files[Key])}  # noqa: N803
+        )
+        with unittest.mock.patch.object(pr, "list_keys", lambda _s3, _bucket: list(files)):
+            event = pr.read_takedowns(s3)[A]
+        self.assertEqual(event.key, f"ledger/2026/10/{old}.json")  # the first is reported
+        self.assertEqual(event.created_at, datetime(2026, 12, 10, tzinfo=UTC))  # the last one counts
+
+
+class Load(unittest.TestCase):
+    def test_columns_map_to_the_record_and_one_skill_is_filtered(self):
+        seen = []
+
+        class Cur:
+            def execute(self, sql, args):
+                seen.append((sql, args))
+                if "FROM skills" in sql:
+                    return [(A, True, False, True)]
+                if "FROM skill_versions" in sql and "JOIN" not in sql:
+                    return [(A, 1, True, None)]
+                return [(A, 1, "codex", key(A, 1, "codex"), "pending_deletion", "p1", True)]
+
+        db = pr.load(Cur(), 1200, A)
+        rec = db[A]
+        self.assertEqual((rec.taken_down, rec.takedown_due, rec.retention_hold), (True, False, True))
+        self.assertEqual(rec.versions, {1: pr.Version(True, None)})
+        self.assertEqual(rec.packages[0].package_id, "p1")
+        self.assertTrue(all("%(skill)s" in sql for sql, _ in seen))
+        self.assertEqual(seen[0][1], {"grace": 1200, "takedown_days": 30, "skill": A})
+
+    def test_a_null_hold_counts_as_a_hold(self):
+        self.assertIn("coalesce(retention_hold, true)", pr.SQL_SKILLS)
 
 
 class FakeS3:
@@ -293,87 +424,259 @@ class FakeS3:
         return {"Contents": [{"Key": k} for k in sorted(self.keys) if k.startswith(Prefix)]}
 
 
-class FakeReporter:
-    def __init__(self, broken=0, refuse=()):
-        self.calls, self.broken, self.refuse = [], broken, set(refuse)
+class FakeDatabase:
+    """As LockedDatabase over Backend's tables (`db`, shared between runs): locked() is Backend's lock (on_lock runs
+    first, as a transaction that committed before the lock was granted), load_skill re-reads, report is the function
+    (it moves the row as Backend's does)."""
+
+    class Retryable(Exception):
+        pass
+
+    def __init__(self, db, refuse=(), broken=0, broken_load=0, on_lock=None):
+        self.db, self.refuse, self.broken, self.broken_load, self.on_lock = db, set(refuse), broken, broken_load, on_lock
+        self.retryable = (FakeDatabase.Retryable,)
+        self.calls, self.locks, self.in_lock, self.closed = [], 0, False, 0
+
+    @contextlib.contextmanager
+    def locked(self):
+        self.locks += 1
+        if self.on_lock:
+            self.on_lock(self.db)
+        self.in_lock = True
+        try:
+            yield self
+        finally:
+            self.in_lock = False
+
+    def load_skill(self, skill):
+        assert self.in_lock, "re-read outside the lock"
+        if self.broken_load:
+            self.broken_load -= 1
+            raise self.Retryable("server closed the connection")
+        return {skill: self.db[skill]} if skill in self.db else {}
 
     def report(self, package_id, attempt_id, result):
+        assert self.in_lock, "reported outside the lock"
         self.calls.append((package_id, attempt_id, result))
+        if self.broken:
+            self.broken -= 1
+            raise self.Retryable("server closed the connection")
         if package_id in self.refuse:
             raise RuntimeError("Package is not pending deletion\nCONTEXT: ...")
-        return "deleted" if result == "deleted" else "pending_deletion"
+        status = "deleted" if result == "deleted" else "pending_deletion"
+        for rec in self.db.values():
+            rec.packages = [
+                dataclasses.replace(p, status=status, due=status == "pending_deletion")
+                if p.package_id == package_id
+                else p
+                for p in rec.packages
+            ]
+        return status
+
+    def close(self):
+        self.closed += 1
 
 
-class DeleteAndReport(unittest.TestCase):
+class Locked(unittest.TestCase):
+    """The deletion pass: each key re-checked, deleted and reported under Backend's lock."""
+
     def setUp(self):
-        patcher = unittest.mock.patch.object(pr, "log", lambda *a, **k: None)
+        self.lines = []
+        patchers = [
+            unittest.mock.patch.object(pr, "log", lambda what, **f: self.lines.append({"what": what, **f})),
+            unittest.mock.patch.object(pr.time, "sleep"),
+        ]
+        for p in patchers:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def go(self, db, objs, database=None, s3=None, takedowns=None):
+        first = pr.plan(objs, takedowns or {}, db)
+        s3 = s3 or FakeS3(objs)
+        database = database or FakeDatabase(db)
+        out = pr.delete_and_report(s3, database, first, first.deletes, first.absent, objs, takedowns or {})
+        return out, s3, database
+
+    def whats(self, what):
+        return [line for line in self.lines if line["what"] == what]
+
+    def test_each_key_takes_the_lock_and_is_reported_under_it(self):
+        out, s3, database = self.go({A: mark(record(A, ok(6)), {1})}, objects(A, range(1, 7)))
+        self.assertEqual(sorted(s3.deleted), [key(A, 1), key(A, 1, "codex")])
+        self.assertEqual((database.locks, out["deleted"], out["reported"], out["problems"]), (2, 2, 2, []))
+        self.assertEqual([c[2] for c in database.calls], ["deleted", "deleted"])
+        self.assertEqual(len({c[1] for c in database.calls}), 2)
+        for call in database.calls:
+            self.assertEqual(str(uuid.UUID(call[1])), call[1])
+
+    def test_a_hold_set_after_the_plan_skips_every_key_and_reports_nothing(self):
+        db = {A: mark(record(A, ok(6)), {1})}
+        first = pr.plan(objects(A, range(1, 7)), {}, db)
+
+        def set_hold(tables):
+            tables[A].retention_hold = True
+
+        database, s3 = FakeDatabase(db, on_lock=set_hold), FakeS3(objects(A, range(1, 7)))
+        out = pr.delete_and_report(s3, database, first, first.deletes, first.absent, objects(A, range(1, 7)), {})
+        self.assertEqual((s3.deleted, database.calls, out["skipped_on_recheck"]), ([], [], 2))
+        self.assertEqual({line["why"] for line in self.whats("skipped_on_recheck")}, {"retention_hold"})
+
+    def test_a_hold_also_skips_the_report_of_an_object_already_gone(self):
+        db = {A: mark(record(A, ok(6)), {1})}
+        objs = [k for k in objects(A, range(1, 7)) if k != key(A, 1)]
+        first = pr.plan(objs, {}, db)
+        self.assertEqual(first.absent, [key(A, 1)])
+        database = FakeDatabase(db, on_lock=lambda tables: setattr(tables[A], "retention_hold", True))
+        out = pr.delete_and_report(FakeS3(objs), database, first, first.deletes, first.absent, objs, {})
+        self.assertEqual((database.calls, out["reported"], out["skipped_on_recheck"]), ([], 0, 2))
+
+    def test_two_runs_racing_on_the_lock_one_deletes_one_skips(self):
+        db = {A: mark(record(A, ok(6)), {1})}
+        objs = objects(A, range(1, 7))
+        s3 = FakeS3(objs)
+        # Both planned before either took the lock.
+        first, second = pr.plan(objs, {}, db), pr.plan(objs, {}, db)
+        database = FakeDatabase(db)
+        one = pr.delete_and_report(s3, database, first, first.deletes, first.absent, objs, {})
+        two = pr.delete_and_report(s3, database, second, second.deletes, second.absent, objs, {})
+        self.assertEqual((one["deleted"], one["reported"], one["skipped_on_recheck"]), (2, 2, 0))
+        self.assertEqual((two["deleted"], two["reported"], two["skipped_on_recheck"], two["problems"]), (0, 0, 2, []))
+        self.assertEqual(len(database.calls), 2)  # one attempt per row
+        self.assertEqual({line["why"] for line in self.whats("skipped_on_recheck")}, {"now_deleted"})
+
+    def test_a_version_put_in_use_after_the_plan_is_skipped(self):
+        db = {A: mark(record(A, ok(6)), {1})}
+        objs = objects(A, range(1, 7))
+        first = pr.plan(objs, {}, db)
+
+        def in_use(tables):
+            tables[A].versions[1] = pr.Version(True, True)
+
+        database = FakeDatabase(db, on_lock=in_use)
+        out = pr.delete_and_report(FakeS3(objs), database, first, first.deletes, first.absent, objs, {})
+        self.assertEqual((out["deleted"], out["skipped_on_recheck"]), (0, 2))
+        self.assertEqual({line["why"] for line in self.whats("skipped_on_recheck")}, {"rule_keeps"})
+
+    def test_a_takedown_reversed_after_the_plan_is_skipped(self):
+        db = {A: mark(record(A, ok(3, in_use={3}), taken_down=True), {1, 2, 3})}
+        objs = objects(A, range(1, 4))
+        first = pr.plan(objs, takedown(A), db)
+        self.assertEqual(len(first.deletes), 6)
+        database = FakeDatabase(db, on_lock=lambda tables: setattr(tables[A], "takedown_due", False))
+        out = pr.delete_and_report(FakeS3(objs), database, first, first.deletes, first.absent, objs, takedown(A))
+        self.assertEqual((out["deleted"], out["skipped_on_recheck"]), (0, 6))
+
+    def test_a_broken_connection_after_the_delete_resends_the_same_attempt_id(self):
+        db = {A: mark(record(A, ok(6), platforms=("claude_code",)), {1})}
+        objs = [key(A, v) for v in range(1, 7)]
+        out, s3, database = self.go(db, objs, database=FakeDatabase(db, broken=1))
+        self.assertEqual(s3.deleted, [key(A, 1)])  # deleted once
+        self.assertEqual(len(database.calls), 2)
+        self.assertEqual(database.calls[0], database.calls[1])  # the same package, attempt_id and result
+        self.assertEqual((database.locks, out["reported"], out["problems"]), (2, 1, []))
+
+    def test_a_broken_connection_before_the_delete_starts_the_key_over(self):
+        db = {A: mark(record(A, ok(6), platforms=("claude_code",)), {1})}
+        objs = [key(A, v) for v in range(1, 7)]
+        out, s3, database = self.go(db, objs, database=FakeDatabase(db, broken_load=1))
+        self.assertEqual((s3.deleted, out["reported"], database.locks), ([key(A, 1)], 1, 2))
+
+    def test_a_connection_that_stays_broken_is_a_problem_and_the_row_stays_pending(self):
+        db = {A: mark(record(A, ok(6), platforms=("claude_code",)), {1})}
+        objs = [key(A, v) for v in range(1, 7)]
+        out, _s3, database = self.go(db, objs, database=FakeDatabase(db, broken=pr.REPORT_TRIES))
+        self.assertEqual((out["deleted"], out["reported"], out["problems"]), (1, 0, [key(A, 1)]))
+        self.assertEqual(len({c[1] for c in database.calls}), 1)
+        self.assertEqual(len(self.whats("report_failed")), 1)
+
+    def test_a_failed_delete_is_reported_failed(self):
+        db = {A: mark(record(A, ok(6)), {1})}
+        objs = objects(A, range(1, 7))
+        out, s3, database = self.go(db, objs, s3=FakeS3(objs, fail={key(A, 1)}))
+        self.assertEqual(sorted((c[0], c[2]) for c in database.calls), [
+            (f"id-{key(A, 1)}", "failed"), (f"id-{key(A, 1, 'codex')}", "deleted")
+        ])
+        self.assertEqual((out["deleted"], out["failed"], out["problems"]), (1, 1, [key(A, 1)]))
+
+    def test_a_refused_report_is_a_problem_and_the_rest_go_on(self):
+        db = {A: mark(record(A, ok(6)), {1})}
+        objs = objects(A, range(1, 7))
+        out, _s3, _db = self.go(db, objs, database=FakeDatabase(db, refuse={f"id-{key(A, 1)}"}))
+        self.assertEqual((out["deleted"], out["reported"], out["problems"]), (2, 1, [key(A, 1)]))
+
+    def test_an_absent_key_that_came_back_is_not_reported(self):
+        db = {A: mark(record(A, ok(6)), {1})}
+        objs = [k for k in objects(A, range(1, 7)) if k != key(A, 1)]
+        first = pr.plan(objs, {}, db)
+        database = FakeDatabase(db)
+        out = pr.delete_and_report(FakeS3(objs + [key(A, 1)]), database, first, {}, first.absent, objs, {})
+        self.assertEqual((database.calls, out["problems"]), ([], [key(A, 1)]))
+
+
+class Mark(unittest.TestCase):
+    def setUp(self):
+        self.lines = []
+        patcher = unittest.mock.patch.object(pr, "log", lambda what, **f: self.lines.append({"what": what, **f}))
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_each_attempt_is_reported_with_its_own_attempt_id(self):
-        s3 = FakeS3(["k1", "k2", "k3"], fail={"k2"})
-        rep = FakeReporter()
-        out = pr.delete_and_report(
-            s3, rep, {"k1": "retention", "k2": "retention"}, ["k9"], {"k1": "i1", "k2": "i2", "k9": "i9"}
-        )
-        self.assertEqual([(c[0], c[2]) for c in rep.calls], [("i1", "deleted"), ("i2", "failed"), ("i9", "deleted")])
-        self.assertEqual(len({c[1] for c in rep.calls}), 3)
-        for call in rep.calls:
-            self.assertEqual(str(uuid.UUID(call[1])), call[1])
-        self.assertEqual((out["deleted"], out["failed"], out["reported"]), (1, 1, 3))
-        self.assertEqual(out["problems"], ["k2"])
-        self.assertEqual(s3.keys, {"k2", "k3"})  # k3 was not planned: untouched
+    def mark(self, module=True, exists=True, granted=True, before=(), after=(), worker_exit=0, env=None):
+        ran = []
 
-    def test_a_refused_report_is_a_problem_and_the_rest_go_on(self):
-        rep = FakeReporter(refuse={"i1"})
-        out = pr.delete_and_report(
-            FakeS3(["k1", "k2"]), rep, {"k1": "retention", "k2": "retention"}, [], {"k1": "i1", "k2": "i2"}
-        )
-        self.assertEqual((out["deleted"], out["reported"], out["problems"]), (2, 1, ["k1"]))
+        def run(argv, check):
+            ran.append(argv)
+            return types.SimpleNamespace(returncode=worker_exit)
 
-    def test_an_absent_key_that_came_back_is_not_reported(self):
-        rep = FakeReporter()
-        out = pr.delete_and_report(FakeS3(["k9"]), rep, {}, ["k9"], {"k9": "i9"})
-        self.assertEqual((rep.calls, out["problems"]), ([], ["k9"]))
-
-
-class Reporter(unittest.TestCase):
-    def test_a_broken_connection_resends_the_same_attempt_id(self):
-        import types
-
-        sent = []
-
-        class Conn:
-            def __init__(self, fail):
-                self.fail = fail
-
-            def transaction(self):
-                import contextlib
-
-                return contextlib.nullcontext()
-
-            def execute(self, sql, args):
-                sent.append(args)
-                if self.fail:
-                    raise FakeOperationalError("server closed the connection")
-                return types.SimpleNamespace(fetchone=lambda: ("deleted",))
-
-            def close(self):
-                pass
-
-        class FakeOperationalError(Exception):
-            pass
-
-        conns = iter([Conn(True), Conn(False)])
-        fake = types.SimpleNamespace(OperationalError=FakeOperationalError)
-        rep = pr.Reporter("postgresql://unused")
+        env = {"DATABASE_URL": "postgresql+psycopg://u@h/d"} if env is None else env
         with (
-            unittest.mock.patch.dict(sys.modules, {"psycopg": fake}),
-            unittest.mock.patch.object(pr.Reporter, "_connect", lambda self: next(conns)),
-            unittest.mock.patch.object(pr.time, "sleep"),
+            unittest.mock.patch.object(pr, "mark_module_present", lambda: module),
+            unittest.mock.patch.object(pr, "mark_database", lambda url: (exists, granted, set(before))),
+            unittest.mock.patch.object(pr, "pending_keys", lambda url: set(after)),
+            unittest.mock.patch.object(pr.subprocess, "run", run),
+            unittest.mock.patch.dict("os.environ", env, clear=True),
         ):
-            self.assertEqual(rep.report("i1", "a1", "deleted"), "deleted")
-        self.assertEqual(sent, [("i1", "a1", "deleted"), ("i1", "a1", "deleted")])
+            code = pr.mark()
+        return code, ran
+
+    def test_without_the_worker_module_it_skips(self):
+        code, ran = self.mark(module=False)
+        self.assertEqual((code, ran), (0, []))
+        self.assertEqual([line["what"] for line in self.lines], ["mark_start", "mark_skipped"])
+
+    def test_without_the_function_it_skips(self):
+        code, ran = self.mark(exists=False, granted=False)
+        self.assertEqual((code, ran), (0, []))
+        self.assertEqual(self.lines[-1]["detail"], "report_package_deletion not installed, skipping")
+
+    def test_without_the_grant_it_marks_nothing_and_exits_1(self):
+        code, ran = self.mark(granted=False)
+        self.assertEqual((code, ran), (1, []))
+        self.assertEqual([line["what"] for line in self.lines], ["mark_start", "mark_refused", "mark_summary"])
+
+    def test_without_a_database_url_it_exits_1(self):
+        code, ran = self.mark(env={})
+        self.assertEqual((code, ran), (1, []))
+
+    def test_it_runs_backends_worker_and_logs_what_it_marked(self):
+        code, ran = self.mark(before={"a"}, after={"a", "b", "c"})
+        self.assertEqual(code, 0)
+        self.assertEqual(ran, [[sys.executable, "-m", "backend.app.services.retention_worker"]])
+        self.assertEqual([line["key"] for line in self.lines if line["what"] == "marked"], ["b", "c"])
+        self.assertEqual(self.lines[-1]["marked"], 2)
+
+    def test_a_failed_worker_exits_1(self):
+        code, _ = self.mark(worker_exit=1)
+        self.assertEqual((code, self.lines[-1]["worker_exit_code"]), (1, 1))
+
+    def test_the_sqlalchemy_url_is_given_to_psycopg_without_the_driver(self):
+        seen = []
+        with (
+            unittest.mock.patch.object(pr, "mark_module_present", lambda: True),
+            unittest.mock.patch.object(pr, "mark_database", lambda url: seen.append(url) or (False, False, set())),
+            unittest.mock.patch.dict("os.environ", {"DATABASE_URL": "postgresql+psycopg://u@h:5432/d"}, clear=True),
+        ):
+            pr.mark()
+        self.assertEqual(seen, ["postgresql://u@h:5432/d"])
 
 
 class FunctionState(unittest.TestCase):
@@ -398,9 +701,9 @@ class FunctionState(unittest.TestCase):
 
 
 class Run(unittest.TestCase):
-    def run_job(self, apply, db, objs, reporter=None, max_deletes=1000, function="ok", read_database=None):
+    def run_job(self, apply, db, objs, refuse=(), max_deletes=1000, function="ok", read_database=None):
         s3 = FakeS3(objs)
-        reporter = reporter or FakeReporter()
+        reporter = FakeDatabase(db, refuse=refuse)
         lines = []
         s3_opened = []
         state_checked = []
@@ -417,10 +720,11 @@ class Run(unittest.TestCase):
             pr,
             report_function_state=report_function_state,
             s3_client=s3_client,
+            locked_s3_client=lambda: s3,
             list_keys=lambda _s3, _bucket, prefix="": sorted(s3.keys),
             read_takedowns=lambda _s3: {},
             read_database=read_database or (lambda _grace: db),
-            Reporter=lambda _url: types_ns(reporter),
+            LockedDatabase=lambda _url, _grace: reporter,
             log=lambda what, **f: lines.append({"what": what, **f}),
         ):
             code = pr.run(apply, max_deletes)
@@ -517,13 +821,25 @@ class Run(unittest.TestCase):
 
     def test_a_failed_report_exits_1(self):
         db = {A: mark(record(A, ok(6)), {1})}
-        code, *_ = self.run_job(True, db, objects(A, range(1, 7)), reporter=FakeReporter(refuse={f"id-{key(A, 1)}"}))
+        code, *_ = self.run_job(True, db, objects(A, range(1, 7)), refuse={f"id-{key(A, 1)}"})
         self.assertEqual(code, 1)
 
+    def test_a_skip_on_recheck_is_counted_and_is_not_an_error(self):
+        db = {A: mark(record(A, ok(6)), {1})}
 
-def types_ns(reporter):
-    reporter.close = lambda: None
-    return reporter
+        def read_database(_grace):
+            # The plan sees no hold; by the time each key takes the lock, the hold is set.
+            snapshot = {A: dataclasses.replace(db[A], packages=list(db[A].packages))}
+            db[A].retention_hold = True
+            return snapshot
+
+        code, s3, rep, lines = self.run_job(True, db, objects(A, range(1, 7)), read_database=read_database)
+        self.assertEqual((code, s3.deleted, rep.calls), (0, [], []))
+        self.assertEqual((lines[-1]["skipped_on_recheck"], lines[-1]["deleted"], lines[-1]["reported"]), (2, 0, 0))
+
+    def test_the_dry_run_takes_no_lock(self):
+        code, _s3, rep, _ = self.run_job(False, {A: mark(record(A, ok(6)), {1})}, objects(A, range(1, 7)))
+        self.assertEqual((code, rep.locks), (0, 0))
 
 
 class Ledger(unittest.TestCase):
@@ -579,6 +895,57 @@ class Schedule(unittest.TestCase):
             self.assertTrue(pr.schedule_settings()[1])
         with unittest.mock.patch.dict("os.environ", {}, clear=True):
             self.assertFalse(pr.schedule_settings()[1])
+
+    def test_the_marking_runs_at_least_the_grace_before_the_deletion_pass(self):
+        good = [("04:30", "05:00"), ("04:40", "05:00"), ("23:50", "00:30"), ("05:10", "05:00")]
+        bad = [("04:50", "05:00"), ("05:00", "05:00"), ("00:20", "00:30")]
+        for mark_at, at in good:
+            env = {"PACKAGE_RETENTION_MARK_AT": mark_at, "PACKAGE_RETENTION_AT": at}
+            with self.subTest(env), unittest.mock.patch.dict("os.environ", env, clear=True):
+                self.assertEqual(pr.schedule_settings("mark")[0], tuple(int(x) for x in mark_at.split(":")))
+                self.assertEqual(pr.schedule_settings("delete")[0], tuple(int(x) for x in at.split(":")))
+        for mark_at, at in bad:
+            env = {"PACKAGE_RETENTION_MARK_AT": mark_at, "PACKAGE_RETENTION_AT": at}
+            for step in ("mark", "delete"):
+                with self.subTest(env, step=step), unittest.mock.patch.dict("os.environ", env, clear=True):
+                    with self.assertRaises(SystemExit) as caught:
+                        pr.schedule_settings(step)
+                    self.assertIn("must be at least the grace", str(caught.exception))
+
+    def test_a_longer_grace_needs_an_earlier_marking(self):
+        env = {pr.PRESIGN_TTL_ENV: "3600"}  # grace 3900 s: 04:30 is 30 minutes before 05:00, not enough
+        with unittest.mock.patch.dict("os.environ", env, clear=True), self.assertRaises(SystemExit):
+            pr.schedule_settings()
+        with unittest.mock.patch.dict("os.environ", env | {"PACKAGE_RETENTION_MARK_AT": "03:30"}, clear=True):
+            self.assertEqual(pr.schedule_settings()[0], (5, 0))
+
+    def test_a_bad_marking_time_refuses_to_start(self):
+        with unittest.mock.patch.dict("os.environ", {"PACKAGE_RETENTION_MARK_AT": "4:3x"}, clear=True):
+            with self.assertRaises(SystemExit) as caught:
+                pr.schedule_settings("mark")
+        self.assertIn("PACKAGE_RETENTION_MARK_AT must be HH:MM", str(caught.exception))
+
+    def test_the_marking_schedule_runs_the_mark_step_in_its_own_image(self):
+        seen = []
+
+        class Child:
+            def __init__(self, argv):
+                seen.append(argv)
+
+            def wait(self, timeout):
+                return 0
+
+        with (
+            unittest.mock.patch.object(pr.subprocess, "Popen", Child),
+            unittest.mock.patch.object(pr, "log"),
+            unittest.mock.patch.object(pr, "write_state"),
+        ):
+            self.assertEqual(pr.scheduled_run(True, 60, "mark"), 0)
+            pr.scheduled_run(False, 60)
+        self.assertEqual(seen[0][1:], [str(Path(pr.__file__).resolve()), "mark"])
+        self.assertEqual(seen[0][0], sys.executable)  # no entrypoint.sh: Backend's image, Backend's own URL
+        self.assertEqual(seen[1][0], pr.ENTRYPOINT)
+        self.assertEqual(seen[1][-1], "run")
 
     def test_invalid_grace_settings_refuse_to_start(self):
         for env in ({pr.GRACE_MARGIN_ENV: "0"}, {pr.PRESIGN_TTL_ENV: "abc"}):

@@ -6,9 +6,12 @@ and signs download links, and never deletes (`data/docs/object-storage.md`, sect
 ## Backend marks, the job deletes and reports
 
 Since Backend #146 (`7a20852`), each package row has a lifecycle: `active`, then `pending_deletion`, then `deleted`.
+Backend #156 (`6a50c3e`, a draft) adds administrative holds, the 30-day takedown policy and a marking worker.
 
-1. Backend marks a row `pending_deletion` and stops signing links to it (`mark_pending_deletion` in
-   `backend/app/services/retention_lifecycle.py`).
+1. **Backend marks** a row `pending_deletion` and stops signing links to it (`mark_pending_deletion` in
+   `backend/app/services/retention_lifecycle.py`). Its marking worker, `python -m
+   backend.app.services.retention_worker`, runs once a day from this deployment, before the deletion pass
+   ([the marking schedule](#the-marking-schedule)).
 2. After a **grace period** (20 minutes by default, [below](#the-grace-period)), the job deletes the object, lists
    to confirm it's gone, and reports
    the attempt through Backend's SECURITY DEFINER function `public.report_package_deletion(package_id, attempt_id,
@@ -23,17 +26,48 @@ anywhere, only EXECUTE on that one function.
 
 **A key is deleted only when Backend and the job's own rule agree.** Its row must be `pending_deletion` with
 `pending_deletion_at` at least a grace period old, by the database's clock (the function checks its own 15 minutes
-again). And
-the job's own reading of the same inputs (the rule below) must say the key goes. The job reads the database a second
-time just before deleting, and keeps only what both reads agree on: the same key, reason and row.
+again). And the job's own reading of the same inputs (the rule below) must say the key goes. Each key is checked once
+more just before it is deleted, under Backend's lock ([below](#under-backends-lock)).
 
 | Backend's row | The rule | What the job does |
 |---|---|---|
 | `pending_deletion`, grace over | deletes it | Deletes the object, then reports `deleted` (or `failed`) |
 | `pending_deletion`, grace over, object already gone | (any) | Reports `deleted` (`report_absent`). This happens when an earlier run deleted the object but couldn't report it |
 | `pending_deletion`, grace over | keeps it | **Holds** the skill (`marked_but_rule_keeps`). Nothing is deleted or reported, and the row stays pending |
+| `pending_deletion`, of a skill with `retention_hold`, or a takedown in its 30 days | keeps it | Skips it, and notes it (`retention_hold` or `takedown_retention_period`, with `skipped_marked`). Nothing is deleted or reported, and the row stays pending. Not a hold for a human: the exit code doesn't change |
 | `active`, or marked less than a grace period ago | deletes it | Waits (`waiting` lines). Nothing is deleted |
 | `deleted`, object still there | (any) | Keeps it, and notes it (`object_of_deleted_row`) |
+
+### Backend owns the retention values
+
+`retention_successful` and `retention_in_use` (`skill_versions`), `retention_hold` and `taken_down_at` (`skills`)
+and the package rows are **Backend's**. The job reads them from Backend's tables as Backend wrote them, and never
+works them out itself: it doesn't look at benchmark results, downloads or runs to decide whether a version succeeded
+or is in use. A NULL is held, not guessed. If a value is wrong, Backend fixes it in its tables.
+
+### Under Backend's lock
+
+Backend serializes moderation, retention holds, marking and download links with one PostgreSQL advisory lock,
+`pg_advisory_xact_lock(140014)` (`lock_moderation_transaction` in `backend/app/services/moderation_blocklist.py`).
+The job deletes under the same lock, one key per transaction:
+
+1. Take the lock. The wait is limited to 60 seconds; a key that times out is tried again, then counts as a
+   problem (exit 1).
+2. Read that key's skill again, and plan it again: the row must still be `pending_deletion` with the grace over,
+   the skill must have no hold (and a takedown must be past its 30 days), and the rule must still delete the key for
+   the same reason. If anything changed, the key is skipped: a `skipped_on_recheck` line with `why` (`retention_hold`,
+   `takedown_retention_period`, `now_deleted`, `not_due`, `rule_keeps`, ...). Nothing is deleted or reported for it.
+3. Delete the object and list to confirm, then report through `report_package_deletion`, still under the lock.
+4. Commit, which releases the lock.
+
+So a hold set after the plan was read, even while the job waits for the lock, stops the delete. Two runs racing over
+the same rows delete and report each key once: the second gets the lock after the first committed, sees the row
+`deleted`, and skips it (`why: now_deleted`). The transaction is READ COMMITTED: each statement after the lock sees
+what was committed before the lock was granted. A REPEATABLE READ snapshot would be taken before the wait.
+
+While the job holds the lock, Backend's moderation and download links wait. So the S3 calls made under it have a
+10-second timeout and 2 tries, and the report has the role's 60-second statement timeout. A dry run never takes the
+lock.
 
 ### The grace period
 
@@ -68,8 +102,9 @@ buckets.
 
 | Rule | What goes |
 |---|---|
+| **Hold** | Overrides everything. A skill with Backend's `retention_hold` set loses nothing, not even rows Backend marked `pending_deletion` before the hold was set. A NULL `retention_hold` counts as a hold. |
 | **Retention** | For each skill, the 5 highest *successful* versions stay, and so does every version *in use*. The rule removes the skill's other successful versions, all their platforms together. A version that isn't successful is never removed. Versions are compared as numbers, so 10 comes after 9. This is Backend's rule (`backend/app/services/retention.py`, #123), the one Backend marks by. |
-| **Takedown** | Overrides retention. Every version and every platform of a taken-down skill goes, in use or not. |
+| **Takedown** | Overrides retention, after Backend's **30 days**. Every version and every platform of a taken-down skill goes, in use or not. For the first 30 days nothing of it goes, retention marks made before the takedown included. The 30 days count from the later of the database's `taken_down_at` (its clock, as Backend's `takedown_retention_eligible`) and the ledger event's `created_at`. A skill taken down in the database without a ledger event is protected for its 30 days too. |
 
 The rule keeps a whole version in these cases, as Backend's rule does:
 
@@ -83,7 +118,7 @@ marked must still be one the rule removes.
 
 | Source | What | How |
 |---|---|---|
-| Backend's database | `skills.taken_down_at`; `skill_versions` (`version_number`, `retention_successful`, `retention_in_use`); `packages` (`id`, `target_platform`, `storage_key`, `deletion_status`, `pending_deletion_at`) | The role `skillforge_package_retention` ([init/db-init.sh](init/db-init.sh)) has SELECT on exactly those columns (plus the join ids), and EXECUTE on `report_package_deletion` (Backend's grant). Its transactions are read-only by default. The job reads in one REPEATABLE READ, READ ONLY transaction for a consistent snapshot, and opens a READ WRITE transaction only for each report. |
+| Backend's database | `skills` (`taken_down_at`, `retention_hold`); `skill_versions` (`version_number`, `retention_successful`, `retention_in_use`); `packages` (`id`, `target_platform`, `storage_key`, `deletion_status`, `pending_deletion_at`) | The role `skillforge_package_retention` ([init/db-init.sh](init/db-init.sh)) has SELECT on exactly those columns (plus the join ids), and EXECUTE on `report_package_deletion` (Backend's grant, which since #156 also gives SELECT on `skills.retention_hold`; db-init lists it as well). Not `retention_hold_reason`. Its transactions are read-only by default. The job plans in one REPEATABLE READ, READ ONLY transaction for a consistent snapshot, and opens a READ WRITE transaction for each key, under Backend's lock, to re-read that skill and report. |
 | `skillforge-ledger` | The takedowns: Backend's BE-14 `TakedownLedgerEvent` files (`ledger/<yyyy>/<mm>/<event_id>.json`) | List and get only. The job's S3 identity ([init/s3-init.sh](init/s3-init.sh)) has no put, copy or delete there. Even a bug in the job can't change the ledger. |
 | `skillforge-packages` | The objects | List, and delete. No get, no put. |
 
@@ -93,9 +128,9 @@ restored from a backup can also lose a takedown that the ledger kept (Backend re
 
 | Ledger | Database | What the job does |
 |---|---|---|
-| event | `taken_down_at` set | The rule removes every version: each goes once Backend has marked its rows |
-| event | not taken down | The same, **and holds** the skill (`takedown_not_in_database`): Backend must replay the ledger |
-| no event | `taken_down_at` set | Doesn't treat it as a takedown (Backend's code never does this) and **holds** it (`takedown_without_ledger_event`). Retention still applies |
+| event | `taken_down_at` set | After the 30 days, the rule removes every version: each goes once Backend has marked its rows |
+| event | not taken down | The same (30 days from the event), **and holds** the skill (`takedown_not_in_database`): Backend must replay the ledger |
+| no event | `taken_down_at` set | Doesn't treat it as a takedown (Backend's code never does this) and **holds** it (`takedown_without_ledger_event`). Nothing goes for its 30 days; after them, retention applies |
 
 The job reads ledger events strictly. A file it doesn't understand stops the whole run, and nothing is deleted: a
 key outside the layout, `schema_version` other than 1, an action other than `takedown`, an `event_id` that doesn't
@@ -119,9 +154,14 @@ time, never the reason.
   still an error (exit 1).
 - **Held, not guessed.** A skill whose metadata is incomplete is held: nothing of it is deleted, and the run exits
   3. That covers a version with `retention_successful` or `retention_in_use` NULL, a package row whose
-  `storage_key` isn't its final key, or an unknown `deletion_status`. Other skills go ahead.
-- **Read twice.** With `--apply`, the job reads the database again just before deleting, and deletes only what both
-  plans agree on. A version put in use during the run is not deleted.
+  `storage_key` isn't its final key, or an unknown `deletion_status`. Other skills go ahead. Since #156 Backend's
+  worker skips only the NULL version and marks the skill's others; the job still holds the whole skill, so those
+  marks show up as `marked_but_rule_keeps` until Backend fills the NULL in.
+- **Backend's hold and 30 days.** A held skill, and a takedown in its first 30 days, lose nothing, rows already
+  marked included. No report is sent for them.
+- **Re-checked under Backend's lock.** With `--apply`, each key is read and planned again under Backend's lock, just
+  before its delete ([above](#under-backends-lock)). A hold set, a version put in use or a row reported by another
+  run since the plan was read: the key is skipped and not reported.
 - **Reported, every attempt.** A delete that fails, or a key still listed afterwards, is reported `failed`, and the
   run exits 1. A report that fails (the function refuses, or the database can't be reached after 3 tries) also
   means exit 1. The row stays `pending_deletion`, and the next run deletes or reports it again.
@@ -169,7 +209,30 @@ docker compose -f compose.yaml -f compose.package-retention.yaml run --rm packag
 05:00). Each run is a dry run unless `PACKAGE_RETENTION_APPLY=true`, exactly. Any other value, such as `True`, `1` or
 `yes`, stops the service from starting. To switch deletion on, put `PACKAGE_RETENTION_APPLY=true` in `.env`, then run
 `package-retention.sh up`. The service turns `unhealthy` after a run that didn't exit 0, and stays that way until a
-run does. A held skill (exit 3) shows up there too.
+run does. A held skill (exit 3) shows up there too. Backend's marking runs before it, from its own schedule (below);
+`up` waits for both to be healthy.
+
+### The marking schedule
+
+`package-retention-mark-schedule` runs Backend's marking worker, `python -m backend.app.services.retention_worker`
+(#156), once a day at `PACKAGE_RETENTION_MARK_AT` (HH:MM UTC, default 04:30). That must be at least the grace period
+before `PACKAGE_RETENTION_AT` (default 05:00), so what Backend marks is due by the deletion pass. Otherwise both
+schedules refuse to start. With a longer grace, move `PACKAGE_RETENTION_MARK_AT` earlier.
+
+It is Backend's code, in Backend's image (`skillforge-api`, built by `migrate`), with Backend's own `DATABASE_URL`, as
+`migrate` and the API have it: the marks are Backend's writes, not this job's, and the service holds none of the
+job's secrets. This repo provides only the scheduler and the checks around it (`package_retention.py mark`, mounted
+read-only). Marking isn't physical deletion, so it runs whatever `PACKAGE_RETENTION_APPLY` says. It does stop
+Backend's download links for what it marks. The same fail-closed rules as the deletion pass:
+
+| Line | Exit | When |
+|---|---|---|
+| `mark_skipped` | 0 | The worker module isn't in this Backend (before #156), or `report_package_deletion` isn't installed (before #146). Nothing is marked |
+| `mark_refused` | 1 | The function is there, but `skillforge_package_retention` can't execute it (Backend's grant hasn't run). Nothing is marked, so nothing waits on a report the job can't send |
+| `marked` (one per key), `mark_summary` | 0, or 1 | The worker ran; its exit code decides. `marked` is what became `pending_deletion` during the run |
+
+A run now: `docker compose -f compose.yaml -f compose.package-retention.yaml --profile package-retention run --rm
+package-retention-mark-schedule mark`.
 
 **Exit codes of `run`:** 0 done, or skipped because `report_package_deletion` isn't installed; 1 nothing, or not
 everything, deleted because of an error (invalid grace settings included); 3 done, but some skills held.
@@ -184,7 +247,10 @@ everything, deleted because of an error (invalid grace settings included); 3 don
   `status`; `report_failed` when the function refused or couldn't be reached;
 - `would_report_absent` or `report_absent`, for a marked row whose object is already gone;
 - `waiting`, for each key the rule removes that Backend hasn't marked yet (or marked less than a grace period ago);
-- `held` and `note`, for each skill, with a `reason`;
+- `skipped_on_recheck`, for a key that no longer qualified under Backend's lock, with `why`; `retry`, when a key's
+  transaction broke and is tried again; `recheck_failed` or `absent_check_failed`, when it couldn't be checked;
+- `held` and `note`, for each skill, with a `reason`. The notes `retention_hold` and `takedown_retention_period`
+  list the marked rows skipped (`skipped_marked`);
 - `config_error`, `input_error` and `refused`, when the run stops;
 - `skipped`, the only line after `start` on a Backend without `report_package_deletion`;
 - `summary`, last, with the counts and `exit_code`.
@@ -211,24 +277,30 @@ bash devops/package-retention/test-stack.sh                             # a thro
 
 `test-stack.sh` uses its own compose project (`skillforge-pkgret-test`), image tag, ports, secrets and volumes, and
 removes them at the end. Set `KEEP=1` to keep them. Postgres gets Backend's real schema from Backend's migrations at
-a pinned commit (`BACKEND_REF`, default `7a20852`, #146), and Backend's own `retention_permissions.sql`, run by
-`package-retention-backend-grant` as a deployment would (twice, to show it's idempotent, and once more without the
-function, to show it skips). It also runs the job with a longer grace and with invalid grace settings. Backend's own
-`mark_pending_deletion` marks the packages, run from the migrate image. The fixture ([stack_fixture.py](stack_fixture.py))
-seeds the tables and the buckets as Backend would, and writes ledger events with `If-None-Match`. It also makes the
-marks Backend's code doesn't make yet (takedowns, and marks the rule must refuse), and moves `pending_deletion_at` back
-past the grace period. The checks are listed at the top of the script. Results go to `out/test/results.txt`.
+a pinned commit (`BACKEND_REF`, default `6a50c3e`, #156's head, a draft; this pins the test only, not a
+deployment's Backend), and Backend's own `retention_permissions.sql`, run by `package-retention-backend-grant` as a
+deployment would (twice, to show it's idempotent, and once more without the function, to show it skips). It also runs
+the job with a longer grace and with invalid grace settings. Backend's own marking worker marks the packages, through
+the job's `mark` step in Backend's image, as the marking schedule runs it. Backend's own `set_retention_hold` sets and
+clears holds. The fixture ([stack_fixture.py](stack_fixture.py)) seeds the tables and the buckets as Backend would,
+and writes ledger events with `If-None-Match` (some 31 days in the past). It also makes the one mark the rule must
+refuse, moves `pending_deletion_at` and `taken_down_at` back past the grace and the 30 days, and holds Backend's lock
+while jobs wait for it (a hold set under the lock; two jobs racing). The schedules `up` starts are set 12 hours ahead,
+so they don't fire during the test. The checks are listed at the top of the script. Results go to
+`out/test/results.txt`.
 
 ## Open points
 
 - **The ledger bucket comes with #120.** Until #120 is merged, `objectstore-init` doesn't create `skillforge-ledger`,
   and every run exits 1 and deletes nothing. The test makes the bucket itself.
-- **Backend doesn't mark takedowns.** `mark_pending_deletion` (Backend `7a20852`) marks retention candidates only.
-  Until Backend marks a taken-down skill's rows, its packages wait (`waiting` lines), and are not deleted.
-- **Nothing calls `mark_pending_deletion` yet.** No job or endpoint in Backend `7a20852` runs it, so no row becomes
-  `pending_deletion`, and the job deletes nothing.
-- **One skill's NULL metadata stops all marking.** `mark_pending_deletion` raises for the whole database if any
-  version's `retention_successful` or `retention_in_use` is NULL. The job holds only that skill.
+- **Backend #156 is a draft.** The holds, the 30 days and the marking worker are tested here against `6a50c3e`.
+  `db-init` needs `skills.retention_hold` (`be_retention_hold`), so it fails on a Backend without #156.
+- **Backend's hold doubles as its appeal flag.** `takedown_retention_eligible` gets `appeal_open=retention_hold`, so
+  an appeal is a hold, and there is no separate appeal state yet (#156, remaining work).
+- **A NULL version holds the whole skill here, one version at Backend.** Since #156 Backend's worker skips the NULL
+  version and marks the rest; the job still holds the skill (exit 3) until the NULL is filled in.
+- **Marking stops links whatever the deletion mode.** The marking schedule runs even when the deletion is a dry run,
+  and Backend stops signing links to what it marks.
 - **Backend's TTL and the job's are two settings.** If Backend raises `DOWNLOAD_TTL_SECONDS`, raise
   `PACKAGE_RETENTION_PRESIGN_TTL_SECONDS` with it. Nothing checks that they match.
 - **Backups keep deleted packages** until the backups expire. After a restore of the bucket alone, the rows say

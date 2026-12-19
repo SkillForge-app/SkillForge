@@ -3,10 +3,15 @@
 Runs inside the package retention image (boto3, psycopg), mounted by test-stack.sh, against a THROWAWAY compose project
 only: it writes ledger events, which nothing can delete once the ledger's no-delete policy (#120) is on.
 
-    seed1 | ... | seed5              as the database owner and the admin S3 key (DATABASE_URL, S3_ACCESS_KEY/SECRET_KEY)
+    seed1 | ... | seed8              as the database owner and the admin S3 key (DATABASE_URL, S3_ACCESS_KEY/SECRET_KEY)
     mark SKILL VERSION...            as the database owner: those versions' active rows -> pending_deletion, now (what
-                                     Backend's mark_pending_deletion does; for marks its code does not make yet)
+                                     Backend's mark_pending_deletion does; for marks its code would not make)
     backdate MINUTES                 every pending_deletion row's pending_deletion_at, MINUTES earlier (past the grace)
+    backdate_takedown SKILL DAYS     the skill's taken_down_at, DAYS earlier (past Backend's 30 days)
+    lock_then WAITERS [hold SKILL]   takes Backend's lock (140014) as Backend does, waits until WAITERS sessions wait
+                                     for it, then (optionally) sets SKILL's retention_hold in the same transaction, and
+                                     commits: the waiting jobs then run, in turn, on what was committed
+    hold_state SKILL                 the skill's retention_hold: "true" or "false"
     remove KEY                       deletes one object from skillforge-packages (a run that crashed before reporting)
     state SKILL                      each version's rows: "<version>=<status>/<attempts>", per platform if they differ
     reports                          package_deletion_reports by result: "deleted=N failed=N"
@@ -20,8 +25,9 @@ import hashlib
 import json
 import os
 import sys
+import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import boto3
 import psycopg
@@ -33,7 +39,8 @@ BUCKETS = ("skillforge-raw", "skillforge-clean", PACKAGES, LEDGER)
 PLATFORMS = ("claude_code", "codex")
 # Fixed ids, so test-stack.sh can name them.
 ADMIN = "00000000-0000-4000-8000-0000000000ad"
-SKILL = {name: f"5c111000-0000-4000-8000-00000000000{n}" for n, name in enumerate("ABCDE", start=1)}
+SKILL = {name: f"5c111000-0000-4000-8000-00000000000{n}" for n, name in enumerate("ABCDEFGH", start=1)}
+LOCK_KEY = 140014  # Backend's lock_moderation_transaction
 PROVISIONAL = f"{uuid.UUID(int=7)}/{uuid.UUID(int=8)}/{'a' * 64}/package.zip"
 
 
@@ -81,9 +88,10 @@ def add_versions(conn, s3c, skill: str, versions: dict[int, tuple]) -> None:
                 s3c.put_object(Bucket=PACKAGES, Key=k, Body=f"package {k}".encode())
 
 
-def ledger_takedown(s3c, skill: str) -> str:
-    """As Backend's LedgerStorage.append: a TakedownLedgerEvent, written once (If-None-Match)."""
-    event_id, now = str(uuid.uuid4()), datetime.now(UTC)
+def ledger_takedown(s3c, skill: str, days_ago: int = 0) -> str:
+    """As Backend's LedgerStorage.append: a TakedownLedgerEvent, written once (If-None-Match). days_ago files it in
+    the past (a ledger can't be backdated afterwards): the 30 days count from the event too."""
+    event_id, now = str(uuid.uuid4()), datetime.now(UTC) - timedelta(days=days_ago)
     body = {
         "schema_version": 1,
         "event_id": event_id,
@@ -141,7 +149,8 @@ def seed2() -> None:
     with db() as conn:
         add_versions(conn, s3c, "A", {6: (True, False)})
         add_versions(conn, s3c, "C", {v: (True, v == 1) for v in range(1, 8)})
-        db_takedown(conn, "B", ledger_takedown(s3c, "B"))
+        # The ledger's event is 31 days old; the database's taken_down_at is now (backdate_takedown moves it).
+        db_takedown(conn, "B", ledger_takedown(s3c, "B", days_ago=31))
 
 
 def seed3() -> None:
@@ -163,6 +172,33 @@ def seed5() -> None:
         add_versions(conn, s3(), "A", {8: (True, False)})
 
 
+def seed6() -> None:
+    # F: six versions, so Backend marks version 1; then a hold is set on F.
+    with db() as conn:
+        add_versions(conn, s3(), "F", {v: (True, False) for v in range(1, 7)})
+
+
+def seed6b() -> None:
+    # F version 7: version 2 would go, but F is held, so Backend marks nothing more of it.
+    with db() as conn:
+        add_versions(conn, s3(), "F", {7: (True, False)})
+
+
+def seed7() -> None:
+    # G: six versions; version 1 is raced over by two jobs.
+    with db() as conn:
+        add_versions(conn, s3(), "G", {v: (True, False) for v in range(1, 7)})
+
+
+def seed8() -> None:
+    # H: taken down 31 days ago (ledger and database); version 2's in_use is not known, so Backend skips it.
+    s3c = s3()
+    with db() as conn:
+        add_versions(conn, s3c, "H", {1: (True, False), 2: (True, None)})
+        db_takedown(conn, "H", ledger_takedown(s3c, "H", days_ago=31))
+    backdate_takedown("H", "31")
+
+
 def mark(skill: str, *versions: str) -> None:
     with db() as conn, conn.cursor() as cur:
         cur.execute(
@@ -182,6 +218,55 @@ def backdate(minutes: str) -> None:
             (int(minutes),),
         )
         print(f"fixture: backdated {cur.rowcount} pending rows by {minutes} minutes")
+
+
+def backdate_takedown(skill: str, days: str) -> None:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE skills SET taken_down_at = taken_down_at - make_interval(days => %s) WHERE id = %s",
+            (int(days), SKILL[skill]),
+        )
+        print(f"fixture: {skill}'s takedown backdated by {days} days ({cur.rowcount} row)")
+
+
+def lock_then(waiters: str, *action: str) -> int:
+    want = int(waiters)
+    with db() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (LOCK_KEY,))
+        print(f"fixture: holding Backend's lock {LOCK_KEY}", flush=True)
+        deadline = time.monotonic() + 600
+        while True:
+            # pg_locks is the lock manager's state now, not this transaction's snapshot.
+            waiting = conn.execute(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = 0 AND objid = %s"
+                " AND objsubid = 1 AND NOT granted",
+                (LOCK_KEY,),
+            ).fetchone()[0]
+            if waiting >= want:
+                break
+            if time.monotonic() > deadline:
+                print(f"fixture: only {waiting} of {want} sessions waited for the lock", flush=True)
+                conn.rollback()
+                return 1
+            time.sleep(0.5)
+        if action:
+            if action[0] != "hold" or len(action) != 2:
+                sys.exit("lock_then: the only action is `hold SKILL`")
+            conn.execute(
+                "UPDATE skills SET retention_hold = true, retention_hold_reason = 'retention test: set while the job"
+                " waited for the lock' WHERE id = %s",
+                (SKILL[action[1]],),
+            )
+            print(f"fixture: set {action[1]}'s retention_hold under the lock", flush=True)
+        conn.commit()
+        print(f"fixture: {waiting} sessions waited; lock released", flush=True)
+    return 0
+
+
+def hold_state(skill: str) -> None:
+    with db() as conn:
+        value = conn.execute("SELECT retention_hold FROM skills WHERE id = %s", (SKILL[skill],)).fetchone()[0]
+    print("true" if value else "false", end="")
 
 
 def remove(k: str) -> None:
@@ -291,6 +376,7 @@ def rights(marked_key: str, active_key: str) -> int:
     refused("db: read the checksums", sql("SELECT checksum FROM packages"))
     refused("db: read users", sql("SELECT email FROM users"))
     refused("db: read the takedown reason", sql("SELECT takedown_reason FROM skills"))
+    refused("db: read the retention hold's reason", sql("SELECT retention_hold_reason FROM skills"))
     refused("db: read the audit log", sql("SELECT * FROM moderation_audit_log"))
     refused("db: read the deletion reports", sql("SELECT * FROM package_deletion_reports"))
     refused("db: read deletion_attempts", sql("SELECT deletion_attempts FROM packages"))
@@ -328,6 +414,17 @@ def rights(marked_key: str, active_key: str) -> int:
     refused(
         "db: mark a package deleted itself, in a read-write transaction",
         sql(read_write + "UPDATE packages SET deletion_status = 'deleted', deleted_at = now()"),
+        sqlstates=("42501",),
+    )
+    refused("db: clear a retention hold", sql("UPDATE skills SET retention_hold = false"))
+    refused(
+        "db: clear a retention hold, in a read-write transaction",
+        sql(read_write + "UPDATE skills SET retention_hold = false"),
+        sqlstates=("42501",),
+    )
+    refused(
+        "db: mark a package pending itself, in a read-write transaction",
+        sql(read_write + "UPDATE packages SET deletion_status = 'pending_deletion', pending_deletion_at = now()"),
         sqlstates=("42501",),
     )
 
@@ -382,6 +479,16 @@ def rights(marked_key: str, active_key: str) -> int:
     )
     allowed("db: every transaction is read-only by default", lambda: scalar("SHOW default_transaction_read_only"), "on")
     allowed(
+        "db: read retention_hold (Backend's grant, #156)",
+        lambda: scalar("SELECT count(*) >= 0 FROM skills WHERE NOT retention_hold"),
+        True,
+    )
+    allowed(
+        "db: take Backend's lock, read-only",
+        lambda: scalar(f"SELECT count(*) = 1 FROM (SELECT pg_advisory_xact_lock({LOCK_KEY})) AS taken"),
+        True,
+    )
+    allowed(
         "db: report a failed attempt (the row stays pending)", report(marked, attempt, "failed"), "pending_deletion"
     )
     allowed("db: the same attempt again is a no-op", report(marked, attempt, "failed"), "pending_deletion")
@@ -398,7 +505,17 @@ def _batch_errors(response: dict) -> None:
 
 if __name__ == "__main__":
     command, args = sys.argv[1], sys.argv[2:]
-    steps = {"seed1": seed1, "seed2": seed2, "seed3": seed3, "seed4": seed4, "seed5": seed5}
+    steps = {
+        "seed1": seed1,
+        "seed2": seed2,
+        "seed3": seed3,
+        "seed4": seed4,
+        "seed5": seed5,
+        "seed6": seed6,
+        "seed6b": seed6b,
+        "seed7": seed7,
+        "seed8": seed8,
+    }
     if command in steps:
         steps[command]()
     elif command == "snapshot":
@@ -407,7 +524,17 @@ if __name__ == "__main__":
         keys(*args)
     elif command == "rights":
         sys.exit(rights(*args))
-    elif command in ("mark", "backdate", "remove", "state", "reports"):
-        {"mark": mark, "backdate": backdate, "remove": remove, "state": state, "reports": reports}[command](*args)
+    elif command == "lock_then":
+        sys.exit(lock_then(*args))
+    elif command in ("mark", "backdate", "backdate_takedown", "hold_state", "remove", "state", "reports"):
+        {
+            "mark": mark,
+            "backdate": backdate,
+            "backdate_takedown": backdate_takedown,
+            "hold_state": hold_state,
+            "remove": remove,
+            "state": state,
+            "reports": reports,
+        }[command](*args)
     else:
         sys.exit(f"unknown command {command}")
