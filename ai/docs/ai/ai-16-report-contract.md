@@ -64,6 +64,46 @@ each completed prompt ID to both arms, then each critical rubric ID to its judge
 This per-item detail is required by AI-23 compare; aggregate critical pass rates alone cannot
 establish that no individual critical item regressed.
 
+## Promotion gates (AI-18 and AI-23)
+
+Comparison is fail-closed: baseline and candidate must both be completed runs with all eight
+prompts in both arms, no benchmark errors, and zero reported LLM call errors. Missing or malformed
+metrics cannot be treated as a passing result. AI-18 requires the candidate `with_skill` overall
+pass rate to be at least 50%, its `with_skill` rate to exceed `without_skill` by at least 10
+percentage points, and every critical rubric item to pass on all eight candidate prompts.
+Separately, AI-23 requires a skill-effect delta of at least 0.04 and forbids regression in any
+critical item against the baseline. All applicable gates must pass before the candidate is eligible.
+
+Calibration evidence is reusable across skills and datasets only for the same judge model and
+`evaluation/judge` prompt version. A passed calibration must still meet its minimum-label,
+agreement, live-run, and zero-error checks; a missing, failed, mismatched, or incomplete calibration
+keeps the comparison unverified and blocks promotion.
+
+First publication has no baseline to compare. `publish_gate(report, calibration)` applies the AI-18
+candidate gates directly to one completed report, including both arms for all eight prompts,
+zero benchmark and LLM errors, the 50% overall threshold, at least 10 percentage points of uplift,
+100% on every critical item, and matching passed calibration. The CLI equivalent is
+`python -m evaluation.harness publish-gate --report report.json --calibration calibration.json`;
+`--calibration` may be omitted; if the measured gates pass, the result is `evidence_pending`. Its
+output uses the same `reasons` contract as comparisons and is validated by the `publishGateOutput`
+schema. Its `status` is one of three values:
+
+- `candidate_eligible`: every criterion and evidence gate passed. This is the only status that
+  allows publishing.
+- `evidence_pending`: the measured criteria passed but the evidence is not ready (for example a
+  fake run, or a missing or failed calibration). Publishing is blocked.
+- `publish_blocked`: at least one criterion failed. Publishing is blocked. There is no baseline on
+  first publication, so the gate never returns `baseline_retained`.
+
+For structurally readable benchmark reports, missing or nonzero `metrics.errors` produces the stable
+reason code `benchmark_errors`; missing or nonzero `usage.errors` produces `llm_call_errors`. These
+conditions return `baseline_retained` from a comparison (`publish_blocked` from the publish gate)
+with the reason instead of throwing `ReportComparisonError`, so the Backend can relay the blocker.
+A non-completed benchmark pair returns `baseline_retained` with `benchmark_incomplete` (plus any
+available error reasons); a non-completed or incomplete single report given to the publish gate
+returns `publish_blocked` with `benchmark_incomplete`. Invalid JSON, unreadable inputs, and
+structurally incompatible comparison pairs remain CLI errors and exit with code 2.
+
 Benchmark and calibration reports include `max_cost_usd` (null for smoke runs without a cap) and
 source `provenance` (`code_commit` and `working_tree_dirty`). Live CLI runs require a finite,
 positive `--max-cost`; calls are serialized while capped. The budget guard may allow one already
