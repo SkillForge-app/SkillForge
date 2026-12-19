@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:skillforge:analytics:v1:skill_package_downloaded",
+  "title": "skill_package_downloaded (schema_version 1)",
+  "description": "One event of DE-12 as it is written to analytics.events (envelope and properties). Inside version 1 only an optional field may be added. No field carries a user's text or personal data.",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "event_name": {
+      "const": "skill_package_downloaded"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "producer": {
+      "enum": [
+        "frontend",
+        "backend"
+      ]
+    },
+    "source": {
+      "const": "api"
+    },
+    "actor_key": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "hex HMAC-SHA256 made by Backend, or null; never an id in clear."
+    },
+    "properties": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "$comment": "one id per request, random, not derived from user data",
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "additionalProperties": false
+    },
+    "platform": {
+      "enum": [
+        "claude_code",
+        "codex",
+        "chatgpt",
+        "generic"
+      ],
+      "description": "A column of the table; required for this event."
+    }
+  },
+  "required": [
+    "event_id",
+    "event_name",
+    "schema_version",
+    "occurred_at",
+    "producer",
+    "source",
+    "properties",
+    "platform"
+  ],
+  "additionalProperties": false
+}
