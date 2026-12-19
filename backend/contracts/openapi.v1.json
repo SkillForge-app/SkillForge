@@ -1812,6 +1812,63 @@
         "title": "RepositoryUpdate",
         "type": "object"
       },
+      "RetentionHoldRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "retention_hold": {
+            "title": "Retention Hold",
+            "type": "boolean"
+          },
+          "retention_hold_reason": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Hold Reason"
+          }
+        },
+        "required": [
+          "retention_hold"
+        ],
+        "title": "RetentionHoldRequest",
+        "type": "object"
+      },
+      "RetentionHoldResponse": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "retention_hold": {
+            "title": "Retention Hold",
+            "type": "boolean"
+          },
+          "retention_hold_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Hold Reason"
+          }
+        },
+        "required": [
+          "id",
+          "retention_hold",
+          "retention_hold_reason"
+        ],
+        "title": "RetentionHoldResponse",
+        "type": "object"
+      },
       "RunCreate": {
         "additionalProperties": false,
         "properties": {
@@ -5900,6 +5957,102 @@
           }
         ],
         "summary": "Publish",
+        "tags": [
+          "Skill Registry"
+        ]
+      }
+    },
+    "/api/v1/registry/skills/{skill_id}/retention-hold": {
+      "patch": {
+        "operationId": "update_retention_hold_api_v1_registry_skills__skill_id__retention_hold_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionHoldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionHoldResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                    }
+                  ],
+                  "title": "Response 422 Update Retention Hold Api V1 Registry Skills  Skill Id  Retention Hold Patch"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Retention Hold",
         "tags": [
           "Skill Registry"
         ]

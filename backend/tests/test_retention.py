@@ -82,7 +82,45 @@ def test_versions_are_protected_per_skill() -> None:
     )
 
 
-def test_unverified_metadata_blocks_retention() -> None:
+def test_unverified_metadata_blocks_retention(caplog) -> None:
+    from backend.app.services.retention import (
+        VersionMetadata,
+        verified_candidates,
+    )
+
+    skill = uuid4()
+    package = RegistryPackage(
+        skill, 1, "codex",
+        f"{skill}/1/codex/package.zip",
+    )
+
+    assert verified_candidates([package], []) == []
+
+    assert verified_candidates(
+        [package],
+        [VersionMetadata(skill, 1, None, False)],
+    ) == []
+
+    assert verified_candidates(
+        [package],
+        [VersionMetadata(skill, 1, True, None)],
+    ) == []
+
+    assert "Skipping unverified retention metadata" in caplog.text
+
+    assert verified_candidates(
+        [package],
+        [VersionMetadata(skill, 1, True, False)],
+    ) == []
+
+
+@pytest.mark.parametrize(
+    "successful,in_use",
+    [(None, False), (True, None), (None, None)],
+)
+def test_unverified_version_does_not_block_other_versions(
+    successful, in_use, caplog
+) -> None:
     from backend.app.services.retention import (
         VersionMetadata,
         verified_candidates,
@@ -90,30 +128,29 @@ def test_unverified_metadata_blocks_retention() -> None:
 
     skill = uuid4()
 
-    package = RegistryPackage(
-        skill, 1, "codex",
-        f"{skill}/1/codex/package.zip",
+    packages = [
+        RegistryPackage(
+            skill, v, "codex",
+            f"{skill}/{v}/codex/package.zip",
+        )
+        for v in range(1, 9)
+    ]
+
+    metadata = [
+        VersionMetadata(skill, v, True, False)
+        for v in range(2, 9)
+    ]
+    metadata.append(
+        VersionMetadata(skill, 1, successful, in_use)
     )
 
-    with pytest.raises(ValueError):
-        verified_candidates([package], [])
+    assert verified_candidates(packages, metadata) == sorted([
+        packages[1].storage_key,
+        packages[2].storage_key,
+    ])
 
-    with pytest.raises(ValueError):
-        verified_candidates(
-            [package],
-            [VersionMetadata(skill, 1, None, False)],
-        )
+    assert "Skipping unverified retention metadata" in caplog.text
 
-    with pytest.raises(ValueError):
-        verified_candidates(
-            [package],
-            [VersionMetadata(skill, 1, True, None)],
-        )
-
-    assert verified_candidates(
-        [package],
-        [VersionMetadata(skill, 1, True, False)],
-    ) == []
 
 
 def test_verified_metadata_candidates() -> None:

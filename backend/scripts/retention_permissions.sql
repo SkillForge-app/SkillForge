@@ -58,4 +58,8 @@ GRANT EXECUTE ON FUNCTION
     public.report_package_deletion(uuid, uuid, text)
 TO skillforge_package_retention;
 
+GRANT SELECT (retention_hold)
+ON public.skills
+TO skillforge_package_retention;
+
 COMMIT;

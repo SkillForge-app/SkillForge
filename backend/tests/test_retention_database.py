@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -6,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from backend.app.services.retention_hold import set_retention_hold
 from backend.app.db.models import (
     Package,
     Skill,
@@ -15,6 +17,7 @@ from backend.app.db.models import (
 from backend.app.db.session import engine
 from backend.app.services.retention_lifecycle import (
     mark_pending_deletion,
+    registry_download_url,
 )
 from backend.tests.database_guard import is_safe_test_database
 
@@ -323,3 +326,214 @@ def test_retention_function_owner(db):
     assert not owner.rolcreaterole
     assert not owner.rolcreatedb
     assert not owner.rolbypassrls
+
+
+def test_database_missing_metadata_isolated(db, caplog):
+    packages = create_packages(db)
+
+    version = db.get(
+        SkillVersion,
+        packages[0].skill_version_id,
+    )
+
+    version.retention_successful = None
+    db.flush()
+
+    assert mark_pending_deletion(db) == [
+        packages[1].storage_key
+    ]
+
+    for package in packages:
+        db.refresh(package)
+
+    assert packages[0].deletion_status == "active"
+    assert packages[1].deletion_status == "pending_deletion"
+
+    assert all(
+        package.deletion_status == "active"
+        for package in packages[2:]
+    )
+
+    assert "Skipping unverified retention metadata" in caplog.text
+
+
+@pytest.mark.parametrize("days", [0, 29, 30, 31, 90])
+@pytest.mark.parametrize("hold", [True, False])
+def test_database_taken_down_protection(db, days, hold):
+    packages = create_packages(db)
+
+    version = db.get(
+        SkillVersion,
+        packages[0].skill_version_id,
+    )
+
+    skill = db.get(Skill, version.skill_id)
+
+    admin = User(
+        email=f"{uuid4()}@example.com",
+        full_name="Retention Admin",
+        role="admin",
+    )
+
+    db.add(admin)
+    db.flush()
+
+    skill.is_public = False
+    skill.taken_down_at = (
+        datetime.now(timezone.utc)
+        - timedelta(days=days)
+    )
+    skill.taken_down_by = admin.id
+    skill.takedown_reason = "Retention protection test"
+    skill.retention_hold = hold
+
+    db.flush()
+
+    marked = mark_pending_deletion(db)
+    eligible = days >= 30 and not hold
+
+    if eligible:
+        assert marked == sorted(
+            package.storage_key for package in packages
+        )
+        assert all(
+            package.deletion_status == "pending_deletion"
+            and package.pending_deletion_at is not None
+            for package in packages
+        )
+    else:
+        assert marked == []
+        assert all(
+            package.deletion_status == "active"
+            and package.pending_deletion_at is None
+            for package in packages
+        )
+
+
+
+def test_database_taken_down_download_blocked(db):
+    package = create_packages(db)[0]
+    version = db.get(SkillVersion, package.skill_version_id)
+    skill = db.get(Skill, version.skill_id)
+
+    storage = Mock()
+    storage.download_url.return_value = "https://example.com/package.zip"
+
+    assert registry_download_url(
+        db, package.id, storage
+    ) == storage.download_url.return_value
+
+    storage.reset_mock()
+
+    admin = User(
+        email=f"{uuid4()}@example.com",
+        full_name="Retention Admin",
+        role="admin",
+    )
+
+    db.add(admin)
+    db.flush()
+
+    skill.is_public = False
+    skill.taken_down_at = datetime.now(timezone.utc)
+    skill.taken_down_by = admin.id
+    skill.takedown_reason = "Download protection test"
+
+    db.flush()
+
+    with pytest.raises(LookupError):
+        registry_download_url(db, package.id, storage)
+
+    storage.download_url.assert_not_called()
+    assert package.deletion_status == "active"
+
+
+
+def test_database_retention_hold_blocks_marking(db):
+    packages = create_packages(db)
+
+    version = db.get(SkillVersion, packages[0].skill_version_id)
+    skill = db.get(Skill, version.skill_id)
+
+    skill.retention_hold = True
+    skill.retention_hold_reason = "Appeal under review"
+    db.flush()
+
+    assert mark_pending_deletion(db) == []
+
+    assert all(
+        package.deletion_status == "active"
+        for package in packages
+    )
+
+
+def test_database_retention_hold_admin_required(db):
+    from fastapi import HTTPException
+
+    packages = create_packages(db)
+
+    version = db.get(SkillVersion, packages[0].skill_version_id)
+    skill = db.get(Skill, version.skill_id)
+    owner = db.get(User, skill.user_id)
+
+    with pytest.raises(HTTPException) as exc:
+        set_retention_hold(
+            db,
+            skill.id,
+            owner,
+            retention_hold=True,
+        )
+
+    assert exc.value.status_code == 403
+    assert skill.retention_hold is False
+
+
+
+def test_database_takedown_missing_metadata(db, caplog):
+    packages = create_packages(db)
+
+    version = db.get(
+        SkillVersion,
+        packages[0].skill_version_id,
+    )
+    skill = db.get(Skill, version.skill_id)
+
+    admin = User(
+        email=f"{uuid4()}@example.com",
+        full_name="Retention Admin",
+        role="admin",
+    )
+
+    db.add(admin)
+    db.flush()
+
+    skill.is_public = False
+    skill.taken_down_at = (
+        datetime.now(timezone.utc) - timedelta(days=31)
+    )
+    skill.taken_down_by = admin.id
+    skill.takedown_reason = "Missing metadata regression"
+    skill.retention_hold = False
+
+    version.retention_successful = None
+
+    db.flush()
+
+    marked = mark_pending_deletion(db)
+
+    assert marked == sorted(
+        package.storage_key for package in packages[1:]
+    )
+
+    for package in packages:
+        db.refresh(package)
+
+    assert packages[0].deletion_status == "active"
+    assert packages[0].pending_deletion_at is None
+
+    assert all(
+        package.deletion_status == "pending_deletion"
+        for package in packages[1:]
+    )
+
+    assert "Skipping unverified takedown retention metadata" in caplog.text
