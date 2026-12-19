@@ -7,12 +7,12 @@ Status: **draft, version 2, 15 December 2026** (version 1: 13 December). Asked b
 
 | Question of version 1 | Answer | Effect on this version |
 |---|---|---|
-| `design_run_id`: what is it? | **The same type as `design_runs.id`** in `backend/app/db/models.py`. Read on `origin/Backend` (`class DesignRun`, `__tablename__ = "design_runs"`): `id` is `Mapped[UUID]`, `PGUUID(as_uuid=True)`, primary key, `server_default gen_random_uuid()`, so **`uuid`**. (The file is not on `main` yet.) **Abdo confirms.** | `design_run_id uuid NOT NULL`. **No foreign key**: `design_runs` belongs to Backend (another owner, the `public` schema by the model's default), and a request must survive a deleted run. |
+| `design_run_id`: what is it? | **The same type as `design_runs.id`** in `backend/app/db/models.py`. Read on `origin/Backend` (`class DesignRun`, `__tablename__ = "design_runs"`): `id` is `Mapped[UUID]`, `PGUUID(as_uuid=True)`, primary key, `server_default gen_random_uuid()`, so **`uuid`**. (The file is not on `main` yet.) **Abdo confirmed, 17 December.** | `design_run_id uuid NOT NULL`. **No foreign key**: `design_runs` belongs to Backend (another owner, the `public` schema by the model's default), and a request must survive a deleted run. |
 | The URL: canonical or original? | **The worker writes the fetch URL exactly as `crawl_list()` returns it: the original, not the canonical one** (AI's `extraction.md`: "fetch the original, store the canonical one"). The normalisation for the duplicates and for the deny-list is **ours (DE)**. | The design changed: see "How duplicates are stopped". `url` is the original; the canonical form is made by the crawler. |
 | The role | **`skillforge_ai_worker`**, created by DevOps. **`INSERT` only** (with `ON CONFLICT DO NOTHING`), **no `SELECT`**. It does not need to read the status in version 1. | The grants below; the question about reading the status is closed for version 1. |
 | A request removed from the deny-list while it is in the queue | **`denied`** (Zaid agreed). | The settle function marks it `denied`. |
 
-**Still open, with Abdo (Backend):** who creates the other roles, who runs the purge, and the durations (the 30 days in the queue, the 90 days after the end, the 6 hours of a claim); and the confirmation of `design_run_id`.
+**Still open, with Abdo (Backend):** who creates the other roles, who runs the purge, and the durations (the 30 days in the queue, the 90 days after the end, the 6 hours of a claim). `design_run_id` is confirmed (Abdo, 17 December).
 
 ## What it is for
 
@@ -189,7 +189,7 @@ GRANT EXECUTE ON FUNCTION knowledge.claim_crawl_requests(uuid, integer), knowled
 ## Open questions
 
 **For Abdo (Backend):**
-1. Confirm `design_run_id uuid` (no foreign key). Who creates the **other roles** (the retention job's), and who runs `purge_crawl_requests()` with the daily retention?
+1. `design_run_id uuid` (no foreign key) is **confirmed (Abdo, 17 December)**. Who creates the **other roles** (the retention job's), and who runs `purge_crawl_requests()` with the daily retention?
 2. The durations: 90 days after the end, 30 days in the queue, 6 hours of a claim, 7 days for "fetched recently". (DE's guess; nothing says otherwise.) `crawl_runs` has no retention rule: if its rows are deleted, `crawl_run_id` becomes `NULL`.
 3. `priority`: does anything set it? If not, drop the column.
 
