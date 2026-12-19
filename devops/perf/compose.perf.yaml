@@ -35,10 +35,18 @@ x-fake-llm: &fake-llm
 # OTEL_ENABLED: Backend #105 turned tracing off unless OTEL_ENABLED=true. Set explicitly so a perf run
 # never depends on the default; "false" matches compose.yaml today, which does not set it. Change it
 # here in the same PR that sets it in compose.yaml. A backend/ pinned before #105 ignores it.
+# USER_REQUESTS_PER_MINUTE / USER_REQUESTS_PER_DAY: BE-13's per-user quota is lifted here ON PURPOSE,
+# for load tests only. Backend's defaults (5 a minute, 30 a day; backend/app/core/config.py) stay in
+# force everywhere else: compose.yaml does not set them. At those defaults, 10 Locust users trying about
+# 8 design runs a minute each got 429 on a third of POST /design-runs in the first official run
+# (19 Dec, perf.yml 50418682729), which measured the quota, not the system. These values are far above
+# what 10 users can send in 300 s (a few hundred requests each), so the quota never triggers in a run.
 x-load-test: &load-test
   APP_ENV: test
   SKILLFORGE_LOAD_TEST: "1"
   OTEL_ENABLED: "false"
+  USER_REQUESTS_PER_MINUTE: "100000"
+  USER_REQUESTS_PER_DAY: "1000000"
 
 x-hardening: &hardening
   read_only: true
