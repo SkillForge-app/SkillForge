@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:skillforge:ai-17-trigger-report:1",
+  "title": "AI-17 trigger accuracy report",
+  "oneOf": [
+    { "$ref": "#/$defs/report" },
+    { "$ref": "#/$defs/prediction" }
+  ],
+  "$defs": {
+    "metric": {
+      "type": "object",
+      "required": [
+        "n",
+        "completed",
+        "true_positive",
+        "false_negative",
+        "true_negative",
+        "false_positive",
+        "accuracy",
+        "precision",
+        "recall",
+        "specificity",
+        "near_miss_false_positive_rate",
+        "errors"
+      ],
+      "properties": {
+        "n": { "type": "integer", "minimum": 0 },
+        "completed": { "type": "integer", "minimum": 0 },
+        "description_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "true_positive": { "type": "integer", "minimum": 0 },
+        "false_negative": { "type": "integer", "minimum": 0 },
+        "true_negative": { "type": "integer", "minimum": 0 },
+        "false_positive": { "type": "integer", "minimum": 0 },
+        "accuracy": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "precision": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "recall": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "specificity": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "near_miss_false_positive_rate": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "errors": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "budget_exceeded",
+              "configuration_error",
+              "invalid_input",
+              "invalid_model_output",
+              "model_refused",
+              "prompt_format_error",
+              "prompt_not_found",
+              "provider_unavailable",
+              "unexpected_error"
+            ]
+          },
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "usage": {
+      "type": "object",
+      "required": ["calls", "errors", "input_tokens", "output_tokens", "cost_usd"],
+      "properties": {
+        "calls": { "type": "integer", "minimum": 0 },
+        "errors": { "type": "integer", "minimum": 0 },
+        "input_tokens": { "type": "integer", "minimum": 0 },
+        "output_tokens": { "type": "integer", "minimum": 0 },
+        "cost_usd": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "skillTarget": {
+      "type": "object",
+      "required": ["description_sha256", "n", "completed"],
+      "properties": {
+        "description_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "n": { "type": "integer", "minimum": 0 },
+        "completed": { "type": "integer", "minimum": 0 }
+      },
+      "patternProperties": {
+        "^(true_positive|false_negative|true_negative|false_positive|accuracy|precision|recall|specificity|near_miss_false_positive_rate|errors)$": {}
+      },
+      "additionalProperties": true
+    },
+    "report": {
+      "type": "object",
+      "required": [
+        "report_type",
+        "status",
+        "created",
+        "live",
+        "dataset",
+        "dataset_version",
+        "dataset_sha256",
+        "trigger_prompt_version",
+        "classifier_model",
+        "profiles_sha256",
+        "metrics",
+        "by_skill_target",
+        "usage"
+      ],
+      "properties": {
+        "report_type": { "const": "trigger_accuracy" },
+        "status": { "enum": ["completed", "completed_with_errors", "failed"] },
+        "created": { "type": "string", "format": "date-time" },
+        "live": { "type": "boolean" },
+        "dataset": { "type": "string", "minLength": 1 },
+        "dataset_version": { "type": "string", "minLength": 1 },
+        "dataset_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "trigger_prompt_version": { "type": "integer", "minimum": 1 },
+        "classifier_model": { "type": "string", "minLength": 1 },
+        "profiles_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "metrics": { "$ref": "#/$defs/metric" },
+        "by_skill_target": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "allOf": [
+              { "$ref": "#/$defs/skillTarget" },
+              { "$ref": "#/$defs/metric" }
+            ]
+          }
+        },
+        "usage": { "$ref": "#/$defs/usage" }
+      },
+      "additionalProperties": false
+    },
+    "prediction": {
+      "type": "object",
+      "required": [
+        "record_type",
+        "status",
+        "prompt_id",
+        "skill",
+        "target",
+        "expected",
+        "should_load",
+        "error_code"
+      ],
+      "properties": {
+        "record_type": { "const": "trigger_prediction" },
+        "status": { "enum": ["completed", "failed"] },
+        "prompt_id": { "type": "string", "minLength": 1 },
+        "skill": { "type": "string", "minLength": 1 },
+        "target": { "enum": ["claude", "codex", "chatgpt", "generic"] },
+        "expected": { "type": "boolean" },
+        "should_load": { "type": ["boolean", "null"] },
+        "error_code": {
+          "type": ["string", "null"],
+          "enum": [
+            null,
+            "budget_exceeded",
+            "configuration_error",
+            "invalid_input",
+            "invalid_model_output",
+            "model_refused",
+            "prompt_format_error",
+            "prompt_not_found",
+            "provider_unavailable",
+            "unexpected_error"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

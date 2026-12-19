@@ -1,3 +1,7 @@
+import asyncio
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -6,14 +10,53 @@ from core.llm import (
     ConfigError,
     FakeGateway,
     LLMUnavailable,
+    complete,
     complete_sync,
     load_config,
+    record_calls,
     track_usage,
 )
 from core.llm.usage import CallRecord, log_call
 from tests.llm.helpers import Greeting
 
 INPUTS = {"name": "Ziad", "platform": "Claude"}
+AI_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_importing_core_keeps_litellm_on_its_bundled_price_map() -> None:
+    """LiteLLM downloads its price map from GitHub when it is imported, unless this variable is
+    set. Any `import core...` sets it, before anything in core (or BE) imports litellm."""
+    env = {k: v for k, v in os.environ.items() if k != "LITELLM_LOCAL_MODEL_COST_MAP"}
+    code = "import os, core; print(os.environ.get('LITELLM_LOCAL_MODEL_COST_MAP'))"
+    out = subprocess.run(
+        [sys.executable, "-c", code], cwd=AI_ROOT, env=env, capture_output=True, text=True
+    )
+    assert out.stdout.strip() == "True", out.stderr
+
+
+PRICES = (
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "cache_read_input_token_cost",
+    "cache_creation_input_token_cost",
+)
+
+
+def test_openrouter_prices_match_the_direct_anthropic_prices() -> None:
+    """models.yaml: OpenRouter charges Anthropic's own per-token prices, so each OpenRouter
+    entry must price a call like the direct entry for the same model (used when OpenRouter
+    reports no cost)."""
+    info = load_config().model_info
+    prefix = "openrouter/anthropic/"
+    pairs = [
+        (name, name.removeprefix(prefix).replace(".", "-"))
+        for name in info
+        if name.startswith(prefix) and name.removeprefix(prefix).replace(".", "-") in info
+    ]
+    assert pairs  # at least Sonnet and Haiku have both entries
+    for openrouter, direct in pairs:
+        for price in PRICES:
+            assert info[openrouter].get(price) == info[direct].get(price), (openrouter, price)
 
 
 def test_default_config_has_the_contract_roles() -> None:
@@ -97,3 +140,21 @@ def test_track_usage_adds_up_nested_blocks(fake: FakeGateway) -> None:
                 complete_sync("demo/greet", INPUTS, Greeting)
     assert (skill.calls, skill.errors, skill.input_tokens, skill.cost_usd) == (2, 1, 100, 0.5)
     assert (run.calls, run.errors, run.output_tokens, run.cost_usd) == (3, 1, 20, 0.5)
+
+
+async def test_record_calls_keeps_each_tasks_calls_apart(fake: FakeGateway) -> None:
+    """Two concurrent calls, each in its own block: each block sees only its own call; an
+    enclosing block (whose context both tasks copied) sees both."""
+    fake.register("demo/greet", {"greeting": "Hi", "tone": "warm"})
+
+    async def one() -> list[CallRecord]:
+        with record_calls() as records:
+            await complete("demo/greet", INPUTS, Greeting)
+        return records
+
+    with record_calls() as outer:
+        first, second = await asyncio.gather(one(), one())
+    assert [len(first), len(second), len(outer)] == [1, 1, 2]
+    assert first[0].call_id != second[0].call_id
+    assert {r.call_id for r in outer} == {first[0].call_id, second[0].call_id}
+    assert first[0].status == "ok" and first[0].fallback == 0

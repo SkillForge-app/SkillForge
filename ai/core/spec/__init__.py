@@ -29,24 +29,30 @@ from core.spec.models import (
     render_schema,
 )
 from core.spec.validator import (
+    DESCRIPTION_PARTS,
     PLATFORM_LIMITS,
+    RESERVED_NAME_WORDS,
     Issue,
     SpecValidationError,
     ValidationResult,
+    contains_xml_tag,
     draft_description,
     load_spec,
+    reserved_name_words,
     schema_issues,
     validate_spec,
 )
 
 __all__ = [
     "CAPABILITIES",
+    "DESCRIPTION_PARTS",
     "DOMAIN_AREAS",
     "GUARDRAIL_CATEGORIES",
     "HIGH_RISK_AREAS",
     "KINDS",
     "RISK_LEVELS",
     "PLATFORM_LIMITS",
+    "RESERVED_NAME_WORDS",
     "SCHEMA_PATH",
     "SEVERITIES",
     "SPEC_VERSION",
@@ -62,10 +68,12 @@ __all__ = [
     "SpecValidationError",
     "Target",
     "ValidationResult",
+    "contains_xml_tag",
     "draft_description",
     "json_schema",
     "load_spec",
     "render_schema",
+    "reserved_name_words",
     "schema_issues",
     "validate_spec",
 ]

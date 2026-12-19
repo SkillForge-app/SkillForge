@@ -1,0 +1,186 @@
+{
+  "created": "2026-11-28T23:52:13Z",
+  "live": true,
+  "prompt": {
+    "id": "analysis/request",
+    "version": 3
+  },
+  "model": "openrouter/anthropic/claude-sonnet-5.5",
+  "data_sources": [
+    {
+      "name": "skillforge-seed-benchmark",
+      "version": "0.1.0",
+      "sha256": "f0a92ff2f445ef0e96099d1f2a9cbbc87b2bf598d8b16f13752e3b6a9e4d3337",
+      "hash": "manifest-dataset-sha256"
+    },
+    {
+      "name": "analyzer-requests-test",
+      "version": "0.3.0",
+      "sha256": "be020af71e5b8e588d901fecee177a90fe61283e6fcb4e9ecc4ada078ec36c2b",
+      "hash": "sha256-lf"
+    },
+    {
+      "name": "analyzer-requests-dev",
+      "version": "0.3.0",
+      "sha256": "d5517bfb19a57d98bab4a256ace47a6013be060acead4e93a4ce128024baa0c0",
+      "hash": "sha256-lf"
+    },
+    {
+      "name": "analyzer-requests-arabic",
+      "version": "0.2.0",
+      "sha256": "903fdc5ee5bf7ceb600702674091c7c7493973121a469f58764eeae27f0fa991",
+      "hash": "sha256-lf"
+    },
+    {
+      "name": "analyzer-requests-holdout",
+      "version": "0.1.0",
+      "sha256": "922bfe8cc02713a1b4ccadb690bede226a4b7a020cb24b779efd61c90df3a067",
+      "hash": "sha256-lf"
+    }
+  ],
+  "sets": {
+    "gate": {
+      "n": 100,
+      "fields": {
+        "kind": {
+          "correct": 86,
+          "accuracy": 0.86,
+          "confusion": {
+            "role": {
+              "role": 33,
+              "task": 2
+            },
+            "task": {
+              "task": 36,
+              "role": 8,
+              "workflow": 3
+            },
+            "workflow": {
+              "workflow": 17,
+              "task": 1
+            }
+          }
+        },
+        "domain_area": {
+          "correct": 95,
+          "accuracy": 0.95,
+          "confusion": {
+            "customer-support": {
+              "customer-support": 5
+            },
+            "data": {
+              "data": 4,
+              "finance": 1,
+              "technology": 1
+            },
+            "design": {
+              "design": 4,
+              "technology": 1
+            },
+            "education": {
+              "education": 5
+            },
+            "finance": {
+              "finance": 8
+            },
+            "general": {
+              "general": 6
+            },
+            "hr": {
+              "hr": 6
+            },
+            "legal": {
+              "legal": 6
+            },
+            "marketing": {
+              "marketing": 7
+            },
+            "medical": {
+              "medical": 6
+            },
+            "operations": {
+              "operations": 5
+            },
+            "product": {
+              "product": 5
+            },
+            "research": {
+              "research": 5
+            },
+            "sales": {
+              "sales": 5
+            },
+            "technology": {
+              "technology": 12,
+              "general": 1
+            },
+            "writing": {
+              "writing": 6,
+              "general": 1
+            }
+          }
+        },
+        "risk": {
+          "correct": 96,
+          "accuracy": 0.96,
+          "confusion": {
+            "high": {
+              "high": 20
+            },
+            "low": {
+              "low": 63,
+              "high": 1,
+              "medium": 2
+            },
+            "medium": {
+              "medium": 13,
+              "low": 1
+            }
+          }
+        }
+      },
+      "joint_accuracy": 0.78,
+      "needs_clarification": {
+        "accuracy": 0.99,
+        "precision": 1.0,
+        "recall": 0.963,
+        "question_rule_kept": 1.0
+      },
+      "mentioned_targets": {
+        "n": 70,
+        "exact_match": 1.0
+      },
+      "errors": {},
+      "latency_ms": {
+        "p50": 2377.7,
+        "max": 12608.0
+      }
+    }
+  },
+  "gate": {
+    "passed": false,
+    "threshold": 0.9,
+    "accuracy": {
+      "kind": 0.86,
+      "domain_area": 0.95,
+      "risk": 0.96
+    },
+    "reasons": [
+      "kind accuracy 0.86 < 0.90"
+    ]
+  },
+  "usage": {
+    "calls": 114,
+    "errors": 14,
+    "input_tokens": 383016,
+    "output_tokens": 24657,
+    "cost_usd": 1.0126
+  },
+  "budget_usd": 1.05,
+  "stopped": null,
+  "retry_rule": "A request that fails with a provider error (no prediction at all) is retried ONCE at the end of the run, with the same prompt and settings. If it fails again, it counts as wrong.",
+  "retries": [],
+  "validity_rule": "A run is valid only if at least 95% of its requests get a prediction (after the one retry). Otherwise the run is invalid and is repeated with the same prompt and data. (Rule added 2026-11-25, after the invalid gate run of 2026-11-24T23:41Z.)",
+  "invalid": null,
+  "run": "20261128T235433Z"
+}

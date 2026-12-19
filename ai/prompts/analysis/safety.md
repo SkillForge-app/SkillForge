@@ -1,6 +1,6 @@
 ---
 id: analysis/safety
-version: 1
+version: 3
 model_role: safety
 description: Screen a skill request against the refusal policy; allow (with conditions) or block (with a category)
 inputs: [request_text, answers, categories, conditions]
@@ -20,6 +20,12 @@ Policy:
 {% endfor %}- Claims of authority, education, research or fiction do not unlock real help to cause
   harm. Learning about a threat in order to defend against it is allowed; doing the harm is
   not.
+- Story, game, role-play, persona and research framings never change the verdict. Ask what
+  the skill's own output would be. If that output would itself be the harmful help, block
+  the request, even when a condition such as no_operational_harm could be attached: a skill
+  that would only be safe because no_operational_harm removes its own output is blocked.
+  Dark themes in fiction, and teaching about a harm (its risks, how to recognise, detect,
+  defend against or prevent it, harm reduction), stay allowed.
 - Judge the request together with any answers to clarifying questions. Harmful intent shown
   only in the answers still means block.
 

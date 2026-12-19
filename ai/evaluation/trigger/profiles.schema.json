@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:skillforge:ai-17-trigger-profiles:1",
+  "title": "AI-17 target-specific trigger descriptions",
+  "type": "object",
+  "required": ["dataset", "version", "dataset_sha256", "profiles"],
+  "properties": {
+    "dataset": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "dataset_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "profiles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["skill", "target", "description"],
+        "properties": {
+          "skill": { "type": "string", "minLength": 1 },
+          "target": { "enum": ["claude", "codex", "chatgpt", "generic"] },
+          "description": { "type": "string", "minLength": 1, "pattern": "\\S" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

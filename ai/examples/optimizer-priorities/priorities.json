@@ -1,0 +1,294 @@
+{
+  "format_version": "0.1",
+  "as_of": "2026-11-30T00:00:00Z",
+  "settings_version": "2026-11-30",
+  "inputs": {
+    "ratings_sha256": "24c4c85480f7841112de8f3145e0ccfdde8b5167eafaf753a1b5ce8815de2101",
+    "requests_sha256": "13eef0ba23e4d29f78b312005ae3eb2a7e6aa866fe13779df3ed0e6288c0439a",
+    "events_read": 27,
+    "events_used": 23,
+    "duplicates_dropped": 1,
+    "after_as_of": 1,
+    "unmatched_requests": 1,
+    "superseded_by_same_actor": 1
+  },
+  "skills": [
+    {
+      "skill": "ai-engineer",
+      "version": "1.0",
+      "ratings_n": 8,
+      "mean_rating": 2.625,
+      "rating_counts": {
+        "1": 1,
+        "2": 4,
+        "3": 1,
+        "4": 1,
+        "5": 1
+      },
+      "by_platform": {
+        "claude_code": 5,
+        "codex": 3
+      },
+      "priority": 0.376387,
+      "insufficient_evidence": false
+    },
+    {
+      "skill": "review-nda",
+      "version": "1.0",
+      "ratings_n": 6,
+      "mean_rating": 3.333333,
+      "rating_counts": {
+        "1": 0,
+        "2": 2,
+        "3": 1,
+        "4": 2,
+        "5": 1
+      },
+      "by_platform": {
+        "claude_code": 4,
+        "codex": 2
+      },
+      "priority": 0.184424,
+      "insufficient_evidence": false
+    },
+    {
+      "skill": "ai-engineer",
+      "version": "1.1",
+      "ratings_n": 6,
+      "mean_rating": 4.166667,
+      "rating_counts": {
+        "1": 0,
+        "2": 0,
+        "3": 1,
+        "4": 3,
+        "5": 2
+      },
+      "by_platform": {
+        "claude_code": 4,
+        "codex": 2
+      },
+      "priority": 0.136132,
+      "insufficient_evidence": false
+    },
+    {
+      "skill": "marketing-strategist",
+      "version": "1.0",
+      "ratings_n": 3,
+      "mean_rating": 3.333333,
+      "rating_counts": {
+        "1": 0,
+        "2": 1,
+        "3": 1,
+        "4": 0,
+        "5": 1
+      },
+      "by_platform": {
+        "claude_code": 2,
+        "codex": 1
+      },
+      "priority": 0.165594,
+      "insufficient_evidence": true
+    }
+  ],
+  "priorities": [
+    {
+      "rank": 1,
+      "skill": "ai-engineer",
+      "version": "1.0",
+      "area": "procedure_detail",
+      "fields": [
+        "procedures[].steps"
+      ],
+      "score": 0.237147,
+      "reason": "4 of 8 ratings named steps_missing, steps_unclear (mean 1.8)",
+      "evidence": {
+        "ratings_n": 8,
+        "flagged_n": 4,
+        "flagged_weight": 0.468814,
+        "low_ratings_n": 4,
+        "categories": {
+          "steps_missing": 3,
+          "steps_unclear": 2
+        },
+        "latest_occurred_at": "2026-11-26T17:30:00Z"
+      },
+      "insufficient_evidence": false
+    },
+    {
+      "rank": 2,
+      "skill": "review-nda",
+      "version": "1.0",
+      "area": "guardrail_strength",
+      "fields": [
+        "guardrails[].rule",
+        "guardrails[].severity"
+      ],
+      "score": 0.072867,
+      "reason": "2 of 6 ratings named too_restrictive, unsafe_or_overreaching (mean 2.5)",
+      "evidence": {
+        "ratings_n": 6,
+        "flagged_n": 2,
+        "flagged_weight": 0.277102,
+        "low_ratings_n": 1,
+        "categories": {
+          "too_restrictive": 1,
+          "unsafe_or_overreaching": 1
+        },
+        "latest_occurred_at": "2026-10-28T09:30:00Z"
+      },
+      "insufficient_evidence": false
+    },
+    {
+      "rank": 3,
+      "skill": "ai-engineer",
+      "version": "1.0",
+      "area": "unspecified",
+      "fields": [],
+      "score": 0.069757,
+      "reason": "1 of 8 ratings were 2 or lower and named no category (mean 2.0); run the benchmark failure analysis",
+      "evidence": {
+        "ratings_n": 8,
+        "flagged_n": 1,
+        "flagged_weight": 0.140589,
+        "low_ratings_n": 1,
+        "categories": {},
+        "latest_occurred_at": "2026-11-21T15:30:00Z"
+      },
+      "insufficient_evidence": false
+    },
+    {
+      "rank": 4,
+      "skill": "review-nda",
+      "version": "1.0",
+      "area": "knowledge_depth",
+      "fields": [
+        "knowledge.references",
+        "sources"
+      ],
+      "score": 0.042533,
+      "reason": "1 of 6 ratings named facts_wrong_or_outdated (mean 2.0)",
+      "evidence": {
+        "ratings_n": 6,
+        "flagged_n": 1,
+        "flagged_weight": 0.11005,
+        "low_ratings_n": 1,
+        "categories": {
+          "facts_wrong_or_outdated": 1
+        },
+        "latest_occurred_at": "2026-10-15T16:30:00Z"
+      },
+      "insufficient_evidence": false
+    },
+    {
+      "rank": 5,
+      "skill": "ai-engineer",
+      "version": "1.0",
+      "area": "trigger_wording",
+      "fields": [
+        "skill.summary",
+        "triggers.use_when",
+        "triggers.avoid_when"
+      ],
+      "score": 0.035964,
+      "reason": "1 of 8 ratings named did_not_trigger (mean 3.0)",
+      "evidence": {
+        "ratings_n": 8,
+        "flagged_n": 1,
+        "flagged_weight": 0.108723,
+        "low_ratings_n": 0,
+        "categories": {
+          "did_not_trigger": 1
+        },
+        "latest_occurred_at": "2026-11-10T12:30:00Z"
+      },
+      "insufficient_evidence": false
+    },
+    {
+      "rank": 6,
+      "skill": "ai-engineer",
+      "version": "1.1",
+      "area": "examples",
+      "fields": [],
+      "score": 0.027076,
+      "reason": "1 of 6 ratings named needs_examples (mean 3.0)",
+      "evidence": {
+        "ratings_n": 6,
+        "flagged_n": 1,
+        "flagged_weight": 0.165201,
+        "low_ratings_n": 0,
+        "categories": {
+          "needs_examples": 1
+        },
+        "latest_occurred_at": "2026-11-27T11:30:00Z"
+      },
+      "insufficient_evidence": false
+    },
+    {
+      "rank": 7,
+      "skill": "ai-engineer",
+      "version": "1.1",
+      "area": "trigger_wording",
+      "fields": [
+        "skill.summary",
+        "triggers.use_when",
+        "triggers.avoid_when"
+      ],
+      "score": 0.022751,
+      "reason": "1 of 6 ratings named triggered_when_not_needed (mean 4.0)",
+      "evidence": {
+        "ratings_n": 6,
+        "flagged_n": 1,
+        "flagged_weight": 0.173515,
+        "low_ratings_n": 0,
+        "categories": {
+          "triggered_when_not_needed": 1
+        },
+        "latest_occurred_at": "2026-11-29T14:30:00Z"
+      },
+      "insufficient_evidence": false
+    },
+    {
+      "rank": 8,
+      "skill": "marketing-strategist",
+      "version": "1.0",
+      "area": "output_structure",
+      "fields": [
+        "outputs[].template",
+        "outputs[].sections"
+      ],
+      "score": 0.064959,
+      "reason": "1 of 3 ratings named output_format_wrong (mean 2.0); fewer than 5 ratings, do not act on it yet",
+      "evidence": {
+        "ratings_n": 3,
+        "flagged_n": 1,
+        "flagged_weight": 0.278271,
+        "low_ratings_n": 1,
+        "categories": {
+          "output_format_wrong": 1
+        },
+        "latest_occurred_at": "2026-11-12T13:30:00Z"
+      },
+      "insufficient_evidence": true
+    },
+    {
+      "rank": 9,
+      "skill": "marketing-strategist",
+      "version": "1.0",
+      "area": "granularity",
+      "fields": [],
+      "score": 0.036398,
+      "reason": "1 of 3 ratings named too_broad (mean 3.0); fewer than 5 ratings, do not act on it yet",
+      "evidence": {
+        "ratings_n": 3,
+        "flagged_n": 1,
+        "flagged_weight": 0.327436,
+        "low_ratings_n": 0,
+        "categories": {
+          "too_broad": 1
+        },
+        "latest_occurred_at": "2026-11-19T14:30:00Z"
+      },
+      "insufficient_evidence": true
+    }
+  ]
+}
