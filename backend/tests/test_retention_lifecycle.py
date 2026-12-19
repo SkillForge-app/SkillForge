@@ -190,11 +190,12 @@ def test_missing_package_cannot_download():
 
 
 @pytest.mark.parametrize("days", [0, 29, 30, 31, 90])
-def test_taken_down_packages_protected_without_appeal_state(days):
+def test_taken_down_packages_protected_with_hold(days):
     versions, packages = make_records()
 
     skill = SimpleNamespace(
         id=versions[0].skill_id,
+        retention_hold=True,
         taken_down_at=(
             datetime.now(timezone.utc)
             - timedelta(days=days)
@@ -222,6 +223,7 @@ def test_taken_down_skill_does_not_block_normal_retention():
 
     skill = SimpleNamespace(
         id=versions[0].skill_id,
+        retention_hold=True,
         taken_down_at=datetime.now(timezone.utc),
     )
 
