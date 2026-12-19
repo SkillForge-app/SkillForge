@@ -7,6 +7,7 @@
     { "$ref": "#/$defs/benchmarkReport" },
     { "$ref": "#/$defs/calibrationReport" },
     { "$ref": "#/$defs/comparisonOutput" },
+    { "$ref": "#/$defs/publishGateOutput" },
     { "$ref": "#/$defs/predictionRecord" },
     { "$ref": "#/$defs/calibrationDecisionRecord" }
   ],
@@ -444,11 +445,11 @@
           ],
           "properties": {
             "minimum_with_skill_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
-            "candidate_with_skill_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "candidate_with_skill_pass_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
             "minimum_skill_uplift": { "type": "number", "minimum": 0, "maximum": 1 },
-            "candidate_skill_uplift": { "type": "number", "minimum": -1, "maximum": 1 },
+            "candidate_skill_uplift": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
             "minimum_skill_effect_delta": { "type": "number" },
-            "skill_effect_delta": { "type": "number" },
+            "skill_effect_delta": { "type": ["number", "null"] },
             "passed": { "type": "boolean" },
             "critical_items": {
               "type": "array",
@@ -482,8 +483,8 @@
         "dataset_version": { "type": "string", "minLength": 1 },
         "dataset_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "skill": { "type": "string", "minLength": 1 },
-        "prompt_count": { "type": "integer", "minimum": 1 },
-        "prompt_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "prompt_count": { "type": "integer", "minimum": 0 },
+        "prompt_ids": { "type": "array", "items": { "type": "string" }, "minItems": 0 },
         "prompt_versions": { "type": "object" },
         "models": { "type": "object" },
         "baseline_instructions_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
@@ -498,6 +499,60 @@
             "code": { "$ref": "#/$defs/sourceProvenance" },
             "baseline_report": { "$ref": "#/$defs/inputReportProvenance" },
             "candidate_report": { "$ref": "#/$defs/inputReportProvenance" },
+            "calibration_report": { "$ref": "#/$defs/inputReportProvenance" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "publishGateOutput": {
+      "type": "object",
+      "required": ["report_type", "status", "reasons", "evidence_ready", "criteria", "provenance"],
+      "properties": {
+        "report_type": { "const": "optimizer_publish_gate" },
+        "status": { "enum": ["baseline_retained", "evidence_pending", "candidate_eligible"] },
+        "reasons": { "type": "array", "items": { "type": "object" } },
+        "evidence_ready": { "type": "boolean" },
+        "criteria": {
+          "type": "object",
+          "required": [
+            "minimum_with_skill_pass_rate",
+            "candidate_with_skill_pass_rate",
+            "minimum_skill_uplift",
+            "candidate_skill_uplift",
+            "passed",
+            "critical_items"
+          ],
+          "properties": {
+            "minimum_with_skill_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "candidate_with_skill_pass_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+            "minimum_skill_uplift": { "type": "number", "minimum": 0, "maximum": 1 },
+            "candidate_skill_uplift": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
+            "passed": { "type": "boolean" },
+            "critical_items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["rubric_id", "candidate_passed_prompts", "candidate_pass_rate", "candidate_meets_100_percent"],
+                "properties": {
+                  "rubric_id": { "type": "string", "minLength": 1 },
+                  "candidate_passed_prompts": { "type": "integer", "minimum": 0, "maximum": 8 },
+                  "candidate_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "candidate_meets_100_percent": { "type": "boolean" }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "provenance": {
+          "type": "object",
+          "required": ["code", "report", "calibration_report"],
+          "properties": {
+            "code": { "$ref": "#/$defs/sourceProvenance" },
+            "report": { "$ref": "#/$defs/inputReportProvenance" },
             "calibration_report": { "$ref": "#/$defs/inputReportProvenance" }
           },
           "additionalProperties": false

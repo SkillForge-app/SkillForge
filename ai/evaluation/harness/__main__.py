@@ -4,6 +4,8 @@ python -m evaluation.harness run --release <release-dir> --skill <name> --instru
   --max-cost 2.00 --live
 python -m evaluation.harness calibrate --release <release-dir> --skill <name> \
   --labels <jsonl> --max-cost 1.00 --live
+python -m evaluation.harness publish-gate --report <report.json> \
+  --calibration <calibration.json>
 
 --max-cost (USD) is required with --live: the run stops before the next model call that would
 pass it, and the report records the cap, the spend and the model that answered each call.
@@ -20,7 +22,7 @@ from pathlib import Path
 
 from core.llm import load_prompt, track_usage
 from evaluation.common import AI_ROOT, git_provenance, model_for, text_sha256
-from evaluation.harness.comparison import ReportComparisonError, compare_reports
+from evaluation.harness.comparison import ReportComparisonError, compare_reports, publish_gate
 from evaluation.harness.data import load_calibration, load_skill
 from evaluation.harness.evaluate import (
     calibrate_judge,
@@ -220,6 +222,62 @@ def _compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _publish_gate(args: argparse.Namespace) -> int:
+    try:
+        report_bytes = args.report.read_bytes()
+        report = json.loads(report_bytes)
+        calibration_bytes = args.calibration.read_bytes() if args.calibration is not None else None
+        calibration = json.loads(calibration_bytes) if calibration_bytes is not None else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReportComparisonError(f"cannot read publish-gate input: {exc}") from exc
+    if not isinstance(report, dict):
+        raise ReportComparisonError("benchmark report must contain a JSON object")
+    if calibration is not None and not isinstance(calibration, dict):
+        raise ReportComparisonError("calibration report must contain a JSON object")
+
+    result = publish_gate(report, calibration=calibration)
+    result["provenance"] = {
+        "code": git_provenance(),
+        "report": {"name": args.report.name, "sha256": hashlib.sha256(report_bytes).hexdigest()},
+        "calibration_report": (
+            {
+                "name": args.calibration.name,
+                "sha256": hashlib.sha256(calibration_bytes).hexdigest(),
+            }
+            if args.calibration is not None and calibration_bytes is not None
+            else None
+        ),
+    }
+    rendered = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+    if args.out is None:
+        print(rendered, end="")
+        return 0
+
+    digest = hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+    checksum_path = args.out.with_name(args.out.name + ".sha256")
+    if args.out.exists() or checksum_path.exists():
+        raise FileExistsError(f"publish-gate output or checksum already exists: {args.out}")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    output_created = False
+    checksum_created = False
+    try:
+        with args.out.open("x", encoding="utf-8", newline="\n") as file:
+            output_created = True
+            file.write(rendered)
+        with checksum_path.open("x", encoding="ascii", newline="\n") as file:
+            checksum_created = True
+            file.write(f"{digest}  {args.out.name}\n")
+    except OSError:
+        if checksum_created:
+            checksum_path.unlink(missing_ok=True)
+        if output_created:
+            args.out.unlink(missing_ok=True)
+        raise
+    print(f"publish-gate result written to {args.out}")
+    print(f"SHA-256: {digest}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m evaluation.harness")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -263,13 +321,22 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--calibration", type=Path, help="passed AI-16 calibration report")
     compare.add_argument("--out", type=Path, help="write comparison JSON and a .sha256 sidecar")
 
+    publish = commands.add_parser(
+        "publish-gate", help="check a single benchmark report for first publication"
+    )
+    publish.add_argument("--report", type=Path, required=True)
+    publish.add_argument("--calibration", type=Path, help="passed AI-16 calibration report")
+    publish.add_argument("--out", type=Path, help="write gate JSON and a .sha256 sidecar")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
             return _run(args)
         if args.command == "calibrate":
             return _calibrate(args)
-        return _compare(args)
+        if args.command == "compare":
+            return _compare(args)
+        return _publish_gate(args)
     except (OSError, ValueError, RuntimeError) as exc:
         print(exc, file=sys.stderr)
         return 2

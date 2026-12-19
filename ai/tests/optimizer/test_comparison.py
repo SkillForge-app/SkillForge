@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
-from evaluation.harness.comparison import ReportComparisonError, compare_reports
+from evaluation.harness.comparison import ReportComparisonError, compare_reports, publish_gate
 
 PROMPT_IDS = [f"ai-engineer/test-{index}" for index in range(1, 9)]
 CRITICAL_ID = "ai-engineer/critical"
@@ -122,6 +122,45 @@ def test_compare_reports_applies_skill_effect_and_critical_item_gates() -> None:
     }
     assert comparison["baseline_instructions_sha256"] == "b" * 64
     assert comparison["candidate_instructions_sha256"] == "c" * 64
+
+
+def test_publish_gate_allows_first_publication_without_a_baseline() -> None:
+    candidate = report(
+        instructions_hash="c" * 64,
+        with_skill_rate=0.875,
+        without_skill_rate=0.5,
+        critical_passed=8,
+    )
+
+    result = publish_gate(candidate, calibration=calibration_report())
+
+    assert result["report_type"] == "optimizer_publish_gate"
+    assert result["status"] == "candidate_eligible"
+    assert result["reasons"] == []
+    assert result["criteria"]["passed"] is True
+    assert result["criteria"]["candidate_with_skill_pass_rate"] == pytest.approx(0.875)
+    assert result["criteria"]["candidate_skill_uplift"] == pytest.approx(0.375)
+    result["provenance"] = {
+        "code": {"code_commit": "a" * 40, "working_tree_dirty": False},
+        "report": {"name": "candidate.json", "sha256": "b" * 64},
+        "calibration_report": {"name": "calibration.json", "sha256": "c" * 64},
+    }
+    schema_path = (
+        Path(__file__).resolve().parents[2] / "evaluation" / "harness" / "report.schema.json"
+    )
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
+    assert validator.is_valid(result)
+
+
+def test_publish_gate_fails_closed_when_an_arm_is_missing() -> None:
+    candidate = report(instructions_hash="c" * 64, critical_passed=8)
+    del candidate["metrics"]["critical_items_by_prompt"][PROMPT_IDS[0]]["without_skill"]
+
+    result = publish_gate(candidate, calibration=calibration_report())
+
+    assert result["status"] == "baseline_retained"
+    assert "benchmark_incomplete" in [reason["code"] for reason in result["reasons"]]
 
 
 def test_comparison_output_with_provenance_matches_report_schema() -> None:
@@ -298,8 +337,22 @@ def test_compare_reports_rejects_incomplete_runs() -> None:
     baseline, candidate = eligible_pair()
     candidate["status"] = "completed_with_errors"
 
-    with pytest.raises(ReportComparisonError, match="both reports must have status=completed"):
-        compare_reports(baseline, candidate)
+    result = compare_reports(baseline, candidate)
+
+    assert result["status"] == "baseline_retained"
+    assert "benchmark_incomplete" in [reason["code"] for reason in result["reasons"]]
+    result["provenance"] = {
+        "code": {"code_commit": "a" * 40, "working_tree_dirty": False},
+        "baseline_report": {"name": "baseline.json", "sha256": "b" * 64},
+        "candidate_report": {"name": "candidate.json", "sha256": "c" * 64},
+        "calibration_report": None,
+    }
+    schema_path = (
+        Path(__file__).resolve().parents[2] / "evaluation" / "harness" / "report.schema.json"
+    )
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
+    assert validator.is_valid(result)
 
 
 def test_compare_reports_rejects_missing_rates() -> None:
@@ -407,6 +460,19 @@ def test_exact_ai18_boundaries_pass() -> None:
     assert result["status"] == "candidate_eligible"
 
 
+def test_50_percent_boundary_uses_float_tolerance() -> None:
+    candidate = report(
+        instructions_hash="c" * 64,
+        with_skill_rate=0.5 - 5e-13,
+        without_skill_rate=0.4,
+        critical_passed=8,
+    )
+
+    result = publish_gate(candidate, calibration=calibration_report())
+
+    assert result["status"] == "candidate_eligible"
+
+
 def test_calibration_is_reusable_across_skill_and_dataset_when_judge_pair_matches() -> None:
     baseline, candidate = eligible_pair()
     calibration = calibration_report()
@@ -415,12 +481,44 @@ def test_calibration_is_reusable_across_skill_and_dataset_when_judge_pair_matche
     assert result["status"] == "candidate_eligible"
 
 
-@pytest.mark.parametrize("target", ["metrics", "usage"])
-def test_benchmark_errors_fail_closed(target: str) -> None:
+@pytest.mark.parametrize(
+    ("target", "reason"),
+    [
+        ("metrics", "benchmark_errors"),
+        ("usage", "llm_call_errors"),
+        ("missing_metrics", "benchmark_errors"),
+        ("missing_usage", "llm_call_errors"),
+    ],
+)
+def test_benchmark_errors_return_stable_reasons(target: str, reason: str) -> None:
     baseline, candidate = eligible_pair()
+    if target == "metrics":
+        candidate["metrics"]["errors"] = {"provider_unavailable": 1}
+    elif target == "usage":
+        candidate["usage"]["errors"] = 1
+    elif target == "missing_metrics":
+        del candidate["metrics"]["errors"]
+    else:
+        del candidate["usage"]["errors"]
+
+    result = compare_reports(baseline, candidate, calibration=calibration_report())
+
+    assert result["status"] == "baseline_retained"
+    assert reason in [entry["code"] for entry in result["reasons"]]
+
+
+@pytest.mark.parametrize(
+    ("target", "reason"),
+    [("metrics", "benchmark_errors"), ("usage", "llm_call_errors")],
+)
+def test_publish_gate_returns_stable_error_reasons(target: str, reason: str) -> None:
+    candidate = report(instructions_hash="c" * 64, critical_passed=8)
     if target == "metrics":
         candidate["metrics"]["errors"] = {"provider_unavailable": 1}
     else:
         candidate["usage"]["errors"] = 1
-    with pytest.raises(ReportComparisonError, match="candidate report has missing or nonzero"):
-        compare_reports(baseline, candidate, calibration=calibration_report())
+
+    result = publish_gate(candidate, calibration=calibration_report())
+
+    assert result["status"] == "baseline_retained"
+    assert reason in [entry["code"] for entry in result["reasons"]]

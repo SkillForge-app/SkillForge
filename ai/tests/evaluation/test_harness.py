@@ -637,6 +637,45 @@ def test_compare_cli_writes_input_and_output_sha256_without_overwriting(
     assert output.read_bytes() == rendered
 
 
+def test_publish_gate_cli_writes_input_and_output_sha256(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    report = tmp_path / "candidate.json"
+    report.write_text('{"report_type":"benchmark"}\n', encoding="utf-8")
+    output = tmp_path / "publish-gate.json"
+    seen: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+
+    def fake_gate(
+        input_report: dict[str, Any], *, calibration: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        seen.append((input_report, calibration))
+        return {
+            "report_type": "optimizer_publish_gate",
+            "status": "evidence_pending",
+            "reasons": [{"code": "calibration_missing"}],
+            "evidence_ready": False,
+            "criteria": {},
+        }
+
+    monkeypatch.setattr("evaluation.harness.__main__.publish_gate", fake_gate)
+    monkeypatch.setattr(
+        "evaluation.harness.__main__.git_provenance",
+        lambda: {"code_commit": "a" * 40, "working_tree_dirty": False},
+    )
+
+    assert harness_main(["publish-gate", "--report", str(report), "--out", str(output)]) == 0
+    result = json.loads(output.read_text(encoding="utf-8"))
+    rendered = output.read_bytes()
+    digest = hashlib.sha256(rendered).hexdigest()
+
+    assert seen == [({"report_type": "benchmark"}, None)]
+    assert result["provenance"]["report"]["sha256"] == hashlib.sha256(report.read_bytes()).hexdigest()
+    assert result["provenance"]["calibration_report"] is None
+    assert (tmp_path / "publish-gate.json.sha256").read_text(encoding="ascii") == (
+        f"{digest}  publish-gate.json\n"
+    )
+
+
 async def test_report_does_not_overwrite_existing_directory(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

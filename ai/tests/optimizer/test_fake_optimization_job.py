@@ -19,7 +19,7 @@ from core.optimizer import load_priorities, plan_optimization
 from core.optimizer.generate import PROMPT_ID, generate_candidate
 from core.pipeline import example_spec
 from core.spec import SkillSpec
-from evaluation.harness.comparison import REQUIRED_PROMPT_COUNT, compare_reports
+from evaluation.harness.comparison import REQUIRED_PROMPT_COUNT, compare_reports, publish_gate
 from evaluation.harness.data import load_skill
 from evaluation.harness.evaluate import ANSWER_PROMPT, JUDGE_PROMPT, run_benchmark
 
@@ -54,12 +54,20 @@ async def test_fake_optimization_job_completes_for_ai_engineer(release: str) -> 
         assert report.status == "completed"
         assert report.metrics["n"] == report.metrics["completed"] == REQUIRED_PROMPT_COUNT
     comparison = compare_reports(asdict(baseline), asdict(challenger))
+    first_publish = publish_gate(asdict(challenger))
 
     # The same canned scores on both sides: no skill effect, so the baseline is kept, and a fake
     # run is never evidence (not live, no calibration).
     assert comparison["status"] == "baseline_retained"
+    assert first_publish["status"] == "baseline_retained"
+    assert {"benchmark_errors", "llm_call_errors"}.isdisjoint(
+        {reason["code"] for reason in comparison["reasons"]}
+    )
+    assert {"benchmark_errors", "llm_call_errors"}.isdisjoint(
+        {reason["code"] for reason in first_publish["reasons"]}
+    )
     codes = [reason["code"] for reason in comparison["reasons"]]
-    assert codes[0] == "skill_effect_below_threshold"
+    assert {"skill_uplift_below_threshold", "skill_effect_below_threshold"} <= set(codes)
     assert {"benchmark_runs_not_live", "calibration_missing"} <= set(codes)
     assert comparison["criteria"]["critical_items"] == [
         {
@@ -67,6 +75,8 @@ async def test_fake_optimization_job_completes_for_ai_engineer(release: str) -> 
             "baseline_passed_prompts": REQUIRED_PROMPT_COUNT,
             "candidate_passed_prompts": REQUIRED_PROMPT_COUNT,
             "delta_passed_prompts": 0,
+            "candidate_pass_rate": 1.0,
+            "candidate_meets_100_percent": True,
             "non_regressed": True,
         }
     ]

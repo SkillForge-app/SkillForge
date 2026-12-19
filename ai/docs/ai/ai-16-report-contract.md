@@ -79,6 +79,21 @@ Calibration evidence is reusable across skills and datasets only for the same ju
 agreement, live-run, and zero-error checks; a missing, failed, mismatched, or incomplete calibration
 keeps the comparison unverified and blocks promotion.
 
+First publication has no baseline to compare. `publish_gate(report, calibration)` applies the AI-18
+candidate gates directly to one completed report, including both arms for all eight prompts,
+zero benchmark and LLM errors, the 50% overall threshold, at least 10 percentage points of uplift,
+100% on every critical item, and matching passed calibration. The CLI equivalent is
+`python -m evaluation.harness publish-gate --report report.json --calibration calibration.json`;
+`--calibration` may be omitted; if the measured gates pass, the result is `evidence_pending`. Its output uses the same
+`status` and `reasons` contract as comparisons and is validated by the `publishGateOutput` schema.
+
+For structurally readable benchmark reports, missing or nonzero `metrics.errors` produces the stable
+reason code `benchmark_errors`; missing or nonzero `usage.errors` produces `llm_call_errors`. These
+conditions return `baseline_retained` with the reason instead of throwing `ReportComparisonError`,
+so the Backend can relay the blocker. A non-completed benchmark pair returns `baseline_retained`
+with `benchmark_incomplete` (plus any available error reasons). Invalid JSON, unreadable inputs, and
+structurally incompatible comparison pairs remain CLI errors and exit with code 2.
+
 Benchmark and calibration reports include `max_cost_usd` (null for smoke runs without a cap) and
 source `provenance` (`code_commit` and `working_tree_dirty`). Live CLI runs require a finite,
 positive `--max-cost`; calls are serialized while capped. The budget guard may allow one already
