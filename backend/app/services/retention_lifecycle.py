@@ -1,6 +1,6 @@
 """Backend-owned package retention lifecycle."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import select
@@ -16,6 +16,25 @@ from backend.app.services.retention import (
     VersionMetadata,
     verified_candidates,
 )
+
+
+TAKEDOWN_RETENTION_PERIOD = timedelta(days=30)
+
+
+def takedown_retention_eligible(
+    taken_down_at: datetime | None,
+    *,
+    appeal_open: bool | None,
+    now: datetime,
+) -> bool:
+    """Require an expired retention period and verified appeal clearance."""
+    if taken_down_at is None or appeal_open is not False:
+        return False
+
+    if taken_down_at.utcoffset() is None or now.utcoffset() is None:
+        return False
+
+    return now - taken_down_at >= TAKEDOWN_RETENTION_PERIOD
 
 
 def mark_pending_deletion(db: Session) -> list[str]:
