@@ -11,6 +11,17 @@
 #                                 docker compose -f compose.yaml -f compose.package-retention.yaml run --rm package-retention run [--apply]
 #   package-retention-schedule  the same job once a day at PACKAGE_RETENTION_AT (05:00 UTC): a dry run unless
 #                               PACKAGE_RETENTION_APPLY=true. `unhealthy` after a run that did not exit 0.
+#   package-retention-mark-schedule
+#                               Backend's marking worker (`python -m backend.app.services.retention_worker`, #156) once
+#                               a day at PACKAGE_RETENTION_MARK_AT (04:30 UTC), at least the grace before the deletion
+#                               pass, so what it marks is due by then. Backend's image (skillforge-api, built by
+#                               `migrate`) and Backend's own DATABASE_URL, as migrate and the API have it: the marks are
+#                               Backend's writes, not this job's. OFF unless two switches are on: ours,
+#                               PACKAGE_RETENTION_MARKING_APPLY, and Backend's, RETENTION_MARKING_ENABLED (#156): with
+#                               either off it does not run Backend's worker at all and logs one marking_disabled line
+#                               naming it. Skips while the worker, Backend's switch or report_package_deletion is
+#                               missing; refuses (exit 1, nothing marked) while the job's role lacks Backend's grant.
+#                               Real marking and deletion need those two and PACKAGE_RETENTION_APPLY.
 #   package-retention-db-init   one-shot: the job's database role, skillforge_package_retention (SELECT on the columns
 #                               it reads in Backend's tables, no table writes; it keeps Backend's EXECUTE grant on
 #                               report_package_deletion, which package-retention-backend-grant gives, after).
@@ -23,7 +34,8 @@
 #
 # Credentials are compose FILE secrets in devops/package-retention/.secrets/ (gitignored; package-retention.sh secrets
 # makes them), never `environment:`, which `docker inspect` shows. The job gets its own database password and its own S3
-# key, and nothing else: not POSTGRES_PASSWORD, the admin S3 key, the ledger's writer key or any app secret.
+# key, and nothing else: not POSTGRES_PASSWORD, the admin S3 key, the ledger's writer key or any app secret. The
+# marking schedule is Backend's code with Backend's database URL, and holds none of the job's secrets.
 
 x-logging: &json-logs
   driver: json-file
@@ -99,10 +111,15 @@ services:
     command: ["schedule"]
     environment:
       <<: *retention-env
-      # When, in UTC (HH:MM).
+      # When, in UTC (HH:MM). The marking runs at PACKAGE_RETENTION_MARK_AT, at least the grace before: both schedules
+      # refuse to start otherwise.
       PACKAGE_RETENTION_AT: ${PACKAGE_RETENTION_AT:-05:00}
+      PACKAGE_RETENTION_MARK_AT: ${PACKAGE_RETENTION_MARK_AT:-04:30}
       # exactly `true`: the job deletes (--apply). Anything but true or false: the service refuses to start.
       PACKAGE_RETENTION_APPLY: ${PACKAGE_RETENTION_APPLY:-false}
+      # The marking schedule's switches, here only so that a bad value stops both schedules.
+      PACKAGE_RETENTION_MARKING_APPLY: ${PACKAGE_RETENTION_MARKING_APPLY:-false}
+      RETENTION_MARKING_ENABLED: ${RETENTION_MARKING_ENABLED:-false}
       PACKAGE_RETENTION_TIMEOUT: ${PACKAGE_RETENTION_TIMEOUT:-3600}
     restart: unless-stopped
     healthcheck:
@@ -119,6 +136,52 @@ services:
         condition: service_completed_successfully
       package-retention-s3-init:
         condition: service_completed_successfully
+
+  # Backend's marking worker, daily, before the deletion pass. Backend's code and credentials; this repo's scheduler
+  # (package_retention.py, mounted read-only: `schedule --step mark` runs `mark`, which runs Backend's worker).
+  package-retention-mark-schedule:
+    <<: *hardening
+    profiles: [package-retention]
+    image: skillforge-api:${SKILLFORGE_IMAGE_TAG:-local}  # Backend's image, built by `migrate`
+    pull_policy: never
+    entrypoint: ["python", "/retention/package_retention.py"]
+    command: ["schedule", "--step", "mark"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://skillforge:${POSTGRES_PASSWORD:?copy .env.example to .env}@postgres:5432/skillforge
+      # Marking needs both exactly `true`: ours (this deployment) and Backend's own (its settings read it; its worker
+      # marks nothing while it is off). Either off: Backend's worker is not run (one marking_disabled line naming it).
+      # Anything but true or false in either: both schedules refuse to start.
+      PACKAGE_RETENTION_MARKING_APPLY: ${PACKAGE_RETENTION_MARKING_APPLY:-false}
+      RETENTION_MARKING_ENABLED: ${RETENTION_MARKING_ENABLED:-false}
+      PACKAGE_RETENTION_MARK_AT: ${PACKAGE_RETENTION_MARK_AT:-04:30}
+      PACKAGE_RETENTION_AT: ${PACKAGE_RETENTION_AT:-05:00}
+      # Only to check the marking leaves the deletion pass its grace (the same values the job uses).
+      PACKAGE_RETENTION_PRESIGN_TTL_SECONDS: ${PACKAGE_RETENTION_PRESIGN_TTL_SECONDS:-900}
+      PACKAGE_RETENTION_GRACE_MARGIN_SECONDS: ${PACKAGE_RETENTION_GRACE_MARGIN_SECONDS:-300}
+      PACKAGE_RETENTION_TIMEOUT: ${PACKAGE_RETENTION_TIMEOUT:-3600}
+    volumes:
+      - ./devops/package-retention/package_retention.py:/retention/package_retention.py:ro
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    pids_limit: 64
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "/retention/package_retention.py", "healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 2
+      start_period: 30s
+    stop_grace_period: 40s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # The mark step refuses while the job's role lacks Backend's grant: start after the grant step.
+      package-retention-backend-grant:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+        required: false
 
   package-retention-db-init:
     <<: *hardening

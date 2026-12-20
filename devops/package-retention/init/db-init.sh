@@ -6,10 +6,12 @@
 # skillforge_package_retention gets CONNECT, USAGE on schema public, and SELECT on the COLUMNS listed in
 # `retention_columns` below: the ones the job reads in Backend's tables (devops/package-retention/package_retention.py,
 # SQL_*). Not the specs, checksums, reasons, users or anything else. No write right on any table. Its transactions are
-# read-only by default (default_transaction_read_only); the job reads in a READ ONLY transaction, and opens a READ
-# WRITE one only to call Backend's SECURITY DEFINER function public.report_package_deletion. Nothing else: no superuser,
+# read-only by default (default_transaction_read_only); the job plans in a READ ONLY transaction, and opens a READ
+# WRITE one per key, under Backend's advisory lock (140014, which any role may take), only to read that skill again and
+# call Backend's SECURITY DEFINER function public.report_package_deletion. Nothing else: no superuser,
 # CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS, no CREATE on any schema, no membership of another role, no other
-# SECURITY DEFINER function, at most 2 connections.
+# SECURITY DEFINER function, at most 4 connections (a run uses one at a time; two runs racing on Backend's lock, a
+# scheduled one and one by hand, each need one, plus a backend still closing after a run moved on).
 #
 # EXECUTE on report_package_deletion is Backend's grant, not this file's: Backend's backend/scripts/retention_permissions.sql
 # (#146), which the next one-shot, package-retention-backend-grant (init/backend-grant.sh), runs as the database owner
@@ -17,8 +19,9 @@
 # revokes every other function right) and says on its last line whether it is there yet. Without it, every run of the
 # job exits 1 and deletes nothing.
 #
-# Backend's tables must exist with the retention columns (Backend's migrations be_retention_metadata, #123, and
-# be_retention_state): run `migrate` first. Runs as the database owner (PGPASSWORD from .env, as `migrate` does); the role's password comes from
+# Backend's tables must exist with the retention columns (Backend's migrations be_retention_metadata, #123,
+# be_retention_state, and be_retention_hold, #156): run `migrate` first. skills.retention_hold is also in Backend's own
+# grant (retention_permissions.sql, #156); it is listed here too, so the role can read it between the two one-shots. Runs as the database owner (PGPASSWORD from .env, as `migrate` does); the role's password comes from
 # /run/secrets/package_retention_db_password and is never printed.
 set -eu
 
@@ -35,11 +38,13 @@ psql -v ON_ERROR_STOP=1 --no-psqlrc --quiet <<'SQL'
 \set role_password `head -n 1 /run/secrets/package_retention_db_password | tr -d '\r\n'`
 
 -- ------------------------------------------------------------------ the list (the only place to change)
--- Backend's tables in schema public, at Backend 7a20852 (backend/app/db/models.py; migrations be14_* and be_retention_*).
+-- Backend's tables in schema public, at Backend 57b8fb9 (backend/app/db/models.py; migrations be14_* and be_retention_*).
+-- Backend owns every value here: retention_successful and retention_in_use are read as Backend wrote them.
 CREATE TEMP TABLE retention_columns (relname text, attname text, PRIMARY KEY (relname, attname));
 INSERT INTO retention_columns VALUES
     ('skills', 'id'),
     ('skills', 'taken_down_at'),
+    ('skills', 'retention_hold'),
     ('skill_versions', 'id'),
     ('skill_versions', 'skill_id'),
     ('skill_versions', 'version_number'),
@@ -62,7 +67,7 @@ BEGIN
         SELECT 1 FROM pg_attribute a
         WHERE a.attrelid = to_regclass(format('public.%I', l.relname)) AND a.attname = l.attname AND NOT a.attisdropped);
     IF missing IS NOT NULL THEN
-        RAISE EXCEPTION 'Backend''s tables are missing or older than its retention migrations (be_retention_metadata, be_retention_state): % not found. Run migrate first.', missing;
+        RAISE EXCEPTION 'Backend''s tables are missing or older than its retention migrations (be_retention_metadata, be_retention_state, be_retention_hold): % not found. Run migrate first.', missing;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'skillforge_package_retention') THEN
         CREATE ROLE skillforge_package_retention;
@@ -71,7 +76,7 @@ END
 $$;
 
 ALTER ROLE skillforge_package_retention WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
-    NOINHERIT CONNECTION LIMIT 2 PASSWORD :'role_password';
+    NOINHERIT CONNECTION LIMIT 4 PASSWORD :'role_password';
 \unset role_password
 ALTER ROLE skillforge_package_retention SET default_transaction_read_only = on;
 ALTER ROLE skillforge_package_retention SET statement_timeout = '120s';
@@ -130,14 +135,12 @@ DO $$
 DECLARE
     extra text;
 BEGIN
-    -- Write rights from anywhere (PUBLIC included), on any table in public: there must be none.
+    -- Write rights from anywhere (PUBLIC included), on any table in public, whole or on a column: there must be none.
     SELECT string_agg(c.relname, ', ') INTO extra
     FROM pg_class c
     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm')
-      AND (has_table_privilege('skillforge_package_retention', c.oid, 'INSERT')
-        OR has_table_privilege('skillforge_package_retention', c.oid, 'UPDATE')
-        OR has_table_privilege('skillforge_package_retention', c.oid, 'DELETE')
-        OR has_table_privilege('skillforge_package_retention', c.oid, 'TRUNCATE'));
+      AND (has_table_privilege('skillforge_package_retention', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+        OR has_any_column_privilege('skillforge_package_retention', c.oid, 'INSERT, UPDATE'));
     IF extra IS NOT NULL THEN
         RAISE EXCEPTION 'skillforge_package_retention can still write to: % (granted to PUBLIC?)', extra;
     END IF;

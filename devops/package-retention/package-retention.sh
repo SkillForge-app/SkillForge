@@ -3,15 +3,16 @@
 #
 #   bash devops/package-retention/package-retention.sh secrets [--rotate]   make the job's 3 secret files (once)
 #   bash devops/package-retention/package-retention.sh up                   build, set up the role and the S3 identity,
-#                                                                           start the daily schedule (+ postgres, objectstore)
+#                                                                           start the daily marking, then deletion (+ deps)
 #   bash devops/package-retention/package-retention.sh down                 stop and remove the retention services only
 #
 # A run now (dry run unless --apply):
 #   docker compose -f compose.yaml -f compose.package-retention.yaml run --rm package-retention run [--apply]
 #
 # Needs bash, Docker with compose v2, python3 (or python) on the host, .env (cp .env.example .env), Backend's tables
-# migrated (`docker compose --profile api up migrate`) and Backend's source where migrate is built from
-# (SKILLFORGE_BACKEND_SRC, default ./backend: `up` runs its scripts/retention_permissions.sql). On Windows, Git Bash.
+# migrated (`docker compose --profile api up migrate`, which builds skillforge-api, the image Backend's marking runs in)
+# and Backend's source where migrate is built from (SKILLFORGE_BACKEND_SRC, default ./backend: `up` runs its
+# scripts/retention_permissions.sql). On Windows, Git Bash.
 # COMPOSE_PROJECT_NAME, if set, picks the compose project (default: compose.yaml's `name`). The tests: test-stack.sh.
 # What it deletes and why: README.md.
 set -euo pipefail
@@ -97,6 +98,9 @@ wait_for() {
 
 cmd_up() {
   need_secrets
+  local api_image="skillforge-api:${SKILLFORGE_IMAGE_TAG:-local}"
+  docker image inspect "${api_image}" > /dev/null 2>&1 \
+    || die "${api_image} (Backend's image, for the marking schedule) is missing: docker compose --profile api build migrate"
   compose --profile package-retention-run build package-retention
   compose --profile objectstore --profile package-retention up -d
   wait_for package-retention-db-init exited0 180
@@ -104,13 +108,14 @@ cmd_up() {
   compose logs --no-color --no-log-prefix package-retention-backend-grant >&2 || true
   wait_for package-retention-s3-init exited0 180
   wait_for package-retention-schedule healthy 180
-  log "up: the role, Backend's grant and the S3 identity are set up; package-retention-schedule is healthy (deletes only with PACKAGE_RETENTION_APPLY=true)"
+  wait_for package-retention-mark-schedule healthy 180
+  log "up: the role, Backend's grant and the S3 identity are set up; package-retention-mark-schedule and package-retention-schedule are healthy (marks only with PACKAGE_RETENTION_MARKING_APPLY=true and RETENTION_MARKING_ENABLED=true, deletes only with PACKAGE_RETENTION_APPLY=true)"
 }
 
 cmd_down() {
   compose --profile package-retention --profile package-retention-run rm -s -f \
-    package-retention package-retention-schedule package-retention-db-init package-retention-backend-grant \
-    package-retention-s3-init
+    package-retention package-retention-schedule package-retention-mark-schedule package-retention-db-init \
+    package-retention-backend-grant package-retention-s3-init
   log "down: the retention services are removed (postgres and objectstore stay; 'docker compose down' removes them)"
 }
 
