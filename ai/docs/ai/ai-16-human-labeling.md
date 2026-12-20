@@ -59,9 +59,10 @@ the reviewers' own decisions. Do not ask the judge to create the reference label
 
 The one exception is the cross-model route the AI lead approved on 14 Dec 2026 (option b): a
 second, non-Anthropic model labels every answer, and a person decides each rubric item where that
-model and the judge disagree. These labels are not pure human labels. Every record names its
-source in `labels_source` and lists the person-decided rubric ids in `human_decided`, so a report
-built on them can say so. See
+model and the judge disagree. These labels are not human labels. Every record names its
+source in `labels_source`, lists the person-decided rubric ids in `human_decided` and gives each
+decision's `provenance` (`model` or `human_adjudicated`). A calibration on them gets the status
+`hybrid_labels` and never passes; only labels a person gave by hand (`human`) can pass. See
 [the evaluation-harness documentation](evaluation-harness.md#cross-model-labels).
 
 The harness's 80% acceptance gate is raw agreement per rubric decision, not per answer. Cohen's

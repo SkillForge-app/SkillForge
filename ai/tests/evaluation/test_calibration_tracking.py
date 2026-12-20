@@ -16,7 +16,7 @@ from core.llm import load_prompt, use_fake
 from core.llm.errors import LLMUnavailable
 from evaluation.harness.__main__ import main as harness_main
 from evaluation.harness.calibration_report import CalibrationReport, render_markdown
-from evaluation.harness.data import HumanLabel, SkillBenchmark, load_skill
+from evaluation.harness.data import CalibrationLabel, SkillBenchmark, labels_provenance, load_skill
 from evaluation.harness.evaluate import calibrate_judge, calibration_status
 from evaluation.reproduce.check import repo_root
 from evaluation.reproduce.registry import AI_DIR
@@ -65,7 +65,7 @@ def _bench() -> SkillBenchmark:
     return load_skill(RELEASE, "review-nda")
 
 
-def _labels(bench: SkillBenchmark, flip: int) -> list[HumanLabel]:
+def _labels(bench: SkillBenchmark, flip: int) -> list[CalibrationLabel]:
     """16 labels (8 prompts x 2 arms): the judge's own bit, flipped on the first `flip` items."""
     labels, flipped = [], 0
     for prompt in bench.prompts:
@@ -78,7 +78,7 @@ def _labels(bench: SkillBenchmark, flip: int) -> list[HumanLabel]:
                     value, flipped = not value, flipped + 1
                 scores[item.id] = value
             labels.append(
-                HumanLabel(
+                CalibrationLabel(
                     prompt_id=prompt.id,
                     prompt=prompt.text,
                     condition=arm,
@@ -90,7 +90,7 @@ def _labels(bench: SkillBenchmark, flip: int) -> list[HumanLabel]:
     return labels
 
 
-def _calibrate(labels: list[HumanLabel], down: frozenset[str] = frozenset()) -> Any:
+def _calibrate(labels: list[CalibrationLabel], down: frozenset[str] = frozenset()) -> Any:
     with use_fake(JudgeGateway(down)):  # type: ignore[arg-type]
         return asyncio.run(calibrate_judge(_bench(), labels, live=False, concurrency=1))
 
@@ -162,3 +162,47 @@ def test_calibrate_writes_a_markdown_that_its_json_renders_to(
     assert md == render_markdown(CalibrationReport(**report))
     assert "100.0% (112/112 rubric decisions); gate PASSED" in md
     assert SECRET not in md
+
+
+def test_the_rescore_of_a_hybrid_label_set_matches_calibrate_judge_too() -> None:
+    """Merged labels (model + adjudicated): calibrate_judge never passes them, and the re-score
+    from counts, given the report's labels_provenance, gives the same status and result."""
+    labels = [
+        label.model_copy(
+            update={
+                "labels_source": "model:x + human adjudication (A)",
+                "reviewer": "model:x + human adjudication (A)",
+            }
+        )
+        for label in _labels(_bench(), 0)
+    ]
+    result, rows = _calibrate(labels)
+    provenance = labels_provenance(labels)
+    lines = calibration_lines(rows, known_ids(REPO, "HEAD"))
+    got = _calibration_report(lines, REPO, "HEAD", provenance)
+
+    want = asdict(result)
+    del want["cohen_kappa"]
+    assert result.agreement == 1.0 and result.passed is False
+    assert got == {"status": calibration_status(result, provenance["kind"]), "result": want}
+    assert got["status"] == "hybrid_labels"
+
+
+def test_e21_records_fully_human_labels_and_still_passes() -> None:
+    """E21 (Yousef's 112 hand labels): its report records every decision as human, and its
+    tracked counts re-score to passed under the human-only rule."""
+    path = Path(AI_DIR) / "evaluation" / "harness" / "reports"
+    report = json.loads(
+        (path / "calibration-review-nda-2026-12-19.json").read_text(encoding="utf-8")
+    )
+    assert report["labels_provenance"]["kind"] == "human"
+    assert report["labels_provenance"]["decisions"] == {
+        "human": 112,
+        "model": 0,
+        "human_adjudicated": 0,
+    }
+    run = path / "runs" / "20261219T003348001173Z-calibration" / "predictions.jsonl"
+    lines = [json.loads(line) for line in run.read_text(encoding="utf-8").splitlines()]
+    got = _calibration_report(lines, REPO, "HEAD", report["labels_provenance"])
+    assert got["status"] == report["status"] == "passed"
+    assert (got["result"]["matches"], got["result"]["n"]) == (90, 112)

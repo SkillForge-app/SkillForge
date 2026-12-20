@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:skillforge:ai-16-report:3",
+  "$id": "urn:skillforge:ai-16-report:4",
   "title": "AI-16 evaluation harness report and JSONL records",
   "description": "Validate report.json, calibration.json, or one record from a JSONL output.",
   "oneOf": [
@@ -156,6 +156,11 @@
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/criticalPromptResults" }
         },
+        "rubric_items_by_prompt": {
+          "description": "Every rubric decision per prompt and arm; the gates recompute the rates from it. Absent in reports made before AI-159.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/criticalPromptResults" }
+        },
         "with_skill": { "$ref": "#/$defs/armMetrics" },
         "without_skill": { "$ref": "#/$defs/armMetrics" },
         "uplift": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
@@ -280,6 +285,7 @@
         "max_cost_usd",
         "provenance",
         "human_labels_sha256",
+        "labels_provenance",
         "judge_prompt_version",
         "judge_model",
         "usage",
@@ -289,7 +295,10 @@
       ],
       "properties": {
         "report_type": { "const": "calibration" },
-        "status": { "enum": ["passed", "failed"] },
+        "status": {
+          "description": "passed needs every label decision to be human; hybrid_labels = labels with model or human-adjudicated decisions, never passing.",
+          "enum": ["passed", "failed", "hybrid_labels"]
+        },
         "created": { "type": "string", "format": "date-time" },
         "dataset": { "type": "string", "minLength": 1 },
         "dataset_version": { "type": "string", "minLength": 1 },
@@ -299,6 +308,25 @@
         "max_cost_usd": { "type": ["number", "null"], "exclusiveMinimum": 0 },
         "provenance": { "$ref": "#/$defs/sourceProvenance" },
         "human_labels_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "labels_provenance": {
+          "type": "object",
+          "required": ["kind", "decisions", "answers_sha256"],
+          "properties": {
+            "kind": { "enum": ["human", "hybrid"] },
+            "decisions": {
+              "type": "object",
+              "required": ["human", "model", "human_adjudicated"],
+              "properties": {
+                "human": { "type": "integer", "minimum": 0 },
+                "model": { "type": "integer", "minimum": 0 },
+                "human_adjudicated": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            },
+            "answers_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+          },
+          "additionalProperties": false
+        },
         "judge_prompt_version": { "type": "integer", "minimum": 1 },
         "judge_model": { "type": "string", "minLength": 1 },
         "usage": { "$ref": "#/$defs/usage" },
@@ -375,6 +403,7 @@
         "condition",
         "reviewer",
         "rubric_id",
+        "label_provenance",
         "human_passed",
         "judge_passed",
         "match",
@@ -391,6 +420,7 @@
         "condition": { "enum": ["with_skill", "without_skill"] },
         "reviewer": { "type": "string", "minLength": 1 },
         "rubric_id": { "type": "string", "minLength": 1 },
+        "label_provenance": { "enum": ["human", "model", "human_adjudicated"] },
         "human_passed": { "type": "boolean" },
         "judge_passed": { "type": ["boolean", "null"] },
         "match": { "type": "boolean" },
@@ -494,12 +524,21 @@
         "interpretation": { "type": "string" },
         "provenance": {
           "type": "object",
-          "required": ["code", "baseline_report", "candidate_report", "calibration_report"],
+          "required": [
+            "code",
+            "baseline_report",
+            "candidate_report",
+            "calibration_report",
+            "baseline_results",
+            "candidate_results"
+          ],
           "properties": {
             "code": { "$ref": "#/$defs/sourceProvenance" },
             "baseline_report": { "$ref": "#/$defs/inputReportProvenance" },
             "candidate_report": { "$ref": "#/$defs/inputReportProvenance" },
-            "calibration_report": { "$ref": "#/$defs/inputReportProvenance" }
+            "calibration_report": { "$ref": "#/$defs/inputReportProvenance" },
+            "baseline_results": { "$ref": "#/$defs/inputReportProvenance" },
+            "candidate_results": { "$ref": "#/$defs/inputReportProvenance" }
           },
           "additionalProperties": false
         }
@@ -549,11 +588,12 @@
         },
         "provenance": {
           "type": "object",
-          "required": ["code", "report", "calibration_report"],
+          "required": ["code", "report", "calibration_report", "results"],
           "properties": {
             "code": { "$ref": "#/$defs/sourceProvenance" },
             "report": { "$ref": "#/$defs/inputReportProvenance" },
-            "calibration_report": { "$ref": "#/$defs/inputReportProvenance" }
+            "calibration_report": { "$ref": "#/$defs/inputReportProvenance" },
+            "results": { "$ref": "#/$defs/inputReportProvenance" }
           },
           "additionalProperties": false
         }

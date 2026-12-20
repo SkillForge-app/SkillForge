@@ -9,11 +9,16 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
+from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ValidationError
 
+import evaluation.harness.__main__ as harness_cli
 from core.llm import FakeGateway, load_config, use_fake
 from evaluation.benchmarks.dataset import PromptRecord, RubricRecord, SkillRecord
+from evaluation.common import text_sha256
 from evaluation.harness import cross_labels
+from evaluation.harness.__main__ import main as harness_main
+from evaluation.harness.comparison import load_prompt_results, publish_gate
 from evaluation.harness.cross_labels import (
     DISAGREEMENTS,
     LABEL_REPORT,
@@ -26,13 +31,26 @@ from evaluation.harness.cross_labels import (
     load_run,
     main,
     render_disagreements,
+    run_answers_sha256,
 )
-from evaluation.harness.data import HumanLabel, SkillBenchmark, load_calibration
-from evaluation.harness.evaluate import calibrate_judge, run_benchmark, write_report
+from evaluation.harness.data import (
+    CalibrationLabel,
+    SkillBenchmark,
+    label_answers_sha256,
+    labels_provenance,
+    load_calibration,
+)
+from evaluation.harness.evaluate import (
+    calibrate_judge,
+    calibration_status,
+    run_benchmark,
+    write_report,
+)
 from evaluation.harness.ledger import CallLedger, CallTrace
 
 T = TypeVar("T", bound=BaseModel)
 R1, R2 = "test-skill/r-1", "test-skill/r-2"
+SCHEMA_PATH = Path(__file__).resolve().parents[2] / "evaluation" / "harness" / "report.schema.json"
 
 
 @dataclass
@@ -316,13 +334,29 @@ def test_load_run_refuses_another_release_or_an_edited_answer(run_dir: Path) -> 
 # ------------------------------------------------------------------ merge
 
 
+def as_live(labels: Path) -> Path:
+    """The label report as a live labelling run writes it: merge takes no other. (The labels
+    themselves come from the fake gateway; only the report's mode is changed.)"""
+    path = labels / LABEL_REPORT
+    report = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(report | {"live": True}), encoding="utf-8")
+    return labels
+
+
+def merged(run_dir: Path, tmp_path: Path) -> Path:
+    """A labels directory with calibration-labels.jsonl merged from a live-marked label run."""
+    labels = tmp_path / "labels"
+    assert label_cli(run_dir, labels, "--max-cost", "1") == 0
+    as_live(labels)
+    decisions = decisions_file(tmp_path / "decisions.json", labels, value=True)
+    assert merge_cli(run_dir, labels, "--decisions", str(decisions), "--adjudicator", "Rev A") == 0
+    return labels
+
+
 def test_merge_takes_agreed_labels_and_the_persons_decisions(
     run_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    labels = tmp_path / "labels"
-    assert label_cli(run_dir, labels, "--max-cost", "1") == 0
-    decisions = decisions_file(tmp_path / "decisions.json", labels, value=True)
-    assert merge_cli(run_dir, labels, "--decisions", str(decisions), "--adjudicator", "Rev A") == 0
+    labels = merged(run_dir, tmp_path)
 
     path = labels / "calibration-labels.jsonl"
     records = load_calibration(path)
@@ -335,14 +369,75 @@ def test_merge_takes_agreed_labels_and_the_persons_decisions(
         assert record.human_decided == (R2,)
         assert record.rubric_scores[R2] is True  # the person's decision
         assert record.rubric_scores[R1] is record.answer.startswith("WITH ")  # agreed label
+        # the agreed label is the model's, not a human label; the person's is adjudicated
+        assert record.provenance == {R1: "model", R2: "human_adjudicated"}
+        assert record.decision_provenance() == record.provenance
     assert summary["labels_source"] == source
     assert (summary["rubric_decisions"], summary["human_decided"]) == (32, 16)
     assert summary["model_judge_agreed"] == 16
-    assert "16 decided by a person" in capsys.readouterr().out
+    assert summary["labels_provenance"]["kind"] == "hybrid"
+    assert summary["labels_provenance"]["decisions"] == {
+        "human": 0,
+        "model": 16,
+        "human_adjudicated": 16,
+    }
+    printed = capsys.readouterr().out
+    assert "16 decided by a person" in printed and "cannot pass" in printed
 
-    with use_fake(ScriptedFake(passed=judge_passes)):  # calibrate reads the file as it is
-        result, _ = asyncio.run(calibrate_judge(bench(), records, live=False))
-    assert (result.n, result.matches) == (32, 24)  # the judge differs on the 8 r-2 flips to True
+
+def test_merge_records_the_labels_file_and_the_runs_answers(run_dir: Path, tmp_path: Path) -> None:
+    labels = merged(run_dir, tmp_path)
+    path = labels / "calibration-labels.jsonl"
+    summary = json.loads((labels / "calibration-labels.summary.json").read_text(encoding="utf-8"))
+
+    assert summary["labels_sha256"] == text_sha256(path)
+    assert summary["answers_sha256"] == run_answers_sha256(load_run(run_dir, bench()))
+    assert summary["answers_sha256"] == label_answers_sha256(load_calibration(path))
+    assert summary["labels_provenance"]["answers_sha256"] == summary["answers_sha256"]
+
+
+def test_a_calibration_on_merged_labels_is_measured_but_never_passes(
+    run_dir: Path, tmp_path: Path
+) -> None:
+    records = load_calibration(merged(run_dir, tmp_path) / "calibration-labels.jsonl")
+    # a judge that agrees with every label: agreement 100%, and still not passed
+    agree = ScriptedFake(
+        passed=lambda answer, rubric_id, role: rubric_id == R2 or answer.startswith("WITH ")
+    )
+    with use_fake(agree):
+        result, rows = asyncio.run(calibrate_judge(bench(), records, live=False))
+
+    assert (result.n, result.matches, result.agreement) == (32, 32, 1.0)
+    assert result.passed is False
+    assert result.reason == "labels are not all human (16 model, 16 human-adjudicated decisions)"
+    assert calibration_status(result, labels_provenance(records)["kind"]) == "hybrid_labels"
+    assert {row["label_provenance"] for row in rows if row["rubric_id"] == R1} == {"model"}
+    assert {row["label_provenance"] for row in rows if row["rubric_id"] == R2} == {
+        "human_adjudicated"
+    }
+
+
+@pytest.mark.parametrize("problem", ["fake", "completed_with_errors", "not cross_labels"])
+def test_merge_refuses_a_label_report_that_is_not_live_and_completed(
+    run_dir: Path, tmp_path: Path, problem: str
+) -> None:
+    labels = tmp_path / "labels"
+    assert label_cli(run_dir, labels, "--max-cost", "1") == 0
+    if problem != "fake":
+        as_live(labels)
+        path = labels / LABEL_REPORT
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if problem == "completed_with_errors":
+            report["status"] = problem
+        else:
+            report["report_type"] = "benchmark"
+        path.write_text(json.dumps(report), encoding="utf-8")
+    decisions = decisions_file(tmp_path / "decisions.json", labels)
+
+    code = merge_cli(run_dir, labels, "--decisions", str(decisions), "--adjudicator", "Rev A")
+
+    assert code == 2
+    assert not (labels / "calibration-labels.jsonl").exists()
 
 
 @pytest.mark.parametrize("problem", ["undecided", "unknown", "other page", "not bool", "none"])
@@ -351,6 +446,7 @@ def test_merge_refuses_incomplete_or_foreign_decisions(
 ) -> None:
     labels = tmp_path / "labels"
     assert label_cli(run_dir, labels, "--max-cost", "1") == 0
+    as_live(labels)
     path = decisions_file(tmp_path / "decisions.json", labels)
     data = json.loads(path.read_text(encoding="utf-8"))
     first = next(iter(data["decisions"]))
@@ -371,6 +467,7 @@ def test_merge_refuses_incomplete_or_foreign_decisions(
 def test_merge_refuses_labels_made_on_another_run(run_dir: Path, tmp_path: Path) -> None:
     labels = tmp_path / "labels"
     assert label_cli(run_dir, labels, "--max-cost", "1") == 0
+    as_live(labels)
     decisions = decisions_file(tmp_path / "decisions.json", labels)
     with (run_dir / "predictions.jsonl").open("a", encoding="utf-8") as file:
         file.write("\n")  # same answers, different file
@@ -378,18 +475,190 @@ def test_merge_refuses_labels_made_on_another_run(run_dir: Path, tmp_path: Path)
     assert code == 2
 
 
-def test_human_label_records_keep_their_old_shape_and_check_the_new_fields() -> None:
-    base = {
-        "prompt_id": "p",
-        "prompt": "Request.",
-        "condition": "with_skill",
-        "answer": "Answer.",
-        "rubric_scores": {R1: True, R2: False},
-        "reviewer": "reviewer-1",
+# ------------------------------------------------------------------ calibrate on merged labels
+
+
+def calibrate_cli(labels: Path, out: Path) -> int:
+    with use_fake(ScriptedFake(passed=judge_passes)):
+        return harness_main(
+            ["calibrate", "--release", "unused", "--skill", "test-skill"]
+            + ["--labels", str(labels), "--out", str(out)]
+        )
+
+
+@pytest.fixture
+def harness_bench(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(harness_cli, "load_skill", lambda release, skill: bench())
+
+
+@pytest.mark.usefixtures("harness_bench")
+def test_calibrate_records_hybrid_labels_with_a_distinct_status(
+    run_dir: Path, tmp_path: Path
+) -> None:
+    path = merged(run_dir, tmp_path) / "calibration-labels.jsonl"
+
+    assert calibrate_cli(path, tmp_path / "calibration") == 1
+    report = json.loads((tmp_path / "calibration" / "calibration.json").read_text("utf-8"))
+    md = (tmp_path / "calibration" / "calibration.md").read_text("utf-8")
+
+    assert report["status"] == "hybrid_labels"
+    assert report["result"]["passed"] is False
+    assert report["labels_provenance"] == {
+        "kind": "hybrid",
+        "decisions": {"human": 0, "model": 16, "human_adjudicated": 16},
+        "answers_sha256": run_answers_sha256(load_run(run_dir, bench())),
     }
-    assert HumanLabel.model_validate(base).labels_source is None
-    HumanLabel.model_validate(base | {"labels_source": "model:x", "human_decided": [R2]})
+    assert "- Label provenance: hybrid (0 human, 16 model, 16 human-adjudicated" in md
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER).validate(
+        report
+    )
+    for row in jsonl(tmp_path / "calibration" / "comparisons.jsonl"):
+        Draft202012Validator(schema).validate(row)
+
+
+@pytest.mark.usefixtures("harness_bench")
+@pytest.mark.parametrize("problem", ["no summary", "edited labels", "other answers", "release"])
+def test_calibrate_refuses_merged_labels_whose_hashes_do_not_match(
+    run_dir: Path, tmp_path: Path, problem: str
+) -> None:
+    labels = merged(run_dir, tmp_path)
+    path = labels / "calibration-labels.jsonl"
+    summary_file = labels / "calibration-labels.summary.json"
+    summary = json.loads(summary_file.read_text(encoding="utf-8"))
+    if problem == "no summary":
+        summary_file.unlink()
+    elif problem == "edited labels":
+        rows = jsonl(path)
+        rows[0]["rubric_scores"][R1] = not rows[0]["rubric_scores"][R1]
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    elif problem == "other answers":  # the labels file as merge wrote it, the summary another's
+        summary["answers_sha256"] = "0" * 64
+        summary_file.write_text(json.dumps(summary), encoding="utf-8")
+    else:
+        summary["dataset_sha256"] = "b" * 64
+        summary_file.write_text(json.dumps(summary), encoding="utf-8")
+
+    assert calibrate_cli(path, tmp_path / "calibration") == 2
+    assert not (tmp_path / "calibration").exists()
+
+
+# ------------------------------------------------------------------ label records
+
+
+BASE_LABEL = {
+    "prompt_id": "p",
+    "prompt": "Request.",
+    "condition": "with_skill",
+    "answer": "Answer.",
+    "rubric_scores": {R1: True, R2: False},
+    "reviewer": "reviewer-1",
+}
+
+
+def test_label_records_keep_their_old_shape_and_check_the_new_fields() -> None:
+    base = BASE_LABEL
+    assert CalibrationLabel.model_validate(base).labels_source is None
+    CalibrationLabel.model_validate(base | {"labels_source": "model:x", "human_decided": [R2]})
     with pytest.raises(ValidationError, match="unscored"):
-        HumanLabel.model_validate(base | {"labels_source": "model:x", "human_decided": ["r-9"]})
+        CalibrationLabel.model_validate(
+            base | {"labels_source": "model:x", "human_decided": ["r-9"]}
+        )
     with pytest.raises(ValidationError, match="needs labels_source"):
-        HumanLabel.model_validate(base | {"human_decided": [R2]})
+        CalibrationLabel.model_validate(base | {"human_decided": [R2]})
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        # a person's own labels, no other source: E20-era hand labels
+        ({}, {R1: "human", R2: "human"}),
+        # E21's shape: a human labels_source naming every item as a person's decision
+        (
+            {"labels_source": "human: Reviewer (all), no AI", "human_decided": [R1, R2]},
+            {R1: "human", R2: "human"},
+        ),
+        # a merge file written before provenance existed: agreed items are the model's
+        (
+            {"labels_source": "model:x + human adjudication (A)", "human_decided": [R2]},
+            {R1: "model", R2: "human_adjudicated"},
+        ),
+        ({"labels_source": "model:x + human adjudication (A)"}, {R1: "model", R2: "model"}),
+        (
+            {
+                "labels_source": "model:x + human adjudication (A)",
+                "human_decided": [R2],
+                "provenance": {R1: "model", R2: "human_adjudicated"},
+            },
+            {R1: "model", R2: "human_adjudicated"},
+        ),
+    ],
+)
+def test_each_decisions_provenance(fields: dict[str, Any], expected: dict[str, str]) -> None:
+    assert CalibrationLabel.model_validate(BASE_LABEL | fields).decision_provenance() == expected
+
+
+@pytest.mark.parametrize(
+    ("fields", "match"),
+    [
+        ({"provenance": {R1: "human"}}, "exactly the scored rubric ids"),
+        ({"provenance": {R1: "human", R2: "model"}}, "needs labels_source"),
+        (
+            {
+                "labels_source": "model:x",
+                "human_decided": [R1],
+                "provenance": {R1: "model", R2: "human_adjudicated"},
+            },
+            "disagrees with provenance",
+        ),
+        # a non-model source that does not account for every item: provenance unknown
+        ({"labels_source": "human: A", "human_decided": [R1]}, "must list every scored"),
+        ({"provenance": {R1: "human", R2: "robot"}}, "provenance"),
+    ],
+)
+def test_label_records_with_unclear_provenance_are_refused(
+    fields: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(ValidationError, match=match):
+        CalibrationLabel.model_validate(BASE_LABEL | fields)
+
+
+def test_only_a_label_set_that_is_all_human_is_human() -> None:
+    human = CalibrationLabel.model_validate(BASE_LABEL)
+    model = CalibrationLabel.model_validate(
+        BASE_LABEL | {"condition": "without_skill", "labels_source": "model:x"}
+    )
+    assert labels_provenance([human])["kind"] == "human"
+    assert labels_provenance([human, model]) | {"answers_sha256": None} == {
+        "kind": "hybrid",
+        "decisions": {"human": 2, "model": 2, "human_adjudicated": 0},
+        "answers_sha256": None,
+    }
+    assert labels_provenance([])["kind"] == "hybrid"  # nothing labelled proves nothing
+
+
+# ------------------------------------------------------------------ per-prompt results (AI-159)
+
+
+def test_a_benchmark_report_holds_every_rubric_decision_and_the_gate_recomputes_it(
+    run_dir: Path,
+) -> None:
+    report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    results = report["metrics"]["rubric_items_by_prompt"]
+    from_predictions = load_prompt_results(
+        (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()
+    )
+
+    assert results == from_predictions
+    assert set(results) == set(report["prompt_ids"])
+    assert all(set(arms[arm]) == {R1, R2} for arms in results.values() for arm in arms)
+    gate = publish_gate(report)
+    assert "benchmark_incomplete" not in [reason["code"] for reason in gate["reasons"]]
+    assert (
+        gate["criteria"]["candidate_with_skill_pass_rate"]
+        == (report["metrics"]["with_skill"]["pass_rate"])
+    )
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER).validate(
+        report
+    )

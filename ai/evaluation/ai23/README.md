@@ -21,7 +21,10 @@ uses `OPENROUTER_API_KEY` from the environment, as the harness does.
 
 The two instruction files then go to `python -m evaluation.harness run ... --instructions
 <baseline|candidate>/CLAUDE.md --concurrency 1 --max-cost 3.00 --live`. The two reports go to
-`python -m evaluation.harness compare` with E21's calibration report.
+`python -m evaluation.harness compare` with E21's calibration report. Since AI-159 the E22
+reports also need their tracked runs as `--baseline-results` / `--candidate-results`: they were
+made before reports carried `metrics.rubric_items_by_prompt`, and compare recomputes every rate
+from the per-prompt results.
 
 ## What E22 used, and its limits
 

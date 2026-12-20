@@ -22,6 +22,8 @@ class CalibrationReport:
     max_cost_usd: float | None
     provenance: dict[str, Any]
     human_labels_sha256: str
+    # data.labels_provenance: "human" only when every decision is a person's own label
+    labels_provenance: dict[str, Any]
     judge_prompt_version: int
     judge_model: str
     usage: dict[str, Any]
@@ -39,6 +41,7 @@ def render_markdown(report: CalibrationReport) -> str:
     )
     kappa = "not measured" if result["cohen_kappa"] is None else f"{result['cohen_kappa']:.3f}"
     commit = report.provenance.get("code_commit") or "unknown"
+    decisions = report.labels_provenance["decisions"]
     dirty = report.provenance.get("working_tree_dirty")
     lines = [
         f"# AI-16 judge calibration: {report.skill}",
@@ -49,6 +52,9 @@ def render_markdown(report: CalibrationReport) -> str:
         f"- Dataset SHA-256: `{report.dataset_sha256}`",
         f"- Human labels SHA-256: `{report.human_labels_sha256}`",
         f"- Labels: {result['labels']} labelled answers (minimum {result['minimum_labels']})",
+        f"- Label provenance: {report.labels_provenance['kind']} ({decisions['human']} human, "
+        f"{decisions['model']} model, {decisions['human_adjudicated']} human-adjudicated "
+        "decisions)",
         f"- Judge: `{report.judge_model}`, "
         f"prompt `evaluation/judge` v{report.judge_prompt_version}",
         f"- Code: `{commit}`" + ("" if dirty is None else f" (working tree dirty: {dirty})"),
@@ -61,8 +67,8 @@ def render_markdown(report: CalibrationReport) -> str:
         f"- Spend cap: {spend_cap_text(report.spend)}",
         f"- Answered by: {answered_by_text(report.models_answered)}",
         "",
-        "Agreement is per rubric decision. Fake runs are smoke checks only; they do not satisfy "
-        "AI-16.",
+        "Agreement is per rubric decision. Only labels that are all human can pass. Fake runs "
+        "are smoke checks only; they do not satisfy AI-16.",
         "",
     ]
     return "\n".join(lines)

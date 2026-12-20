@@ -1116,6 +1116,7 @@ experiments:
       - "Narrow pass: 90 of 112 is 80.4%; one fewer match (89) would have been 79.5% and failed. One skill (review-nda), one judge run, no variance estimate; the E20 answers were made and judged by the same model (Sonnet 5.5)."
       - "One label record (tp-7, without_skill): Yousef's saved answer had 6 stray capital letters inserted; at the user's decision, the record carries the run's exact answer with Yousef's 7 labels."
       - "Spend: $0.1526 in 16 judge calls, cap $0.50, not stopped; every call answered by the configured model (fallback 0)."
+      - "labels_provenance added on 21 Dec 2026 (AI-159, review of #159), offline, no model call: kind human, 112 human / 0 model / 0 human-adjudicated decisions, answers_sha256 3ba5fedd... It was computed by the current data.labels_provenance from the local labels file, whose sha256 equals human_labels_sha256 (1980dba7...). That answers_sha256 is the one of E20's run (raw predictions, text sha256 32c0add5... = E20's tracked_run.source_sha256). The .md was re-rendered from the .json with the current renderer (one added line, one changed footer). status, result and every other field are unchanged; the re-score from the tracked counts, with the human-only rule, still gives passed 90/112."
   - id: E22:harness-review-nda-ai23-baseline-2026-12-19
     experiment: E22
     task: AI-23
