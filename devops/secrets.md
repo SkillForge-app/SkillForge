@@ -45,6 +45,7 @@ PRs from forks never get secrets.
 | `JWT_SECRET_KEY` | Signs the API's access tokens (at least 32 bytes) | `backend/app/core/config.py`, `security.py` (the `Backend` branch) | Backend's own setup | Not wired yet | Environment secret | Backend |
 | `SESSION_SECRET_KEY` | Signs the OAuth login session | `backend/app/core/config.py`, `routes/auth.py` | Backend's own setup | Not wired yet | Environment secret | Backend |
 | `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET` | The OAuth apps' secrets. Their `..._CLIENT_ID`s are not secret: environment **variables** | `backend/app/core/config.py`, `oauth.py` | Backend's own setup | Not wired yet | Environment secret (the ids: environment variable) | Backend |
+| `CLOUDFLARE_API_TOKEN` | Uploads and deletes the Frontend PR previews (OPS-08): an account token from the **Edit Cloudflare Workers** template, this account only, with an expiry | `.github/workflows/frontend-preview.yml` (`deploy`, `cleanup`) | Not used | Not used | Environment secret in **`preview`** only. `CLOUDFLARE_ACCOUNT_ID` sits next to it (an id, not a credential) | DevOps |
 | GitHub tokens (`gh` login, personal access tokens) | A person's access to GitHub | `gh`, `git` | The person's keyring | The codespace's own token | Not used: Actions uses `github.token` | That person |
 
 **Backend's secrets are not wired into the stack yet:** `compose.yaml`'s `api` service passes only
@@ -75,6 +76,7 @@ Created on 5 Dec 2026, and in `devops/github/setup-org.sh` (section "Environment
 | Environment | Approval | Branches that may deploy |
 |---|---|---|
 | `staging` | None | Any |
+| `preview` | None. Holds only the Cloudflare token for Frontend PR previews ([previews/README.md](previews/README.md)) | Any (PR refs) |
 | `production` | One of `zaid2658a-debug` (the lead) or `engyousefk04-dot` (the on-call backup) must approve each deployment (`PRODUCTION_REVIEWERS` in `setup-org.sh`). Self-review is allowed, so either can deploy while the other is away | `main`, and release tags `v*` (OPS-15, [release.md](release.md)) |
 
 A deploy job (OPS-16) names its environment and reads that environment's secrets:
@@ -146,6 +148,7 @@ otherwise every 90 days for the provider keys and the Telegram token. The order 
 
 | Secret | Rotate it with | Then |
 |---|---|---|
+| `CLOUDFLARE_API_TOKEN` | Cloudflare → **My Profile → API Tokens** → create a new one the same way ([previews/README.md](previews/README.md), step 3) → replace the `preview` secret → **Roll** or delete the old one | Re-run the newest `frontend-preview` run of an open Frontend PR: `deploy` must pass |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BRAVE_SEARCH_API_KEY` | The provider's console: create a key, update the store, delete the old key | `uv run python -m core.ops check` in `ai/` |
 | `ONCALL_TELEGRAM_BOT_TOKEN` | @BotFather → `/revoke` for the bot (the old token stops at once) → the new token into the Codespaces secret or shell | `monitor.sh up`, then `monitor.sh test`: the test alert must arrive |
 | `ONCALL_TELEGRAM_CHAT_ID` | Changes only if the group is recreated | `monitor.sh chat-id` finds the new one |

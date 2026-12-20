@@ -163,6 +163,9 @@ done
 
 echo "== Environments"
 run gh api -X PUT "repos/$ORG/$REPO/environments/staging" --silent
+# preview (OPS-08, devops/previews/README.md): the Cloudflare token for Frontend PR previews. No rules:
+# PR refs deploy to it. Its two secrets are added by hand.
+run gh api -X PUT "repos/$ORG/$REPO/environments/preview" --silent
 reviewers=""
 for user in "${PRODUCTION_REVIEWERS[@]}"; do
   id="$(gh api "users/$user" --jq .id)"
