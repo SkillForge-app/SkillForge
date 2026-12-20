@@ -85,14 +85,14 @@ locals {
   # TLS-ALPN-01 challenge, which runs on 443 itself (HTTP-01, the one that needs 80, is turned off in the
   # Caddyfile), and there is no HTTP-to-HTTPS redirect to serve. Tunnel mode: nothing.
   ingress = var.ingress_mode == "sslip" ? {
-    https = { protocol = "tcp", port = 443, why = "Caddy: the web app and package downloads over HTTPS, and Let's Encrypt's TLS-ALPN-01 check" }
+    https = { protocol = "tcp", port = 443, why = "Caddy: the web app and package downloads over HTTPS, and the CAs' TLS-ALPN-01 checks (Let's Encrypt, ZeroSSL)" }
   } : {}
 
   # Outbound, only what the host uses. DNS (the VPC resolver), NTP (Amazon Time Sync) and the instance metadata
   # service are link-local and not filtered by security groups. 7844 is the tunnel's, in tunnel mode only.
   egress = merge(
     {
-      https = { protocol = "tcp", port = 443, why = "SSM, ECR, GitHub, Docker Hub, Docker's apt repo, Let's Encrypt, the LLM API" }
+      https = { protocol = "tcp", port = 443, why = "SSM, ECR, GitHub, Docker Hub, Docker's apt repo, Let's Encrypt, ZeroSSL, the LLM API" }
       http  = { protocol = "tcp", port = 80, why = "Ubuntu's package mirrors" }
     },
     var.ingress_mode == "tunnel" ? {
@@ -119,8 +119,8 @@ resource "aws_vpc_security_group_ingress_rule" "host" {
 }
 
 # Trivy AWS-0104 (egress to any address) is accepted here, on purpose: the destinations (SSM, ECR's S3 storage,
-# GitHub, Docker Hub, Ubuntu's mirrors, Let's Encrypt, Cloudflare's tunnel edge, the LLM API) publish no stable
-# address ranges to narrow to, and the rules are already limited to these ports.
+# GitHub, Docker Hub, Ubuntu's mirrors, Let's Encrypt, ZeroSSL, Cloudflare's tunnel edge, the LLM API) publish no
+# stable address ranges to narrow to, and the rules are already limited to these ports.
 #trivy:ignore:AWS-0104
 resource "aws_vpc_security_group_egress_rule" "host" {
   for_each = local.egress

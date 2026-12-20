@@ -129,6 +129,17 @@ variable "tunnel_files_hostname" {
   }
 }
 
+variable "acme_email" {
+  description = "sslip mode: the ACME account email for ZeroSSL, Caddy's fallback when Let's Encrypt can't issue (Caddy gets ZeroSSL's EAB credentials with it; no key needed). Not committed: export TF_VAR_acme_email (README, step 6). It is stored in Parameter Store and Terraform's state, not in git."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ingress_mode != "sslip" || can(regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", var.acme_email))
+    error_message = "sslip mode needs acme_email, an email address for the ZeroSSL fallback: export TF_VAR_acme_email='team@example.org' (not committed)."
+  }
+}
+
 variable "caddy_version" {
   description = "Caddy release for sslip mode, pinned with the sha256 of its linux-amd64 .deb (GitHub release asset digest)."
   type        = string

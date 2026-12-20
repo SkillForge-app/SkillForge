@@ -15,13 +15,17 @@ resource "aws_ssm_parameter" "setting" {
 
 # What the host's ingress turns on (files/skillforge-ingress.sh reads these every minute): sslip starts Caddy for
 # WEB_HOST and FILES_HOST and stops cloudflared; tunnel stops Caddy and starts cloudflared (which needs the
-# TUNNEL_TOKEN parameter). The security group changes in the same apply (network.tf).
+# TUNNEL_TOKEN parameter). The security group changes in the same apply (network.tf). ACME_EMAIL (sslip only) is
+# the ZeroSSL account for Caddy's fallback issuer; it comes from TF_VAR_acme_email, never from git.
 resource "aws_ssm_parameter" "ingress" {
-  for_each = {
-    MODE       = var.ingress_mode
-    WEB_HOST   = local.web_host
-    FILES_HOST = local.files_host
-  }
+  for_each = merge(
+    {
+      MODE       = var.ingress_mode
+      WEB_HOST   = local.web_host
+      FILES_HOST = local.files_host
+    },
+    var.ingress_mode == "sslip" ? { ACME_EMAIL = var.acme_email } : {},
+  )
 
   name        = "${local.ingress_path}/${each.key}"
   type        = "String"

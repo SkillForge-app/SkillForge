@@ -11,7 +11,7 @@ Browsers reach staging one of two ways, chosen by one Terraform variable, `ingre
 
 ```
  sslip (now: no domain needed)
- browser ── HTTPS :443 ──> Elastic IP ──> Caddy on the host (Let's Encrypt certificates)
+ browser ── HTTPS :443 ──> Elastic IP ──> Caddy on the host (Let's Encrypt certificates; ZeroSSL as the fallback)
    https://<a-b-c-d>.sslip.io           ──> 127.0.0.1:3000  web (the API through its same-origin /api)
    https://files-<a-b-c-d>.sslip.io     ──> 127.0.0.1:9000  object store: GET/HEAD /skillforge-packages/* only
 
@@ -107,7 +107,7 @@ surplus credits, which t3's default `unlimited` would do. If 2 GiB turns out too
 | KMS (AWS managed keys aws/ebs, aws/ssm only) | no key fee | $0 | $0 |
 | Budgets (one budget, no actions) | free | $0 | $0 |
 | Data out to the internet (browsers, or Cloudflare in tunnel mode) | first 100 GB/month free | $0 | $0 |
-| sslip.io names, Let's Encrypt certificates, Caddy; Cloudflare Tunnel (tunnel mode) | free | $0 | $0 |
+| sslip.io names, Let's Encrypt and ZeroSSL (ACME) certificates, Caddy; Cloudflare Tunnel (tunnel mode) | free | $0 | $0 |
 | ECR to EC2 in the same region | free | $0 | $0 |
 | **Total** | | **≈ $22.23** | **≈ $30.69** |
 
@@ -170,11 +170,11 @@ instance.
 |---|---|---|
 | Web | `https://<a-b-c-d>.sslip.io` | `https://<tunnel_web_hostname>` |
 | Package downloads | `https://files-<a-b-c-d>.sslip.io` | `https://<tunnel_files_hostname>` |
-| TLS | Caddy on the host, Let's Encrypt certificates (automatic) | Cloudflare's edge |
+| TLS | Caddy on the host: Let's Encrypt, then ZeroSSL (automatic) | Cloudflare's edge |
 | Inbound ports | **TCP 443 only** | **none** |
 | Extra outbound | none | TCP/UDP 7844 to Cloudflare |
-| Needs | nothing (no domain, no account) | a domain on Cloudflare, a tunnel, its token |
-| Private staging? | no: public on the internet (sign-up still needed) | yes, with Cloudflare Access |
+| Needs | an email address for ZeroSSL (`TF_VAR_acme_email`); no domain | a domain on Cloudflare, a tunnel, its token |
+| Private staging? | **no**: public, and anyone can sign up ([real LLM calls](#real-llm-calls-on-a-public-staging)) | yes, with Cloudflare Access |
 
 `<a-b-c-d>` is the Elastic IP with dashes: sslip.io's DNS answers `3-120-45-67.sslip.io` with `3.120.45.67`, so there
 is nothing to register. `terraform output web_url files_url` prints both URLs.
@@ -196,12 +196,40 @@ is nothing to register. `terraform output web_url files_url` prints both URLs.
   Caddyfile (if it changed), stops cloudflared and starts or reloads Caddy; in `tunnel` mode it stops Caddy and
   starts cloudflared. An unknown mode or a malformed host name changes nothing and logs why. Certificates are kept
   in `/var/lib/caddy`, so a reboot or restart doesn't request new ones.
-- **Risk: sslip.io's shared limits.** sslip.io is not on the Public Suffix List, so for Let's Encrypt every
-  `*.sslip.io` certificate counts against one registered domain, `sslip.io`. Let's Encrypt has raised that limit for
-  sslip.io (its README thanks them for it), but the raised limit is shared with every other sslip.io user. If it
-  is reached, Caddy keeps retrying with back-off and the site has no certificate until it gets one. And if
-  sslip.io's DNS is down, the names stop resolving. Both are fine for a team staging site; neither has a fix except
-  a domain of our own, which is what tunnel mode is for.
+- **Two certificate authorities: Let's Encrypt, then ZeroSSL.** sslip.io is not on the Public Suffix List, so for
+  Let's Encrypt every `*.sslip.io` certificate counts against one registered domain, `sslip.io`. Let's Encrypt has
+  raised that limit for sslip.io (its README thanks them for it), but the raised limit is shared with every other
+  sslip.io user. So Caddy has a second issuer: when Let's Encrypt can't issue a certificate (a rate limit, an
+  outage), Caddy tries **ZeroSSL's ACME endpoint**, also with TLS-ALPN-01 on 443, so no extra port.
+  - ZeroSSL's ACME needs EAB credentials, but **no key is stored anywhere**: Caddy gets them from ZeroSSL's API with
+    an email address (Caddy 2.11.9, `generateZeroSSLEABCredentials`). That email is the one input: export
+    `TF_VAR_acme_email` (step 6). Terraform refuses sslip mode without it, and it goes to Parameter Store
+    (`/skillforge/staging/ingress/ACME_EMAIL`) and Terraform's state, never to git. Use a team address: it becomes
+    a ZeroSSL account. If the parameter is ever missing, the host serves with Let's Encrypt alone and logs a
+    warning.
+  - Certificates from either are free over ACME. ZeroSSL's own limits are its own (not checked here), separate
+    from sslip.io's shared Let's Encrypt limit.
+  - If both fail, Caddy keeps retrying with back-off and the site has no certificate until it gets one.
+- **Risk: sslip.io itself.** If sslip.io's DNS is down, the names stop resolving. Fine for a team staging site; the
+  only fix is a domain of our own, which is what tunnel mode is for.
+
+### Real LLM calls on a public staging
+
+> **Warning.** In sslip mode staging is **public**: anyone who finds the URL can sign up. The Backend has **no
+> switch to restrict sign-up** today (`POST /api/auth/register` accepts anyone, checked on the Backend branch on
+> 20 Dec 2026), and its spending limits are **per user** (`USER_SKILL_BUDGET_USD`, $0.50 by default), so each new
+> account gets a fresh allowance. With real LLM calls, strangers could spend the OpenRouter budget.
+>
+> So [staging.tfvars](terraform/staging.tfvars) keeps `SKILLFORGE_PIPELINE = "fake"` and
+> `SKILLFORGE_LLM_BACKEND = "fake"`: no model calls, no OpenRouter key. Turn real calls on **only together with
+> one of these**:
+>
+> - **sign-up restricted** (an invite list or an admin-only sign-up: Backend work that doesn't exist yet), or
+> - **tunnel mode with Cloudflare Access** on the web hostname, so only the team's emails reach the site
+>   ([Switching to tunnel mode](#switching-to-tunnel-mode-once-there-is-a-domain), and the Access application in
+>   [step 5](#5-cloudflare-the-tunnel-tunnel-mode-only), item 4).
+>
+> Either way, also give the OpenRouter key its own credit limit in OpenRouter, as a ceiling for mistakes.
 
 ### Switching to tunnel mode (once there is a domain)
 
@@ -301,8 +329,9 @@ Actions → Variables → New repository variable**.
    | `staging.<your domain>` | `HTTP` `localhost:3000` |
    | `files-staging.<your domain>` | `HTTP` `localhost:9000` |
 
-4. Optional but recommended: **Zero Trust → Access → Applications**, a self-hosted application on
-   `staging.<your domain>` that allows only the team's emails, so staging isn't open to the internet. Leave
+4. Recommended, and **required before real LLM calls** ([why](#real-llm-calls-on-a-public-staging)):
+   **Zero Trust → Access → Applications**, a self-hosted application on `staging.<your domain>` that allows only the
+   team's emails, so staging isn't open to the internet. Leave
    `files-staging` without Access: package downloads are presigned URLs.
 
 ### 6. CloudShell: secrets, then Terraform
@@ -326,6 +355,7 @@ echo "${sum}  /tmp/tf.zip" | sha256sum -c - && mkdir -p ~/bin && unzip -o -q /tm
 export TF_DATA_DIR=/tmp/skillforge-tf
 export TF_VAR_account_id="$(aws sts get-caller-identity --query Account --output text)"
 export TF_VAR_budget_emails='["you@example.org"]'      # who gets the budget alerts (not committed)
+export TF_VAR_acme_email='team@example.org'             # sslip mode: the ZeroSSL fallback's account (not committed)
 cd devops/aws/terraform
 # staging.tfvars says ingress_mode = "sslip". Tunnel mode: see "Switching to tunnel mode" first.
 terraform init -backend-config="bucket=skillforge-tfstate-${TF_VAR_account_id}"
@@ -334,7 +364,7 @@ terraform apply /tmp/skillforge.tfplan
 terraform output web_url files_url     # the site's two URLs
 ```
 
-Read the plan before applying: 40 resources in sslip mode (41 in tunnel mode), all named `skillforge-staging*` or
+Read the plan before applying: 41 resources in either mode, all named `skillforge-staging*` or
 `skillforge-*`, plus the account setting "EBS encryption by default". The security group has one ingress rule,
 TCP 443 from anywhere, in sslip mode, and none in tunnel mode.
 
@@ -384,7 +414,7 @@ deploy: Caddy is up, the web container isn't yet). The certificate takes up to a
 | See what runs | the same, action = `status` |
 | Get a shell | `aws ssm start-session --target <instance id>` (CloudShell), or **EC2 → the instance → Connect → Session Manager**; then `sudo -iu skillforge` |
 | Change a setting | edit `settings` in staging.tfvars, `terraform apply`, then deploy (production.env is written at each deploy) |
-| Use real LLM calls | `secrets.sh --set OPENROUTER_API_KEY`, then `SKILLFORGE_PIPELINE = "real"` and `SKILLFORGE_LLM_BACKEND = "litellm"` in staging.tfvars, apply, deploy. That money is OpenRouter's, not AWS's |
+| Use real LLM calls | **Not while staging is public**: first read [Real LLM calls on a public staging](#real-llm-calls-on-a-public-staging). Then `secrets.sh --set OPENROUTER_API_KEY`, then `SKILLFORGE_PIPELINE = "real"` and `SKILLFORGE_LLM_BACKEND = "litellm"` in staging.tfvars, apply, deploy. That money is OpenRouter's, not AWS's |
 | Save credits | **EC2 → Stop instance** when nobody uses staging (compute stops; the volume and the Elastic IP are still billed, about $6/month). Start it again before a deploy; the address and the URLs stay the same |
 | Change the ingress mode | [Switching to tunnel mode](#switching-to-tunnel-mode-once-there-is-a-domain) |
 
@@ -427,8 +457,9 @@ if there is one. `terraform destroy` releases the Elastic IP, so the sslip.io na
   applied, or why it changed nothing.
   - *sslip mode*: `systemctl status caddy`, `journalctl -u caddy -n 50`. "Connection refused" or a timeout: the URL
     lacks `https://` (port 80 is closed on purpose), or the security group has no 443 rule (check
-    `ingress_mode`). A certificate error: Caddy couldn't get one yet; its log names the reason (a Let's Encrypt
-    rate limit on `sslip.io` is the one we can't fix: wait, Caddy retries). The name doesn't resolve:
+    `ingress_mode`). A certificate error: Caddy couldn't get one yet, from Let's Encrypt or from ZeroSSL; its log
+    names each issuer's reason (wait: Caddy retries). "your email address is required to use ZeroSSL's ACME
+    endpoint" or "failed getting EAB credentials": check the `ACME_EMAIL` parameter. The name doesn't resolve:
     `dig +short <a-b-c-d>.sslip.io`; if sslip.io is down, the site is down until it's back. A 502: the web
     container isn't running (`status` action).
   - *tunnel mode*: the tunnel's status in Cloudflare; `systemctl status skillforge-cloudflared` and
@@ -446,13 +477,15 @@ if there is one. `terraform destroy` releases the Elastic IP, so the sslip.io na
 - **Nothing has run against AWS.** `terraform validate` passes and the scripts pass shellcheck; nothing has been
   planned against a real account (a plan needs credentials).
 - **Never run:** the bootstrap, the trust with the customized subject, the deploy document, the first boot on a
-  real instance, the Elastic IP on its network interface, Caddy getting a Let's Encrypt certificate for an
-  sslip.io name, a mode switch on a real host, the tunnel, ECR pulls on the host, the budget with its filter.
+  real instance, the Elastic IP on its network interface, Caddy getting a certificate for an sslip.io name from
+  Let's Encrypt or from ZeroSSL (including the EAB request and the fallback itself), a mode switch on a real host, the tunnel, ECR pulls on the host, the budget with its filter.
 - **Tested in a container only:** the first boot script (Ubuntu 24.04, with stand-ins for systemd and the AWS
   calls) installs Caddy from its checked .deb; the ingress script writes a Caddyfile that `caddy validate`
   accepts (`caddy adapt`: ACME with the HTTP challenge off, a listener on :443 only), does nothing when nothing
   changed, switches sslip → tunnel, and refuses an unknown mode and a malformed host name. Tunnel → sslip was not
-  run.
+  run. With Caddy 2.11.9's `caddy adapt`, the issuers are Let's Encrypt (the default CA) then ZeroSSL's
+  `https://acme.zerossl.com/v2/DV90` with the email, both with the HTTP challenge off; without `ACME_EMAIL` only
+  Let's Encrypt, with a warning; a malformed email is refused and the Caddyfile stays as it was.
 - **Estimates, not measurements:** SeaweedFS's and the OS's memory, and the worker's in real mode; ECR's stored
   size (a version's four images are 3.5 GB unpacked: api and worker 1.45 GB each, web 387 MB, s3tools 251 MB,
   built locally with `build-images.sh --no-push` on 20 Dec 2026; ECR keeps compressed layers, shared between
