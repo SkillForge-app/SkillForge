@@ -37,7 +37,7 @@ name staging or production can be met only after the hosting decision, so they a
 | OPS-06 | Continuous deployment to staging on merge to `main`, migrations included | FE-19's E2E tests on staging; the restore drill on staging |
 | OPS-07 | Managed PostgreSQL with pgvector, Redis and object storage | Production backups ([backup-restore.md, Open for production](runbooks/backup-restore.md#open-for-production)) |
 | OPS-08 | Preview deployments for frontend PRs | Nothing in this checklist |
-| OPS-16 | Production environment: domain, DNS, CDN, TLS, deploys, one-command rollback | Rollback rehearsed on production infrastructure; E2E tests on production; the release's deploy step (a no-op today); the `staging` and `production` environment secrets |
+| OPS-16 | Production environment: domain, DNS, CDN, TLS, deploys, one-command rollback. **Decided 20 Dec 2026:** the AWS staging environment (OPS-04) is production for the discussion; domain and CDN deferred (cost). [docs/devops/production.md](../docs/devops/production.md) | Rollback rehearsed on production infrastructure (needs two deployed releases); E2E tests on production; the release's deploy step (a no-op today: `deploy-staging` deploys instead); the `staging` and `production` environment secrets |
 
 ## Cross-cutting
 
@@ -168,7 +168,10 @@ name staging or production can be met only after the hosting decision, so they a
   3. if the codespace fails, the laptop fallback.
 
   Release tags are never moved: a bad release is followed by a new one ([release.md](release.md)). **Open.**
-- **Waiting on hosting decision:** a one-command rollback, rehearsed on production infrastructure (OPS-16).
+- [ ] **A one-command rollback, rehearsed on production infrastructure (OPS-16).** The command exists:
+  `deploy-staging`, action `rollback`, on the AWS staging environment, which is production for the discussion
+  ([production.md, One-command rollback](../docs/devops/production.md#one-command-rollback)). **Open:** not
+  rehearsed; it needs two releases deployed there.
 
 ## Departments
 
