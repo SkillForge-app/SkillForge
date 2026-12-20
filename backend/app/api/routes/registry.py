@@ -7,6 +7,13 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.auth_dependencies import get_current_user, require_admin
 from backend.app.services.moderation import takedown_skill
+
+from backend.app.schemas.retention_hold import (
+    RetentionHoldRequest,
+    RetentionHoldResponse,
+)
+from backend.app.services.retention_hold import set_retention_hold
+
 from backend.app.db.models import Skill, SkillVersion, User
 from backend.app.db.session import get_db
 from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
@@ -247,3 +254,33 @@ def takedown(
     return takedown_skill(
         db, skill_id, admin, payload.reason
     )
+
+
+@router.patch(
+    "/skills/{skill_id}/retention-hold",
+    response_model=RetentionHoldResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        422: {"model": ErrorResponse | ValidationErrorResponse},
+    },
+)
+def update_retention_hold(
+    skill_id: UUID,
+    payload: RetentionHoldRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> Skill:
+    skill = set_retention_hold(
+        db,
+        skill_id,
+        admin,
+        retention_hold=payload.retention_hold,
+        reason=payload.retention_hold_reason,
+    )
+
+    db.commit()
+    db.refresh(skill)
+
+    return skill

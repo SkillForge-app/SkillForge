@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
+from typing_extensions import TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 
 RunStatus = Literal[
@@ -129,11 +130,17 @@ class CriticalItemComparison(ResultModel):
     candidate_passed_prompts: int = Field(ge=0)
     delta_passed_prompts: int
     non_regressed: bool
+    candidate_pass_rate: float | None = Field(default=None, ge=0, le=1)
+    candidate_meets_100_percent: bool | None = None
 
 
 class OptimizationCriteria(ResultModel):
     minimum_skill_effect_delta: float
-    skill_effect_delta: float
+    skill_effect_delta: float | None
+    minimum_with_skill_pass_rate: float | None = Field(default=None, ge=0, le=1)
+    candidate_with_skill_pass_rate: float | None = Field(default=None, ge=0, le=1)
+    minimum_skill_uplift: float | None = Field(default=None, ge=0, le=1)
+    candidate_skill_uplift: float | None = Field(default=None, ge=-1, le=1)
     passed: bool
     critical_items: list[CriticalItemComparison]
 
@@ -183,12 +190,94 @@ class CalibrationIdentityReason(ResultModel):
     ]
 
 
+class OverallPassRateReason(ResultModel):
+    code: Literal["overall_pass_rate_below_threshold"]
+    observed: float = Field(ge=0, le=1)
+    required: float = Field(ge=0, le=1)
+
+
+class SkillUpliftReason(ResultModel):
+    code: Literal["skill_uplift_below_threshold"]
+    observed: float = Field(ge=-1, le=1)
+    required: float = Field(ge=0, le=1)
+
+
+class CriticalItemThresholdReason(ResultModel):
+    code: Literal["critical_item_below_100_percent"]
+    rubric_id: str
+    candidate_passed_prompts: int = Field(ge=0)
+    required_prompts: int = Field(ge=1)
+
+
+class BenchmarkErrorsReason(ResultModel):
+    code: Literal["benchmark_errors"]
+    run: Literal["baseline", "candidate"]
+    errors: Any
+
+
+class LLMCallErrorsReason(ResultModel):
+    code: Literal["llm_call_errors"]
+    run: Literal["baseline", "candidate"]
+    errors: Any
+
+
+class BenchmarkIncompleteDetailPayload(TypedDict):
+    code: Literal["benchmark_incomplete"]
+    detail: str
+
+
+class BenchmarkIncompleteRunPayload(TypedDict):
+    code: Literal["benchmark_incomplete"]
+    run: Literal["baseline", "candidate"]
+    status: Any
+
+
+class BenchmarkIncompleteReason(ResultModel):
+    code: Literal["benchmark_incomplete"]
+    detail: str | None = None
+    run: Literal["baseline", "candidate"] | None = None
+    status: Any = None
+
+    @model_validator(mode="after")
+    def validate_reason_shape(self) -> "BenchmarkIncompleteReason":
+        fields = self.model_fields_set - {"code"}
+        if fields == {"detail"} and self.detail is not None:
+            return self
+        if fields == {"run", "status"} and self.run is not None:
+            return self
+        raise ValueError("Invalid benchmark_incomplete reason shape")
+
+    @model_serializer(mode="plain")
+    def serialize_reason(
+        self,
+    ) -> BenchmarkIncompleteDetailPayload | BenchmarkIncompleteRunPayload:
+        if self.detail is not None:
+            return {"code": self.code, "detail": self.detail}
+        assert self.run is not None
+        return {
+            "code": self.code,
+            "run": self.run,
+            "status": self.status,
+        }
+
+
+
+class EmptyComparisonRates(ResultModel):
+    pass
+
+
 ComparisonReason = Annotated[
     SimpleComparisonReason
     | SkillEffectReason
     | CriticalItemRegressionReason
     | CalibrationLabelsReason
-    | CalibrationIdentityReason,
+    | CalibrationIdentityReason
+    | OverallPassRateReason
+    | SkillUpliftReason
+    | CriticalItemThresholdReason
+    | BenchmarkErrorsReason
+    | LLMCallErrorsReason
+    | BenchmarkIncompleteReason,
     Field(discriminator="code"),
 ]
 
@@ -205,13 +294,13 @@ class OptimizationComparison(ResultModel):
     dataset_version: str
     dataset_sha256: str
     skill: str
-    prompt_count: int = Field(ge=1)
+    prompt_count: int = Field(ge=0)
     prompt_versions: dict[str, int]
     models: dict[str, str]
     baseline_instructions_sha256: str
     candidate_instructions_sha256: str
     judge_calibration: Literal["missing", "not_calibrated", "passed", "failed"]
-    rates: ComparisonRates
+    rates: ComparisonRates | EmptyComparisonRates
     interpretation: str
 
 

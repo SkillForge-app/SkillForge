@@ -106,6 +106,92 @@
         "title": "AuthResponse",
         "type": "object"
       },
+      "BenchmarkErrorsReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "benchmark_errors",
+            "title": "Code",
+            "type": "string"
+          },
+          "errors": {
+            "title": "Errors"
+          },
+          "run": {
+            "enum": [
+              "baseline",
+              "candidate"
+            ],
+            "title": "Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "run",
+          "errors"
+        ],
+        "title": "BenchmarkErrorsReason",
+        "type": "object"
+      },
+      "BenchmarkIncompleteDetailPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "benchmark_incomplete",
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "BenchmarkIncompleteDetailPayload",
+        "type": "object"
+      },
+      "BenchmarkIncompleteReason": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/BenchmarkIncompleteDetailPayload"
+          },
+          {
+            "$ref": "#/components/schemas/BenchmarkIncompleteRunPayload"
+          }
+        ]
+      },
+      "BenchmarkIncompleteRunPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "benchmark_incomplete",
+            "title": "Code",
+            "type": "string"
+          },
+          "run": {
+            "enum": [
+              "baseline",
+              "candidate"
+            ],
+            "title": "Run",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status"
+          }
+        },
+        "required": [
+          "code",
+          "run",
+          "status"
+        ],
+        "title": "BenchmarkIncompleteRunPayload",
+        "type": "object"
+      },
       "BenchmarkMetrics": {
         "additionalProperties": false,
         "properties": {
@@ -761,6 +847,8 @@
             "items": {
               "discriminator": {
                 "mapping": {
+                  "benchmark_errors": "#/components/schemas/BenchmarkErrorsReason",
+                  "benchmark_incomplete": "#/components/schemas/BenchmarkIncompleteReason",
                   "benchmark_runs_not_live": "#/components/schemas/SimpleComparisonReason",
                   "calibration_calls_failed": "#/components/schemas/SimpleComparisonReason",
                   "calibration_identity_mismatch": "#/components/schemas/CalibrationIdentityReason",
@@ -770,9 +858,13 @@
                   "calibration_not_passed": "#/components/schemas/SimpleComparisonReason",
                   "calibration_result_missing": "#/components/schemas/SimpleComparisonReason",
                   "calibration_result_not_passed": "#/components/schemas/SimpleComparisonReason",
+                  "critical_item_below_100_percent": "#/components/schemas/CriticalItemThresholdReason",
                   "critical_item_regressed": "#/components/schemas/CriticalItemRegressionReason",
+                  "llm_call_errors": "#/components/schemas/LLMCallErrorsReason",
+                  "overall_pass_rate_below_threshold": "#/components/schemas/OverallPassRateReason",
                   "skill_effect_below_threshold": "#/components/schemas/SkillEffectReason",
-                  "skill_not_reviewed": "#/components/schemas/SimpleComparisonReason"
+                  "skill_not_reviewed": "#/components/schemas/SimpleComparisonReason",
+                  "skill_uplift_below_threshold": "#/components/schemas/SkillUpliftReason"
                 },
                 "propertyName": "code"
               },
@@ -791,6 +883,24 @@
                 },
                 {
                   "$ref": "#/components/schemas/CalibrationIdentityReason"
+                },
+                {
+                  "$ref": "#/components/schemas/OverallPassRateReason"
+                },
+                {
+                  "$ref": "#/components/schemas/SkillUpliftReason"
+                },
+                {
+                  "$ref": "#/components/schemas/CriticalItemThresholdReason"
+                },
+                {
+                  "$ref": "#/components/schemas/BenchmarkErrorsReason"
+                },
+                {
+                  "$ref": "#/components/schemas/LLMCallErrorsReason"
+                },
+                {
+                  "$ref": "#/components/schemas/BenchmarkIncompleteReason"
                 }
               ]
             },
@@ -919,6 +1029,30 @@
             "title": "Baseline Passed Prompts",
             "type": "integer"
           },
+          "candidate_meets_100_percent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Meets 100 Percent"
+          },
+          "candidate_pass_rate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Pass Rate"
+          },
           "candidate_passed_prompts": {
             "minimum": 0.0,
             "title": "Candidate Passed Prompts",
@@ -977,6 +1111,38 @@
           "candidate_passed_prompts"
         ],
         "title": "CriticalItemRegressionReason",
+        "type": "object"
+      },
+      "CriticalItemThresholdReason": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_passed_prompts": {
+            "minimum": 0.0,
+            "title": "Candidate Passed Prompts",
+            "type": "integer"
+          },
+          "code": {
+            "const": "critical_item_below_100_percent",
+            "title": "Code",
+            "type": "string"
+          },
+          "required_prompts": {
+            "minimum": 1.0,
+            "title": "Required Prompts",
+            "type": "integer"
+          },
+          "rubric_id": {
+            "title": "Rubric Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "rubric_id",
+          "candidate_passed_prompts",
+          "required_prompts"
+        ],
+        "title": "CriticalItemThresholdReason",
         "type": "object"
       },
       "DesignRunAnswers": {
@@ -1204,6 +1370,12 @@
           "completed_at"
         ],
         "title": "DesignRunResponse",
+        "type": "object"
+      },
+      "EmptyComparisonRates": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "EmptyComparisonRates",
         "type": "object"
       },
       "ErrorResponse": {
@@ -2255,6 +2427,34 @@
         "title": "Knowledge",
         "type": "object"
       },
+      "LLMCallErrorsReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "llm_call_errors",
+            "title": "Code",
+            "type": "string"
+          },
+          "errors": {
+            "title": "Errors"
+          },
+          "run": {
+            "enum": [
+              "baseline",
+              "candidate"
+            ],
+            "title": "Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "run",
+          "errors"
+        ],
+        "title": "LLMCallErrorsReason",
+        "type": "object"
+      },
       "OptimizationCandidate": {
         "additionalProperties": false,
         "properties": {
@@ -2393,7 +2593,7 @@
             "type": "object"
           },
           "prompt_count": {
-            "minimum": 1.0,
+            "minimum": 0.0,
             "title": "Prompt Count",
             "type": "integer"
           },
@@ -2431,7 +2631,15 @@
             "title": "Provenance"
           },
           "rates": {
-            "$ref": "#/components/schemas/ComparisonRates"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonRates"
+              },
+              {
+                "$ref": "#/components/schemas/EmptyComparisonRates"
+              }
+            ],
+            "title": "Rates"
           },
           "reasons": {
             "anyOf": [
@@ -2439,6 +2647,8 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
+                      "benchmark_errors": "#/components/schemas/BenchmarkErrorsReason",
+                      "benchmark_incomplete": "#/components/schemas/BenchmarkIncompleteReason",
                       "benchmark_runs_not_live": "#/components/schemas/SimpleComparisonReason",
                       "calibration_calls_failed": "#/components/schemas/SimpleComparisonReason",
                       "calibration_identity_mismatch": "#/components/schemas/CalibrationIdentityReason",
@@ -2448,9 +2658,13 @@
                       "calibration_not_passed": "#/components/schemas/SimpleComparisonReason",
                       "calibration_result_missing": "#/components/schemas/SimpleComparisonReason",
                       "calibration_result_not_passed": "#/components/schemas/SimpleComparisonReason",
+                      "critical_item_below_100_percent": "#/components/schemas/CriticalItemThresholdReason",
                       "critical_item_regressed": "#/components/schemas/CriticalItemRegressionReason",
+                      "llm_call_errors": "#/components/schemas/LLMCallErrorsReason",
+                      "overall_pass_rate_below_threshold": "#/components/schemas/OverallPassRateReason",
                       "skill_effect_below_threshold": "#/components/schemas/SkillEffectReason",
-                      "skill_not_reviewed": "#/components/schemas/SimpleComparisonReason"
+                      "skill_not_reviewed": "#/components/schemas/SimpleComparisonReason",
+                      "skill_uplift_below_threshold": "#/components/schemas/SkillUpliftReason"
                     },
                     "propertyName": "code"
                   },
@@ -2469,6 +2683,24 @@
                     },
                     {
                       "$ref": "#/components/schemas/CalibrationIdentityReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OverallPassRateReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SkillUpliftReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CriticalItemThresholdReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BenchmarkErrorsReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LLMCallErrorsReason"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BenchmarkIncompleteReason"
                     }
                   ]
                 },
@@ -2521,6 +2753,32 @@
       "OptimizationCriteria": {
         "additionalProperties": false,
         "properties": {
+          "candidate_skill_uplift": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": -1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Skill Uplift"
+          },
+          "candidate_with_skill_pass_rate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate With Skill Pass Rate"
+          },
           "critical_items": {
             "items": {
               "$ref": "#/components/schemas/CriticalItemComparison"
@@ -2532,13 +2790,46 @@
             "title": "Minimum Skill Effect Delta",
             "type": "number"
           },
+          "minimum_skill_uplift": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum Skill Uplift"
+          },
+          "minimum_with_skill_pass_rate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum With Skill Pass Rate"
+          },
           "passed": {
             "title": "Passed",
             "type": "boolean"
           },
           "skill_effect_delta": {
-            "title": "Skill Effect Delta",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Effect Delta"
           }
         },
         "required": [
@@ -2819,6 +3110,35 @@
           "template"
         ],
         "title": "Output",
+        "type": "object"
+      },
+      "OverallPassRateReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "overall_pass_rate_below_threshold",
+            "title": "Code",
+            "type": "string"
+          },
+          "observed": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Observed",
+            "type": "number"
+          },
+          "required": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Required",
+            "type": "number"
+          }
+        },
+        "required": [
+          "code",
+          "observed",
+          "required"
+        ],
+        "title": "OverallPassRateReason",
         "type": "object"
       },
       "PackageDownloadResponse": {
@@ -3516,6 +3836,63 @@
           }
         },
         "title": "RepositoryUpdate",
+        "type": "object"
+      },
+      "RetentionHoldRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "retention_hold": {
+            "title": "Retention Hold",
+            "type": "boolean"
+          },
+          "retention_hold_reason": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Hold Reason"
+          }
+        },
+        "required": [
+          "retention_hold"
+        ],
+        "title": "RetentionHoldRequest",
+        "type": "object"
+      },
+      "RetentionHoldResponse": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "retention_hold": {
+            "title": "Retention Hold",
+            "type": "boolean"
+          },
+          "retention_hold_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Hold Reason"
+          }
+        },
+        "required": [
+          "id",
+          "retention_hold",
+          "retention_hold_reason"
+        ],
+        "title": "RetentionHoldResponse",
         "type": "object"
       },
       "RunCreate": {
@@ -4326,6 +4703,35 @@
           "reason"
         ],
         "title": "SkillTakedownRequest",
+        "type": "object"
+      },
+      "SkillUpliftReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "skill_uplift_below_threshold",
+            "title": "Code",
+            "type": "string"
+          },
+          "observed": {
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Observed",
+            "type": "number"
+          },
+          "required": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Required",
+            "type": "number"
+          }
+        },
+        "required": [
+          "code",
+          "observed",
+          "required"
+        ],
+        "title": "SkillUpliftReason",
         "type": "object"
       },
       "SkillVersionCreate": {
@@ -8316,6 +8722,102 @@
           }
         ],
         "summary": "Publish",
+        "tags": [
+          "Skill Registry"
+        ]
+      }
+    },
+    "/api/v1/registry/skills/{skill_id}/retention-hold": {
+      "patch": {
+        "operationId": "update_retention_hold_api_v1_registry_skills__skill_id__retention_hold_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionHoldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionHoldResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorResponse"
+                    }
+                  ],
+                  "title": "Response 422 Update Retention Hold Api V1 Registry Skills  Skill Id  Retention Hold Patch"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Retention Hold",
         "tags": [
           "Skill Registry"
         ]

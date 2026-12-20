@@ -43,6 +43,7 @@ def test_real_pipeline_generates_valid_skill():
             assert state.error_code is None
             assert state.spec is not None
             assert validate_spec(state.spec).ok
+            # Analyze (2), design (1), AI-14 descriptions (1).
             assert state.usage["calls"] == 4
             assert [call.prompt_id for call in gateway.calls] == [
                 "analysis/safety",
@@ -50,6 +51,8 @@ def test_real_pipeline_generates_valid_skill():
                 "architect/generate",
                 "writers/triggers",
             ]
+            assert "claude" in state.descriptions
+            assert state.descriptions["claude"].strip()
             assert len(state.progress) == 3
 
     asyncio.run(run())

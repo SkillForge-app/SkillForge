@@ -154,6 +154,11 @@ class Settings:
         os.getenv("USER_SKILL_BUDGET_USD", "0.50")
     )
 
+    # Retention marking is opt-in.
+    RETENTION_MARKING_ENABLED = os.getenv(
+        "RETENTION_MARKING_ENABLED", "false"
+    ).strip().lower() == "true"
+
     # Background job configuration
     JOB_MAX_ATTEMPTS = int(
         os.getenv("JOB_MAX_ATTEMPTS", "3")

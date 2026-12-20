@@ -651,15 +651,19 @@ class Skill(Base):
     taken_down_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True,
     )
+    # Historical administrator identity survives point-in-time restores.
     taken_down_by: Mapped[UUID | None] = mapped_column(
-        ForeignKey(
-            "users.id",
-            name="fk_skills_taken_down_by",
-            ondelete="RESTRICT",
-        ),
         nullable=True,
     )
     takedown_reason: Mapped[str | None] = mapped_column(Text)
+
+    retention_hold: Mapped[bool] = mapped_column(
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+    retention_hold_reason: Mapped[str | None] = mapped_column(Text)
+
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False,

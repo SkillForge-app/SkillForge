@@ -1,7 +1,10 @@
 """Registry retention policy. No physical deletion."""
 
+import logging
 from dataclasses import dataclass
 from uuid import UUID
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -103,15 +106,23 @@ def verified_candidates(
 
         records[identity] = item
 
-    for package in packages:
-        if (package.skill_id, package.version) not in records:
-            raise ValueError("Missing version metadata")
+    unverified = {
+        key for key, item in records.items()
+        if item.successful is None or item.in_use is None
+    }
 
-    if any(
-        item.successful is None or item.in_use is None
-        for item in metadata
-    ):
-        raise ValueError("Unverified retention metadata")
+    unverified.update(
+        (package.skill_id, package.version)
+        for package in packages
+        if (package.skill_id, package.version) not in records
+    )
+
+    for skill_id, version in sorted(unverified):
+        logger.warning(
+            "Skipping unverified retention metadata: skill_id=%s version=%s",
+            skill_id,
+            version,
+        )
 
     successful = {
         key for key, item in records.items()
@@ -122,6 +133,8 @@ def verified_candidates(
         key for key, item in records.items()
         if item.in_use is True
     }
+
+    in_use.update(unverified)
 
     return retention_candidates(packages, successful, in_use)
 
