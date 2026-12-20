@@ -10,6 +10,7 @@
 # (3) runs THE TAG'S OWN devops/deploy/deploy.sh as skillforge, pulling the images (SKILLFORGE_DEPLOY_REGISTRY)
 # instead of building them.
 # deploy.sh's exit code is this script's, so SSM reports it: 0 deployed, 1 refused, 2 rolled back, 3 needs a person.
+# `status` then also prints the daily backup's state (skillforge-backup status): the last run, upload and error.
 #
 # Never use two opening braces in this file: SSM would substitute them (ssm.tf checks).
 set -euo pipefail
@@ -97,4 +98,15 @@ say "running ${SCRIPT_TAG}'s deploy.sh ${ACTION} as ${USER_NAME}"
 rc=0
 as_user env SKILLFORGE_DEPLOY_REGISTRY="${SKILLFORGE_REGISTRY}" bash "${WORK}/deploy.sh" "${ACTION}" || rc=$?
 say "deploy.sh exited ${rc}"
+
+# status also says how the daily backup is doing, so a failed one shows in deploy-staging's log without a shell
+# (README.md, Backups). It only reads, and never changes status's exit code.
+if [ "${ACTION}" = status ]; then
+  echo
+  if [ -x /usr/local/sbin/skillforge-backup ]; then
+    skillforge-backup status || say "WARNING: could not read the backup's status"
+  else
+    echo "backup: NO skillforge-backup on this host: there are no scheduled backups"
+  fi
+fi
 exit "${rc}"

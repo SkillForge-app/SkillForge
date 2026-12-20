@@ -9,6 +9,8 @@
 #                                        as skillforge, in a terminal: restore.sh -p skillforge --into-main.
 #                                        --check: unpack and check the archive and the API image, change nothing
 #   skillforge-backup compose ARGS...    as skillforge: docker compose on the running release, as deploy.sh runs it
+#   skillforge-backup status             root, from the deploy document's `status`: the timer, the last run, the
+#                                        last upload, a newer error, the newest archive on the host; on stdout
 #
 # The backup and the restore are OPS-12's own scripts (devops/backup/backup.sh and restore.sh) from the RUNNING
 # release's checkout, ~skillforge/skillforge/releases/<tag>/, unchanged. They expect a repository root with a .env, so
@@ -24,6 +26,7 @@ USER_NAME=skillforge
 PROJECT=skillforge
 KEEP_LOCAL=2      # archives kept on the host too (the bucket keeps them backup_retention_days)
 LOCK_WAIT=2700    # seconds to wait for a running deploy
+STALE_AFTER=93600 # status warns when the last upload is older than this (26 hours: a daily run, plus slack)
 SECRET_VARS=(OPENROUTER_API_KEY ONCALL_TELEGRAM_BOT_TOKEN ONCALL_TELEGRAM_CHAT_ID) # as deploy.sh
 
 say() { printf 'skillforge-backup: %s\n' "$*" >&2; }
@@ -314,6 +317,82 @@ cmd_restore() {
   return "${rc}"
 }
 
+# ---------------------------------------------------------------- status (root, from the deploy document)
+
+# ago <unix seconds>: "12 min ago", "5 h ago", "3 days ago".
+ago() {
+  local s=$(($(date +%s) - $1))
+  if [ "${s}" -lt 3600 ]; then echo "$((s / 60)) min ago"
+  elif [ "${s}" -lt 172800 ]; then echo "$((s / 3600)) h ago"
+  else echo "$((s / 86400)) days ago"; fi
+}
+
+# The last journal line of the backup service matching a pattern, as "<unix seconds> <message>". The journal is
+# kept across reboots (/var/log/journal), unlike systemd's own last result, which a stop and start forgets.
+last_logged() {
+  journalctl -u skillforge-backup.service -o short-unix --no-pager -q 2> /dev/null \
+    | grep -E "$1" | tail -n 1 | sed -E 's/^([0-9]+)(\.[0-9]+)? [^ ]+ [^ ]+: /\1 /' || true
+}
+
+cmd_status() {
+  local enabled next started result code state put put_at err err_at daily newest
+  if ! systemctl cat skillforge-backup.timer > /dev/null 2>&1; then
+    echo "backup: NO TIMER on this host: there are no scheduled backups (the deploy document installs it)"
+    return 0
+  fi
+  enabled="$(systemctl is-enabled skillforge-backup.timer 2> /dev/null || true)"
+  next="$(systemctl show skillforge-backup.timer --property NextElapseUSecRealtime --value 2> /dev/null || true)"
+  echo "backup: timer ${enabled:-unknown}, next run ${next:-not scheduled}"
+
+  # Since the last boot only.
+  started="$(systemctl show skillforge-backup.service --property ExecMainStartTimestamp --value --timestamp=unix 2> /dev/null || true)"
+  state="$(systemctl show skillforge-backup.service --property ActiveState --value 2> /dev/null || true)"
+  if [ "${state}" = activating ]; then
+    echo "backup: running now (started $(ago "${started#@}"))"
+  elif [[ "${started}" =~ ^@[0-9]+$ ]]; then
+    result="$(systemctl show skillforge-backup.service --property Result --value 2> /dev/null || true)"
+    code="$(systemctl show skillforge-backup.service --property ExecMainStatus --value 2> /dev/null || true)"
+    if [ "${result}" = success ]; then
+      echo "backup: last run $(date -u -d "${started}" '+%F %T UTC') ($(ago "${started#@}")): ok"
+    else
+      echo "backup: last run $(date -u -d "${started}" '+%F %T UTC') ($(ago "${started#@}")): FAILED (${result:-unknown}, exit ${code:-?})"
+    fi
+  else
+    echo "backup: no run since the host last started"
+  fi
+
+  put="$(last_logged 'skillforge-backup: put s3://')"
+  if [ -n "${put}" ]; then
+    put_at="${put%% *}"
+    echo "backup: last upload $(printf '%s' "${put#* }" | sed -E 's/^skillforge-backup: put //; s/ \(.*//') $(ago "${put_at}")"
+  else
+    put_at=0
+    echo "backup: last upload: none in the journal"
+  fi
+  # Our own or backup.sh's "ERROR:" line says why; systemd's own line only when a run failed without one.
+  err="$(last_logged 'ERROR:')"
+  if [ -z "${err}" ] || [ "${err%% *}" -le "${put_at}" ]; then
+    err="$(last_logged 'skillforge-backup.service: Failed with result')"
+  fi
+  if [ -n "${err}" ] && [ "${err%% *}" -gt "${put_at}" ]; then
+    err_at="${err%% *}"
+    echo "backup: last error $(ago "${err_at}"), after the last upload: ${err#* }"
+  fi
+
+  daily="$(getent passwd "${USER_NAME}" | cut -d: -f6 || true)/skillforge/daily-backups"
+  # || true: before the first backup the folder doesn't exist, and find's failure must not end the status.
+  newest="$(find "${daily}" -maxdepth 1 -name 'staging-*.tar.gz' 2> /dev/null | LC_ALL=C sort | tail -n 1 || true)"
+  if [ -n "${newest}" ]; then
+    echo "backup: newest archive on the host: daily/${newest##*/} ($(du -h "${newest}" | cut -f1), $(ago "$(stat -c %Y "${newest}")"))"
+  else
+    echo "backup: newest archive on the host: none"
+  fi
+
+  if [ "${put_at}" -eq 0 ] || [ $(($(date +%s) - put_at)) -gt "${STALE_AFTER}" ]; then
+    echo "backup: WARNING: no upload in the last $((STALE_AFTER / 3600)) hours (journalctl -u skillforge-backup; devops/runbooks/staging-restore.md)"
+  fi
+}
+
 # ---------------------------------------------------------------- compose (skillforge)
 
 cmd_compose() {
@@ -337,5 +416,6 @@ case "${1:-}" in
   run) shift && cmd_run "$@" ;;
   restore) shift && cmd_restore "$@" ;;
   compose) shift && cmd_compose "$@" ;;
-  *) sed -n '2,13p' "$0" >&2 && exit 2 ;;
+  status) shift && cmd_status ;;
+  *) sed -n '2,15p' "$0" >&2 && exit 2 ;;
 esac

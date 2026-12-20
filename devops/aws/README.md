@@ -520,18 +520,33 @@ during a backup is refused with "another deploy is running" before it changes an
 checkout, whose `.env` is a link to `production.env`. Nothing is written into the release, and there is no second
 copy of the secrets. It runs as the `skillforge` user, and the archive is mode 600.
 
-Check it in a session:
+**Check it without a shell:** Actions → deploy-staging, action = `status`. After deploy.sh's status, the output has
+the backup's `backup:` lines, read on the host by `skillforge-backup status`:
+
+```text
+backup: timer enabled, next run Mon 2026-12-21 03:22:38 UTC
+backup: last run 2026-12-20 03:19:02 UTC (13 h ago): ok
+backup: last upload s3://skillforge-staging-backups-<account id>/daily/staging-20261220T031902Z-v0.1.0-rc.2.tar.gz 13 h ago
+backup: newest archive on the host: daily/staging-20261220T031902Z-v0.1.0-rc.2.tar.gz (16K, 13 h ago)
+```
+
+A failed run shows `FAILED (exit-code, exit 1)` and a `backup: last error ...` line with the reason, and when the last
+upload is more than 26 hours old (or there is none) there is a `backup: WARNING: no upload in the last 26 hours` line.
+The last run comes from systemd and is forgotten when the instance stops and starts; the last upload and the last
+error come from the journal, which is kept across restarts. "Last upload" is the host's own record of a successful
+PUT. It can't list the bucket (its role may only put), so for the bucket's own view use CloudShell:
+`aws s3 ls s3://skillforge-staging-backups-<account id>/daily/`.
+
+In a session:
 
 ```bash
-systemctl list-timers skillforge-backup        # the next and the last run
+sudo skillforge-backup status                  # the same lines (root, to read the journal)
 journalctl -u skillforge-backup -n 30          # the last run ends with "put s3://..."
 sudo systemctl start skillforge-backup         # one now, for example before a risky change
 ```
 
-From CloudShell: `aws s3 ls s3://skillforge-staging-backups-<account id>/daily/`.
-
-> **No alert.** A failed backup leaves the unit failed and a log, and nobody is told. Look at the bucket before you
-> rely on it. OPS-12's "scheduled backups and alerts" is still open
+> **No alert.** A failed backup is visible in `status` and the journal, but nobody is told. Run `status` before you
+> rely on a backup. OPS-12's "scheduled backups and alerts" is still open
 > ([backup-restore.md](../runbooks/backup-restore.md#open-for-production)).
 
 ### Tearing it down (after about six weeks)
@@ -616,11 +631,14 @@ if there is one. `terraform destroy` releases the Elastic IP, so the sslip.io na
     (in its own Docker daemon) and a stand-in S3 (moto): OPS-12's unchanged backup.sh through the throwaway root,
     one PUT with SSE and the sha256 in the metadata, `SHA256SUMS` inside the archive, no secret in the archive, a
     stale lock removed, a live one waited for, 2 archives kept locally, root refused, `restore --check` up to the API
-    image, archives with links or members outside their folder refused, `install` written once (systemctl stubbed);
+    image, archives with links or members outside their folder refused;
+  - `skillforge-backup install` and `status` under real systemd 255 (Ubuntu 24.04, in a container): the units pass
+    `systemd-analyze verify`, the timer is enabled and scheduled, and `status` reports no timer, never run, a failed
+    run with its error line, a successful upload with the newest local archive, and a failure after a success;
   - Terraform: `terraform test` with a mock provider (the bucket's settings, the host's PUT-only grant, the mode
     parameters, the document's scripts byte for byte), and the two `moved` blocks against a state made by the
     previous configuration.
-  - **Not run:** the timer under real systemd, the upload with the instance role, the bucket policy and lifecycle on
+  - **Not run:** a real backup started by the timer on the host, the upload with the instance role, the bucket policy and lifecycle on
     AWS, a real switch and redeploy, and any `restore` past `--check` (as OPS-12's `--into-main`).
 - **Only GitHub's side of "main only" can be checked before applying.** AWS's side holds only if the subject
   customization (step 4 a) is in place; without it the role refuses every run (fail closed).

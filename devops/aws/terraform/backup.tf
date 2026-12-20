@@ -38,9 +38,9 @@ resource "aws_s3_bucket_versioning" "backup" {
   }
 }
 
-# Trivy AWS-0132 (no customer-managed KMS key) applies here: SSE-S3 with S3's own key, like the state bucket
-# (bootstrap.sh) and ECR. A customer key would cost $1 a month, more than the bucket itself, and the host role
-# would need kms:GenerateDataKey on it.
+# Trivy AWS-0132 (no customer-managed KMS key) is accepted here, on purpose (DevOps, 20 Dec 2026): SSE-S3 with S3's
+# own key, like the state bucket (bootstrap.sh) and ECR. A customer key would cost $1 a month, more than the bucket
+# itself, and the host role would need kms:GenerateDataKey on it.
 #trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "backup" {
   bucket = aws_s3_bucket.backup.id

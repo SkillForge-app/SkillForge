@@ -38,10 +38,12 @@ aws s3 ls "s3://${B}/daily/"
 Each name is `staging-<UTC time>-<release tag>.tar.gz`. Pick the last one from **before** the damage. The tag in the
 name is the release that ran when it was taken.
 
-**Do the backups run?** In a Session Manager shell on the host:
+**Do the backups run?** Without a shell: Actions → deploy-staging, action = `status`. Its output ends with the
+`backup:` lines (the last run, the last upload, a newer error, a WARNING when nothing was uploaded for 26 hours;
+[Backups](../aws/README.md#backups)). In a Session Manager shell on the host:
 
 ```bash
-systemctl list-timers skillforge-backup
+sudo skillforge-backup status
 journalctl -u skillforge-backup -n 30      # the last run ends with "put s3://..."
 ```
 
