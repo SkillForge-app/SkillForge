@@ -1,4 +1,5 @@
 import math
+import re
 import os
 from collections.abc import Mapping
 from urllib.parse import urlsplit
@@ -33,6 +34,23 @@ def validate_production_configuration(
         return
 
     errors: list[str] = []
+
+    preview_regex = env.get(
+        "PREVIEW_ALLOWED_ORIGIN_REGEX", ""
+    ).strip()
+
+    if preview_regex:
+        if app_env == "production":
+            errors.append(
+                "PREVIEW_ALLOWED_ORIGIN_REGEX must be empty in production"
+            )
+        elif app_env == "staging":
+            try:
+                re.compile(preview_regex)
+            except re.error:
+                errors.append(
+                    "PREVIEW_ALLOWED_ORIGIN_REGEX is invalid"
+                )
 
     if env.get("DEBUG", "false").strip().lower() != "false":
         errors.append("DEBUG must be false")
