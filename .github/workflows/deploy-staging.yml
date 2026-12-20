@@ -7,8 +7,10 @@
 # (devops/aws/bootstrap.sh). That role can push the skillforge-* images to ECR and run ONE command on the staging
 # instance: the SSM document skillforge-staging-deploy, which runs the tag's own devops/deploy/deploy.sh.
 #
-# For a tag: build its images on this runner (devops/aws/build-images.sh; skipped when ECR has them), push them, then
-# deploy. The host pulls instead of building (2 GiB). deploy.sh's exit codes come back through SSM: 0 deployed,
+# For a tag: `gate` first checks the tag is trusted, with main's devops/release/verify_tag.py (annotated, its commit on
+# main, its signature verified if it is signed, and tag creation restricted to org owners by an active ruleset, read
+# through the API with the repository secret RULESET_READ_TOKEN). Nothing from the tag runs before that. Then build its
+# images on this runner (devops/aws/build-images.sh; skipped when ECR has them), push them, then deploy. The host pulls instead of building (2 GiB). deploy.sh's exit codes come back through SSM: 0 deployed,
 # 1 refused before anything changed, 2 rolled back to the running tag, 3 not healthy and no healthy rollback.
 name: deploy-staging
 
@@ -34,6 +36,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
+      tag_object: ${{ steps.trust.outputs.tag_object }}
     steps:
       - name: Is staging configured, and is this run allowed?
         id: check
@@ -61,6 +64,23 @@ jobs:
           fi
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
+      # main's checkout (the run is from main): only the verifier is used from it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.check.outputs.enabled == 'true' && inputs.action != 'rollback' && inputs.action != 'status'
+        with:
+          persist-credentials: false
+
+      - name: The tag is trusted (annotated, on main, signature if signed, created by an org owner)
+        id: trust
+        if: steps.check.outputs.enabled == 'true' && inputs.action != 'rollback' && inputs.action != 'status'
+        env:
+          TAG: ${{ inputs.action }}
+          GH_TOKEN: ${{ github.token }}
+          # Administration: read-only on this repository, nothing else: GitHub shows a ruleset's bypass list only to
+          # such a token (devops/release.md, "Tag trust"). Unset: this step fails, it never assumes.
+          RULESET_READ_TOKEN: ${{ secrets.RULESET_READ_TOKEN }}
+        run: python3 devops/release/verify_tag.py "${TAG}"
+
   staging:
     name: staging
     needs: gate
@@ -86,13 +106,16 @@ jobs:
 
       - name: Check out the release tag
         if: inputs.action != 'rollback' && inputs.action != 'status'
+        env:
+          TAG_OBJECT: ${{ needs.gate.outputs.tag_object }}
         run: |
           # The workflow's scripts are main's; the release (what gets built) is the tag's, in release/.
           git init --quiet release
           git -C release fetch --quiet --depth 1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" \
             "+refs/tags/${ACTION}:refs/tags/${ACTION}"
-          if [ "$(git -C release cat-file -t "refs/tags/${ACTION}")" != tag ]; then
-            echo "::error::${ACTION} is a lightweight tag; releases are annotated (devops/release.md)"
+          # The very tag object gate verified (v* tags are immutable, so this is a second lock, not the first).
+          if [ -z "${TAG_OBJECT}" ] || [ "$(git -C release rev-parse "refs/tags/${ACTION}")" != "${TAG_OBJECT}" ]; then
+            echo "::error::${ACTION} is not the tag object gate verified (${TAG_OBJECT:-none}); nothing was built"
             exit 1
           fi
           git -C release -c advice.detachedHead=false checkout --quiet "refs/tags/${ACTION}"
