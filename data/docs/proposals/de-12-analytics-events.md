@@ -226,7 +226,7 @@ An event with a wrong clock lands in the default partition, so a real dashboard 
 7. Which questions should the weekly review answer? Please write them as sentences ("how many requests per platform", "at which step do users leave"); the dashboards follow the questions.
 8. Confirm a rating is of one request (`request_id`), not of a skill version, and how you identify a visitor before login (a consent banner?).
 
-**AI:** how the price of a model that is not known is shown (the gateway logs no cost): the field is left out (decision 8), say if you need something else.
+**AI:** answered (Zaid, 19 December): the gateway computes the cost (`total_usd` in the usage tracker), so `cost_usd` is available to Backend; it is left out only when a model has no price (decision 8).
 
 **The owner:** who attends the weekly review and which tool they open. The "Done when" is that the dashboard is *used*.
 
