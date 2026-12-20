@@ -85,21 +85,26 @@ locals {
   # TLS-ALPN-01 challenge, which runs on 443 itself (HTTP-01, the one that needs 80, is turned off in the
   # Caddyfile), and there is no HTTP-to-HTTPS redirect to serve. Tunnel mode: nothing.
   ingress = var.ingress_mode == "sslip" ? {
-    https = { protocol = "tcp", port = 443, why = "Caddy: the web app and package downloads over HTTPS, and the CAs' TLS-ALPN-01 checks (Let's Encrypt, ZeroSSL)" }
+    https = { protocol = "tcp", port = 443, why = "Caddy: the web app and package downloads over HTTPS, and the CAs TLS-ALPN-01 checks (LetsEncrypt, ZeroSSL)" }
   } : {}
 
   # Outbound, only what the host uses. DNS (the VPC resolver), NTP (Amazon Time Sync) and the instance metadata
   # service are link-local and not filtered by security groups. 7844 is the tunnel's, in tunnel mode only.
   egress = merge(
     {
-      https = { protocol = "tcp", port = 443, why = "SSM, ECR, GitHub, Docker Hub, Docker's apt repo, Let's Encrypt, ZeroSSL, the LLM API" }
-      http  = { protocol = "tcp", port = 80, why = "Ubuntu's package mirrors" }
+      https = { protocol = "tcp", port = 443, why = "SSM, ECR, GitHub, Docker Hub, Docker apt repo, LetsEncrypt, ZeroSSL, the LLM API" }
+      http  = { protocol = "tcp", port = 80, why = "Ubuntu package mirrors" }
     },
     var.ingress_mode == "tunnel" ? {
       tunnel_quic  = { protocol = "udp", port = 7844, why = "Cloudflare Tunnel (QUIC)" }
       tunnel_http2 = { protocol = "tcp", port = 7844, why = "Cloudflare Tunnel (HTTP/2 fallback)" }
     } : {},
   )
+
+  # What EC2 accepts in a security group's and a rule's description: these characters, at most 255 of them. No
+  # apostrophe: "Let's" fails at apply, after half the network exists. Checked at plan (the preconditions below,
+  # and in CI: tests/sg_descriptions.tftest.hcl).
+  sg_description_pattern = "^[a-zA-Z0-9. _\\-:/()#,@\\[\\]+=&;{}!$*]{0,255}$"
 }
 
 # Trivy AWS-0107 (ingress from any address) is accepted here, on purpose: in sslip mode this is a public website,
@@ -116,6 +121,13 @@ resource "aws_vpc_security_group_ingress_rule" "host" {
   from_port         = each.value.port
   to_port           = each.value.port
   cidr_ipv4         = "0.0.0.0/0"
+
+  lifecycle {
+    precondition {
+      condition     = can(regex(local.sg_description_pattern, each.value.why))
+      error_message = "This rule's description has a character EC2 refuses (allowed: a-z A-Z 0-9 space . _ - : / ( ) # , @ [ ] + = & ; { } ! $ *), or is over 255."
+    }
+  }
 }
 
 # Trivy AWS-0104 (egress to any address) is accepted here, on purpose: the destinations (SSM, ECR's S3 storage,
@@ -131,4 +143,11 @@ resource "aws_vpc_security_group_egress_rule" "host" {
   from_port         = each.value.port
   to_port           = each.value.port
   cidr_ipv4         = "0.0.0.0/0"
+
+  lifecycle {
+    precondition {
+      condition     = can(regex(local.sg_description_pattern, each.value.why))
+      error_message = "This rule's description has a character EC2 refuses (allowed: a-z A-Z 0-9 space . _ - : / ( ) # , @ [ ] + = & ; { } ! $ *), or is over 255."
+    }
+  }
 }

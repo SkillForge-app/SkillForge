@@ -1,5 +1,5 @@
 # Checks the AWS staging code (OPS-04, devops/aws/README.md) when it changes. No AWS credentials and no AWS call:
-# terraform fmt and validate (backend off), shellcheck, and the Python helper's syntax.
+# terraform fmt, validate (backend off) and test (mock provider), shellcheck, and the Python helper's syntax.
 name: aws
 
 on:
@@ -44,6 +44,10 @@ jobs:
         run: |
           terraform -chdir="${TF_DIR}" init -backend=false -input=false -lockfile=readonly
           terraform -chdir="${TF_DIR}" validate
+      # Plans both ingress modes against a mock provider (no credentials, no AWS call) and fails if a security group
+      # or rule description has a character EC2 refuses: an apostrophe passed validate and failed at apply.
+      - name: Security group descriptions (terraform test)
+        run: terraform -chdir="${TF_DIR}" test
       - name: shellcheck
         run: shellcheck devops/aws/*.sh devops/aws/terraform/files/*.sh
       - name: The host helper compiles

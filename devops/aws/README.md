@@ -41,7 +41,7 @@ Browsers reach staging one of two ways, chosen by one Terraform variable, `ingre
 | [terraform/files/skillforge-aws.py](terraform/files/skillforge-aws.py) | The host's three AWS calls (parameters, ECR password), on Ubuntu's boto3 |
 | [build-images.sh](build-images.sh) | Builds a tag's images the way deploy.sh would, and pushes them to ECR (in the workflow) |
 | [../../.github/workflows/deploy-staging.yml](../../.github/workflows/deploy-staging.yml) | Deploy, roll back or check staging, by hand, from main. **Off** until `AWS_STAGING_ROLE_ARN` exists |
-| [../../.github/workflows/aws.yml](../../.github/workflows/aws.yml) | PR check: terraform fmt and validate, shellcheck. No AWS credentials |
+| [../../.github/workflows/aws.yml](../../.github/workflows/aws.yml) | PR check: terraform fmt, validate and test (security group descriptions, mock provider), shellcheck. No AWS credentials |
 
 ## Sizing and cost
 
