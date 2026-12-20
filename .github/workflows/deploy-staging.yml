@@ -1,0 +1,192 @@
+# Deploys a release tag to the AWS staging host (OPS-04, devops/aws/README.md). By hand only: Actions >
+# deploy-staging > Run workflow, from main, with a tag (vX.Y.Z or vX.Y.Z-rc.N), or `rollback`, or `status`.
+#
+# OFF until the REPOSITORY variable AWS_STAGING_ROLE_ARN exists: until then each run stops in `gate` with a notice.
+# There is no AWS key anywhere: the `staging` job gets a short-lived OIDC token, and AWS lets it assume
+# skillforge-staging-deploy only when the token says SkillForge-app/SkillForge, environment staging, ref main
+# (devops/aws/bootstrap.sh). That role can push the skillforge-* images to ECR and run ONE command on the staging
+# instance: the SSM document skillforge-staging-deploy, which runs the tag's own devops/deploy/deploy.sh.
+#
+# For a tag: `gate` first checks the tag is trusted, with main's devops/release/verify_tag.py (annotated, its commit on
+# main, its signature verified if it is signed, and tag creation restricted to org owners by an active ruleset, read
+# through the API with the repository secret RULESET_READ_TOKEN). Nothing from the tag runs before that. Then build its
+# images on this runner (devops/aws/build-images.sh; skipped when ECR has them), push them, then deploy. The host pulls instead of building (2 GiB). deploy.sh's exit codes come back through SSM: 0 deployed,
+# 1 refused before anything changed, 2 rolled back to the running tag, 3 not healthy and no healthy rollback.
+name: deploy-staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "A release tag to deploy (vX.Y.Z or vX.Y.Z-rc.N), or rollback, or status"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+      tag_object: ${{ steps.trust.outputs.tag_object }}
+    steps:
+      - name: Is staging configured, and is this run allowed?
+        id: check
+        env:
+          ROLE_ARN: ${{ vars.AWS_STAGING_ROLE_ARN }}
+          ACTION: ${{ inputs.action }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ -z "${ROLE_ARN}" ]; then
+            echo "::notice::deploy-staging is off: there is no repository variable AWS_STAGING_ROLE_ARN (devops/aws/README.md). Nothing was deployed."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${REF}" != refs/heads/main ]; then
+            echo "::error::deploy-staging runs from main only (AWS trusts nothing else), not ${REF}"
+            exit 1
+          fi
+          if [[ ! "${ROLE_ARN}" =~ ^arn:aws:iam::[0-9]{12}:role/skillforge-staging-deploy$ ]]; then
+            echo "::error::AWS_STAGING_ROLE_ARN is not arn:aws:iam::<account>:role/skillforge-staging-deploy"
+            exit 1
+          fi
+          if [[ ! "${ACTION}" =~ ^(v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?|rollback|status)$ ]]; then
+            echo "::error::'${ACTION}' is not vX.Y.Z, vX.Y.Z-rc.N, rollback or status"
+            exit 1
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      # main's checkout (the run is from main): only the verifier is used from it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.check.outputs.enabled == 'true' && inputs.action != 'rollback' && inputs.action != 'status'
+        with:
+          persist-credentials: false
+
+      - name: The tag is trusted (annotated, on main, signature if signed, created by an org owner)
+        id: trust
+        if: steps.check.outputs.enabled == 'true' && inputs.action != 'rollback' && inputs.action != 'status'
+        env:
+          TAG: ${{ inputs.action }}
+          GH_TOKEN: ${{ github.token }}
+          # Administration: read-only on this repository, nothing else: GitHub shows a ruleset's bypass list only to
+          # such a token (devops/release.md, "Tag trust"). Unset: this step fails, it never assumes.
+          RULESET_READ_TOKEN: ${{ secrets.RULESET_READ_TOKEN }}
+        run: python3 devops/release/verify_tag.py "${TAG}"
+
+  staging:
+    name: staging
+    needs: gate
+    if: needs.gate.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    # Building every image from scratch takes a few minutes; deploy.sh waits up to 10 minutes for health, then for
+    # a rollback. The SSM command's own limit is 60 minutes.
+    timeout-minutes: 90
+    environment:
+      name: staging
+    permissions:
+      contents: read
+      id-token: write # the OIDC token for AWS; nothing else
+    env:
+      ACTION: ${{ inputs.action }}
+      ROLE_ARN: ${{ vars.AWS_STAGING_ROLE_ARN }}
+      AWS_REGION: eu-north-1
+      DOCUMENT: skillforge-staging-deploy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the release tag
+        if: inputs.action != 'rollback' && inputs.action != 'status'
+        env:
+          TAG_OBJECT: ${{ needs.gate.outputs.tag_object }}
+        run: |
+          # The workflow's scripts are main's; the release (what gets built) is the tag's, in release/.
+          git init --quiet release
+          git -C release fetch --quiet --depth 1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" \
+            "+refs/tags/${ACTION}:refs/tags/${ACTION}"
+          # The very tag object gate verified (v* tags are immutable, so this is a second lock, not the first).
+          if [ -z "${TAG_OBJECT}" ] || [ "$(git -C release rev-parse "refs/tags/${ACTION}")" != "${TAG_OBJECT}" ]; then
+            echo "::error::${ACTION} is not the tag object gate verified (${TAG_OBJECT:-none}); nothing was built"
+            exit 1
+          fi
+          git -C release -c advice.detachedHead=false checkout --quiet "refs/tags/${ACTION}"
+
+      - name: The OIDC subject GitHub sends (AWS's trust must match it)
+        run: |
+          # Only the subject claim is printed, never the token.
+          token="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r .value)"
+          payload="$(cut -d. -f2 <<< "${token}" | tr '_-' '/+')"
+          while [ $(( ${#payload} % 4 )) != 0 ]; do payload="${payload}="; done
+          sub="$(base64 -d <<< "${payload}" | jq -r .sub)"
+          unset token payload
+          echo "sub: ${sub}"
+          echo "OIDC_SUB=${sub}" >> "$GITHUB_ENV"
+
+      - name: AWS credentials (OIDC, one hour)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_STAGING_ROLE_ARN }}
+          role-session-name: skillforge-staging-${{ github.run_id }}
+          aws-region: eu-north-1
+
+      - name: Build and push the release images
+        if: inputs.action != 'rollback' && inputs.action != 'status'
+        run: |
+          account="$(cut -d: -f5 <<< "${ROLE_ARN}")"
+          registry="${account}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${registry}" > /dev/null
+          bash devops/aws/build-images.sh "${ACTION}" "${registry}" release
+
+      - name: Run the deploy document on the staging instance
+        run: |
+          mapfile -t ids < <(aws ec2 describe-instances \
+            --filters Name=tag:skillforge-deploy,Values=staging Name=instance-state-name,Values=running \
+            --query 'Reservations[].Instances[].InstanceId' --output text | tr '\t' '\n' | sed '/^$/d')
+          if [ "${#ids[@]}" != 1 ]; then
+            echo "::error::expected one running instance tagged skillforge-deploy=staging, found ${#ids[@]} (terraform apply? stopped?)"
+            exit 1
+          fi
+          instance="${ids[0]}"
+          command_id="$(aws ssm send-command --instance-ids "${instance}" --document-name "${DOCUMENT}" \
+            --parameters "$(jq -cn --arg a "${ACTION}" '{action: [$a]}')" \
+            --timeout-seconds 600 --comment "GitHub run ${GITHUB_RUN_ID}: ${ACTION}" \
+            --query Command.CommandId --output text)"
+          echo "SSM command ${command_id} on ${instance}"
+
+          status=Pending
+          for _ in $(seq 1 280); do
+            sleep 15
+            status="$(aws ssm get-command-invocation --command-id "${command_id}" --instance-id "${instance}" \
+              --query Status --output text 2> /dev/null || echo Pending)"
+            case "${status}" in Pending | InProgress | Delayed) continue ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "${command_id}" --instance-id "${instance}" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
+          code="$(aws ssm get-command-invocation --command-id "${command_id}" --instance-id "${instance}" \
+            --query ResponseCode --output text 2> /dev/null || echo -1)"
+          echo "status ${status}, exit ${code}"
+          case "${status}:${code}" in
+            Success:0) echo "### staging: ${ACTION} done" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+            *:2) echo "::error::${ACTION} was not healthy. The host rolled back to the tag that was running, which is healthy. Migrations are not undone." ;;
+            *:3) echo "::error::${ACTION} was not healthy, and there was no healthy rollback: someone must look (Session Manager, deploy.sh status)" ;;
+            *:1) echo "::error::refused or failed before the running stack changed (the output above says why)" ;;
+            Pending:* | InProgress:* | Delayed:*) echo "::error::the SSM command was still ${status} after 70 minutes" ;;
+            *) echo "::error::SSM command ${status} (exit ${code}): is the SSM agent online? (Fleet Manager)" ;;
+          esac
+          exit 1
+
+      - name: If AWS refused the role
+        if: failure()
+        run: |
+          echo "If 'AWS credentials' failed with 'Not authorized to perform sts:AssumeRoleWithWebIdentity', AWS's trust"
+          echo "does not match the subject printed above (${OIDC_SUB:-not read}). devops/aws/README.md, Troubleshooting."

@@ -9,9 +9,11 @@
 # A run now (dry run unless --apply):
 #   docker compose -f compose.yaml -f compose.package-retention.yaml run --rm package-retention run [--apply]
 #
-# Needs bash, Docker with compose v2, python3 (or python) on the host, .env (cp .env.example .env), and Backend's tables
-# migrated (`docker compose --profile api up migrate`). On Windows, Git Bash. COMPOSE_PROJECT_NAME, if set, picks the
-# compose project (default: compose.yaml's `name`). The tests: test-stack.sh. What it deletes and why: README.md.
+# Needs bash, Docker with compose v2, python3 (or python) on the host, .env (cp .env.example .env), Backend's tables
+# migrated (`docker compose --profile api up migrate`) and Backend's source where migrate is built from
+# (SKILLFORGE_BACKEND_SRC, default ./backend: `up` runs its scripts/retention_permissions.sql). On Windows, Git Bash.
+# COMPOSE_PROJECT_NAME, if set, picks the compose project (default: compose.yaml's `name`). The tests: test-stack.sh.
+# What it deletes and why: README.md.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -98,14 +100,19 @@ cmd_up() {
   compose --profile package-retention-run build package-retention
   compose --profile objectstore --profile package-retention up -d
   wait_for package-retention-db-init exited0 180
+  wait_for package-retention-backend-grant exited0 180
+  compose logs --no-color --no-log-prefix package-retention-backend-grant >&2 || true
   wait_for package-retention-s3-init exited0 180
+  wait_for package-retention-backend-settings exited0 180
+  compose logs --no-color --no-log-prefix package-retention-backend-settings >&2 || true
   wait_for package-retention-schedule healthy 180
-  log "up: the role and the S3 identity are set up; package-retention-schedule is healthy (deletes only with PACKAGE_RETENTION_APPLY=true)"
+  log "up: the role, Backend's grant, Backend's TTL and the S3 identity are set up; package-retention-schedule is healthy (deletes only with PACKAGE_RETENTION_APPLY=true, PACKAGE_RETENTION_DELETE_APPROVED set and a grace of at least Backend's TTL + 300 s)"
 }
 
 cmd_down() {
   compose --profile package-retention --profile package-retention-run rm -s -f \
-    package-retention package-retention-schedule package-retention-db-init package-retention-s3-init
+    package-retention package-retention-schedule package-retention-db-init package-retention-backend-grant \
+    package-retention-s3-init package-retention-backend-settings
   log "down: the retention services are removed (postgres and objectstore stay; 'docker compose down' removes them)"
 }
 

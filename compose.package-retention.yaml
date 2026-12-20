@@ -1,6 +1,7 @@
 # Package retention (DevOps): deletes old and taken-down skill packages from skillforge-packages. An overlay on
 # compose.yaml (which it does not change). From the repo root, after `bash devops/package-retention/package-retention.sh
-# secrets` once, with Backend's tables migrated (`migrate`, profile api or worker):
+# secrets` once, with Backend's tables migrated (`migrate`, profile api or worker) and Backend's source where migrate
+# builds it from (SKILLFORGE_BACKEND_SRC, default ./backend):
 #
 #   docker compose -f compose.yaml -f compose.package-retention.yaml --profile objectstore --profile package-retention up -d --build
 #
@@ -10,9 +11,19 @@
 #                                 docker compose -f compose.yaml -f compose.package-retention.yaml run --rm package-retention run [--apply]
 #   package-retention-schedule  the same job once a day at PACKAGE_RETENTION_AT (05:00 UTC): a dry run unless
 #                               PACKAGE_RETENTION_APPLY=true. `unhealthy` after a run that did not exit 0.
+#                               Deleting (either way) also needs PACKAGE_RETENTION_DELETE_APPROVED and a grace of at
+#                               least Backend's TTL + 300 s; without them every --apply run deletes nothing, exit 1.
+#   package-retention-backend-settings
+#                               one-shot, in Backend's image: asks Backend's code for its presigned-link TTL
+#                               (DOWNLOAD_TTL_SECONDS) and writes it to the package-retention-backend-settings volume,
+#                               which every run reads at start. No network, no credential.
 #   package-retention-db-init   one-shot: the job's database role, skillforge_package_retention (SELECT on the columns
 #                               it reads in Backend's tables, no table writes; it keeps Backend's EXECUTE grant on
-#                               report_package_deletion, which Backend's retention_permissions.sql gives, once, after).
+#                               report_package_deletion, which package-retention-backend-grant gives, after).
+#   package-retention-backend-grant
+#                               one-shot, after db-init: runs Backend's own backend/scripts/retention_permissions.sql
+#                               (EXECUTE on report_package_deletion) from SKILLFORGE_BACKEND_SRC. Idempotent; skips
+#                               (exit 0) while the function is not installed, as the job does.
 #   package-retention-s3-init   one-shot: the job's S3 identity (list and delete in skillforge-packages; list and get in
 #                               skillforge-ledger; nothing else).
 #
@@ -46,6 +57,19 @@ x-retention-env: &retention-env
   S3_REGION: us-east-1
   # More planned deletions than this: the run deletes nothing and exits 1 (a dry run shows the plan).
   PACKAGE_RETENTION_MAX_DELETES: ${PACKAGE_RETENTION_MAX_DELETES:-1000}
+  # The grace period: a package row must have been pending_deletion for the presigned links' TTL + this margin before
+  # its object is deleted (default 900 + 300 s = 20 minutes). The TTL must be at least Backend's DOWNLOAD_TTL_SECONDS
+  # (backend/app/services/package_storage.py). Whole seconds above 0, sum at least 900 (Backend's own 15 minutes) and
+  # at most 7 days: anything else and the job deletes nothing and exits 1, and the schedule does not start.
+  PACKAGE_RETENTION_PRESIGN_TTL_SECONDS: ${PACKAGE_RETENTION_PRESIGN_TTL_SECONDS:-900}
+  PACKAGE_RETENTION_GRACE_MARGIN_SECONDS: ${PACKAGE_RETENTION_GRACE_MARGIN_SECONDS:-300}
+  # Deletion's second key: the id of the shared integration test run that passed (a GitHub Actions run id). Set it
+  # only after those tests pass and the team agrees (README, "Turning deletion on"). Unset (the default): --apply, and
+  # the schedule with PACKAGE_RETENTION_APPLY=true, delete nothing, exit 1 and say why.
+  PACKAGE_RETENTION_DELETE_APPROVED: ${PACKAGE_RETENTION_DELETE_APPROVED:-}
+  # Backend's TTL, as package-retention-backend-settings read it. --apply refuses unless the grace is at least that +
+  # 300 s, and refuses when it is missing or unreadable; a dry run warns.
+  PACKAGE_RETENTION_BACKEND_SETTINGS: /backend-settings/backend-settings.json
 
 x-retention: &retention
   <<: *hardening
@@ -55,6 +79,8 @@ x-retention: &retention
     - package_retention_db_password
     - package_retention_s3_access_key
     - package_retention_s3_secret_key
+  volumes:
+    - package-retention-backend-settings:/backend-settings:ro
   mem_limit: 256m
   memswap_limit: 256m
   cpus: 0.5
@@ -104,8 +130,37 @@ services:
     depends_on:
       package-retention-db-init:
         condition: service_completed_successfully
+      package-retention-backend-grant:
+        condition: service_completed_successfully
       package-retention-s3-init:
         condition: service_completed_successfully
+      package-retention-backend-settings:
+        condition: service_completed_successfully
+
+  # Backend's effective presigned-link TTL, as Backend's own code has it (backend.app.services.package_storage
+  # .DOWNLOAD_TTL_SECONDS, what routes/runs.py signs with), asked in a child process as the marking switch is read.
+  # Backend's image (the one migrate builds and the api runs), this repo's script mounted read-only. Exit 0 whether or
+  # not the TTL could be read: the file says which, and each run decides (--apply fails closed, a dry run warns).
+  # Runs again whenever `up` recreates it, e.g. for a new Backend image.
+  package-retention-backend-settings:
+    <<: *hardening
+    profiles: [package-retention]
+    image: skillforge-api:${SKILLFORGE_IMAGE_TAG:-local}
+    pull_policy: never
+    # Root inside the container, only so it can write the fresh volume (owned by root); no capability, no network,
+    # no secret, read-only root filesystem. The file it writes is 0644, read by the job's user 10001.
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["python", "/retention/package_retention.py"]
+    command: ["backend-settings", "--write", "/backend-settings/backend-settings.json"]
+    volumes:
+      - ./devops/package-retention/package_retention.py:/retention/package_retention.py:ro
+      - package-retention-backend-settings:/backend-settings
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    pids_limit: 64
+    restart: "no"
 
   package-retention-db-init:
     <<: *hardening
@@ -130,6 +185,32 @@ services:
         condition: service_completed_successfully
         required: false
 
+  # Backend's grant, after db-init has created the role it names. Its own SQL, as Backend wrote it: init/backend-grant.sh.
+  package-retention-backend-grant:
+    <<: *hardening
+    profiles: [package-retention]
+    image: pgvector/pgvector:0.8.6-pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
+    entrypoint: ["/bin/sh", "/retention-init/backend-grant.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: skillforge
+      PGDATABASE: skillforge
+      PGPASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+    volumes:
+      - ./devops/package-retention/init:/retention-init:ro
+      # Backend's source, the one migrate is built from (compose.yaml's `backend` context); only
+      # scripts/retention_permissions.sql is read. Not created when missing: compose stops with an error instead.
+      - type: bind
+        source: ${SKILLFORGE_BACKEND_SRC:-./backend}
+        target: /backend-src
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: "no"
+    depends_on:
+      package-retention-db-init:
+        condition: service_completed_successfully
+
   package-retention-s3-init:
     <<: *hardening
     profiles: [package-retention]
@@ -143,6 +224,10 @@ services:
     depends_on:
       objectstore-init:
         condition: service_completed_successfully
+
+volumes:
+  # One small JSON file: Backend's TTL (package-retention-backend-settings writes it, the job reads it).
+  package-retention-backend-settings:
 
 secrets:
   package_retention_db_password:

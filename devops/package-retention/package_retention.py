@@ -5,21 +5,21 @@ Keys: <skill_id>/<version>/<platform>/package.zip (the final key approved on 8 D
 
 Backend decides, this job carries out (Backend #146, 7a20852). Backend marks a package row pending_deletion
 (backend/app/services/retention_lifecycle.py, mark_pending_deletion) and stops signing links to it. After a grace period
-of 15 minutes the job deletes the object and reports each attempt through Backend's SECURITY DEFINER function
+(below) the job deletes the object and reports each attempt through Backend's SECURITY DEFINER function
 public.report_package_deletion(package_id, attempt_id, result): 'deleted' moves the row to deleted, 'failed' keeps it
 pending_deletion for the next run. The job never writes a table: its role, skillforge_package_retention, has SELECT on
 the columns it reads and EXECUTE on that one function (Backend's backend/scripts/retention_permissions.sql).
 
 A key is deleted only when both agree:
-  Backend    its package row is pending_deletion, and pending_deletion_at is at least 15 minutes old (the database's
-             clock, the check the function makes again);
+  Backend    its package row is pending_deletion, and pending_deletion_at is at least the grace period old (the
+             database's clock; the function checks its own 15 minutes again);
   the rule   this job's own reading of the same inputs says the key goes:
     retention  per skill, keep the 5 highest successful versions and every version in use; delete the other
                successful versions, all their platforms together. A version that is not successful is never deleted
                by retention. This is Backend's rule (backend/app/services/retention.py, #123), applied per skill: a
                skill whose metadata is incomplete is held, not guessed.
     takedown   overrides retention: every version and every platform of a taken-down skill goes, in use or not.
-A key the rule deletes but Backend has not marked (or not 15 minutes ago) waits. A key Backend marked that the rule
+A key the rule deletes but Backend has not marked (or not a grace period ago) waits. A key Backend marked that the rule
 keeps is held for a human, and not reported. A marked row whose object is already gone (an earlier run deleted it but
 could not report) is reported 'deleted'.
 
@@ -35,21 +35,40 @@ Where it reads from, all read-only:
                        has no put or delete on the ledger (init/s3-init.sh), and no code here writes to it.
   skillforge-packages  the objects themselves (list). The only bucket anything is deleted from.
 
-Dry run by default: it plans and logs what it would delete and report. Deletion and reports only with --apply.
+The grace period: a link Backend signed just before it marked the row stays valid for the link's whole TTL, so the
+grace is that TTL plus a margin: PACKAGE_RETENTION_PRESIGN_TTL_SECONDS (default 900, Backend's DOWNLOAD_TTL_SECONDS in
+backend/app/services/package_storage.py) + PACKAGE_RETENTION_GRACE_MARGIN_SECONDS (default 300): 20 minutes. Each must
+be a whole number of seconds above 0, and the sum at least 900 (report_package_deletion refuses a report before 15
+minutes) and at most 7 days; anything else and the run deletes nothing and exits 1 (the schedule refuses to start).
+Every run logs the grace it uses on its first line (`start`).
+
+Backend's own TTL, checked: `package-retention-backend-settings` (Backend's image, when the stack comes up) asks
+Backend's code for DOWNLOAD_TTL_SECONDS in a child process, as the marking switch is read, and writes it to
+PACKAGE_RETENTION_BACKEND_SETTINGS. Every run reads that file at start. --apply deletes nothing and exits 1 unless the
+grace is at least Backend's TTL + 300 s, and also when the TTL could not be read (fail closed); a dry run warns.
+
+Dry run by default: it plans and logs what it would delete and report. Deletion and reports only with --apply, and
+--apply also needs PACKAGE_RETENTION_DELETE_APPROVED: the id of the shared integration test run that passed (a GitHub
+Actions run id), set only after those tests pass and the team agrees. Unset (the default), --apply deletes nothing and
+exits 1, saying why. PACKAGE_RETENTION_APPLY=true alone never deletes.
 
     python package_retention.py run [--apply] [--max-deletes N]
     python package_retention.py schedule [--once]       once a day at PACKAGE_RETENTION_AT (UTC)
     python package_retention.py healthcheck
+    python package_retention.py backend-settings --write FILE   in Backend's image: Backend's TTL into FILE
 
-Exit codes of `run`: 0 done, or skipped because report_package_deletion is not installed (a Backend without #146: one
-`skipped` line, nothing read or deleted); 1 nothing or not everything was deleted and reported because of an error (an
-input could not be read completely, a ledger event is not understood, the function exists but the role cannot execute
-it, the plan is over --max-deletes, a delete or a report failed); 3 done, but some skills were held for a human (see the
-`held` lines). Every line on stdout is one JSON object (event "package_retention"); the last is the summary, except
-for a skipped run.
+Exit codes of `run`: 0 done, or skipped because report_package_deletion is not installed (a Backend without #146: the
+`start` line and one `skipped` line, nothing read or deleted); 1 nothing or not everything was deleted and reported
+because of an error (the grace settings are invalid, an input could not be read completely, a ledger event is not
+understood, the function exists but the role cannot execute it, the plan is over --max-deletes, a delete or a report
+failed; with --apply also: PACKAGE_RETENTION_DELETE_APPROVED is unset, Backend's TTL could not be read, or the grace is
+under Backend's TTL + 300 s); 3 done, but some skills were held for a human (see the `held` lines). Every line on stdout is one JSON object
+(event "package_retention"); the last is the summary, except for a skipped run.
 
 Environment: DATABASE_URL, S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION (default us-east-1),
-PACKAGE_RETENTION_MAX_DELETES (default 1000). The schedule: PACKAGE_RETENTION_AT (HH:MM UTC, default 05:00),
+PACKAGE_RETENTION_MAX_DELETES (default 1000), PACKAGE_RETENTION_PRESIGN_TTL_SECONDS (default 900),
+PACKAGE_RETENTION_GRACE_MARGIN_SECONDS (default 300), PACKAGE_RETENTION_DELETE_APPROVED (unset),
+PACKAGE_RETENTION_BACKEND_SETTINGS (default /backend-settings/backend-settings.json). The schedule: PACKAGE_RETENTION_AT (HH:MM UTC, default 05:00),
 PACKAGE_RETENTION_APPLY (exactly true or false), PACKAGE_RETENTION_TIMEOUT (seconds, default 3600).
 How to run it, and the tests: devops/package-retention/README.md.
 """
@@ -79,8 +98,30 @@ MAX_VERSION = 2147483647
 PLATFORMS = ("claude_code", "codex")  # DE's closed list (object-storage.md, "The final package key")
 STATUSES = ("active", "pending_deletion", "deleted")  # Backend's packages.deletion_status
 LEDGER_MAX_BYTES = 1 << 20
-# Backend's grace period (be_retention_results: report_package_deletion refuses a report before it is over).
-GRACE = "15 minutes"
+# The grace period: presigned-link TTL + margin, from the environment (grace_from_env).
+PRESIGN_TTL_ENV = "PACKAGE_RETENTION_PRESIGN_TTL_SECONDS"
+GRACE_MARGIN_ENV = "PACKAGE_RETENTION_GRACE_MARGIN_SECONDS"
+DEFAULT_PRESIGN_TTL = 900  # Backend's DOWNLOAD_TTL_SECONDS (backend/app/services/package_storage.py, 7a20852)
+DEFAULT_GRACE_MARGIN = 300
+# report_package_deletion refuses a report before pending_deletion_at + 15 minutes (be_retention_results): a shorter
+# grace would delete objects whose reports Backend then refuses.
+BACKEND_MIN_GRACE = 15 * 60
+MAX_GRACE = 7 * 24 * 3600
+# Deletion's second key (Yousef's review of #162): the id of the shared integration test run that passed. A GitHub Actions
+# run id, digits only, so `true` or `yes` is never mistaken for an approval. Unset: --apply deletes nothing (exit 1).
+APPROVAL_ENV = "PACKAGE_RETENTION_DELETE_APPROVED"
+APPROVAL_FORMAT = re.compile(r"[1-9][0-9]{0,19}")
+# Backend's effective presigned-link TTL, as Backend's code has it, written by package-retention-backend-settings.
+BACKEND_SETTINGS_ENV = "PACKAGE_RETENTION_BACKEND_SETTINGS"
+DEFAULT_BACKEND_SETTINGS = "/backend-settings/backend-settings.json"
+BACKEND_TTL_SOURCE = "backend.app.services.package_storage.DOWNLOAD_TTL_SECONDS"
+# What routes/runs.py signs links with. Asked in a child process, as the marking switch is (Backend's import may fail).
+BACKEND_TTL_PROBE = (
+    "from backend.app.services import package_storage; "
+    "print(repr(getattr(package_storage, 'DOWNLOAD_TTL_SECONDS', None)))"
+)
+# --apply needs grace >= Backend's TTL + this.
+BACKEND_TTL_MARGIN = 300
 REPORT_FUNCTION = "public.report_package_deletion(uuid, uuid, text)"
 REPORT_TRIES = 3
 
@@ -109,6 +150,131 @@ class InputError(Exception):
     """An input could not be read completely or is not understood: nothing is deleted."""
 
 
+class ConfigError(ValueError):
+    """The grace settings are invalid: nothing is read or deleted."""
+
+
+@dataclass(frozen=True)
+class Grace:
+    presign_ttl: int
+    margin: int
+
+    @property
+    def seconds(self) -> int:
+        return self.presign_ttl + self.margin
+
+    def fields(self) -> dict[str, Any]:
+        return {
+            "grace_seconds": self.seconds,
+            "grace": str(timedelta(seconds=self.seconds)),
+            "presign_ttl_seconds": self.presign_ttl,
+            "grace_margin_seconds": self.margin,
+        }
+
+
+def grace_from_env(env: dict[str, str] | None = None) -> Grace:
+    """TTL + margin, each a whole number of seconds above 0 (unset or empty: the default), the sum between Backend's
+    15 minutes and MAX_GRACE. Anything else raises ConfigError: the caller deletes nothing."""
+    env = os.environ if env is None else env
+
+    def seconds(name: str, default: int) -> int:
+        raw = (env.get(name) or "").strip()
+        if not raw:
+            return default
+        if not re.fullmatch(r"[0-9]{1,9}", raw):
+            raise ConfigError(f"{name} must be a whole number of seconds, got {raw!r}")
+        if int(raw) <= 0:
+            raise ConfigError(f"{name} must be more than 0, got {raw!r}")
+        return int(raw)
+
+    grace = Grace(seconds(PRESIGN_TTL_ENV, DEFAULT_PRESIGN_TTL), seconds(GRACE_MARGIN_ENV, DEFAULT_GRACE_MARGIN))
+    if grace.seconds < BACKEND_MIN_GRACE:
+        raise ConfigError(
+            f"{PRESIGN_TTL_ENV} + {GRACE_MARGIN_ENV} is {grace.seconds} s, under Backend's {BACKEND_MIN_GRACE} s"
+            " (report_package_deletion refuses a report before 15 minutes)"
+        )
+    if grace.seconds > MAX_GRACE:
+        raise ConfigError(f"{PRESIGN_TTL_ENV} + {GRACE_MARGIN_ENV} is {grace.seconds} s, over {MAX_GRACE} s (7 days)")
+    return grace
+
+
+def delete_approval(env: dict[str, str] | None = None) -> str | None:
+    """PACKAGE_RETENTION_DELETE_APPROVED: None when unset or empty, else the run id. Anything that is not a run id is a
+    ConfigError (the job deletes nothing)."""
+    env = os.environ if env is None else env
+    raw = env.get(APPROVAL_ENV) or ""
+    if not raw:
+        return None
+    if not APPROVAL_FORMAT.fullmatch(raw):
+        raise ConfigError(
+            f"{APPROVAL_ENV} must be the id of the passed shared integration test run (a GitHub Actions run id, digits"
+            f" only), got {raw[:40]!r}"
+        )
+    return raw
+
+
+def probe_backend_ttl() -> int:
+    """Backend's DOWNLOAD_TTL_SECONDS, from Backend's own code (run in Backend's image). InputError if it can't be read."""
+    try:
+        answer = subprocess.run(
+            [sys.executable, "-c", BACKEND_TTL_PROBE], capture_output=True, text=True, timeout=120, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise InputError(f"Backend's code could not be asked: {type(exc).__name__}: {exc}") from exc
+    if answer.returncode != 0:
+        raise InputError(f"Backend's code could not be read (exit {answer.returncode}): {answer.stderr[-400:]}")
+    lines = answer.stdout.strip().splitlines()
+    last = lines[-1].strip() if lines else ""
+    if last == "None":
+        raise InputError(f"Backend's code has no {BACKEND_TTL_SOURCE}")
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", last):
+        raise InputError(f"Backend's {BACKEND_TTL_SOURCE} is not a whole number of seconds: {answer.stdout[-200:]!r}")
+    return int(last)
+
+
+def write_backend_settings(path: str) -> int:
+    """`backend-settings --write PATH`, in Backend's image: the TTL, or why it could not be read, as JSON in PATH. Exit 0
+    either way (a run decides what an unreadable TTL means); 1 only when PATH can't be written."""
+    out: dict[str, Any] = {"read_at": datetime.now(UTC).isoformat(timespec="seconds"), "source": BACKEND_TTL_SOURCE}
+    try:
+        out["download_ttl_seconds"] = probe_backend_ttl()
+    except InputError as exc:
+        out["error"] = str(exc)[:600]
+    target = Path(path)
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(out, sort_keys=True))
+        tmp.chmod(0o644)
+        tmp.replace(target)
+    except OSError as exc:
+        log("backend_settings_error", path=path, detail=f"{type(exc).__name__}: {exc}")
+        return EXIT_ERROR
+    log("backend_settings", path=path, **out)
+    return EXIT_OK
+
+
+def backend_ttl(env: dict[str, str] | None = None) -> int:
+    """Backend's TTL from the file package-retention-backend-settings wrote. InputError when there is none."""
+    env = os.environ if env is None else env
+    path = Path(env.get(BACKEND_SETTINGS_ENV) or DEFAULT_BACKEND_SETTINGS)
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        raise InputError(
+            f"{path} is missing: package-retention-backend-settings has not run (package-retention.sh up)"
+        ) from None
+    except (OSError, ValueError) as exc:
+        raise InputError(f"{path} could not be read: {type(exc).__name__}") from exc
+    if not isinstance(data, dict):
+        raise InputError(f"{path} is not a JSON object")
+    if data.get("error"):
+        raise InputError(f"Backend's TTL could not be read when the stack came up: {str(data['error'])[:400]}")
+    ttl = data.get("download_ttl_seconds")
+    if type(ttl) is not int or not 0 < ttl <= MAX_GRACE:
+        raise InputError(f"{path} has no valid download_ttl_seconds: {ttl!r}")
+    return ttl
+
+
 # ------------------------------------------------------------------ what the plan is made from
 @dataclass(frozen=True)
 class Version:
@@ -123,7 +289,7 @@ class PackageRow:
     storage_key: str
     status: str
     package_id: str = ""
-    due: bool = False  # pending_deletion, and pending_deletion_at at least GRACE ago (the database's clock)
+    due: bool = False  # pending_deletion, and pending_deletion_at at least the grace ago (the database's clock)
 
 
 @dataclass
@@ -360,9 +526,9 @@ SQL_VERSIONS = "SELECT skill_id::text, version_number, retention_successful, ret
 SQL_PACKAGES = """
     SELECT v.skill_id::text, v.version_number, p.target_platform, p.storage_key, p.deletion_status, p.id::text,
            coalesce(p.deletion_status = 'pending_deletion'
-                    AND p.pending_deletion_at <= clock_timestamp() - interval '{grace}', false)
+                    AND p.pending_deletion_at <= clock_timestamp() - make_interval(secs => %(grace)s::integer), false)
     FROM packages p JOIN skill_versions v ON v.id = p.skill_version_id
-""".format(grace=GRACE)
+"""
 # Backend's function exists, and this role may execute it. Checked by every run, the dry run too.
 SQL_CAN_REPORT = """
     SELECT to_regprocedure(%(fn)s) IS NOT NULL,
@@ -387,8 +553,9 @@ def report_function_state() -> str:
     return "ok" if can else "not_granted"
 
 
-def read_database() -> dict[str, SkillRecord]:
-    """One read-only, repeatable-read transaction: a consistent snapshot of the three tables."""
+def read_database(grace_seconds: int) -> dict[str, SkillRecord]:
+    """One read-only, repeatable-read transaction: a consistent snapshot of the three tables. A row is due when it has
+    been pending_deletion for grace_seconds."""
     import psycopg
 
     url = os.environ.get("DATABASE_URL")
@@ -404,14 +571,16 @@ def read_database() -> dict[str, SkillRecord]:
                 raise InputError(f"{REPORT_FUNCTION} is missing: Backend's migration be_retention_results (#146)")
             if not can:
                 raise InputError(
-                    f"this role cannot execute {REPORT_FUNCTION}: run Backend's"
-                    " backend/scripts/retention_permissions.sql as the database owner, after package-retention-db-init"
+                    f"this role cannot execute {REPORT_FUNCTION}: Backend's backend/scripts/retention_permissions.sql"
+                    " has not run (package-retention-backend-grant runs it, after package-retention-db-init)"
                 )
             for skill, taken_down in cur.execute(SQL_SKILLS):
                 db[skill].taken_down = bool(taken_down)
             for skill, version, successful, in_use in cur.execute(SQL_VERSIONS):
                 db[skill].versions[int(version)] = Version(successful, in_use)
-            for skill, version, platform, key, status, package_id, due in cur.execute(SQL_PACKAGES):
+            for skill, version, platform, key, status, package_id, due in cur.execute(
+                SQL_PACKAGES, {"grace": grace_seconds}
+            ):
                 db[skill].packages.append(PackageRow(int(version), platform, key, status, package_id, bool(due)))
     return dict(db)
 
@@ -524,9 +693,67 @@ def delete_and_report(
 
 
 # ------------------------------------------------------------------ run
+def deletion_guards(grace: Grace, approval: str | None, ttl: int | None, ttl_problem: str) -> list[dict[str, Any]]:
+    """What stops --apply from deleting, in order; a dry run logs the TTL ones as warnings. Empty: --apply may delete."""
+    problems: list[dict[str, Any]] = []
+    if approval is None:
+        problems.append(
+            {
+                "what": "delete_not_approved",
+                "detail": f"{APPROVAL_ENV} is not set: PACKAGE_RETENTION_APPLY alone never deletes. It is set to the id"
+                " of the shared integration test run only after those tests pass and the team agrees (README)",
+            }
+        )
+    if ttl is None:
+        problems.append({"what": "backend_ttl_unreadable", "detail": ttl_problem})
+    elif grace.seconds < ttl + BACKEND_TTL_MARGIN:
+        problems.append(
+            {
+                "what": "grace_under_backend_ttl",
+                "grace_seconds": grace.seconds,
+                "backend_ttl_seconds": ttl,
+                "needed_seconds": ttl + BACKEND_TTL_MARGIN,
+                "detail": f"the grace ({grace.seconds} s) is under Backend's DOWNLOAD_TTL_SECONDS ({ttl} s) +"
+                f" {BACKEND_TTL_MARGIN} s: raise {PRESIGN_TTL_ENV} to at least Backend's TTL",
+            }
+        )
+    return problems
+
+
 def run(apply: bool, max_deletes: int) -> int:
     mode = "apply" if apply else "dry-run"
     summary: dict[str, Any] = {"mode": mode, "deleted": 0, "reported": 0}
+    try:
+        grace = grace_from_env()
+        approval = delete_approval()
+    except ConfigError as exc:
+        # Fail closed: no grace (or approval) we can trust, so nothing is read or deleted.
+        log("config_error", mode=mode, detail=str(exc))
+        log("summary", **summary, exit_code=EXIT_ERROR, nothing_deleted=True)
+        return EXIT_ERROR
+    ttl, ttl_problem = None, ""
+    try:
+        ttl = backend_ttl()
+    except InputError as exc:
+        ttl_problem = str(exc)
+    log(
+        "start",
+        mode=mode,
+        max_deletes=max_deletes,
+        **grace.fields(),
+        backend_ttl_seconds=ttl,
+        delete_approved=approval,
+    )
+    problems = deletion_guards(grace, approval, ttl, ttl_problem)
+    if apply and problems:
+        # Fail closed, before anything is read: nothing deleted, nothing reported.
+        for problem in problems:
+            log(**problem)
+        log("summary", **summary, exit_code=EXIT_ERROR, nothing_deleted=True)
+        return EXIT_ERROR
+    for problem in problems:
+        if problem["what"] != "delete_not_approved":  # a dry run deletes nothing anyway
+            log(**problem, warning=True)
     try:
         state = report_function_state()
     except Exception as exc:  # noqa: BLE001 - the database can't be read: no deletion at all
@@ -542,7 +769,7 @@ def run(apply: bool, max_deletes: int) -> int:
         s3 = s3_client()
         objects = list_keys(s3, PACKAGES_BUCKET)
         takedowns = read_takedowns(s3)
-        first = plan(objects, takedowns, read_database())
+        first = plan(objects, takedowns, read_database(grace.seconds))
     except Exception as exc:  # noqa: BLE001 - any failure to read means no deletion at all
         log("input_error", error=type(exc).__name__, detail=str(exc)[:500])
         log("summary", **summary, exit_code=EXIT_ERROR, nothing_deleted=True)
@@ -569,7 +796,7 @@ def run(apply: bool, max_deletes: int) -> int:
     deletes, absent = dict(first.deletes), list(first.absent)
     if apply and (deletes or absent):
         try:
-            deletes, absent, dropped = recheck(first, plan(objects, takedowns, read_database()))
+            deletes, absent, dropped = recheck(first, plan(objects, takedowns, read_database(grace.seconds)))
         except Exception as exc:  # noqa: BLE001
             log("input_error", error=type(exc).__name__, detail=f"re-reading the database: {str(exc)[:400]}")
             log("summary", **summary, exit_code=EXIT_ERROR, nothing_deleted=True)
@@ -610,6 +837,8 @@ def run(apply: bool, max_deletes: int) -> int:
 
 # ------------------------------------------------------------------ schedule
 def schedule_settings() -> tuple[tuple[int, int], bool, int]:
+    """(at, apply, timeout). Invalid settings: SystemExit, the schedule does not start. PACKAGE_RETENTION_APPLY=true
+    without PACKAGE_RETENTION_DELETE_APPROVED starts (each run then refuses, exit 1, and says why)."""
     at = os.environ.get("PACKAGE_RETENTION_AT", "05:00").strip()
     hh, sep, mm = at.partition(":")
     if not (sep and hh.isdigit() and mm.isdigit() and 0 <= int(hh) < 24 and 0 <= int(mm) < 60):
@@ -622,6 +851,11 @@ def schedule_settings() -> tuple[tuple[int, int], bool, int]:
     timeout = os.environ.get("PACKAGE_RETENTION_TIMEOUT", "3600")
     if not timeout.isdigit() or int(timeout) <= 0:
         raise SystemExit(f"schedule: PACKAGE_RETENTION_TIMEOUT must be a positive number of seconds, got {timeout!r}")
+    try:
+        grace_from_env()
+        delete_approval()
+    except ConfigError as exc:
+        raise SystemExit(f"schedule: {exc}; nothing was run") from None
     return (int(hh), int(mm)), flag == "true", int(timeout)
 
 
@@ -691,6 +925,19 @@ def schedule(once: bool) -> int:
         if once:
             return scheduled_run(apply, timeout)
         write_state()
+        approval = delete_approval()
+        log(
+            "schedule_started",
+            mode="apply" if apply else "dry-run",
+            **grace_from_env().fields(),
+            delete_approved=approval,
+        )
+        if apply and approval is None:
+            log(
+                "delete_not_approved",
+                detail=f"PACKAGE_RETENTION_APPLY=true but {APPROVAL_ENV} is not set: every run refuses to delete and"
+                " exits 1 until it is",
+            )
         due = next_run(datetime.now(UTC), at)
         while True:
             log("schedule_waiting", next_run=due.isoformat(timespec="seconds"), mode="apply" if apply else "dry-run")
@@ -729,9 +976,13 @@ def main(argv: list[str] | None = None) -> int:
     sched = sub.add_parser("schedule", help="run once a day at PACKAGE_RETENTION_AT (UTC)")
     sched.add_argument("--once", action="store_true", help="run now, once, with PACKAGE_RETENTION_APPLY, and exit")
     sub.add_parser("healthcheck")
+    probe = sub.add_parser("backend-settings", help="in Backend's image: write Backend's TTL to a file for the job")
+    probe.add_argument("--write", required=True, metavar="FILE")
     args = parser.parse_args(argv)
     if args.command == "healthcheck":
         return healthcheck()
+    if args.command == "backend-settings":
+        return write_backend_settings(args.write)
     if args.command == "schedule":
         return schedule(args.once)
     limit = args.max_deletes

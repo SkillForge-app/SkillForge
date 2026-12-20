@@ -1,21 +1,31 @@
 #!/usr/bin/env bash
 # The package retention job on a THROWAWAY stack: its own compose project, image tag, ports, secrets and volumes,
 # removed at the end (KEEP=1 keeps them). Postgres with Backend's real schema (its migrations at a pinned commit) and
-# Backend's own grant (its backend/scripts/retention_permissions.sql), the SeaweedFS object store, the job's role and S3
-# identity, Backend's own mark_pending_deletion (its code, in the migrate image), then the job, dry run and --apply.
+# Backend's own grant (its backend/scripts/retention_permissions.sql, run by package-retention-backend-grant), the
+# SeaweedFS object store, the job's role and S3 identity, Backend's own mark_pending_deletion (its code, in the migrate
+# image), then the job, dry run and --apply.
 #
 #   bash devops/package-retention/test-stack.sh            -> devops/package-retention/out/test/ (results.txt, *.jsonl)
 #
 # What it checks (each a PASS/FAIL line):
-#   - without Backend's EXECUTE grant the job deletes nothing and exits 1; db-init keeps the grant once it is there;
-#     without the function itself (a Backend before #146) it skips: exit 0, one `skipped` line, nothing deleted;
+#   - without Backend's EXECUTE grant the job deletes nothing and exits 1; package-retention-backend-grant runs
+#     Backend's SQL after db-init (exit 0, granted), again with the same result (idempotent); db-init keeps the grant;
+#     without the function itself (a Backend before #146) the job skips (exit 0, a `start` and a `skipped` line,
+#     nothing deleted) and so does the grant step (exit 0, `skipped`, nothing granted);
 #   - without the ledger bucket (a branch without #120), the job deletes nothing and exits 1;
 #   - 5 versions: Backend marks nothing, nothing to delete; a dry run never changes a bucket or a row;
-#   - version 6: Backend marks version 1, and the job waits out the 15 minutes; then it deletes version 1 (every
+#   - the grace is presigned-link TTL + margin (default 900 + 300 s), logged on the first line; a longer one from the
+#     environment keeps a due row waiting; margin 0, a negative TTL or a sum under Backend's 15 minutes: exit 1,
+#     nothing read or deleted, and the schedule refuses to start;
+#   - version 6: Backend marks version 1, and the job waits out the 20 minutes; then it deletes version 1 (every
 #     platform) and reports each attempt, and the rows are `deleted`; a version in use is kept; a takedown goes only
 #     once its rows are marked;
 #   - a marked version the rule keeps (in use; incomplete metadata) is held, not deleted, not reported; a marked row
 #     whose object is already gone is reported deleted; the ledger is untouched by every run;
+#   - deletion's two guards (Yousef's review of #162): --apply without PACKAGE_RETENTION_DELETE_APPROVED deletes nothing
+#     and exits 1, saying why; package-retention-backend-settings reads Backend's DOWNLOAD_TTL_SECONDS (900) from
+#     Backend's own code in Backend's image; a Backend TTL the grace doesn't cover by 300 s, or a TTL that can't be
+#     read: --apply deletes nothing and exits 1, a dry run warns and plans;
 #   - --max-deletes refuses the whole run; the schedule is a dry run unless PACKAGE_RETENTION_APPLY=true, refuses any
 #     other value, and is healthy after `up`;
 #   - the job's key and role are refused every write and every read they don't need, and Backend's function refuses
@@ -40,6 +50,9 @@ export SKILLFORGE_IMAGE_TAG="${SKILLFORGE_IMAGE_TAG:-pkgret-test}"
 export COMPOSE_ENV_FILES=.env.example POSTGRES_PORT="${POSTGRES_PORT:-25439}" S3_PORT="${S3_PORT:-29019}"
 export PACKAGE_RETENTION_SECRETS_DIR="./${OUT}/secrets"
 export COMPOSE_PROJECT_NAME="${PROJECT}"
+# Deletion's second key, as the team sets it after the shared integration tests pass: a run id (a made-up one here).
+# The checks that need it unset say so.
+export PACKAGE_RETENTION_DELETE_APPROVED=1000000001
 ROOT="$(pwd -W 2> /dev/null || pwd)"
 
 env_value() { grep -E "^$1=" .env.example | head -n 1 | cut -d= -f2-; }
@@ -82,6 +95,55 @@ job() {
   shift
   compose run --rm --no-deps -T package-retention "$@" > "${OUT}/${name}.jsonl" 2> "${OUT}/${name}.stderr" || rc=$?
   echo "${rc}"
+}
+# The job with extra environment: job_env <name> <VAR=value[,VAR=value...]> <args...>. Prints its exit code.
+job_env() {
+  local name="$1" e rc=0
+  local -a flags=() vars=()
+  IFS=, read -r -a vars <<< "$2"
+  shift 2
+  for e in "${vars[@]}"; do flags+=(-e "${e}"); done
+  compose run --rm --no-deps -T "${flags[@]}" package-retention "$@" > "${OUT}/${name}.jsonl" 2> "${OUT}/${name}.stderr" \
+    || rc=$?
+  echo "${rc}"
+}
+# Fields of a run's first line of one kind, as JSON values separated by spaces: field <name> <what> <field...>
+field() { py -c 'import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.startswith("{")]
+first = next((l for l in lines if l.get("what") == sys.argv[2]), {})
+print(" ".join(json.dumps(first.get(f)) for f in sys.argv[3:]), end="")' "${OUT}/$1.jsonl" "${@:2}"; }
+# The kinds of a run's lines, in order, comma-separated.
+whats() { py -c 'import json, sys
+print(",".join(json.loads(l).get("what", "?") for l in open(sys.argv[1], encoding="utf-8") if l.startswith("{")), end="")' \
+  "${OUT}/$1.jsonl"; }
+# Backend's TTL into the volume: the real probe (Backend's image), or `backend_settings <name> --fake '<json>'` to write
+# that JSON instead, or `--remove`. Prints its exit code; output in OUT/<name>.log.
+backend_settings() {
+  local name="$1" rc=0
+  case "${2:-}" in
+    --fake) compose --profile package-retention run --rm --no-deps -T --entrypoint python package-retention-backend-settings \
+              -c 'import sys; open("/backend-settings/backend-settings.json", "w").write(sys.argv[1])' "$3" ;;
+    --remove) compose --profile package-retention run --rm --no-deps -T --entrypoint rm package-retention-backend-settings \
+                -f /backend-settings/backend-settings.json ;;
+    *) compose --profile package-retention run --rm --no-deps -T package-retention-backend-settings ;;
+  esac > "${OUT}/${name}.log" 2>&1 || rc=$?
+  echo "${rc}"
+}
+# Backend's grant step, as compose runs it after db-init. Prints its exit code; output in OUT/<name>.log.
+backend_grant() {
+  local rc=0
+  compose --profile package-retention run --rm --no-deps -T package-retention-backend-grant > "${OUT}/$1.log" 2>&1 || rc=$?
+  echo "${rc}"
+}
+# What Backend's SQL sets: the function's owner and ACL, and the table and column ACLs of the two tables it grants on.
+grants() {
+  owner_sql "SELECT 'function' AS what, proowner::regrole::text AS owner, proacl::text AS acl FROM pg_proc
+             WHERE oid = to_regprocedure('public.report_package_deletion(uuid, uuid, text)')
+             UNION ALL SELECT relname, relowner::regrole::text, relacl::text FROM pg_class
+             WHERE relname IN ('packages', 'package_deletion_reports') AND relnamespace = 'public'::regnamespace
+             UNION ALL SELECT c.relname || '.' || a.attname, '', a.attacl::text FROM pg_attribute a
+             JOIN pg_class c ON c.oid = a.attrelid AND c.relnamespace = 'public'::regnamespace
+             WHERE c.relname IN ('packages', 'package_deletion_reports') AND a.attacl IS NOT NULL ORDER BY 1"
 }
 skill() {
   local n
@@ -189,15 +251,25 @@ compose --profile package-retention run --rm --no-deps -T package-retention-s3-i
 check "the role and the S3 identity are set up (db-init and s3-init exit 0)" "${rc}" "0"
 [ "${rc}" = 0 ] || exit 1
 check "db-init says Backend's grant is not there yet" "$(grep -c 'report_package_deletion: NOT GRANTED YET' "${OUT}/db-init.log")" "1"
+rc="$(backend_settings backend-settings)"
+check "package-retention-backend-settings reads Backend's DOWNLOAD_TTL_SECONDS from Backend's code (exit 0, 900)" \
+  "${rc} $(grep -c '"download_ttl_seconds": 900' "${OUT}/backend-settings.log")" "0 1"
 
 # ------------------------------------------------------------------ Backend's grant (its retention_permissions.sql)
 rc="$(job 0-no-grant run --apply)"
 check "0. without Backend's EXECUTE grant: exit 1, nothing deleted" \
   "${rc} $(summary 0-no-grant nothing_deleted) $(grep -c 'retention_permissions.sql' "${OUT}/0-no-grant.jsonl")" "1 true 1"
-rc=0
-compose exec -T postgres psql -U skillforge -d skillforge -v ON_ERROR_STOP=1 --no-psqlrc -q \
-  < "${src}/backend/scripts/retention_permissions.sql" > "${OUT}/backend-grant.log" 2>&1 || rc=$?
-check "Backend's retention_permissions.sql runs after db-init (exit 0)" "${rc}" "0"
+rc="$(backend_grant backend-grant)"
+check "package-retention-backend-grant runs Backend's retention_permissions.sql after db-init (exit 0, granted)" \
+  "${rc} $(grep -c '^package-retention-backend-grant: granted' "${OUT}/backend-grant.log")" "0 1"
+grants > "${OUT}/grants-1.txt"
+rc="$(backend_grant backend-grant-2)"
+grants > "${OUT}/grants-2.txt"
+check "package-retention-backend-grant again: exit 0, granted, the same rights (idempotent)" \
+  "${rc} $(grep -c '^package-retention-backend-grant: granted' "${OUT}/backend-grant-2.log") $(
+    cmp -s "${OUT}/grants-1.txt" "${OUT}/grants-2.txt" && echo same)" "0 1 same"
+check "Backend's SQL made skillforge_retention_owner the function's owner" \
+  "$(grep -c 'function.*skillforge_retention_owner' "${OUT}/grants-1.txt")" "1"
 rc=0
 compose --profile package-retention run --rm --no-deps -T package-retention-db-init > "${OUT}/db-init-2.log" 2>&1 || rc=$?
 check "db-init again keeps Backend's grant (exit 0, execute)" \
@@ -231,13 +303,60 @@ backend_mark 2 || true
 check "2. Backend marks A v1 and C v2 (4 rows)" "$(marked_count 2)" "4"
 snap 2a
 rc="$(job 2-grace run --apply)"
-check "2. within the 15 minutes: exit 0, nothing deleted or reported" \
+check "2. the first line is the effective grace: TTL 900 + margin 300 = 1200 s" \
+  "$(whats 2-grace | cut -d, -f1) $(field 2-grace start grace_seconds grace presign_ttl_seconds grace_margin_seconds)" \
+  'start 1200 "0:20:00" 900 300'
+check "2. within the 20 minutes: exit 0, nothing deleted or reported" \
   "${rc} $(summary 2-grace deleted) $(summary 2-grace reported) $(planned 2-grace)" "0 0 0 "
 check "2. waiting: A v1, C v2 (marked, grace not over), all of B (takedown, not marked)" "$(planned 2-grace waiting)" \
   "A v1 retention,B v1 takedown,B v2 takedown,B v3 takedown,C v2 retention"
 check "2. A's rows: v1 pending, no attempt yet" "$(admin state A)" \
   "1=pending_deletion/0 2=active/0 3=active/0 4=active/0 5=active/0 6=active/0"
-admin backdate 20 > "${OUT}/2-backdate.log"
+admin backdate 21 > "${OUT}/2-backdate.log"
+rc="$(job_env 2-grace-long PACKAGE_RETENTION_PRESIGN_TTL_SECONDS=1800,PACKAGE_RETENTION_GRACE_MARGIN_SECONDS=300 run)"
+check "2. marked 21 minutes ago, TTL 1800 + margin 300 from the environment: still waiting, nothing planned" \
+  "${rc} $(field 2-grace-long start grace_seconds) $(planned 2-grace-long)/$(planned 2-grace-long waiting)" \
+  "0 2100 /A v1 retention,B v1 takedown,B v2 takedown,B v3 takedown,C v2 retention"
+rc1="$(job_env 2-bad-margin PACKAGE_RETENTION_GRACE_MARGIN_SECONDS=0 run --apply)"
+rc2="$(job_env 2-bad-ttl PACKAGE_RETENTION_PRESIGN_TTL_SECONDS=-900 run --apply)"
+rc3="$(job_env 2-bad-floor PACKAGE_RETENTION_PRESIGN_TTL_SECONDS=600,PACKAGE_RETENTION_GRACE_MARGIN_SECONDS=200 run --apply)"
+check "2. margin 0, a negative TTL, a sum under 15 minutes: exit 1, config_error and summary only, nothing deleted" \
+  "${rc1} ${rc2} ${rc3} $(whats 2-bad-margin) $(whats 2-bad-ttl) $(whats 2-bad-floor) $(summary 2-bad-floor nothing_deleted)" \
+  "1 1 1 config_error,summary config_error,summary config_error,summary true"
+# Deletion's guards, with A v1 and C v2 due. Each refusal: exit 1 before anything is read, nothing deleted or reported.
+rc="$(job_env 2-not-approved PACKAGE_RETENTION_DELETE_APPROVED= run --apply)"
+check "2. --apply without PACKAGE_RETENTION_DELETE_APPROVED: exit 1, delete_not_approved, nothing deleted" \
+  "${rc} $(whats 2-not-approved) $(summary 2-not-approved nothing_deleted) $(versions A) $(admin reports)" \
+  "1 start,delete_not_approved,summary true 1 2 3 4 5 6 deleted=0 failed=0"
+rc="$(job_env 2-not-approved-yes PACKAGE_RETENTION_DELETE_APPROVED=yes run --apply)"
+check "2. PACKAGE_RETENTION_DELETE_APPROVED=yes (not a run id): exit 1, config_error" \
+  "${rc} $(whats 2-not-approved-yes)" "1 config_error,summary"
+rc0="$(backend_settings 2-ttl-1800 --fake '{"download_ttl_seconds": 1800}')"
+rc1="$(job 2-ttl-short run --apply)"
+rc2="$(job 2-ttl-short-dry run)"
+check "2. Backend's TTL 1800: grace 1200 is under 1800 + 300, --apply exits 1 (grace_under_backend_ttl, needs 2100), nothing deleted" \
+  "${rc0} ${rc1} $(whats 2-ttl-short) $(field 2-ttl-short grace_under_backend_ttl needed_seconds) $(versions A)" \
+  "0 1 start,grace_under_backend_ttl,summary 2100 1 2 3 4 5 6"
+check "2. ...and a dry run warns and still plans" \
+  "${rc2} $(field 2-ttl-short-dry grace_under_backend_ttl warning) $(planned 2-ttl-short-dry)" \
+  "0 true A v1 retention,C v2 retention"
+rc="$(job_env 2-ttl-raised PACKAGE_RETENTION_PRESIGN_TTL_SECONDS=1800 run)"
+check "2. ...with PACKAGE_RETENTION_PRESIGN_TTL_SECONDS raised to 1800, no warning" \
+  "${rc} $(grep -c grace_under_backend_ttl "${OUT}/2-ttl-raised.jsonl")" "0 0"
+rc0="$(backend_settings 2-ttl-remove --remove)"
+rc1="$(job 2-ttl-missing run --apply)"
+rc2="$(job 2-ttl-missing-dry run)"
+check "2. Backend's TTL not read: --apply exits 1 (backend_ttl_unreadable), a dry run warns and plans" \
+  "${rc0} ${rc1} $(whats 2-ttl-missing) ${rc2} $(field 2-ttl-missing-dry backend_ttl_unreadable warning) $(planned 2-ttl-missing-dry)" \
+  "0 1 start,backend_ttl_unreadable,summary 0 true A v1 retention,C v2 retention"
+rc0="$(backend_settings 2-ttl-error --fake '{"error": "Backend could not be imported"}')"
+rc1="$(job 2-ttl-error run --apply)"
+check "2. Backend's TTL recorded as unreadable when the stack came up: --apply exits 1" \
+  "${rc0} ${rc1} $(whats 2-ttl-error)" "0 1 start,backend_ttl_unreadable,summary"
+rc="$(backend_settings 2-ttl-again)"
+check "2. the probe again: Backend's 900 back" "${rc} $(grep -c '"download_ttl_seconds": 900' "${OUT}/2-ttl-again.log")" "0 1"
+check "2. none of the refused runs deleted or reported anything" "$(versions A) $(admin reports)" \
+  "1 2 3 4 5 6 deleted=0 failed=0"
 rc="$(job 2-dry run)"
 snap 2b
 check "2. grace over, dry run: exit 0, plans A v1 and C v2 (C v1 is in use)" "${rc} $(planned 2-dry)" \
@@ -254,7 +373,7 @@ check "2. A's v1 rows are deleted, 1 attempt; Backend has 4 reports" "$(admin st
   "1=deleted/1 deleted=4 failed=0"
 check "2. the takedown is not marked: B keeps every version" "$(versions B)" "1 2 3"
 admin mark B 1 2 3 > "${OUT}/2-mark-b.log"
-admin backdate 20 >> "${OUT}/2-mark-b.log"
+admin backdate 21 >> "${OUT}/2-mark-b.log"
 rc="$(job 2-takedown run --apply)"
 snap 2c
 check "2. B marked (as Backend's code does not yet), --apply: exit 0, 6 deleted and reported" \
@@ -281,7 +400,7 @@ admin mark D 1 >> "${OUT}/3-mark.log"
 # A run that deleted A v2's claude_code object and then crashed before reporting it.
 admin seed4 > "${OUT}/seed4.log"
 admin mark A 2 >> "${OUT}/3-mark.log"
-admin backdate 20 >> "${OUT}/3-mark.log"
+admin backdate 21 >> "${OUT}/3-mark.log"
 admin remove "$(skill A)/2/claude_code/package.zip"
 snap 3a
 rc="$(job 3-apply run --apply)"
@@ -303,17 +422,22 @@ check "3. the ledger is untouched (2 events)" "$(same 3a 3b skillforge-ledger/) 
 # ------------------------------------------------------------------ 4. the cap, and the schedule
 admin seed5 > "${OUT}/seed5.log"
 admin mark A 3 > "${OUT}/4-mark.log"
-admin backdate 20 >> "${OUT}/4-mark.log"
+admin backdate 21 >> "${OUT}/4-mark.log"
 # A Backend without #146: the function is not there (hidden by a rename, its grant kept), and A v3 is due.
 reports_before="$(admin reports)"
 owner_sql "ALTER FUNCTION public.report_package_deletion(uuid, uuid, text) RENAME TO report_package_deletion_hidden" \
   > "${OUT}/4-hide.log" 2>&1
 rc="$(job 4-no-function run --apply)"
-check "4. without report_package_deletion: exit 0, one line, skipped" \
-  "${rc} $(py -c 'import json, sys
-lines = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.startswith("{")]
-print(len(lines), " | ".join("%s: %s" % (l.get("what"), l.get("detail")) for l in lines), end="")' "${OUT}/4-no-function.jsonl")" \
-  "0 1 skipped: report_package_deletion not installed, skipping"
+check "4. without report_package_deletion: exit 0, a start line, then skipped" \
+  "${rc} $(whats 4-no-function) $(field 4-no-function skipped detail)" \
+  '0 start,skipped "report_package_deletion not installed, skipping"'
+grants > "${OUT}/grants-4a.txt"
+rc="$(backend_grant 4-backend-grant-no-function)"
+grants > "${OUT}/grants-4b.txt"
+check "4. without report_package_deletion, the grant step skips too: exit 0, one skipped line, nothing changed" \
+  "${rc} $(grep -c '^package-retention-backend-grant: skipped' "${OUT}/4-backend-grant-no-function.log") $(
+    grep -c '^package-retention-backend-grant:' "${OUT}/4-backend-grant-no-function.log") $(cmp -s "${OUT}/grants-4a.txt" "${OUT}/grants-4b.txt" && echo same)" \
+  "0 1 1 same"
 check "4. ...and nothing deleted or reported: A v3 still there and pending" \
   "$(versions A) $(admin state A | cut -d' ' -f3) $(admin reports)" "3 4 5 6 7 8 3=pending_deletion/0 ${reports_before}"
 owner_sql "ALTER FUNCTION public.report_package_deletion_hidden(uuid, uuid, text) RENAME TO report_package_deletion" \
@@ -328,9 +452,19 @@ compose run --rm --no-deps -T -e PACKAGE_RETENTION_APPLY=yes package-retention-s
 check "4. schedule with PACKAGE_RETENTION_APPLY=yes refuses to run" \
   "${rc} $(grep -c 'must be exactly true or false' "${OUT}/4-schedule-yes.log")" "1 1"
 rc=0
+compose run --rm --no-deps -T -e PACKAGE_RETENTION_GRACE_MARGIN_SECONDS=0 package-retention-schedule schedule --once \
+  > "${OUT}/4-schedule-margin0.log" 2>&1 || rc=$?
+check "4. schedule with PACKAGE_RETENTION_GRACE_MARGIN_SECONDS=0 refuses to run" \
+  "${rc} $(grep -c 'GRACE_MARGIN_SECONDS must be more than 0.*nothing was run' "${OUT}/4-schedule-margin0.log")" "1 1"
+rc=0
 compose run --rm --no-deps -T package-retention-schedule schedule --once > "${OUT}/4-schedule-default.jsonl" 2>&1 || rc=$?
 check "4. schedule by default: a dry run (exit 3 for C, D, E; A keeps 3-8)" \
   "${rc} $(summary 4-schedule-default mode) $(versions A)" '3 "dry-run" 3 4 5 6 7 8'
+rc=0
+compose run --rm --no-deps -T -e PACKAGE_RETENTION_APPLY=true -e PACKAGE_RETENTION_DELETE_APPROVED= \
+  package-retention-schedule schedule --once > "${OUT}/4-schedule-not-approved.jsonl" 2>&1 || rc=$?
+check "4. schedule with PACKAGE_RETENTION_APPLY=true alone: the run refuses (exit 1, delete_not_approved), A keeps 3-8" \
+  "${rc} $(grep -c '"what": "delete_not_approved"' "${OUT}/4-schedule-not-approved.jsonl") $(versions A)" "1 1 3 4 5 6 7 8"
 rc=0
 compose run --rm --no-deps -T -e PACKAGE_RETENTION_APPLY=true package-retention-schedule schedule --once \
   > "${OUT}/4-schedule-true.jsonl" 2>&1 || rc=$?
@@ -340,7 +474,9 @@ check "4. schedule with PACKAGE_RETENTION_APPLY=true deletes and reports: A v3 g
 snap 4z
 check "4. the ledger is untouched by every run (2 events)" "$(same 3a 4z skillforge-ledger/) $(count_in 4z skillforge-ledger/)" "same 2"
 bash "${HERE}/package-retention.sh" up > "${OUT}/4-up.log" 2>&1 && rc=0 || rc=$?
-check "4. package-retention.sh up: the schedule is healthy" "${rc}" "0"
+check "4. package-retention.sh up: Backend's grant step ran (granted), Backend's TTL read (900), the schedule is healthy" \
+  "${rc} $(grep -c '^package-retention-backend-grant: granted' "${OUT}/4-up.log") $(grep -c '"download_ttl_seconds": 900' "${OUT}/4-up.log")" \
+  "0 1 1"
 
 # ------------------------------------------------------------------ 5. the job's rights
 rc=0
