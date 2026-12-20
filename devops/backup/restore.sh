@@ -19,7 +19,17 @@
 # --db-only included: it is MERGED into the target's volume <project>_scraping-deny-list (created if missing), never
 # replaced, because a removal recorded after the backup must survive the restore. It is written first, before the
 # database, as remove-url does, so a crawl cannot bring back a removed page while the restore runs.
-# Report (gitignored): backups/restore-<project>-<UTC time>/ (fingerprints, diffs, timings), or -r DIR.
+# The takedown ledger (Backend's BE-14, bucket skillforge-ledger) is then REPLAYED into the restored database, after
+# the fingerprints matched and before anything may open the registry: a takedown recorded after the backup must not
+# come back undone. It reads the LIVE ledger, never the backup's copy:
+#   --ledger-from P  the compose project whose objectstore holds the live ledger (default: skillforge, the main one;
+#                    only read: S3 lists and GETs). The drill passes its source project
+# The replay is Backend's (devops/backup/ledger_replay.py runs it in the API image, skillforge-api:$SKILLFORGE_IMAGE_TAG
+# or :local, which must exist: the restore never builds it). The image, the ledger and the S3 tools are checked before
+# anything is written. Exit 0 only when the replay ran and every event is in the database; the registry (api,
+# workers) may open only then. Exit 4: the data is restored and matches the backup, but the replay failed or could
+# not read a live ledger, so the registry must stay closed. Exit 1: anything else.
+# Report (gitignored): backups/restore-<project>-<UTC time>/ (fingerprints, diffs, timings, ledger), or -r DIR.
 set -euo pipefail
 BK_NAME=restore
 # shellcheck source=devops/backup/lib.sh
@@ -30,6 +40,7 @@ report=""
 into_main=no
 db_only=no
 keep_buckets=no
+ledger_from="$BK_MAIN_PROJECT"
 backup=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,7 +49,8 @@ while [ $# -gt 0 ]; do
     --into-main) into_main=yes; shift ;;
     --db-only) db_only=yes; shift ;;
     --keep-buckets) keep_buckets=yes; shift ;;
-    -h | --help) sed -n '2,22p' "$0"; exit 0 ;;
+    --ledger-from) ledger_from="${2:?--ledger-from needs a project}"; shift 2 ;;
+    -h | --help) sed -n '2,33p' "$0"; exit 0 ;;
     -*) bk_die "unknown argument: $1 (see --help)" ;;
     *) [ -z "$backup" ] || bk_die "one backup directory only"; backup="$1"; shift ;;
   esac
@@ -68,6 +80,16 @@ elif [ "$db_only" = no ]; then
   bk_die "$backup has no objects/objects.tar (backup.sh found no objectstore running, or had --no-objects). Restoring it would leave the target's buckets as they are, so the database and the files could disagree. Back up again with the objectstore running, or pass --db-only to restore the database alone"
 fi
 
+# The ledger to replay. The target's own, when this restore fills its buckets from the backup, is the backup's copy,
+# not the live one: it lacks exactly the takedowns made after the backup. The restore still goes ahead (the data is
+# needed), replays that copy, and ends with exit 4.
+bk_valid_project "$ledger_from"
+ledger_live=yes
+if [ "$ledger_from" = "$project" ] && [ "$with_objects" = yes ]; then
+  ledger_live=no
+fi
+api_image="skillforge-api:${SKILLFORGE_IMAGE_TAG:-local}"
+
 umask 077
 mkdir -p "$report"
 timings="$report/timings.tsv"
@@ -87,6 +109,13 @@ if [ "$mode" = scratch ]; then
 else
   bk_running "$project" "$mode" postgres || bk_die "$project: postgres is not running"
   [ "$with_objects" = no ] || bk_running "$project" "$mode" objectstore || bk_die "$project: objectstore is not running"
+  # The registry stays closed until the ledger has been replayed: nothing that serves or writes skills may run.
+  # By label, not `compose ps`: these services are in profiles this script does not enable.
+  for service in api worker compile-worker; do
+    [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$project" \
+      --filter "label=com.docker.compose.service=$service")" ] ||
+      bk_die "$project: $service is running. Stop it first (runbook, step 2): the registry must stay closed until the ledger has been replayed. Nothing was changed"
+  done
 fi
 printf 'start the target\t%s\n' "$(bk_since "$t")" >> "$timings"
 bk_check_mounts "$project" "$mode" postgres
@@ -125,6 +154,34 @@ elif docker volume inspect "${project}_objectdata" > /dev/null 2>&1; then
   bk_die "$project: the objectstore is not running, but its volume ${project}_objectdata exists, so it may hold objects. Nothing was changed. Start it (docker compose -p $project --profile objectstore up -d objectstore) so the buckets can be checked, or pass --keep-buckets if they belong to this backup"
 else
   bk_say "no objectstore volume in $project: no buckets to check"
+fi
+
+# The ledger replay must be able to run, checked before anything is written: the API image with Backend's replay
+# (no database needed to import it), and the live ledger, read once now. It is read again after the restore, for
+# the replay itself, so a takedown recorded while the restore runs is in it too.
+docker image inspect "$api_image" > /dev/null 2>&1 ||
+  bk_die "no API image $api_image: the ledger replay runs in it, and the restore never builds it. Build it from a backend with Backend's BE-14 (runbook, \"The ledger replay\"). Nothing was changed"
+replay_probe="$(docker run --rm --network none -e DATABASE_URL=postgresql+psycopg://probe@127.0.0.1:1/probe \
+  --entrypoint python "$api_image" -c 'from backend.app.services.moderation_ledger import replay_takedown_ledger' 2>&1)" ||
+  { printf '%s\n' "$replay_probe" | tail -3 >&2
+    bk_die "$api_image has no ledger replay (backend.app.services.moderation_ledger): it was built from a backend before Backend's BE-14. Build it from one that has it (runbook, \"The ledger replay\"). Nothing was changed"; }
+ledger_dump() { # ledger_dump <file>: the live ledger as JSONL, from the --ledger-from project's objectstore
+  local mode_from rc=0
+  mode_from="$(bk_mode_for "$ledger_from")"
+  [ "$ledger_from" != "$project" ] || mode_from="$mode"
+  bk_running "$ledger_from" "$mode_from" objectstore ||
+    { bk_say "$ledger_from: its objectstore is not running, so the live ledger cannot be read"; return 1; }
+  bk_s3 "$ledger_from" "$mode_from" ledger-dump > "$1" 2> "$1.log" || rc=$?
+  tr -d '\r' < "$1.log" | grep -v '^ *Container ' >&2 || true
+  [ "$rc" = 0 ] || { bk_say "s3tool ledger-dump exited $rc (usage printed: the S3 tools image predates it; docker compose --profile objectstore build objectstore-init)"; return 1; }
+  tr -d '\r' < "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+if [ "$ledger_live" = yes ]; then
+  ledger_dump "$report/ledger-preflight.jsonl" ||
+    bk_die "cannot read the live ledger in $ledger_from (--ledger-from): the replay could not run, so the restore does not start. Nothing was changed"
+  bk_say "the live ledger in $ledger_from: $(grep -c . "$report/ledger-preflight.jsonl" || true) events, readable"
+else
+  bk_say "WARNING: --ledger-from is $project itself, and this restore fills its buckets from the backup: there is no live ledger to replay. The restore goes ahead, replays the backup's copy, and exits 4: the registry must stay closed"
 fi
 
 # Into main: the typed confirmation comes last, after every read-only check, right before the first write.
@@ -245,7 +302,47 @@ if [ -f "$deny_tar" ]; then
 fi
 printf 'verify (fingerprints)\t%s\n' "$(bk_since "$t")" >> "$timings"
 
+if [ "$failed" = yes ]; then
+  column -t -s "$(printf '\t')" "$timings" >&2 || cat "$timings" >&2
+  bk_die "the restore does not match the backup (report: $report). The ledger was NOT replayed: the registry must stay closed"
+fi
+bk_say "restore ok: $project matches $backup$([ "$with_objects" = yes ] || echo " (database only)")"
+
+# The gate: Backend's ledger replay, then its check (ledger_replay.py). Only after the fingerprints matched, since
+# the replay changes the database on purpose. One transaction: every event is applied, or none.
+gate_fail() {
+  printf 'gate\tclosed\nreason\t%s\n' "$1" >> "$report/ledger-replay.tsv"
+  column -t -s "$(printf '\t')" "$timings" >&2 || cat "$timings" >&2
+  printf '%s: LEDGER GATE: %s\n' "$BK_NAME" "$1" >&2
+  printf '%s: the data is restored and matches the backup, but the registry must stay closed: do not start api or the workers (report: %s)\n' "$BK_NAME" "$report" >&2
+  exit 4
+}
+t=$(bk_now)
+ledger="$report/ledger.jsonl"
+if [ "$ledger_live" = yes ]; then
+  ledger_dump "$ledger" || gate_fail "the live ledger in $ledger_from could not be read again after the restore: the replay did not run"
+  ledger_source="the live ledger in $ledger_from"
+else
+  ledger_dump "$ledger" || gate_fail "the backup's copy of the ledger in $project could not be read: the replay did not run"
+  ledger_source="the BACKUP's copy of the ledger in $project"
+fi
+printf 'source\t%s\nledger_events\t%s\n' "$ledger_source" "$(grep -c . "$ledger" || true)" > "$report/ledger-replay.tsv"
+rc=0
+bk_dc "$project" "$mode" run --rm --no-deps -T \
+  -v "$BK_ROOT/devops/backup/ledger_replay.py:/opt/ledger_replay.py:ro" --entrypoint python migrate /opt/ledger_replay.py \
+  < "$ledger" > "$report/ledger-replay.out" 2> "$report/ledger-replay.log" || rc=$?
+tr -d '\r' < "$report/ledger-replay.log" | grep -v '^ *Container ' >&2 || true
+tr -d '\r' < "$report/ledger-replay.out" | tail -1 | tr '\t' '\n' | paste - - >> "$report/ledger-replay.tsv" || true
+printf 'ledger replay (%s events)\t%s\n' "$(grep -c . "$ledger" || true)" "$(bk_since "$t")" >> "$timings"
+case "$rc" in
+  0) ;;
+  3) gate_fail "the API image $api_image has no ledger replay: the replay did not run" ;;
+  *) gate_fail "Backend's ledger replay FAILED (exit $rc; $report/ledger-replay.log): takedowns may be missing from the restored database" ;;
+esac
+[ "$ledger_live" = yes ] ||
+  gate_fail "replayed only the backup's copy of the ledger ($project's buckets came from the backup): takedowns recorded after the backup cannot have been re-applied. Find a live copy of skillforge-ledger and run the replay from it (runbook, \"The ledger replay\")"
+printf 'gate\topen\n' >> "$report/ledger-replay.tsv"
+
 column -t -s "$(printf '\t')" "$timings" >&2 || cat "$timings" >&2
-[ "$failed" = no ] || bk_die "the restore does not match the backup (report: $report)"
-bk_say "restore ok: $project matches $backup$([ "$with_objects" = yes ] || echo " (database only)") (report: $report)"
+bk_say "ledger replay ok: $(grep -c . "$ledger" || true) events from $ledger_source, all in the database. The registry may open (report: $report)"
 echo "$report"
