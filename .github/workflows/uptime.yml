@@ -1,0 +1,85 @@
+# Uptime check of the demo/production environment (OPS-16): the AWS staging host (devops/aws,
+# docs/devops/production.md). Every 15 minutes, and by hand (Actions > uptime > Run workflow).
+#
+#   web    https://56-228-58-27.sslip.io answers 200 over valid TLS
+#   files  https://files-56-228-58-27.sslip.io answers 404 on / (locked down: presigned downloads only)
+#
+# Each check is tried 3 times, 30 s apart (devops/uptime/uptime.sh). On the first failed run after a good one, ONE
+# Telegram message goes to the on-call group (OPS-10's bot: repository secrets ONCALL_TELEGRAM_BOT_TOKEN and
+# ONCALL_TELEGRAM_CHAT_ID); on the first good run after that, ONE recovery message. There is no stored state: the
+# previous result is the "Staging is up" step of the last finished run on the same branch (GitHub's run history).
+#
+# OFF while the repository variable AWS_STAGING_ROLE_ARN is missing (the same switch as deploy-staging; tearing
+# staging down deletes it). The URLs can be overridden with the repository variables STAGING_WEB_URL and
+# STAGING_FILES_URL (tunnel mode, a new Elastic IP). GitHub runs schedules from the default branch (main) only, and
+# may start them late.
+name: uptime
+
+on:
+  schedule:
+    - cron: "4,19,34,49 * * * *" # every 15 minutes, off the hour (GitHub delays runs at :00 most)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  uptime:
+    name: uptime
+    if: vars.AWS_STAGING_ROLE_ARN != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the earlier runs of this workflow: the previous result
+    env:
+      UPTIME_WEB_URL: ${{ vars.STAGING_WEB_URL || 'https://56-228-58-27.sslip.io' }}
+      UPTIME_FILES_URL: ${{ vars.STAGING_FILES_URL || 'https://files-56-228-58-27.sslip.io' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: devops/uptime
+
+      - name: Probe
+        id: probe
+        run: |
+          if bash devops/uptime/uptime.sh probe > "${RUNNER_TEMP}/probe.txt"; then up=true; else up=false; fi
+          cat "${RUNNER_TEMP}/probe.txt"
+          echo "up=${up}" >> "$GITHUB_OUTPUT"
+
+      - name: Previous result
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "state=$(bash devops/uptime/uptime.sh previous)" >> "$GITHUB_OUTPUT"
+
+      # down after up (or after nothing known): the alert. up after down: the recovery. Otherwise nothing.
+      - name: Notify on-call
+        if: >-
+          (steps.probe.outputs.up == 'false' && steps.previous.outputs.state != 'down') ||
+          (steps.probe.outputs.up == 'true' && steps.previous.outputs.state == 'down')
+        env:
+          STATE: ${{ steps.probe.outputs.up == 'true' && 'up' || 'down' }}
+          ONCALL_TELEGRAM_BOT_TOKEN: ${{ secrets.ONCALL_TELEGRAM_BOT_TOKEN }}
+          ONCALL_TELEGRAM_CHAT_ID: ${{ secrets.ONCALL_TELEGRAM_CHAT_ID }}
+        run: bash devops/uptime/uptime.sh notify "${STATE}" "${RUNNER_TEMP}/probe.txt"
+
+      # The state the next run reads (by this step's name). Skipped when the message above failed, so the next run
+      # sends it again.
+      - name: Staging is up
+        env:
+          UP: ${{ steps.probe.outputs.up }}
+          PREVIOUS: ${{ steps.previous.outputs.state }}
+        run: |
+          {
+            echo "### Staging uptime: $([ "${UP}" = true ] && echo up || echo DOWN) (previous run: ${PREVIOUS})"
+            echo '```'
+            cat "${RUNNER_TEMP}/probe.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "${UP}" = true ]
