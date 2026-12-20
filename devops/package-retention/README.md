@@ -49,7 +49,7 @@ one-off `run`):
 The default grace is 900 + 300 = 1200 seconds, 20 minutes. Each run logs the grace it uses on its first line:
 
 ```json
-{"event": "package_retention", "what": "start", "mode": "apply", "grace_seconds": 1200, "grace": "0:20:00", "presign_ttl_seconds": 900, "grace_margin_seconds": 300, ...}
+{"event": "package_retention", "what": "start", "mode": "apply", "grace_seconds": 1200, "grace": "0:20:00", "presign_ttl_seconds": 900, "grace_margin_seconds": 300, "backend_ttl_seconds": 900, "delete_approved": "<run id>", ...}
 ```
 
 **Invalid settings fail closed.** Each value must be a whole number of seconds above 0 (unset or empty means the
@@ -57,6 +57,23 @@ default). The sum must be at least 900 seconds, because `report_package_deletion
 minutes after the mark (Backend's `be_retention_results`), and at most 7 days. Anything else, such as a margin of 0, a
 negative TTL, `15m`, or 600 + 200, and the run logs `config_error`, reads and deletes nothing, and exits 1. The
 schedule refuses to start.
+
+**Backend's own TTL is checked, not trusted.** On every `up`, the one-shot `package-retention-backend-settings` runs in
+Backend's image (the one migrate builds and the api runs), asks Backend's code for `DOWNLOAD_TTL_SECONDS`
+(`backend.app.services.package_storage`, what `routes/runs.py` signs links with) in a child process, the way the
+marking switch is read, and writes the answer to the `package-retention-backend-settings` volume. It has no network,
+no secret and no capability. Every run reads that file at start and logs it (`backend_ttl_seconds`):
+
+| Backend's TTL | `--apply` | Dry run |
+|---|---|---|
+| read, and the grace is at least Backend's TTL + 300 s | goes on | goes on |
+| read, and the grace is shorter | `grace_under_backend_ttl` (with `needed_seconds`), exit 1, nothing read or deleted | a `grace_under_backend_ttl` warning, then the plan |
+| not read: the file is missing, or the probe could not import Backend's code or found no `DOWNLOAD_TTL_SECONDS` | `backend_ttl_unreadable`, exit 1, nothing read or deleted (fail closed) | a `backend_ttl_unreadable` warning, then the plan |
+
+So if Backend raises `DOWNLOAD_TTL_SECONDS`, deletion stops until `PACKAGE_RETENTION_PRESIGN_TTL_SECONDS` is raised to
+match. The probe reads Backend's image as it was when the stack came up; a new Backend image is read again on the
+next `up` (compose recreates the probe for a new image). It reads a constant: if Backend ever makes the TTL
+configurable, the probe must be given the api's setting too.
 
 ## What it deletes
 
@@ -106,6 +123,11 @@ time, never the reason.
 
 - **Dry run by default.** `run` plans and logs `would_delete` and `would_report_absent` lines. Only `run --apply`
   deletes and reports.
+- **Two keys to delete.** `--apply` (and `PACKAGE_RETENTION_APPLY=true`) deletes nothing without
+  `PACKAGE_RETENTION_DELETE_APPROVED` ([Turning deletion on](#turning-deletion-on)): it logs `delete_not_approved`,
+  reads nothing and exits 1.
+- **Backend's TTL, checked.** `--apply` deletes nothing unless the grace is at least Backend's own
+  `DOWNLOAD_TTL_SECONDS` + 300 s, and nothing when that TTL couldn't be read ([above](#the-grace-period)).
 - **Backend's mark first.** Nothing is deleted unless Backend marked the row `pending_deletion` at least a grace
   period ago, and nothing is reported that the job didn't just delete or confirm gone.
 - **A grace it can trust.** Invalid grace settings stop the run before it reads anything (exit 1, `config_error`).
@@ -167,17 +189,38 @@ docker compose -f compose.yaml -f compose.package-retention.yaml run --rm packag
 
 **The schedule.** `package-retention-schedule` runs the job once a day at `PACKAGE_RETENTION_AT` (HH:MM UTC, default
 05:00). Each run is a dry run unless `PACKAGE_RETENTION_APPLY=true`, exactly. Any other value, such as `True`, `1` or
-`yes`, stops the service from starting. To switch deletion on, put `PACKAGE_RETENTION_APPLY=true` in `.env`, then run
-`package-retention.sh up`. The service turns `unhealthy` after a run that didn't exit 0, and stays that way until a
-run does. A held skill (exit 3) shows up there too.
+`yes`, stops the service from starting. The service turns `unhealthy` after a run that didn't exit 0, and stays that
+way until a run does. A held skill (exit 3) shows up there too.
+
+### Turning deletion on
+
+`PACKAGE_RETENTION_APPLY=true` alone never deletes. Deletion needs a second setting, `PACKAGE_RETENTION_DELETE_APPROVED`,
+holding the **id of the shared integration test run that passed** (a GitHub Actions run id, digits only, such as
+`50424655609`). It is unset by default, and it is set **only after the shared integration tests pass and the team
+agrees** to switch deletion on, by whoever runs the deployment:
+
+1. The shared integration tests pass; note the run's id.
+2. The team agrees, in writing: in the PR or issue that switches deletion on.
+3. In the deployment's `.env`: `PACKAGE_RETENTION_APPLY=true` and `PACKAGE_RETENTION_DELETE_APPROVED=<that run id>`;
+   then `package-retention.sh up`.
+
+Without it, every `--apply` run (scheduled or by hand) logs `delete_not_approved`, reads nothing, deletes nothing and
+exits 1, and the schedule says so when it starts. A value that isn't a run id (`true`, `yes`, `1 `) is a
+`config_error`, and the schedule doesn't start. The job doesn't look the run up: the id is the record of what the
+approval was based on, logged on every run's `start` line (`delete_approved`). To switch deletion off, remove either
+setting and run `up` again.
 
 **Exit codes of `run`:** 0 done, or skipped because `report_package_deletion` isn't installed; 1 nothing, or not
-everything, deleted because of an error (invalid grace settings included); 3 done, but some skills held.
+everything, deleted because of an error (invalid grace settings included) or because `--apply` was refused (no
+approval, Backend's TTL not read or longer than the grace allows); 3 done, but some skills held.
 
 **Output:** one JSON object per line on stdout (`"event": "package_retention"`), with these `what` values:
 
-- `start`, first, with the mode, `max_deletes` and the grace (`grace_seconds`, `grace`, `presign_ttl_seconds`,
-  `grace_margin_seconds`);
+- `start`, first, with the mode, `max_deletes`, the grace (`grace_seconds`, `grace`, `presign_ttl_seconds`,
+  `grace_margin_seconds`), Backend's TTL (`backend_ttl_seconds`, null when not read) and `delete_approved` (the run
+  id, or null);
+- `delete_not_approved`, `backend_ttl_unreadable`, `grace_under_backend_ttl`: why `--apply` refused (exit 1); the last
+  two also come as warnings (`"warning": true`) in a dry run;
 - `would_delete` or `delete`, then `deleted` (or `delete_failed`), for each key, with its `reason` (`retention` or
   `takedown`) and `package_id`;
 - `reported` for each attempt, with `package_id`, `attempt_id`, `result` (`deleted` or `failed`) and the row's new
@@ -213,7 +256,9 @@ bash devops/package-retention/test-stack.sh                             # a thro
 removes them at the end. Set `KEEP=1` to keep them. Postgres gets Backend's real schema from Backend's migrations at
 a pinned commit (`BACKEND_REF`, default `7a20852`, #146), and Backend's own `retention_permissions.sql`, run by
 `package-retention-backend-grant` as a deployment would (twice, to show it's idempotent, and once more without the
-function, to show it skips). It also runs the job with a longer grace and with invalid grace settings. Backend's own
+function, to show it skips). It also runs the job with a longer grace and with invalid grace settings, runs
+`package-retention-backend-settings` against Backend's image (900 at `7a20852`), and checks each refusal of `--apply`:
+no approval, a non-numeric approval, a Backend TTL the grace doesn't cover, and a TTL that wasn't read. Backend's own
 `mark_pending_deletion` marks the packages, run from the migrate image. The fixture ([stack_fixture.py](stack_fixture.py))
 seeds the tables and the buckets as Backend would, and writes ledger events with `If-None-Match`. It also makes the
 marks Backend's code doesn't make yet (takedowns, and marks the rule must refuse), and moves `pending_deletion_at` back
@@ -230,6 +275,7 @@ past the grace period. The checks are listed at the top of the script. Results g
 - **One skill's NULL metadata stops all marking.** `mark_pending_deletion` raises for the whole database if any
   version's `retention_successful` or `retention_in_use` is NULL. The job holds only that skill.
 - **Backend's TTL and the job's are two settings.** If Backend raises `DOWNLOAD_TTL_SECONDS`, raise
-  `PACKAGE_RETENTION_PRESIGN_TTL_SECONDS` with it. Nothing checks that they match.
+  `PACKAGE_RETENTION_PRESIGN_TTL_SECONDS` with it. Since #162's review the job checks it on every run and refuses to
+  delete until they fit.
 - **Backups keep deleted packages** until the backups expire. After a restore of the bucket alone, the rows say
   `deleted`, and the job keeps those objects (`object_of_deleted_row`). Deleting them again needs a new mark.
