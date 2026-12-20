@@ -1,3 +1,4 @@
+import pytest
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -104,7 +105,20 @@ def test_browser_session_api():
         assert client.get("/session").status_code == 401
 
 
-def test_real_browser_auth_routes(monkeypatch):
+@pytest.mark.parametrize(
+    "environment,request_origin",
+    [
+        ("production", "https://testserver"),
+        ("staging", "https://testserver"),
+        (
+            "staging",
+            "https://pr-123-skillforge-web-preview.trusted-example.workers.dev",
+        ),
+    ],
+)
+def test_real_browser_auth_routes(
+    monkeypatch, environment, request_origin
+):
     from backend.app.api.routes import auth
     from backend.app.core.config import settings
 
@@ -153,7 +167,17 @@ def test_real_browser_auth_routes(monkeypatch):
     app.dependency_overrides[get_db] = lambda: db
 
     prefix = "/api/v1/auth"
-    origin = {"Origin": "https://testserver"}
+    monkeypatch.setattr(settings, "APP_ENV", environment)
+    monkeypatch.setattr(
+        settings,
+        "PREVIEW_ALLOWED_ORIGIN_REGEX",
+        (
+            r"^https://pr-[0-9]+-skillforge-web-preview"
+            r"\.trusted-example\.workers\.dev$"
+        ),
+    )
+
+    origin = {"Origin": request_origin}
 
     payload = {
         "email": "browser-test@example.com",

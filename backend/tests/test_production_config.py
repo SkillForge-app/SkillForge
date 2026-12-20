@@ -130,3 +130,35 @@ def test_invalid_service_urls(production_env, name, value):
         match=name,
     ):
         validate_production_configuration(production_env)
+
+
+def test_staging_preview_regex_allowed(production_env):
+    production_env["APP_ENV"] = "staging"
+    production_env["PREVIEW_ALLOWED_ORIGIN_REGEX"] = (
+        r"^https://pr-[0-9]+\.preview\.example\.com$"
+    )
+
+    validate_production_configuration(production_env)
+
+
+def test_invalid_staging_preview_regex_rejected(production_env):
+    production_env["APP_ENV"] = "staging"
+    production_env["PREVIEW_ALLOWED_ORIGIN_REGEX"] = "["
+
+    with pytest.raises(
+        ProductionConfigurationError,
+        match="PREVIEW_ALLOWED_ORIGIN_REGEX",
+    ):
+        validate_production_configuration(production_env)
+
+
+def test_production_preview_regex_rejected(production_env):
+    production_env["PREVIEW_ALLOWED_ORIGIN_REGEX"] = (
+        r"^https://preview\.example\.com$"
+    )
+
+    with pytest.raises(
+        ProductionConfigurationError,
+        match="PREVIEW_ALLOWED_ORIGIN_REGEX",
+    ):
+        validate_production_configuration(production_env)
