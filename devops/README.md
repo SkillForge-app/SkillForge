@@ -54,7 +54,7 @@ staging environment (`https://56-228-58-27.sslip.io`, [aws/README.md](aws/README
 Caddy (Let's Encrypt, then ZeroSSL), deploys and the one-command rollback through `deploy-staging`
 (action `rollback`), OPS-12's backups as they apply on one host, an uptime check every 15 minutes with Telegram
 alerts (`uptime.yml`), what is deferred (domain, CDN: cost; tunnel mode is ready), and the teardown on
-31 January 2027.
+15 February 2027 (the discussion is on 21 January).
 
 ## Local stack (OPS-03)
 

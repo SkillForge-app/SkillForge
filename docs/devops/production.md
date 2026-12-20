@@ -10,7 +10,7 @@ host: what the committee sees, what gets deployed and rolled back, and what the 
 | Infrastructure | One EC2 t3.small in eu-north-1, the compose stack run by `devops/deploy/deploy.sh`, all from code: [devops/aws/README.md](../../devops/aws/README.md) (OPS-04) |
 | Deploy, roll back, status | **Actions → deploy-staging → Run workflow** from `main` ([below](#one-command-rollback)) |
 | Uptime | **Actions → uptime**, every 15 minutes, Telegram on failure ([below](#uptime-check)) |
-| Teardown | **31 January 2027** ([below](#teardown)) |
+| Teardown | **15 February 2027** ([below](#teardown)) |
 
 What this means for the rest of the repository:
 
@@ -93,7 +93,7 @@ is how it applies on this host.
 
 | Deferred | Why | What is ready |
 |---|---|---|
-| **A domain** | Cost: a yearly registration, outside the AWS credits, for a demo that lasts six weeks. `sslip.io` gives working HTTPS names for free | **Tunnel mode**: `ingress_mode = "tunnel"`, a token and a redeploy; no new instance ([aws/README.md, Switching to tunnel mode](../../devops/aws/README.md#switching-to-tunnel-mode-once-there-is-a-domain)). Never run on a real host |
+| **A domain** | Cost: a yearly registration, outside the AWS credits, for a demo that lasts about eight weeks. `sslip.io` gives working HTTPS names for free | **Tunnel mode**: `ingress_mode = "tunnel"`, a token and a redeploy; no new instance ([aws/README.md, Switching to tunnel mode](../../devops/aws/README.md#switching-to-tunnel-mode-once-there-is-a-domain)). Never run on a real host |
 | **A CDN** | Cost, and no need: a handful of users, one region. CloudFront would also need the domain | Tunnel mode puts Cloudflare's edge in front of the host, free, once there is a domain |
 | **Off-host backups, snapshots, high availability, managed databases** | Cost: the $100 of credits pay for one t3.small (about $22 a month); a NAT gateway or managed PostgreSQL would use most of them | OPS-12's scripts; the runbook's [Open for production](../../devops/runbooks/backup-restore.md#open-for-production) table |
 | **Prometheus and Alertmanager on the host** (OPS-10) | Memory: the stack nearly fills 2 GiB | The uptime check below covers "is the site reachable" from outside |
@@ -162,9 +162,13 @@ More: [aws/README.md, Troubleshooting](../../devops/aws/README.md#troubleshootin
 
 ## Teardown
 
-**Planned for 31 January 2027**, six weeks after the environment was set up (20 December 2026), as OPS-04
-planned. The credits are not the limit: at about $22 a month the $100 last until about May 2027, and the budget
-emails at $25, $50 and $80 of gross spend.
+**Planned for 15 February 2027.** The discussion is on **21 January 2027**; the weeks after it are a buffer
+(a postponed date, questions afterwards). That is about eight weeks from the setup on 20 December 2026, two more
+than OPS-04's six. Until the discussion is over, don't tear down, stop the instance, or change the address.
+
+The credits are not the limit: 57 days at about $22 a month is about **$42** of the $100, which last until about
+May 2027. The budget emails at $25, $50 and $80 of gross spend: **the $25 email is expected in late January**
+and is no surprise; the $50 one before 15 February would mean something other than this design is running.
 
 The steps, in CloudShell: [aws/README.md, Tearing it down](../../devops/aws/README.md#tearing-it-down-after-about-six-weeks).
 Deleting the repository variable `AWS_STAGING_ROLE_ARN` at the end turns off both `deploy-staging` and the uptime
