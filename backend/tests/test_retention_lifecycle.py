@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
@@ -43,7 +44,7 @@ def make_records():
 def test_mark_pending_deletion():
     versions, packages = make_records()
     db = Mock()
-    db.scalars.side_effect = [versions, packages]
+    db.scalars.side_effect = [[], versions, packages]
 
     result = mark_pending_deletion(db)
 
@@ -67,7 +68,7 @@ def test_mark_protects_in_use_version():
     versions[0].retention_in_use = True
 
     db = Mock()
-    db.scalars.side_effect = [versions, packages]
+    db.scalars.side_effect = [[], versions, packages]
 
     assert mark_pending_deletion(db) == [
         packages[1].storage_key
@@ -80,30 +81,38 @@ def test_mark_protects_in_use_version():
     "field",
     ["retention_successful", "retention_in_use"],
 )
-def test_unverified_metadata_fails_closed(field):
+def test_unverified_metadata_fails_closed(field, caplog):
     versions, packages = make_records()
     setattr(versions[0], field, None)
 
     db = Mock()
-    db.scalars.side_effect = [versions, packages]
+    db.scalars.side_effect = [[], versions, packages]
 
-    with pytest.raises(ValueError):
-        mark_pending_deletion(db)
+    assert mark_pending_deletion(db) == [
+        packages[1].storage_key
+    ]
+
+    assert packages[0].deletion_status == "active"
+    assert packages[1].deletion_status == "pending_deletion"
 
     assert all(
         p.deletion_status == "active"
-        for p in packages
+        for p in packages[2:]
     )
 
-    db.flush.assert_not_called()
+    assert "Skipping unverified retention metadata" in caplog.text
+
+    db.flush.assert_called_once()
+    db.commit.assert_not_called()
+
 
 
 def test_mark_is_repeatable():
     versions, packages = make_records()
     db = Mock()
     db.scalars.side_effect = [
-        versions, packages,
-        versions, packages,
+        [], versions, packages,
+        [], versions, packages,
     ]
 
     assert len(mark_pending_deletion(db)) == 2
@@ -178,3 +187,59 @@ def test_missing_package_cannot_download():
         registry_download_url(db, uuid4(), storage)
 
     storage.download_url.assert_not_called()
+
+
+@pytest.mark.parametrize("days", [0, 29, 30, 31, 90])
+def test_taken_down_packages_protected_with_hold(days):
+    versions, packages = make_records()
+
+    skill = SimpleNamespace(
+        id=versions[0].skill_id,
+        retention_hold=True,
+        taken_down_at=(
+            datetime.now(timezone.utc)
+            - timedelta(days=days)
+        ),
+    )
+
+    db = Mock()
+    db.scalars.side_effect = [
+        [skill], versions, packages
+    ]
+
+    assert mark_pending_deletion(db) == []
+
+    assert all(
+        package.deletion_status == "active"
+        for package in packages
+    )
+
+    db.commit.assert_not_called()
+
+
+def test_taken_down_skill_does_not_block_normal_retention():
+    versions, packages = make_records()
+    other_versions, other_packages = make_records()
+
+    skill = SimpleNamespace(
+        id=versions[0].skill_id,
+        retention_hold=True,
+        taken_down_at=datetime.now(timezone.utc),
+    )
+
+    db = Mock()
+    db.scalars.side_effect = [
+        [skill],
+        versions + other_versions,
+        packages + other_packages,
+    ]
+
+    assert mark_pending_deletion(db) == sorted(
+        package.storage_key
+        for package in other_packages[:2]
+    )
+
+    assert all(
+        package.deletion_status == "active"
+        for package in packages
+    )

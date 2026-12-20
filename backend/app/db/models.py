@@ -661,6 +661,14 @@ class Skill(Base):
     )
     takedown_reason: Mapped[str | None] = mapped_column(Text)
 
+    retention_hold: Mapped[bool] = mapped_column(
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+    retention_hold_reason: Mapped[str | None] = mapped_column(Text)
+
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False,
         server_default=text("CURRENT_TIMESTAMP"),
