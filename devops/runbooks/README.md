@@ -55,6 +55,7 @@ the four sections), and add its row here. `check_runbooks.py` fails until all th
 | A secret leaked (a key, a token) | [leaked-secret.md](leaked-secret.md) |
 | The LLM budget runs out (the demo key's credit) | [llm-budget.md](llm-budget.md) |
 | Data is lost or damaged, and you need a restore | [backup-restore.md](backup-restore.md) (OPS-12) |
+| The AWS staging host lost data, or is gone: restore from its daily backup in S3 | [staging-restore.md](staging-restore.md) |
 
 **When to restore**, before you open the restore runbook:
 - the local database or buckets lost data, for example after `docker compose down -v` or `demo.sh reset`;

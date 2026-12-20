@@ -17,15 +17,11 @@ ingress_mode = "sslip"
 # tunnel_web_hostname   = "staging.example.org"
 # tunnel_files_hostname = "files-staging.example.org"
 
-# production.env's other settings (devops/deploy/production.env.example). fake + fake: the canned pipeline, no
-# model calls and no OpenRouter key. KEEP fake while staging is public (sslip mode: anyone can sign up, and every
-# new account gets its own spending allowance): real model calls only with sign-up restricted, or in tunnel mode
-# behind Cloudflare Access (README.md, "Real LLM calls on a public staging"). Then set real + litellm and add the
-# key with `secrets.sh --set OPENROUTER_API_KEY` first (a deploy refuses real without it).
+# production.env's other settings (devops/deploy/production.env.example). NOT here: the LLM mode
+# (SKILLFORGE_PIPELINE, SKILLFORGE_LLM_BACKEND). Terraform creates both as fake (ssm.tf) and leaves them alone after
+# that; devops/aws/llm-mode.sh switches staging between fake and real (README.md, "LLM mode").
 settings = {
   SKILLFORGE_ENV          = "production"
-  SKILLFORGE_PIPELINE     = "fake"
-  SKILLFORGE_LLM_BACKEND  = "fake"
   PACKAGE_STORAGE_ENABLED = "true"
   WEB_PORT                = "3000"
   API_PORT                = "8000"

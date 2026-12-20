@@ -9,8 +9,8 @@
 #
 # Generated (production.env.example leaves them empty): POSTGRES_PASSWORD, JWT_SECRET_KEY, AI_READER_PASSWORD,
 # S3_ACCESS_KEY, S3_SECRET_KEY, S3_LEDGER_ACCESS_KEY, S3_LEDGER_SECRET_KEY.
-# Typed with --set: TUNNEL_TOKEN (Cloudflare's tunnel token; it is cloudflared's, not production.env's) and, only
-# when SKILLFORGE_PIPELINE=real, OPENROUTER_API_KEY.
+# Typed with --set: TUNNEL_TOKEN (Cloudflare's tunnel token; it is cloudflared's, not production.env's) and
+# OPENROUTER_API_KEY, which `llm-mode.sh real` asks for when it is missing (only a real-mode deploy puts it on the host).
 #
 # A changed value reaches the stack at the next deploy (production.env is written again each time), except
 # POSTGRES_PASSWORD and AI_READER_PASSWORD, which PostgreSQL keeps in its volume: change those in the database too
