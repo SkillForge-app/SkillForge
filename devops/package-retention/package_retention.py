@@ -3,7 +3,7 @@
 The packages bucket is DevOps's to prune (data/docs/object-storage.md, sections 4 and 5: "Backend never deletes").
 Keys: <skill_id>/<version>/<platform>/package.zip (the final key approved on 8 December 2026).
 
-Backend decides, this job carries out (Backend #146, 7a20852; #156, 6a50c3e). Backend marks a package row
+Backend decides, this job carries out (Backend #146, 7a20852; #156, 57b8fb9). Backend marks a package row
 pending_deletion (backend/app/services/retention_lifecycle.py, mark_pending_deletion, run by Backend's marking worker
 `python -m backend.app.services.retention_worker`: the `mark` step below) and stops signing links to it. After a grace
 period (below) the job deletes the object and reports each attempt through Backend's SECURITY DEFINER function
@@ -63,11 +63,15 @@ Dry run by default: it plans and logs what it would delete and report. Deletion 
     python package_retention.py healthcheck
 
 `mark` runs in Backend's image with Backend's own DATABASE_URL (compose.package-retention.yaml,
-package-retention-mark-schedule), never with this job's credentials. Off by default, like deletion: unless
-PACKAGE_RETENTION_MARKING_APPLY=true it logs one `marking_disabled` line, runs nothing and exits 0 (Backend's worker
-has no mode that writes nothing). Real marking and deletion need both flags. When on, it runs Backend's worker only
-when the deletion pass can follow it: exit 0 and a `mark_skipped` line when the worker module is not in this Backend (before #156) or
-report_package_deletion is not installed (before #146); exit 1, nothing marked, when the function is there but
+package-retention-mark-schedule), never with this job's credentials. Off by default, like deletion. Two switches,
+both must be on: this deployment's PACKAGE_RETENTION_MARKING_APPLY and Backend's own RETENTION_MARKING_ENABLED (#156,
+57b8fb9; read by Backend's settings, default false). Either one off: one `marking_disabled` line naming it, Backend's
+worker not run, nothing read, exit 0 (Backend's worker has no mode that writes nothing; with its switch off it only
+logs and returns). Real marking and deletion need PACKAGE_RETENTION_APPLY too. When both are on, it runs Backend's
+worker only when the deletion pass can follow it: exit 0 and a `mark_skipped` line when the worker module is not in
+this Backend (before #156), Backend's settings have no RETENTION_MARKING_ENABLED (before 57b8fb9: its worker would mark
+unconditionally), or report_package_deletion is not installed (before #146); exit 1, nothing marked, when Backend's
+settings cannot be read, or when the function is there but
 skillforge_package_retention cannot execute it; otherwise the worker's own result (0, or 1 when it failed). The marking
 schedule runs at least the grace period before the deletion pass, so what it marks is due by then.
 
@@ -82,8 +86,9 @@ Environment: DATABASE_URL, S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION 
 PACKAGE_RETENTION_MAX_DELETES (default 1000), PACKAGE_RETENTION_PRESIGN_TTL_SECONDS (default 900),
 PACKAGE_RETENTION_GRACE_MARGIN_SECONDS (default 300). The schedules: PACKAGE_RETENTION_AT (HH:MM UTC, default 05:00),
 PACKAGE_RETENTION_MARK_AT (HH:MM UTC, default 04:30; at least the grace before PACKAGE_RETENTION_AT),
-PACKAGE_RETENTION_APPLY (deletion) and PACKAGE_RETENTION_MARKING_APPLY (Backend's marking), each exactly true or false
-(default false), PACKAGE_RETENTION_TIMEOUT (seconds, default 3600).
+PACKAGE_RETENTION_APPLY (deletion), PACKAGE_RETENTION_MARKING_APPLY and RETENTION_MARKING_ENABLED (Backend's marking),
+each exactly true or false (default false; anything else stops both schedules), PACKAGE_RETENTION_TIMEOUT (seconds,
+default 3600).
 How to run it, and the tests: devops/package-retention/README.md.
 """
 
@@ -125,7 +130,7 @@ MAX_GRACE = 7 * 24 * 3600
 REPORT_FUNCTION = "public.report_package_deletion(uuid, uuid, text)"
 REPORT_TRIES = 3
 # Backend's 30 days before a taken-down skill's packages may go (TAKEDOWN_RETENTION_PERIOD in
-# backend/app/services/retention_lifecycle.py, #156 6a50c3e).
+# backend/app/services/retention_lifecycle.py, #156 57b8fb9).
 TAKEDOWN_RETENTION = timedelta(days=30)
 # Backend's shared transaction lock (lock_moderation_transaction in backend/app/services/moderation_blocklist.py):
 # moderation, retention holds, marking and download links all take it. Each key is deleted and reported under it.
@@ -933,33 +938,96 @@ def pending_keys(url: str) -> set[str]:
 
 
 MARKING_APPLY_ENV = "PACKAGE_RETENTION_MARKING_APPLY"
+# Backend's own switch (#156, 57b8fb9, backend/app/core/config.py): Settings.RETENTION_MARKING_ENABLED, true only for
+# "true" (after strip and lower), default false. Its worker marks nothing while it is off.
+BACKEND_MARKING_ENV = "RETENTION_MARKING_ENABLED"
+# Asks Backend's own settings, in a child process as Backend's own test does (importing them validates Backend's config).
+BACKEND_SWITCH_PROBE = (
+    "from backend.app.core.config import settings; print(repr(getattr(settings, 'RETENTION_MARKING_ENABLED', None)))"
+)
+
+
+def exact_flag(name: str, env: dict[str, str] | None = None) -> bool:
+    """A switch that is exactly true or false (unset or empty: false). Anything else is a ConfigError: Backend would
+    read `True` as on and `yes` as off, so this deployment refuses both rather than guess what was meant."""
+    env = os.environ if env is None else env
+    flag = env.get(name, "false")
+    if flag not in ("true", "false", ""):
+        raise ConfigError(f"{name} must be exactly true or false, got {flag!r}")
+    return flag == "true"
 
 
 def marking_apply(env: dict[str, str] | None = None) -> bool:
-    """PACKAGE_RETENTION_MARKING_APPLY: exactly true or false (unset or empty: false). Anything else is a ConfigError."""
-    env = os.environ if env is None else env
-    flag = env.get(MARKING_APPLY_ENV, "false")
-    if flag not in ("true", "false", ""):
-        raise ConfigError(f"{MARKING_APPLY_ENV} must be exactly true or false, got {flag!r}")
-    return flag == "true"
+    """PACKAGE_RETENTION_MARKING_APPLY, this deployment's switch."""
+    return exact_flag(MARKING_APPLY_ENV, env)
+
+
+def marking_switches(env: dict[str, str] | None = None) -> tuple[bool, bool]:
+    """(PACKAGE_RETENTION_MARKING_APPLY, RETENTION_MARKING_ENABLED), both checked. Marking needs both."""
+    return marking_apply(env), exact_flag(BACKEND_MARKING_ENV, env)
+
+
+def marking_on(env: dict[str, str] | None = None) -> bool:
+    return all(marking_switches(env))
+
+
+def backend_marking_switch() -> bool | None:
+    """RETENTION_MARKING_ENABLED as Backend's own settings read it; None when this Backend has no such setting."""
+    answer = subprocess.run(
+        [sys.executable, "-c", BACKEND_SWITCH_PROBE], capture_output=True, text=True, timeout=120, check=False
+    )
+    if answer.returncode != 0:
+        raise InputError(f"Backend's settings could not be read (exit {answer.returncode}): {answer.stderr[-400:]}")
+    lines = answer.stdout.strip().splitlines()
+    value = {"True": True, "False": False, "None": None}.get(lines[-1] if lines else "", "?")
+    if value == "?":
+        raise InputError(f"Backend's settings gave an unexpected RETENTION_MARKING_ENABLED: {answer.stdout[-200:]!r}")
+    return value
 
 
 def mark() -> int:
     """Backend's marking worker, once: `python -m backend.app.services.retention_worker`, as Backend wrote it. Runs in
-    Backend's image with Backend's DATABASE_URL. Off unless PACKAGE_RETENTION_MARKING_APPLY=true: Backend's worker has
-    no mode that writes nothing (#156, 6a50c3e), so when off it is not run at all, and nothing is read. Fails closed as
-    the deletion pass does."""
+    Backend's image with Backend's DATABASE_URL. Off unless both switches are on: PACKAGE_RETENTION_MARKING_APPLY (this
+    deployment) and RETENTION_MARKING_ENABLED (Backend's, #156 57b8fb9). Either off: Backend's worker is not run at all,
+    and nothing is read. Fails closed as the deletion pass does."""
     try:
-        if not marking_apply():
-            log("marking_disabled", detail=f"{MARKING_APPLY_ENV} is not true: Backend's worker not run, nothing marked")
-            return EXIT_OK
+        ours, backends = marking_switches()
     except ConfigError as exc:
         log("mark_error", detail=str(exc))
         log("mark_summary", exit_code=EXIT_ERROR, nothing_marked=True)
         return EXIT_ERROR
+    if not ours:
+        log(
+            "marking_disabled",
+            switch=MARKING_APPLY_ENV,
+            detail=f"{MARKING_APPLY_ENV} is not true: Backend's worker not run, nothing marked",
+        )
+        return EXIT_OK
+    if not backends:
+        log(
+            "marking_disabled",
+            switch=BACKEND_MARKING_ENV,
+            detail=f"{BACKEND_MARKING_ENV} (Backend's switch) is not true: Backend's worker not run, nothing marked",
+        )
+        return EXIT_OK
     log("mark_start", module=MARK_MODULE)
     if not mark_module_present():
         log("mark_skipped", detail=f"{MARK_MODULE} is not in this Backend (before #156), skipping", nothing_marked=True)
+        return EXIT_OK
+    try:
+        switch = backend_marking_switch()
+    except Exception as exc:  # noqa: BLE001 - Backend's switch can't be read: nothing is marked
+        log("mark_error", error=type(exc).__name__, detail=str(exc)[:500])
+        log("mark_summary", exit_code=EXIT_ERROR, nothing_marked=True)
+        return EXIT_ERROR
+    if switch is not True:
+        detail = (
+            f"this Backend's settings have no {BACKEND_MARKING_ENV} (before #156 57b8fb9): its worker marks"
+            " unconditionally, skipping"
+            if switch is None
+            else f"Backend's settings read {BACKEND_MARKING_ENV} as off, skipping"
+        )
+        log("mark_skipped", detail=detail, nothing_marked=True)
         return EXIT_OK
     # SQLAlchemy's URL (postgresql+psycopg://) for psycopg itself.
     url = os.environ.get("DATABASE_URL", "").replace("postgresql+psycopg://", "postgresql://", 1)
@@ -1019,7 +1087,7 @@ def schedule_settings(step: str = "delete") -> tuple[tuple[int, int], bool, int]
         raise SystemExit(f"schedule: PACKAGE_RETENTION_TIMEOUT must be a positive number of seconds, got {timeout!r}")
     try:
         grace = grace_from_env()
-        marking_apply()
+        marking_switches()
     except ConfigError as exc:
         raise SystemExit(f"schedule: {exc}; nothing was run") from None
     # Minutes from the marking run to the deletion pass, around the clock.
@@ -1060,7 +1128,7 @@ def scheduled_run(apply: bool, timeout: int, step: str = "delete") -> int:
     if step == "mark":
         # In Backend's image, with Backend's own DATABASE_URL from the environment (as its API and migrate have it).
         argv = [sys.executable, str(Path(__file__).resolve()), "mark"]
-        mode = "mark" if marking_apply() else "mark-disabled"
+        mode = "mark" if marking_on() else "mark-disabled"
     else:
         # Through the entrypoint every time: it reads the secret files again, so a rotated key is used by the next run.
         argv = [ENTRYPOINT, sys.executable, str(Path(__file__).resolve()), "run"] + (["--apply"] if apply else [])
@@ -1099,7 +1167,7 @@ def next_run(now: datetime, at: tuple[int, int]) -> datetime:
 def schedule(once: bool, step: str = "delete") -> int:
     at, apply, timeout = schedule_settings(step)
     if step == "mark":
-        mode = "mark" if marking_apply() else "mark-disabled"
+        mode = "mark" if marking_on() else "mark-disabled"
     else:
         mode = "apply" if apply else "dry-run"
     signal.signal(signal.SIGTERM, on_signal)

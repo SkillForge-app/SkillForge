@@ -655,15 +655,21 @@ class Mark(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def mark(self, module=True, exists=True, granted=True, before=(), after=(), worker_exit=0, env=None):
+    def mark(self, module=True, exists=True, granted=True, before=(), after=(), worker_exit=0, env=None, switch=True):
         ran = []
+
+        def backend_switch():
+            if isinstance(switch, Exception):
+                raise switch
+            return switch
 
         def run(argv, check):
             ran.append(argv)
             return types.SimpleNamespace(returncode=worker_exit)
 
-        env = {"DATABASE_URL": "postgresql+psycopg://u@h/d", pr.MARKING_APPLY_ENV: "true"} if env is None else env
+        env = {"DATABASE_URL": "postgresql+psycopg://u@h/d", pr.MARKING_APPLY_ENV: "true", pr.BACKEND_MARKING_ENV: "true"} if env is None else env
         with (
+            unittest.mock.patch.object(pr, "backend_marking_switch", backend_switch),
             unittest.mock.patch.object(pr, "mark_module_present", lambda: module),
             unittest.mock.patch.object(pr, "mark_database", lambda url: (exists, granted, set(before))),
             unittest.mock.patch.object(pr, "pending_keys", lambda url: set(after)),
@@ -673,12 +679,21 @@ class Mark(unittest.TestCase):
             code = pr.mark()
         return code, ran
 
-    def test_off_by_default_one_line_and_nothing_run_or_read(self):
-        for env in ({"DATABASE_URL": "postgresql+psycopg://u@h/d"}, {pr.MARKING_APPLY_ENV: "false"}, {pr.MARKING_APPLY_ENV: ""}):
+    def test_off_unless_both_switches_are_on_one_line_naming_the_off_one_and_nothing_run_or_read(self):
+        ours, backends = pr.MARKING_APPLY_ENV, pr.BACKEND_MARKING_ENV
+        for env, off in (
+            ({"DATABASE_URL": "postgresql+psycopg://u@h/d"}, ours),
+            ({ours: "false", backends: "true"}, ours),
+            ({ours: "", backends: "true"}, ours),
+            ({ours: "true"}, backends),
+            ({ours: "true", backends: "false"}, backends),
+            ({ours: "true", backends: ""}, backends),
+        ):
             with self.subTest(env):
                 self.lines.clear()
                 read = []
                 with (
+                    unittest.mock.patch.object(pr, "backend_marking_switch", lambda: read.append("settings") or True),
                     unittest.mock.patch.object(pr, "mark_module_present", lambda: read.append("module") or True),
                     unittest.mock.patch.object(pr, "mark_database", lambda url: read.append("db") or (True, True, set())),
                     unittest.mock.patch.object(pr.subprocess, "run", lambda *a, **k: read.append("worker")),
@@ -686,7 +701,7 @@ class Mark(unittest.TestCase):
                 ):
                     self.assertEqual(pr.mark(), 0)
                 self.assertEqual(read, [])
-                self.assertEqual([line["what"] for line in self.lines], ["marking_disabled"])
+                self.assertEqual([(line["what"], line["switch"]) for line in self.lines], [("marking_disabled", off)])
 
     def test_marking_apply_must_be_exactly_true_or_false(self):
         for value in ("True", "1", "yes", " true"):
@@ -695,6 +710,55 @@ class Mark(unittest.TestCase):
                 code, ran = self.mark(env={"DATABASE_URL": "postgresql://u@h/d", pr.MARKING_APPLY_ENV: value})
                 self.assertEqual((code, ran), (1, []))
                 self.assertEqual([line["what"] for line in self.lines], ["mark_error", "mark_summary"])
+
+    def test_backends_switch_must_be_exactly_true_or_false_here(self):
+        # Backend reads " TRUE " as on and "yes" as off; this deployment refuses both, whatever its own switch says.
+        for value in ("True", " TRUE ", "1", "yes"):
+            for ours in ("true", "false"):
+                with self.subTest(value=value, ours=ours):
+                    self.lines.clear()
+                    env = {pr.MARKING_APPLY_ENV: ours, pr.BACKEND_MARKING_ENV: value}
+                    code, ran = self.mark(env=env)
+                    self.assertEqual((code, ran), (1, []))
+                    self.assertEqual([line["what"] for line in self.lines], ["mark_error", "mark_summary"])
+                    self.assertIn("RETENTION_MARKING_ENABLED must be exactly true or false", self.lines[0]["detail"])
+
+    def test_a_backend_without_the_switch_is_skipped(self):
+        # Before 57b8fb9 Backend's worker marks unconditionally: both switches can't be on, so it isn't run.
+        code, ran = self.mark(switch=None)
+        self.assertEqual((code, ran), (0, []))
+        self.assertEqual([line["what"] for line in self.lines], ["mark_start", "mark_skipped"])
+        self.assertIn("no RETENTION_MARKING_ENABLED", self.lines[-1]["detail"])
+
+    def test_backends_settings_reading_it_off_is_skipped(self):
+        code, ran = self.mark(switch=False)
+        self.assertEqual((code, ran), (0, []))
+        self.assertIn("read RETENTION_MARKING_ENABLED as off", self.lines[-1]["detail"])
+
+    def test_backends_settings_unreadable_marks_nothing_and_exits_1(self):
+        code, ran = self.mark(switch=pr.InputError("Backend's settings could not be read (exit 1): boom"))
+        self.assertEqual((code, ran), (1, []))
+        self.assertEqual([line["what"] for line in self.lines], ["mark_start", "mark_error", "mark_summary"])
+
+    def test_backends_switch_is_read_from_backends_own_settings(self):
+        calls = []
+
+        def answer(stdout, code=0):
+            def run(argv, **kwargs):
+                calls.append(argv)
+                return types.SimpleNamespace(returncode=code, stdout=stdout, stderr="trace")
+
+            return run
+
+        for stdout, expected in (("True\n", True), ("False\n", False), ("None\n", None), ("a warning\nTrue\n", True)):
+            with self.subTest(stdout), unittest.mock.patch.object(pr.subprocess, "run", answer(stdout)):
+                self.assertIs(pr.backend_marking_switch(), expected)
+        self.assertEqual(calls[0][:2], [sys.executable, "-c"])
+        self.assertIn("from backend.app.core.config import settings", calls[0][2])
+        for stdout, code in (("True\n", 1), ("", 0), ("yes\n", 0)):
+            with self.subTest(stdout=stdout, code=code), unittest.mock.patch.object(pr.subprocess, "run", answer(stdout, code)):
+                with self.assertRaises(pr.InputError):
+                    pr.backend_marking_switch()
 
     def test_without_the_worker_module_it_skips(self):
         code, ran = self.mark(module=False)
@@ -712,7 +776,7 @@ class Mark(unittest.TestCase):
         self.assertEqual([line["what"] for line in self.lines], ["mark_start", "mark_refused", "mark_summary"])
 
     def test_without_a_database_url_it_exits_1(self):
-        code, ran = self.mark(env={pr.MARKING_APPLY_ENV: "true"})
+        code, ran = self.mark(env={pr.MARKING_APPLY_ENV: "true", pr.BACKEND_MARKING_ENV: "true"})
         self.assertEqual((code, ran), (1, []))
 
     def test_it_runs_backends_worker_and_logs_what_it_marked(self):
@@ -730,10 +794,11 @@ class Mark(unittest.TestCase):
         seen = []
         with (
             unittest.mock.patch.object(pr, "mark_module_present", lambda: True),
+            unittest.mock.patch.object(pr, "backend_marking_switch", lambda: True),
             unittest.mock.patch.object(pr, "mark_database", lambda url: seen.append(url) or (False, False, set())),
             unittest.mock.patch.dict(
                 "os.environ",
-                {"DATABASE_URL": "postgresql+psycopg://u@h:5432/d", pr.MARKING_APPLY_ENV: "true"},
+                {"DATABASE_URL": "postgresql+psycopg://u@h:5432/d", pr.MARKING_APPLY_ENV: "true", pr.BACKEND_MARKING_ENV: "true"},
                 clear=True,
             ),
         ):
@@ -982,11 +1047,13 @@ class Schedule(unittest.TestCase):
             self.assertEqual(pr.schedule_settings()[0], (5, 0))
 
     def test_a_bad_marking_flag_refuses_both_schedules(self):
-        for step in ("mark", "delete"):
-            with self.subTest(step), unittest.mock.patch.dict("os.environ", {pr.MARKING_APPLY_ENV: "yes"}, clear=True):
-                with self.assertRaises(SystemExit) as caught:
-                    pr.schedule_settings(step)
-                self.assertIn("PACKAGE_RETENTION_MARKING_APPLY must be exactly true or false", str(caught.exception))
+        for name in (pr.MARKING_APPLY_ENV, pr.BACKEND_MARKING_ENV):
+            for step in ("mark", "delete"):
+                with self.subTest(name=name, step=step), unittest.mock.patch.dict("os.environ", {name: "yes"}, clear=True):
+                    with self.assertRaises(SystemExit) as caught:
+                        pr.schedule_settings(step)
+                    self.assertIn(f"{name} must be exactly true or false", str(caught.exception))
+                    self.assertIn("nothing was run", str(caught.exception))
 
     def test_the_two_flags_are_independent(self):
         env = {"PACKAGE_RETENTION_APPLY": "true"}
@@ -1033,7 +1100,13 @@ class Schedule(unittest.TestCase):
             def wait(self, timeout):
                 return 0
 
-        for env, mode in (({}, "mark-disabled"), ({pr.MARKING_APPLY_ENV: "true"}, "mark")):
+        ours, backends = pr.MARKING_APPLY_ENV, pr.BACKEND_MARKING_ENV
+        for env, mode in (
+            ({}, "mark-disabled"),
+            ({ours: "true"}, "mark-disabled"),
+            ({backends: "true"}, "mark-disabled"),
+            ({ours: "true", backends: "true"}, "mark"),
+        ):
             lines = []
             with (
                 self.subTest(env),

@@ -109,7 +109,7 @@ cmd_up() {
   wait_for package-retention-s3-init exited0 180
   wait_for package-retention-schedule healthy 180
   wait_for package-retention-mark-schedule healthy 180
-  log "up: the role, Backend's grant and the S3 identity are set up; package-retention-mark-schedule and package-retention-schedule are healthy (marks only with PACKAGE_RETENTION_MARKING_APPLY=true, deletes only with PACKAGE_RETENTION_APPLY=true)"
+  log "up: the role, Backend's grant and the S3 identity are set up; package-retention-mark-schedule and package-retention-schedule are healthy (marks only with PACKAGE_RETENTION_MARKING_APPLY=true and RETENTION_MARKING_ENABLED=true, deletes only with PACKAGE_RETENTION_APPLY=true)"
 }
 
 cmd_down() {

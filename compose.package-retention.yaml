@@ -16,11 +16,12 @@
 #                               a day at PACKAGE_RETENTION_MARK_AT (04:30 UTC), at least the grace before the deletion
 #                               pass, so what it marks is due by then. Backend's image (skillforge-api, built by
 #                               `migrate`) and Backend's own DATABASE_URL, as migrate and the API have it: the marks are
-#                               Backend's writes, not this job's. OFF unless PACKAGE_RETENTION_MARKING_APPLY=true: then
-#                               it does not run Backend's worker at all (it has no no-write mode) and logs one
-#                               marking_disabled line. Skips while the worker or report_package_deletion is missing;
-#                               refuses (exit 1, nothing marked) while the job's role lacks Backend's grant. Real
-#                               marking and deletion need both flags: PACKAGE_RETENTION_MARKING_APPLY and _APPLY.
+#                               Backend's writes, not this job's. OFF unless two switches are on: ours,
+#                               PACKAGE_RETENTION_MARKING_APPLY, and Backend's, RETENTION_MARKING_ENABLED (#156): with
+#                               either off it does not run Backend's worker at all and logs one marking_disabled line
+#                               naming it. Skips while the worker, Backend's switch or report_package_deletion is
+#                               missing; refuses (exit 1, nothing marked) while the job's role lacks Backend's grant.
+#                               Real marking and deletion need those two and PACKAGE_RETENTION_APPLY.
 #   package-retention-db-init   one-shot: the job's database role, skillforge_package_retention (SELECT on the columns
 #                               it reads in Backend's tables, no table writes; it keeps Backend's EXECUTE grant on
 #                               report_package_deletion, which package-retention-backend-grant gives, after).
@@ -116,8 +117,9 @@ services:
       PACKAGE_RETENTION_MARK_AT: ${PACKAGE_RETENTION_MARK_AT:-04:30}
       # exactly `true`: the job deletes (--apply). Anything but true or false: the service refuses to start.
       PACKAGE_RETENTION_APPLY: ${PACKAGE_RETENTION_APPLY:-false}
-      # The marking schedule's flag, here only so that a bad value stops both schedules.
+      # The marking schedule's switches, here only so that a bad value stops both schedules.
       PACKAGE_RETENTION_MARKING_APPLY: ${PACKAGE_RETENTION_MARKING_APPLY:-false}
+      RETENTION_MARKING_ENABLED: ${RETENTION_MARKING_ENABLED:-false}
       PACKAGE_RETENTION_TIMEOUT: ${PACKAGE_RETENTION_TIMEOUT:-3600}
     restart: unless-stopped
     healthcheck:
@@ -146,9 +148,11 @@ services:
     command: ["schedule", "--step", "mark"]
     environment:
       DATABASE_URL: postgresql+psycopg://skillforge:${POSTGRES_PASSWORD:?copy .env.example to .env}@postgres:5432/skillforge
-      # exactly `true`: Backend's worker runs and marks. Otherwise it is not run (one marking_disabled line); anything
-      # but true or false: both schedules refuse to start.
+      # Marking needs both exactly `true`: ours (this deployment) and Backend's own (its settings read it; its worker
+      # marks nothing while it is off). Either off: Backend's worker is not run (one marking_disabled line naming it).
+      # Anything but true or false in either: both schedules refuse to start.
       PACKAGE_RETENTION_MARKING_APPLY: ${PACKAGE_RETENTION_MARKING_APPLY:-false}
+      RETENTION_MARKING_ENABLED: ${RETENTION_MARKING_ENABLED:-false}
       PACKAGE_RETENTION_MARK_AT: ${PACKAGE_RETENTION_MARK_AT:-04:30}
       PACKAGE_RETENTION_AT: ${PACKAGE_RETENTION_AT:-05:00}
       # Only to check the marking leaves the deletion pass its grace (the same values the job uses).

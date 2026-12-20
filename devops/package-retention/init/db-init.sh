@@ -38,7 +38,7 @@ psql -v ON_ERROR_STOP=1 --no-psqlrc --quiet <<'SQL'
 \set role_password `head -n 1 /run/secrets/package_retention_db_password | tr -d '\r\n'`
 
 -- ------------------------------------------------------------------ the list (the only place to change)
--- Backend's tables in schema public, at Backend 6a50c3e (backend/app/db/models.py; migrations be14_* and be_retention_*).
+-- Backend's tables in schema public, at Backend 57b8fb9 (backend/app/db/models.py; migrations be14_* and be_retention_*).
 -- Backend owns every value here: retention_successful and retention_in_use are read as Backend wrote them.
 CREATE TEMP TABLE retention_columns (relname text, attname text, PRIMARY KEY (relname, attname));
 INSERT INTO retention_columns VALUES

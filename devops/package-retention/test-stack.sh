@@ -32,8 +32,10 @@
 #     skill skipped on the re-check, nothing reported;
 #   - two jobs racing on Backend's lock over the same rows: each key deleted and reported once, skipped by the other;
 #   - end to end: the marking schedule runs Backend's worker, then the deletion schedule deletes and reports;
-#   - marking is off by default (PACKAGE_RETENTION_MARKING_APPLY): the mark step and the marking schedule log one
-#     marking_disabled line, exit 0 and mark nothing; any value but true or false refuses both schedules;
+#   - marking is off by default and needs two switches on, ours (PACKAGE_RETENTION_MARKING_APPLY) and Backend's
+#     (RETENTION_MARKING_ENABLED): with either off the mark step and the marking schedule log one marking_disabled line
+#     naming it, exit 0 and mark nothing; Backend's own worker, run directly with its switch off, marks nothing; any
+#     value but true or false in either refuses both schedules;
 #   - --max-deletes refuses the whole run; the schedule is a dry run unless PACKAGE_RETENTION_APPLY=true, refuses any
 #     other value and a marking time less than the grace before it, and both schedules are healthy after `up`;
 #   - the job's key and role are refused every write and every read they don't need, and Backend's function refuses
@@ -43,7 +45,7 @@
 #   PACKAGE_RETENTION_TEST_PROJECT   compose project (default skillforge-pkgret-test)
 #   SKILLFORGE_IMAGE_TAG             image tag for the images it builds (default pkgret-test; never `local`)
 #   BACKEND_REF                      Backend commit whose migrations, grant, marking worker and hold it uses (default:
-#                                    #156's head, 6a50c3e, a draft; the deployment's Backend is not pinned by this)
+#                                    #156's head, 57b8fb9, a draft; the deployment's Backend is not pinned by this)
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -51,7 +53,7 @@ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 HERE=devops/package-retention
 OUT="${HERE}/out/test"
 PROJECT="${PACKAGE_RETENTION_TEST_PROJECT:-skillforge-pkgret-test}"
-BACKEND_REF="${BACKEND_REF:-6a50c3e9c4bfd5227794e9f4ec9933dec3c21101}"
+BACKEND_REF="${BACKEND_REF:-57b8fb9760a49e8480f55af2e4309e3c9ab1bedf}"
 export SKILLFORGE_IMAGE_TAG="${SKILLFORGE_IMAGE_TAG:-pkgret-test}"
 [ "${SKILLFORGE_IMAGE_TAG}" != local ] || { echo "test-stack: SKILLFORGE_IMAGE_TAG=local would overwrite the shared images" >&2; exit 2; }
 # .env.example's local values, never the user's .env; ports nothing else uses.
@@ -185,13 +187,14 @@ for l in open(sys.argv[1], encoding="utf-8"):
         out.add(("%s v%s %s" % (ids.get(s, s), v, tail or "")).strip())
 print(",".join(sorted(out)), end="")' "${OUT}/$1.jsonl" "${@:2}"; }
 # Backend's marking worker through the job's `mark` step (package_retention.py mark, in Backend's image with Backend's
-# DATABASE_URL), as package-retention-mark-schedule runs it with PACKAGE_RETENTION_MARKING_APPLY=true, committed.
+# DATABASE_URL), as package-retention-mark-schedule runs it with both switches on (PACKAGE_RETENTION_MARKING_APPLY and
+# Backend's RETENTION_MARKING_ENABLED), committed.
 # Prints its exit code. OUT/mark-<name>.jsonl: the step's lines (`marked` per key, `mark_summary` with the count);
 # OUT/mark-<name>.stderr: Backend's warnings.
 backend_mark() {
   local rc=0
   compose --profile package-retention run --rm --no-deps -T -e PACKAGE_RETENTION_MARKING_APPLY=true \
-    package-retention-mark-schedule mark \
+    -e RETENTION_MARKING_ENABLED=true package-retention-mark-schedule mark \
     > "${OUT}/mark-$1.jsonl" 2> "${OUT}/mark-$1.stderr" || rc=$?
   echo "${rc}"
 }
@@ -451,9 +454,9 @@ rc=0
 compose --profile package-retention run --rm --no-deps -T package-retention-mark-schedule mark \
   > "${OUT}/mark-4-disabled.jsonl" 2> "${OUT}/mark-4-disabled.stderr" || rc=$?
 # Backend's worker writes its warnings to stderr; compose writes only its own "Container ..." lines there.
-check "4. the mark step without PACKAGE_RETENTION_MARKING_APPLY: exit 0, one marking_disabled line, no output from Backend's worker" \
-  "${rc} $(whats mark-4-disabled) $(
-    { grep -v '^ Container ' "${OUT}/mark-4-disabled.stderr" || true; } | wc -l | tr -d ' ')" "0 marking_disabled 0"
+check "4. the mark step, neither switch set: exit 0, one marking_disabled line (ours named), no output from Backend's worker" \
+  "${rc} $(whats mark-4-disabled) $(field mark-4-disabled marking_disabled switch) $(
+    { grep -v '^ Container ' "${OUT}/mark-4-disabled.stderr" || true; } | wc -l | tr -d ' ')" '0 marking_disabled "PACKAGE_RETENTION_MARKING_APPLY" 0'
 rc=0
 compose --profile package-retention run --rm --no-deps -T package-retention-mark-schedule schedule --step mark --once \
   > "${OUT}/4-mark-schedule-default.jsonl" 2> "${OUT}/4-mark-schedule-default.stderr" || rc=$?
@@ -469,10 +472,35 @@ compose run --rm --no-deps -T -e PACKAGE_RETENTION_MARKING_APPLY=yes package-ret
 check "4. PACKAGE_RETENTION_MARKING_APPLY=yes: both schedules refuse to run" \
   "${rc1} ${rc2} $(cat "${OUT}/4-mark-schedule-yes.log" "${OUT}/4-schedule-marking-yes.log" | grep -c 'MARKING_APPLY must be exactly true or false.*nothing was run')" \
   "1 1 2"
+# Each switch alone is not enough: the off one is named, Backend's worker is not run.
+rc1=0
+rc2=0
+compose --profile package-retention run --rm --no-deps -T -e PACKAGE_RETENTION_MARKING_APPLY=true \
+  package-retention-mark-schedule mark > "${OUT}/mark-4-ours-only.jsonl" 2> "${OUT}/mark-4-ours-only.stderr" || rc1=$?
+compose --profile package-retention run --rm --no-deps -T -e RETENTION_MARKING_ENABLED=true \
+  package-retention-mark-schedule mark > "${OUT}/mark-4-backends-only.jsonl" 2> "${OUT}/mark-4-backends-only.stderr" || rc2=$?
+check "4. only ours on: Backend's switch named; only Backend's on: ours named; both exit 0, nothing else run" \
+  "${rc1} $(whats mark-4-ours-only) $(field mark-4-ours-only marking_disabled switch) / ${rc2} $(whats mark-4-backends-only) $(
+    field mark-4-backends-only marking_disabled switch)" \
+  '0 marking_disabled "RETENTION_MARKING_ENABLED" / 0 marking_disabled "PACKAGE_RETENTION_MARKING_APPLY"'
+# Backend's own switch by itself: its worker run directly (not through our step), RETENTION_MARKING_ENABLED unset.
+rc=0
+compose --profile package-retention run --rm --no-deps -T --entrypoint python package-retention-mark-schedule \
+  -m backend.app.services.retention_worker > "${OUT}/4-backend-worker-off.log" 2>&1 || rc=$?
+check "4. Backend's worker run directly with its switch unset: exit 0 (it marks nothing; checked below)" "${rc}" "0"
+rc1=0
+rc2=0
+compose --profile package-retention run --rm --no-deps -T -e RETENTION_MARKING_ENABLED=yes \
+  package-retention-mark-schedule schedule --step mark --once > "${OUT}/4-mark-schedule-backend-yes.log" 2>&1 || rc1=$?
+compose run --rm --no-deps -T -e RETENTION_MARKING_ENABLED=True package-retention-schedule schedule --once \
+  > "${OUT}/4-schedule-backend-True.log" 2>&1 || rc2=$?
+check "4. RETENTION_MARKING_ENABLED=yes or True (Backend would read off / on): both schedules refuse to run" \
+  "${rc1} ${rc2} $(cat "${OUT}/4-mark-schedule-backend-yes.log" "${OUT}/4-schedule-backend-True.log" | grep -c 'RETENTION_MARKING_ENABLED must be exactly true or false.*nothing was run')" \
+  "1 1 2"
 check "4. nothing marked while marking is off: A v3 (due for Backend) still active, no pending row added" \
   "$(admin state A | cut -d' ' -f3) $(pending_rows)" "3=active/0 ${pending_before}"
 rc="$(backend_mark 4)"
-check "4. version 8: Backend's worker marks A v3" "${rc} $(planned mark-4 marked)" "0 A v3"
+check "4. both switches on: Backend's worker marks A v3" "${rc} $(planned mark-4 marked)" "0 A v3"
 admin backdate 21 > "${OUT}/4-mark.log"
 # A Backend without #146: the function is not there (hidden by a rename, its grant kept), and A v3 is due.
 reports_before="$(admin reports)"
@@ -625,7 +653,8 @@ check "6c. G v1's rows: deleted, one attempt each; Backend has exactly 2 new rep
 admin seed8 > "${OUT}/seed8.log"
 rc=0
 compose --profile package-retention run --rm --no-deps -T -e PACKAGE_RETENTION_MARKING_APPLY=true \
-  package-retention-mark-schedule schedule --step mark --once > "${OUT}/6d-mark-schedule.jsonl" 2> "${OUT}/6d-mark-schedule.stderr" || rc=$?
+  -e RETENTION_MARKING_ENABLED=true package-retention-mark-schedule schedule --step mark --once \
+  > "${OUT}/6d-mark-schedule.jsonl" 2> "${OUT}/6d-mark-schedule.stderr" || rc=$?
 check "6d. the marking schedule runs Backend's worker: H v1 marked, H v2 (in_use NULL) skipped" \
   "${rc} $(planned 6d-mark-schedule marked) $(field 6d-mark-schedule schedule_done exit_code) $(
     grep -q "Skipping unverified takedown retention metadata: skill_id=$(skill H) version=2" "${OUT}/6d-mark-schedule.stderr" \
