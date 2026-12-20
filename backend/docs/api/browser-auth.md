@@ -57,3 +57,27 @@ An explicit Authorization header takes precedence over
 browser cookies on shared protected endpoints.
 
 Browser logout does not revoke previously issued JWTs.
+
+## Staging preview origins
+
+Browser registration, login and logout accept the configured
+PUBLIC_BASE_URL origin by default.
+
+Staging deployments may additionally configure
+PREVIEW_ALLOWED_ORIGIN_REGEX to allow trusted preview origins.
+
+Example (placeholder domain only):
+
+    APP_ENV=staging
+    PREVIEW_ALLOWED_ORIGIN_REGEX=^https://pr-[0-9]+-skillforge-web-preview\.trusted-example\.workers\.dev$
+
+Replace the placeholder with the exact trusted deployment domain.
+Never use a wildcard covering unrelated workers.dev accounts.
+
+- Preview matching uses fullmatch.
+- Only HTTPS preview origins are accepted.
+- Missing, duplicate and untrusted origins return 403.
+- Invalid regular expressions prevent staging startup.
+- Production requires PREVIEW_ALLOWED_ORIGIN_REGEX to be empty.
+- Development and test environments do not allow preview origins.
+- Existing cookie, CSRF, OAuth and CORS behavior is unchanged.

@@ -1,3 +1,4 @@
+import re
 from backend.app.core.auth_redirect import safe_return_to
 from backend.app.core.session_dependencies import (
     issue_browser_session,
@@ -292,13 +293,41 @@ def admin_check(
 
 def require_browser_origin(request: Request) -> None:
     expected = settings.PUBLIC_BASE_URL.rstrip("/")
-    origin = request.headers.get("Origin")
+    origins = request.headers.getlist("Origin")
+    origin = origins[0] if len(origins) == 1 else None
 
-    if not expected or origin != expected:
-        raise HTTPException(
-            status_code=403,
-            detail="Invalid request origin",
-        )
+    if expected and origin == expected:
+        return
+
+    if (
+        settings.APP_ENV == "staging"
+        and settings.PREVIEW_ALLOWED_ORIGIN_REGEX
+        and origin
+        and len(origin) <= 512
+        and not any(char.isspace() for char in origin)
+    ):
+        try:
+            parsed = urlsplit(origin)
+            if (
+                parsed.scheme == "https"
+                and parsed.hostname
+                and parsed.username is None
+                and parsed.password is None
+                and parsed.port is None
+                and origin == f"https://{parsed.hostname}"
+                and re.fullmatch(
+                    settings.PREVIEW_ALLOWED_ORIGIN_REGEX,
+                    origin,
+                )
+            ):
+                return
+        except (ValueError, re.error):
+            pass
+
+    raise HTTPException(
+        status_code=403,
+        detail="Invalid request origin",
+    )
 
 
 def browser_auth_response(

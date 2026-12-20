@@ -49,6 +49,11 @@ class Settings:
         "PUBLIC_BASE_URL",
         "http://localhost:3000" if DEBUG else "",
     )
+    # Trusted browser preview origins (staging only).
+    PREVIEW_ALLOWED_ORIGIN_REGEX = os.getenv(
+        "PREVIEW_ALLOWED_ORIGIN_REGEX", ""
+    ).strip()
+
     # Object storage configuration
     PACKAGE_STORAGE_ENABLED = os.getenv(
         "PACKAGE_STORAGE_ENABLED", "false"
