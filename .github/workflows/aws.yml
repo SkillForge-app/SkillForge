@@ -1,0 +1,50 @@
+# Checks the AWS staging code (OPS-04, devops/aws/README.md) when it changes. No AWS credentials and no AWS call:
+# terraform fmt and validate (backend off), shellcheck, and the Python helper's syntax.
+name: aws
+
+on:
+  pull_request:
+    branches: [main, DevOps]
+    paths:
+      - devops/aws/**
+      - .github/workflows/aws.yml
+      - .github/workflows/deploy-staging.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aws-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TF_VERSION: 1.17.3
+      # terraform_1.17.3_linux_amd64.zip, from HashiCorp's signed SHA256SUMS
+      TF_SHA256: c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+      TF_DIR: devops/aws/terraform
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Terraform ${{ env.TF_VERSION }}
+        run: |
+          curl -fsSLo "${RUNNER_TEMP}/tf.zip" "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip"
+          echo "${TF_SHA256}  ${RUNNER_TEMP}/tf.zip" | sha256sum -c -
+          unzip -q -o "${RUNNER_TEMP}/tf.zip" terraform -d "${RUNNER_TEMP}/bin"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+      - name: fmt
+        run: terraform -chdir="${TF_DIR}" fmt -check -recursive -diff
+      - name: validate
+        run: |
+          terraform -chdir="${TF_DIR}" init -backend=false -input=false -lockfile=readonly
+          terraform -chdir="${TF_DIR}" validate
+      - name: shellcheck
+        run: shellcheck devops/aws/*.sh devops/aws/terraform/files/*.sh
+      - name: The host helper compiles
+        run: python3 -m py_compile devops/aws/terraform/files/skillforge-aws.py
