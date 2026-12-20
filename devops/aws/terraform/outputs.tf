@@ -37,6 +37,11 @@ output "deploy_role_arn" {
   value       = data.aws_iam_role.deploy.arn
 }
 
+output "backup_bucket" {
+  description = "The daily backups, under daily/ (README.md, Backups; devops/runbooks/staging-restore.md)"
+  value       = aws_s3_bucket.backup.bucket
+}
+
 output "deploy_document" {
   value = aws_ssm_document.deploy.name
 }

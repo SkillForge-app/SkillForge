@@ -169,8 +169,24 @@ variable "settings" {
   }
 
   validation {
+    condition     = length(setintersection(keys(var.settings), ["SKILLFORGE_PIPELINE", "SKILLFORGE_LLM_BACKEND"])) == 0
+    error_message = "The LLM mode is not a Terraform setting: devops/aws/llm-mode.sh switches it (README.md, \"LLM mode\"), and Terraform only creates its two parameters (ssm.tf)."
+  }
+
+  validation {
     condition     = alltrue([for k in keys(var.settings) : can(regex("^[A-Z][A-Z0-9_]*$", k))])
     error_message = "Setting names are environment variable names (A-Z, 0-9, _)."
+  }
+}
+
+variable "backup_retention_days" {
+  description = "Days each daily backup archive is kept in the backup bucket (backup.tf). A replaced or expired version is kept as many days again."
+  type        = number
+  default     = 14
+
+  validation {
+    condition     = var.backup_retention_days >= 1 && var.backup_retention_days <= 90 && floor(var.backup_retention_days) == var.backup_retention_days
+    error_message = "A whole number of days, from 1 to 90."
   }
 }
 

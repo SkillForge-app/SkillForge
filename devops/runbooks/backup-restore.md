@@ -2,7 +2,9 @@
 
 How to back up the local stack's PostgreSQL (with pgvector) and object storage, how to restore a backup, and
 the restore drill that proves both work. Scripts: `devops/backup/`. Scope: the **local** stack (`compose.yaml`).
-Staging and production backups are still open (see [Open for production](#open-for-production)).
+The AWS staging host runs these same scripts daily and keeps the archives in S3
+([aws/README.md, Backups](../aws/README.md#backups); restore: [staging-restore.md](staging-restore.md)). Production
+backups are still open (see [Open for production](#open-for-production)).
 
 ## What is in a backup
 

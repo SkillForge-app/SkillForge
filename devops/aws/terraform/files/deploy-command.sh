@@ -4,9 +4,11 @@
 #
 #   vX.Y.Z | vX.Y.Z-rc.N   deploy that tag        rollback   deploy.sh rollback        status   deploy.sh status
 #
-# It (1) writes ~skillforge/skillforge/production.env from every parameter under SKILLFORGE_ENV_PATH (mode 600,
-# values never printed), (2) logs the skillforge user in to ECR for this run only, and (3) runs THE TAG'S OWN
-# devops/deploy/deploy.sh as skillforge, pulling the images (SKILLFORGE_DEPLOY_REGISTRY) instead of building them.
+# It (0) has skillforge-backup (which the document installed just before) write the daily backup timer, (1) writes
+# ~skillforge/skillforge/production.env from every parameter under SKILLFORGE_ENV_PATH (mode 600, values never
+# printed; the OpenRouter key only in real LLM mode), (2) logs the skillforge user in to ECR for this run only, and
+# (3) runs THE TAG'S OWN devops/deploy/deploy.sh as skillforge, pulling the images (SKILLFORGE_DEPLOY_REGISTRY)
+# instead of building them.
 # deploy.sh's exit code is this script's, so SSM reports it: 0 deployed, 1 refused, 2 rolled back, 3 needs a person.
 #
 # Never use two opening braces in this file: SSM would substitute them (ssm.tf checks).
@@ -29,6 +31,13 @@ case "${ACTION}" in
 esac
 [ -f /var/lib/skillforge/bootstrap-done ] \
   || die "the host's first boot has not finished: see /var/log/skillforge-user-data.log (Session Manager)"
+
+# ---------------------------------------------------------------- the daily backup timer (README.md, Backups)
+# Not a reason to refuse a deploy: a failure here is printed, and the deploy goes on.
+if [ -n "${SKILLFORGE_BACKUP_BUCKET:-}" ] && [ -x /usr/local/sbin/skillforge-backup ]; then
+  skillforge-backup install "${SKILLFORGE_BACKUP_BUCKET}" \
+    || say "WARNING: the daily backup timer could not be installed (above); there are no scheduled backups"
+fi
 
 HOME_DIR="$(getent passwd "${USER_NAME}" | cut -d: -f6)"
 DIR="${HOME_DIR}/skillforge"
@@ -53,6 +62,14 @@ as_user git -C "${DIR}/repo" fetch --quiet --tags origin || die "git fetch faile
 # Written in full on every run, so a parameter deleted in Parameter Store is gone from the file too.
 (umask 077 && skillforge-aws env "${SKILLFORGE_ENV_PATH}" > "${WORK}/production.env") \
   || die "could not read the parameters under ${SKILLFORGE_ENV_PATH} (README.md, Secrets)"
+# The OpenRouter key reaches the host only in real LLM mode (llm-mode.sh). In fake mode it stays in Parameter Store,
+# and production.env has no key line, so the worker gets no key (deploy.sh sets it empty).
+if ! grep -qx 'SKILLFORGE_PIPELINE=real' "${WORK}/production.env" \
+  && grep -q '^OPENROUTER_API_KEY=' "${WORK}/production.env"; then
+  (umask 077 && grep -v '^OPENROUTER_API_KEY=' "${WORK}/production.env" > "${WORK}/production.env.nokey")
+  mv -f "${WORK}/production.env.nokey" "${WORK}/production.env"
+  say "LLM mode is not real: the OpenRouter key stays in Parameter Store, not in production.env"
+fi
 install -m 600 -o "${USER_NAME}" -g "${USER_NAME}" "${WORK}/production.env" "${DIR}/production.env.new"
 mv -f "${DIR}/production.env.new" "${DIR}/production.env"
 say "production.env: $(wc -l < "${DIR}/production.env") settings from ${SKILLFORGE_ENV_PATH} (values not shown)"
