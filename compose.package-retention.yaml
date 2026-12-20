@@ -11,6 +11,12 @@
 #                                 docker compose -f compose.yaml -f compose.package-retention.yaml run --rm package-retention run [--apply]
 #   package-retention-schedule  the same job once a day at PACKAGE_RETENTION_AT (05:00 UTC): a dry run unless
 #                               PACKAGE_RETENTION_APPLY=true. `unhealthy` after a run that did not exit 0.
+#                               Deleting (either way) also needs PACKAGE_RETENTION_DELETE_APPROVED and a grace of at
+#                               least Backend's TTL + 300 s; without them every --apply run deletes nothing, exit 1.
+#   package-retention-backend-settings
+#                               one-shot, in Backend's image: asks Backend's code for its presigned-link TTL
+#                               (DOWNLOAD_TTL_SECONDS) and writes it to the package-retention-backend-settings volume,
+#                               which every run reads at start. No network, no credential.
 #   package-retention-db-init   one-shot: the job's database role, skillforge_package_retention (SELECT on the columns
 #                               it reads in Backend's tables, no table writes; it keeps Backend's EXECUTE grant on
 #                               report_package_deletion, which package-retention-backend-grant gives, after).
@@ -57,6 +63,13 @@ x-retention-env: &retention-env
   # at most 7 days: anything else and the job deletes nothing and exits 1, and the schedule does not start.
   PACKAGE_RETENTION_PRESIGN_TTL_SECONDS: ${PACKAGE_RETENTION_PRESIGN_TTL_SECONDS:-900}
   PACKAGE_RETENTION_GRACE_MARGIN_SECONDS: ${PACKAGE_RETENTION_GRACE_MARGIN_SECONDS:-300}
+  # Deletion's second key: the id of the shared integration test run that passed (a GitHub Actions run id). Set it
+  # only after those tests pass and the team agrees (README, "Turning deletion on"). Unset (the default): --apply, and
+  # the schedule with PACKAGE_RETENTION_APPLY=true, delete nothing, exit 1 and say why.
+  PACKAGE_RETENTION_DELETE_APPROVED: ${PACKAGE_RETENTION_DELETE_APPROVED:-}
+  # Backend's TTL, as package-retention-backend-settings read it. --apply refuses unless the grace is at least that +
+  # 300 s, and refuses when it is missing or unreadable; a dry run warns.
+  PACKAGE_RETENTION_BACKEND_SETTINGS: /backend-settings/backend-settings.json
 
 x-retention: &retention
   <<: *hardening
@@ -66,6 +79,8 @@ x-retention: &retention
     - package_retention_db_password
     - package_retention_s3_access_key
     - package_retention_s3_secret_key
+  volumes:
+    - package-retention-backend-settings:/backend-settings:ro
   mem_limit: 256m
   memswap_limit: 256m
   cpus: 0.5
@@ -119,6 +134,33 @@ services:
         condition: service_completed_successfully
       package-retention-s3-init:
         condition: service_completed_successfully
+      package-retention-backend-settings:
+        condition: service_completed_successfully
+
+  # Backend's effective presigned-link TTL, as Backend's own code has it (backend.app.services.package_storage
+  # .DOWNLOAD_TTL_SECONDS, what routes/runs.py signs with), asked in a child process as the marking switch is read.
+  # Backend's image (the one migrate builds and the api runs), this repo's script mounted read-only. Exit 0 whether or
+  # not the TTL could be read: the file says which, and each run decides (--apply fails closed, a dry run warns).
+  # Runs again whenever `up` recreates it, e.g. for a new Backend image.
+  package-retention-backend-settings:
+    <<: *hardening
+    profiles: [package-retention]
+    image: skillforge-api:${SKILLFORGE_IMAGE_TAG:-local}
+    pull_policy: never
+    # Root inside the container, only so it can write the fresh volume (owned by root); no capability, no network,
+    # no secret, read-only root filesystem. The file it writes is 0644, read by the job's user 10001.
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["python", "/retention/package_retention.py"]
+    command: ["backend-settings", "--write", "/backend-settings/backend-settings.json"]
+    volumes:
+      - ./devops/package-retention/package_retention.py:/retention/package_retention.py:ro
+      - package-retention-backend-settings:/backend-settings
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    pids_limit: 64
+    restart: "no"
 
   package-retention-db-init:
     <<: *hardening
@@ -182,6 +224,10 @@ services:
     depends_on:
       objectstore-init:
         condition: service_completed_successfully
+
+volumes:
+  # One small JSON file: Backend's TTL (package-retention-backend-settings writes it, the job reads it).
+  package-retention-backend-settings:
 
 secrets:
   package_retention_db_password:

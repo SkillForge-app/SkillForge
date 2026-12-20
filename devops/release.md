@@ -7,8 +7,8 @@ does the rest:
 
 ```
 tag push ─► meta ─► ci ─► staging ─► production
-            check    the full   the whole stack,   waits for approval
-            tag and  CI         built with the     (environment `production`),
+            trust    the full   the whole stack,   waits for approval
+            the tag, CI         built with the     (environment `production`),
             changelog           version's images,  then "deploys" (a no-op until OPS-16)
                                 health + smoke     and publishes the GitHub Release
 ```
@@ -25,8 +25,9 @@ tag push ─► meta ─► ci ─► staging ─► production
 - **Tags are annotated** (`git tag -a`), and they are **never moved or deleted**: the `release-tags-immutable`
   ruleset enforces it (see "Release tags and the `production` rule" below). A bad release is followed by a new one,
   never repaired in place: other people may already have fetched the tag.
-- **Final releases come from `main` only.** The workflow checks that the tagged commit is on `main`. A pre-release
-  may come from any branch, for testing a change before it reaches `main`.
+- **Every release comes from `main`, pre-releases too.** The workflow checks that the tagged commit is reachable from
+  `main` before anything from the tag runs ([Tag trust](#tag-trust)). Until 21 Dec 2026 a pre-release could come from
+  any branch; that ended with the review of #162.
 - **Who tags:** the DevOps lead. Only org owners can create `v*` tags (the `release-tags-create` ruleset). The
   backup approves `production` when the lead is away ([secrets.md](secrets.md#github-environments)) but asks the
   lead to tag.
@@ -64,13 +65,14 @@ release → Run workflow**, choosing the tag under "Use workflow from". It refus
 
 | Job | What it does | Fails when |
 |---|---|---|
-| `meta` | Reads the version from the tag; for a final release, checks the commit is on `main`; checks the pinned sources (`release/sources.sh`) and runs `changelog.py check` | The tag isn't `vX.Y.Z` / `vX.Y.Z-rc.N`, a final release isn't on `main`, a source isn't pinned to a full SHA, or the changelog is missing or stale |
+| `meta` | Checks the tag is trusted with **main's** `release/verify_tag.py` ([Tag trust](#tag-trust)); reads the version from the tag; checks the pinned sources (`release/sources.sh`) and runs `changelog.py check` | The tag isn't annotated, isn't on `main`, has a signature GitHub doesn't verify, or no active ruleset restricts creating it to org owners (or `RULESET_READ_TOKEN` is missing); the tag isn't `vX.Y.Z` / `vX.Y.Z-rc.N`; a source isn't pinned to a full SHA; or the changelog is missing or stale |
 | `ci` | The whole CI (`ci.yml`, called as a reusable workflow) on the tagged commit: every department's tests, `repo-checks` and `secret-scan` | Any CI job fails |
 | `staging` | Environment `staging`. Starts the **full stack** on the runner with `devops/demo/demo.sh` in fake LLM mode: postgres, redis, migrate, api, model-init, worker and web, plus the seed and health table. Images are tagged with the version (`skillforge-api:0.1.0-rc.1`, …). Then `devops/release/smoke.sh` runs | A service isn't healthy, an image doesn't carry the version, or the smoke test fails |
 | `production` | Environment `production`: **waits for a reviewer's approval** in the GitHub UI. Then the deploy step, a documented no-op until OPS-16, and the **GitHub Release** with the changelog section as notes (marked pre-release for an rc) | The approval is rejected, or the release can't be published |
 
-The workflow holds no secret. The LLM runs in fake mode, so a release never spends money, and `GITHUB_TOKEN` can
-write only in the `production` job, after the approval, to publish the GitHub Release.
+The workflow's one secret is `RULESET_READ_TOKEN` (read-only, [Tag trust](#tag-trust)), given to `meta`'s trust step
+only. The LLM runs in fake mode, so a release never spends money, and `GITHUB_TOKEN` can write only in the
+`production` job, after the approval, to publish the GitHub Release.
 
 ### Staging is the stack on the runner
 
@@ -139,8 +141,8 @@ Once a folder is on `main`, it comes from the tag itself and its line is ignored
 
 ### When something fails
 
-- **`meta` fails:** the message says why: the tag's form, a final release not on `main`, or the changelog. Never
-  move the tag. Fix the cause, then tag the next rc (or the next patch).
+- **`meta` fails:** the message says why: the tag's trust (not annotated, not on `main`, a bad signature, the
+  ruleset, the token), the tag's form, or the changelog. Never move the tag. Fix the cause, then tag the next rc (or the next patch).
 - **`ci` or `staging` fails:** read the job log (the `staging` job prints the stack's logs on failure). For a
   flaky step, use **Re-run failed jobs**. Otherwise fix it and tag the next rc.
 - **Rejected at `production`:** nothing was deployed or published. Tag the next rc after the fix.
@@ -179,7 +181,54 @@ A run started by a tag runs on `refs/tags/v…`, which is not a branch. `product
 | `production` deployment refs: the branch `main` and the tag pattern `v*` | A release tag's run can reach the approval. A required reviewer still has to approve every deployment |
 | Ruleset `release-tags-create` (`ruleset-release-tags-create.json`) | Only org owners can create a `v*` tag |
 | Ruleset `release-tags-immutable` (`ruleset-release-tags-immutable.json`) | Nobody, owners included, can move or delete a `v*` tag. To remove one anyway, the lead disables this ruleset on purpose, then enables it again |
-| `meta` in `release.yml` | A final release (`vX.Y.Z`) must be on `main`. A pre-release may come from any branch |
+| `meta` in `release.yml` | Every tag must pass [Tag trust](#tag-trust) before anything from it runs |
 
 When OPS-16 makes `production` a real deployment, decide whether pre-releases should still deploy there or stop at
 `staging`.
+
+## Tag trust
+
+A tag push runs whatever the tag points at. Before anything from a tag runs, `release.yml` (`meta`) and
+`deploy-staging.yml` (`gate`) run `devops/release/verify_tag.py`, always **main's** copy: `deploy-staging` runs from
+`main`, and `release.yml` takes the file from `origin/main`, never from the tag. It fetches the tag and `main` from
+GitHub itself, into a throwaway repository, and stops the run at the first check that fails:
+
+| Check | Why |
+|---|---|
+| The tag is **annotated**, named as its ref, and points straight at a commit | Releases are annotated (`git tag -a`). A lightweight tag is a bare ref, with no tagger and nothing to sign |
+| Its commit is **reachable from `main`** | Everything released went through `main`'s pull request review, code owners and CI |
+| If it is **signed** (PGP, SSH or X.509), GitHub says the signature is **verified** | A signature that doesn't verify is worse than none. An unsigned tag passes (below) |
+| An **active tag ruleset** covers `refs/tags/<tag>`, has the `creation` rule, and lets **only organization owners** bypass it (`release-tags-create`) | Then only an org owner can have created the tag. Read through the API on every run, so a ruleset switched off or widened stops releases instead of being trusted from memory |
+
+`deploy` (OPS-07) is covered too: it deploys a tag only after the release workflow's `staging` job of that tag
+passed, and `staging` needs `meta`. `deploy-staging`'s `staging` job also checks that the tag it builds is the very
+tag object `gate` verified.
+
+**`RULESET_READ_TOKEN`:** GitHub shows a ruleset's bypass list only to a token that can administer the repository; the
+workflow's own `GITHUB_TOKEN` sees the ruleset without it. So the ruleset check needs a repository secret
+`RULESET_READ_TOKEN`: a fine-grained personal access token of an org owner, resource owner `SkillForge-app`, only the
+`SkillForge` repository, **Repository permissions → Administration: Read-only** and nothing else (Metadata: read-only
+comes with it), expiring within a year. Without it, or with a token that can't see the bypass list, every release
+and every staging deploy of a tag stops in `meta` / `gate` and says why. Never assumed. Rotate it before it expires:
+
+```bash
+gh secret set RULESET_READ_TOKEN --repo SkillForge-app/SkillForge   # paste the token; it is never echoed
+```
+
+**Why signing is not required yet:** on 21 Dec 2026 the only org owner (the DevOps lead) had no GPG or SSH signing
+key registered on GitHub, and `v0.1.0-rc.1` is unsigned. Requiring signatures today would stop every release.
+GitHub's rulesets can't require a signed tag object either (their signature rule is about commits), so the requirement
+would live only in `verify_tag.py`. Until then, who can create a `v*` tag is limited by `release-tags-create` (checked
+on every run) and nobody can move one (`release-tags-immutable`). What signing would add is protection against a
+stolen owner session or token: whoever pushes a tag would also need the owner's key. To require it: every owner who
+tags registers a signing key on GitHub and signs with `git tag -s`, then a PR to `main` makes an unsigned tag fail in
+`verify_tag.py` (`signature()`).
+
+**Limits:** a tag's own `release.yml` is what GitHub runs for that tag. Main's checks protect tags on commits whose
+`release.yml` already has the trust step, which is every commit on `main` after this change reached it. Until it does,
+`meta` fails for every tag ("main has no devops/release/verify_tag.py yet"). `deploy-staging` has no such gap: it runs
+from `main`.
+
+```bash
+python3 -m unittest discover -s devops/release -p 'test_*.py'   # the checks' tests (CI runs these)
+```

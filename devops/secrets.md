@@ -45,6 +45,7 @@ PRs from forks never get secrets.
 | `JWT_SECRET_KEY` | Signs the API's access tokens (at least 32 bytes) | `backend/app/core/config.py`, `security.py` (the `Backend` branch) | Backend's own setup | Not wired yet | Environment secret | Backend |
 | `SESSION_SECRET_KEY` | Signs the OAuth login session | `backend/app/core/config.py`, `routes/auth.py` | Backend's own setup | Not wired yet | Environment secret | Backend |
 | `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET` | The OAuth apps' secrets. Their `..._CLIENT_ID`s are not secret: environment **variables** | `backend/app/core/config.py`, `oauth.py` | Backend's own setup | Not wired yet | Environment secret (the ids: environment variable) | Backend |
+| `RULESET_READ_TOKEN` | A fine-grained token of an org owner: `SkillForge` repository only, **Administration: read-only**, nothing else. Lets the release tag check see the `release-tags-create` ruleset's bypass list | `devops/release/verify_tag.py`, from `release.yml` (`meta`) and `deploy-staging.yml` (`gate`), in that one step | Not used | Not used | **Repository** secret (both jobs that read it have no environment) | DevOps ([release.md](release.md#tag-trust)) |
 | GitHub tokens (`gh` login, personal access tokens) | A person's access to GitHub | `gh`, `git` | The person's keyring | The codespace's own token | Not used: Actions uses `github.token` | That person |
 
 **Backend's secrets are not wired into the stack yet:** `compose.yaml`'s `api` service passes only
@@ -105,6 +106,13 @@ Nobody adds a secret value through the CLI or a script: the forms below take it 
 | `ONCALL_TELEGRAM_CHAT_ID` | Same page, same repository access | As above |
 
 A codespace gets new or changed secrets only when it starts: restart it after adding one.
+
+**Before the next release tag or staging deploy of a tag:** `RULESET_READ_TOKEN`, a repository secret (repository →
+**Settings** → **Secrets and variables** → **Actions** → **New repository secret**). Make the token first: your profile
+picture → **Settings** → **Developer settings** → **Fine-grained tokens** → **Generate new token**; resource owner
+`SkillForge-app`, **Only select repositories:** `SkillForge`, **Repository permissions → Administration: Read-only**,
+nothing else, an expiry within a year. Without it, `meta` and `gate` stop every tag and say why
+([release.md](release.md#tag-trust)).
 
 **With the first deploy job (OPS-16), not before** (a secret nothing reads is one more copy to rotate). For each
 environment: repository → **Settings** → **Environments** → `staging` or `production` → **Environment secrets** →
