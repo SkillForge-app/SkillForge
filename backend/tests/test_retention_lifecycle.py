@@ -243,3 +243,77 @@ def test_taken_down_skill_does_not_block_normal_retention():
         package.deletion_status == "active"
         for package in packages
     )
+
+@pytest.mark.parametrize(
+    "successful,in_use,eligible",
+    [
+        (True, False, True),
+        (True, True, False),
+        (False, False, False),
+        (False, True, False),
+        (None, False, False),
+        (True, None, False),
+        (None, None, False),
+    ],
+)
+def test_takedown_requires_verified_metadata(
+    successful, in_use, eligible, monkeypatch
+):
+    versions, packages = make_records()
+    versions = versions[:1]
+    packages = packages[:1]
+
+    versions[0].retention_successful = successful
+    versions[0].retention_in_use = in_use
+
+    skill = SimpleNamespace(
+        id=versions[0].skill_id,
+        retention_hold=False,
+        taken_down_at=datetime.now(timezone.utc) - timedelta(days=31),
+    )
+
+    # Isolate metadata validation from the temporary appeal safeguard.
+    monkeypatch.setattr(
+        "backend.app.services.retention_lifecycle.takedown_retention_eligible",
+        lambda *args, **kwargs: True,
+    )
+
+    db = Mock()
+    db.scalars.side_effect = [[skill], versions, packages]
+
+    result = mark_pending_deletion(db)
+
+    if eligible:
+        assert result == [packages[0].storage_key]
+        assert packages[0].deletion_status == "pending_deletion"
+        assert packages[0].pending_deletion_at is not None
+    else:
+        assert result == []
+        assert packages[0].deletion_status == "active"
+        assert packages[0].pending_deletion_at is None
+
+    db.commit.assert_not_called()
+
+
+@pytest.mark.parametrize("days", [30, 31, 90])
+def test_cleared_hold_does_not_verify_appeal_clearance(days):
+    versions, packages = make_records()
+
+    skill = SimpleNamespace(
+        id=versions[0].skill_id,
+        retention_hold=False,
+        taken_down_at=datetime.now(timezone.utc) - timedelta(days=days),
+    )
+
+    db = Mock()
+    db.scalars.side_effect = [[skill], versions, packages]
+
+    assert mark_pending_deletion(db) == []
+
+    assert all(
+        package.deletion_status == "active"
+        and package.pending_deletion_at is None
+        for package in packages
+    )
+
+    db.commit.assert_not_called()

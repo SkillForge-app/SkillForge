@@ -390,24 +390,13 @@ def test_database_taken_down_protection(db, days, hold):
     db.flush()
 
     marked = mark_pending_deletion(db)
-    eligible = days >= 30 and not hold
-
-    if eligible:
-        assert marked == sorted(
-            package.storage_key for package in packages
-        )
-        assert all(
-            package.deletion_status == "pending_deletion"
-            and package.pending_deletion_at is not None
-            for package in packages
-        )
-    else:
-        assert marked == []
-        assert all(
-            package.deletion_status == "active"
-            and package.pending_deletion_at is None
-            for package in packages
-        )
+    # Appeal clearance is not verified by the absence of a hold.
+    assert marked == []
+    assert all(
+        package.deletion_status == "active"
+        and package.pending_deletion_at is None
+        for package in packages
+    )
 
 
 
@@ -489,7 +478,13 @@ def test_database_retention_hold_admin_required(db):
 
 
 
-def test_database_takedown_missing_metadata(db, caplog):
+def test_database_takedown_missing_metadata(db, caplog, monkeypatch):
+    # Isolate metadata validation from the appeal safeguard.
+    monkeypatch.setattr(
+        "backend.app.services.retention_lifecycle.takedown_retention_eligible",
+        lambda *args, **kwargs: True,
+    )
+
     packages = create_packages(db)
 
     version = db.get(
@@ -536,4 +531,4 @@ def test_database_takedown_missing_metadata(db, caplog):
         for package in packages[1:]
     )
 
-    assert "Skipping unverified takedown retention metadata" in caplog.text
+    assert "Skipping ineligible or unverified takedown retention metadata" in caplog.text
