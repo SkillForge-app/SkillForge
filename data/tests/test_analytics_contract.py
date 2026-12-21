@@ -101,6 +101,12 @@ WRONG = {
     "failure code with two dots": ("skill_request_failed", lambda e: e["properties"].update(failure_code="blocked.a.b")),
     "failure code starting with a dot": ("skill_request_failed", lambda e: e["properties"].update(failure_code=".blocked")),
     "failure code with a category that is too long": ("skill_request_failed", lambda e: e["properties"].update(failure_code="blocked." + "a" * 65)),
+    "cost with a failure code other than budget_exceeded": ("skill_request_failed", lambda e: e["properties"].update(failure_code="worker_timeout")),
+    "cost with a blocked.<category> failure code": ("skill_request_failed", lambda e: e["properties"].update(failure_code="blocked.policy")),
+    "failed event from a third producer": ("skill_request_failed", lambda e: e.update(producer="frontend", source="api")),
+    "failed event from the data producer": ("skill_request_failed", lambda e: e.update(producer="data", source="worker")),
+    "failed event from backend with source worker": ("skill_request_failed", lambda e: e.update(producer="backend", source="worker")),
+    "failed event from worker with source api": ("skill_request_failed", lambda e: e.update(producer="worker", source="api")),
     "domain empty": ("skill_request_started", lambda e: e["properties"].update(domain="")),
     "domain only spaces": ("skill_request_started", lambda e: e["properties"].update(domain="   ")),
 }
@@ -138,7 +144,7 @@ KNOWN_CODES = [
 @pytest.mark.parametrize("code", [*KNOWN_CODES, "a_code_nobody_has_sent_yet"])
 def test_every_known_failure_code_and_any_other_code_of_the_pattern_is_accepted(code):
     """The list is open (the worker's and the compile's codes are Backend's): the pattern is what is checked, not a list."""
-    assert not refused("skill_request_failed", a("skill_request_failed", lambda e: e["properties"].update(failure_code=code))), code
+    assert not refused("skill_request_failed", failed("worker", "worker", failure_code=code)), code
 
 
 def test_the_known_codes_are_listed_once_and_all_of_them_are_in_the_proposal():
@@ -146,3 +152,34 @@ def test_the_known_codes_are_listed_once_and_all_of_them_are_in_the_proposal():
     text = (CONTRACTS.parents[2] / "docs" / "proposals" / "de-12-analytics-events.md").read_text(encoding="utf-8")
     missing = [code for code in KNOWN_CODES if f"`{code}`" not in text]
     assert missing == [], f"codes of the test that the proposal does not name: {missing}"
+
+
+def failed(producer, source, **properties):
+    base = {"request_id": ID, "platforms": ["codex"], "failure_code": "budget_exceeded"}
+    return event("skill_request_failed", producer, source, {**base, **properties})
+
+
+@pytest.mark.parametrize("producer, source", [("worker", "worker"), ("backend", "api")])
+def test_a_failed_event_with_cost_and_budget_exceeded_is_accepted_from_the_worker_and_from_backend_before_the_worker(producer, source):
+    assert not refused("skill_request_failed", failed(producer, source, cost_usd="0.500000"))
+
+
+@pytest.mark.parametrize("code", ["invalid_request", "worker_timeout", "blocked.policy", "budget_exceeded_x"])
+def test_cost_usd_is_allowed_on_a_failed_event_only_for_budget_exceeded(code):
+    assert refused("skill_request_failed", failed("worker", "worker", failure_code=code, cost_usd="0.1"))
+    assert not refused("skill_request_failed", failed("worker", "worker", failure_code=code))
+
+
+@pytest.mark.parametrize("producer, source", [("backend", "api"), ("worker", "worker")])
+def test_a_failure_before_the_worker_without_cost_is_accepted_for_any_code(producer, source):
+    assert not refused("skill_request_failed", failed(producer, source, failure_code="invalid_request"))
+
+
+@pytest.mark.parametrize("producer, source", [("frontend", "api"), ("data", "worker"), ("data", "api"), ("backend", "worker"), ("worker", "api")])
+def test_a_third_producer_or_a_wrong_pair_is_refused_on_a_failed_event(producer, source):
+    assert refused("skill_request_failed", failed(producer, source))
+
+
+def test_the_other_request_events_keep_their_own_producer():
+    assert refused("skill_request_completed", a("skill_request_completed", lambda e: e.update(producer="backend", source="api")))
+    assert refused("skill_request_started", a("skill_request_started", lambda e: e.update(producer="worker", source="worker")))

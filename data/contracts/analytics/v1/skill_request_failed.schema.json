@@ -21,11 +21,16 @@
     },
     "producer": {
       "enum": [
-        "worker"
-      ]
+        "worker",
+        "backend"
+      ],
+      "description": "worker: the usual case. backend (with source api): a failure before the worker starts, for example budget_exceeded or invalid_request (Backend, 21 December)."
     },
     "source": {
-      "const": "worker"
+      "enum": [
+        "worker",
+        "api"
+      ]
     },
     "actor_key": {
       "type": [
@@ -89,5 +94,70 @@
     "source",
     "properties"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "producer": {
+            "const": "worker"
+          }
+        },
+        "required": [
+          "producer"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "worker"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "producer": {
+            "const": "backend"
+          }
+        },
+        "required": [
+          "producer"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "api"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "properties": {
+            "required": [
+              "cost_usd"
+            ]
+          }
+        },
+        "required": [
+          "properties"
+        ]
+      },
+      "then": {
+        "properties": {
+          "properties": {
+            "properties": {
+              "failure_code": {
+                "const": "budget_exceeded"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }
