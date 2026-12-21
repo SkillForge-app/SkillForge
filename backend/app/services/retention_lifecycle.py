@@ -71,7 +71,8 @@ def mark_pending_deletion(db: Session) -> list[str]:
         skill.id for skill in skills
         if takedown_retention_eligible(
             skill.taken_down_at,
-            appeal_open=skill.retention_hold,
+            # A cleared administrative hold does not verify appeal clearance.
+            appeal_open=True if skill.retention_hold else None,
             now=now,
         )
     }
@@ -155,11 +156,11 @@ def mark_pending_deletion(db: Session) -> list[str]:
 
         if (
             item is None
-            or item.successful is None
-            or item.in_use is None
+            or item.successful is not True
+            or item.in_use is not False
         ):
             logger.warning(
-                "Skipping unverified takedown retention metadata: "
+                "Skipping ineligible or unverified takedown retention metadata: "
                 "skill_id=%s version=%s",
                 record.skill_id,
                 record.version,
