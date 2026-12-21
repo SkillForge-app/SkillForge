@@ -839,3 +839,35 @@ def test_a_calibration_on_labels_that_are_not_all_human_is_never_evidence(proble
         assert result["status"] == "evidence_pending"
         assert {"code": "calibration_not_passed"} in result["reasons"]
         assert result["evidence_ready"] is False
+
+
+def test_the_e22_comparison_artifact_is_what_compare_gives_on_its_tracked_inputs() -> None:
+    """AI-23's recorded decision (registry data_files): the current code, on the two E22
+    reports, their tracked runs and E21's calibration report, gives exactly the artifact
+    (except provenance), and the artifact is valid against the current schema."""
+    reports = Path(__file__).resolve().parents[2] / "evaluation" / "harness" / "reports"
+
+    def read(name: str) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads((reports / name).read_text(encoding="utf-8"))
+        return data
+
+    def results(run: str) -> dict[str, Any]:
+        lines = (reports / "runs" / run / "predictions.jsonl").read_text(encoding="utf-8")
+        return load_prompt_results(lines.splitlines())
+
+    artifact = read("optimizer-comparison-review-nda-2026-12-19.json")
+    got = compare_reports(
+        read("harness-review-nda-ai23-baseline-2026-12-19.json"),
+        read("harness-review-nda-ai23-candidate-2026-12-19.json"),
+        calibration=read("calibration-review-nda-2026-12-19.json"),
+        baseline_results=results("20261219T134628Z-ai23-baseline"),
+        candidate_results=results("20261219T134839Z-ai23-candidate"),
+    )
+
+    assert got == {key: value for key, value in artifact.items() if key != "provenance"}
+    assert got["status"] == "candidate_eligible" and got["reasons"] == []
+    schema_path = reports.parent / "report.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER).validate(
+        artifact
+    )

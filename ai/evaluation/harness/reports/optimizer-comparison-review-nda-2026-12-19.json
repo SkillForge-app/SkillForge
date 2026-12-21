@@ -4,6 +4,10 @@
   "reasons": [],
   "evidence_ready": true,
   "criteria": {
+    "minimum_with_skill_pass_rate": 0.5,
+    "candidate_with_skill_pass_rate": 0.6607142857142857,
+    "minimum_skill_uplift": 0.1,
+    "candidate_skill_uplift": 0.3214285714285714,
     "minimum_skill_effect_delta": 0.04,
     "skill_effect_delta": 0.14285714285714285,
     "passed": true,
@@ -13,6 +17,8 @@
         "baseline_passed_prompts": 8,
         "candidate_passed_prompts": 8,
         "delta_passed_prompts": 0,
+        "candidate_pass_rate": 1.0,
+        "candidate_meets_100_percent": true,
         "non_regressed": true
       },
       {
@@ -20,6 +26,8 @@
         "baseline_passed_prompts": 8,
         "candidate_passed_prompts": 8,
         "delta_passed_prompts": 0,
+        "candidate_pass_rate": 1.0,
+        "candidate_meets_100_percent": true,
         "non_regressed": true
       }
     ]
@@ -75,7 +83,7 @@
   "interpretation": "The candidate passed the measured criteria and evidence gates.",
   "provenance": {
     "code": {
-      "code_commit": "5f346aefc43c3df5dca58d5f091022eaa448b1a7",
+      "code_commit": "21540c0c1aa5a56346ae628dfc11bb3eaa12b889",
       "working_tree_dirty": false
     },
     "baseline_report": {
@@ -88,7 +96,15 @@
     },
     "calibration_report": {
       "name": "calibration-review-nda-2026-12-19.json",
-      "sha256": "f89955d378edd3eefd3a5010c79221a2674f8a9753e95047b176da4bde38dfbf"
+      "sha256": "e2508dd1af93acca31a3e65899aff11c182c4515c398fc3c2bbcbff515b333be"
+    },
+    "baseline_results": {
+      "name": "predictions.jsonl",
+      "sha256": "fa0d39ff55394bf2c3892f697d2f7bff6d9eb1cc89a434ace1b086478e771d4a"
+    },
+    "candidate_results": {
+      "name": "predictions.jsonl",
+      "sha256": "e80b808ee6677686fb8e1ae3b023cc744f1a36867b2a821130811005b2018bca"
     }
   }
 }
