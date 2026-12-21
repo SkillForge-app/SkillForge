@@ -245,6 +245,9 @@ def test_worker_completes_run_and_saves_artifacts(worker_setup):
 def test_worker_selects_litellm_for_live_run(worker_setup, monkeypatch):
     worker, db, run, run_id, gateway_resets = worker_setup
     run.live = True
+    monkeypatch.setattr(
+        worker.settings, "EVALUATION_LIVE_ENABLED", True
+    )
     monkeypatch.setenv("TEST_AI_BACKEND", "fake")
 
     worker.run_benchmark_job(str(run_id))
@@ -746,3 +749,37 @@ def test_be14_exhausted_budget_prevents_all_preparation(
     benchmark.assert_not_called()
 
     assert not (tmp_path / "benchmark_runs").exists()
+
+
+def test_be22_worker_rejects_disabled_live_run(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    run.live = True
+
+    monkeypatch.setattr(
+        worker.settings, "EVALUATION_LIVE_ENABLED", False
+    )
+
+    benchmark = Mock()
+    loader = Mock()
+
+    monkeypatch.setattr(worker, "run_benchmark", benchmark)
+    monkeypatch.setattr(worker, "load_skill", loader)
+    monkeypatch.setenv("TEST_AI_BACKEND", "fake")
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    assert run.completed_at is not None
+    assert run.started_at is None
+    assert db.closed
+
+    benchmark.assert_not_called()
+    loader.assert_not_called()
+
+    assert gateway_resets == []
+    assert os.environ["TEST_AI_BACKEND"] == "fake"
