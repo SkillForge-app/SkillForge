@@ -1,9 +1,19 @@
-"""Compare two AI-16 benchmark reports for one skill on the same benchmark."""
+"""Compare two AI-16 benchmark reports for one skill on the same benchmark.
 
+Neither gate trusts a report's declared rates: both recompute every rate from the per-prompt
+rubric results (metrics.rubric_items_by_prompt, or the run's predictions file for a report made
+before it existed) and refuse a report whose declared rates or counts disagree with them by more
+than RATE_TOLERANCE."""
+
+import json
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
+ARMS = ("with_skill", "without_skill")
+# How far a declared rate may be from the one recomputed from the per-prompt results: float
+# noise only; any real disagreement is a whole rubric decision (>= 1/112 for review-nda).
+RATE_TOLERANCE = 1e-9
 MINIMUM_SKILL_EFFECT_DELTA = 0.04
 MINIMUM_WITH_SKILL_PASS_RATE = 0.50
 MINIMUM_SKILL_UPLIFT = 0.10
@@ -91,6 +101,186 @@ def _critical_outcomes(
     return normalized
 
 
+PromptResults = dict[str, dict[str, dict[str, bool]]]
+
+
+def load_prompt_results(lines: Iterable[str]) -> PromptResults:
+    """Every rubric decision per prompt and arm from a benchmark run's predictions.jsonl
+    (record_type "prediction"), or from its tracked id-only copy (evaluation.reproduce.track:
+    id "harness_<skill>:<prompt id>", predicted "<arm>_passed"/"<arm>_failed" rubric ids).
+    Reads the judge's decisions only, never an answer or a rationale. A failed prompt has no
+    results; the report's prompt ids then differ and the gates refuse it."""
+    results: PromptResults = {}
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ReportComparisonError(f"results line {number} is not JSON") from exc
+        if not isinstance(row, Mapping):
+            raise ReportComparisonError(f"results line {number} is not a JSON object")
+        arms: dict[str, dict[str, bool]] = {}
+        if row.get("record_type") == "prediction":
+            prompt_id = row.get("prompt_id")
+            if row.get("status") != "completed":
+                continue
+            recorded = row.get("arms")
+            for arm in ARMS:
+                scores = (
+                    recorded.get(arm, {}).get("scores") if isinstance(recorded, Mapping) else None
+                )
+                if not isinstance(scores, list) or not all(
+                    isinstance(score, Mapping)
+                    and isinstance(score.get("rubric_id"), str)
+                    and isinstance(score.get("passed"), bool)
+                    for score in scores
+                ):
+                    raise ReportComparisonError(f"results line {number}: invalid {arm} scores")
+                arms[arm] = {score["rubric_id"]: score["passed"] for score in scores}
+                if len(arms[arm]) != len(scores):
+                    raise ReportComparisonError(f"results line {number}: repeated rubric id")
+        elif isinstance(row.get("id"), str) and isinstance(row.get("predicted"), Mapping):
+            prompt_id = row["id"].split(":", 1)[1] if ":" in row["id"] else None
+            predicted = row["predicted"]
+            if all(predicted.get(f"{arm}_passed") is None for arm in ARMS):
+                continue
+            for arm in ARMS:
+                passed, failed = predicted.get(f"{arm}_passed"), predicted.get(f"{arm}_failed")
+                if (
+                    not isinstance(passed, list)
+                    or not isinstance(failed, list)
+                    or not all(isinstance(rubric_id, str) for rubric_id in passed + failed)
+                    or len(set(passed + failed)) != len(passed + failed)
+                ):
+                    raise ReportComparisonError(f"results line {number}: invalid {arm} ids")
+                arms[arm] = {rubric_id: rubric_id in passed for rubric_id in passed + failed}
+        else:
+            raise ReportComparisonError(f"results line {number} is not a benchmark prediction")
+        if not isinstance(prompt_id, str) or not prompt_id:
+            raise ReportComparisonError(f"results line {number} has no prompt id")
+        if prompt_id in results:
+            raise ReportComparisonError(f"results repeat prompt {prompt_id}")
+        results[prompt_id] = arms
+    return results
+
+
+def _prompt_results(
+    report: Mapping[str, Any], label: str, supplied: Mapping[str, Any] | None
+) -> PromptResults:
+    metrics = report.get("metrics")
+    embedded = metrics.get("rubric_items_by_prompt") if isinstance(metrics, Mapping) else None
+    if supplied is not None and embedded is not None and supplied != embedded:
+        raise ReportComparisonError(
+            f"{label} results file differs from the report's metrics.rubric_items_by_prompt"
+        )
+    results = supplied if supplied is not None else embedded
+    if results is None:
+        raise ReportComparisonError(
+            f"{label} report has no per-prompt rubric results (metrics.rubric_items_by_prompt); "
+            "give the run's predictions file"
+        )
+    if not isinstance(results, Mapping):
+        raise ReportComparisonError(f"{label} per-prompt rubric results must be an object")
+    prompt_ids = report.get("prompt_ids")
+    if not isinstance(prompt_ids, list) or set(results) != set(prompt_ids):
+        raise ReportComparisonError(
+            f"{label} per-prompt rubric results must cover exactly the report's prompt ids"
+        )
+    normalized: PromptResults = {}
+    rubric_ids: set[str] | None = None
+    for prompt_id in prompt_ids:
+        arms = results[prompt_id]
+        if not isinstance(arms, Mapping) or set(arms) != set(ARMS):
+            raise ReportComparisonError(f"{label} results are missing an arm for {prompt_id}")
+        normalized[prompt_id] = {}
+        for arm in ARMS:
+            scores = arms[arm]
+            if (
+                not isinstance(scores, Mapping)
+                or not scores
+                or any(not isinstance(rubric_id, str) or not rubric_id for rubric_id in scores)
+                or any(not isinstance(passed, bool) for passed in scores.values())
+            ):
+                raise ReportComparisonError(f"{label} results are invalid for {prompt_id}/{arm}")
+            if rubric_ids is None:
+                rubric_ids = set(scores)
+            elif set(scores) != rubric_ids:
+                raise ReportComparisonError(f"{label} rubric ids differ for {prompt_id}/{arm}")
+            normalized[prompt_id][arm] = dict(scores)
+    return normalized
+
+
+def _recomputed_rates(
+    report: Mapping[str, Any],
+    label: str,
+    critical: Mapping[str, Mapping[str, Mapping[str, bool]]],
+    supplied: Mapping[str, Any] | None,
+) -> tuple[dict[str, dict[str, float]], frozenset[str]]:
+    """Each arm's pass_rate and critical_pass_rate from the per-prompt results, checked against
+    what the report declares (rates within RATE_TOLERANCE, counts exactly). Also the rubric ids."""
+    results = _prompt_results(report, label, supplied)
+    rubric_ids = frozenset(next(iter(results.values()))["with_skill"])
+    critical_ids = set(next(iter(critical.values()))["with_skill"])
+    if not critical_ids <= rubric_ids:
+        raise ReportComparisonError(f"{label} critical rubric ids are not in its rubric results")
+    for prompt_id, arms in critical.items():
+        for arm, scores in arms.items():
+            if any(
+                results[prompt_id][arm][rubric_id] != passed for rubric_id, passed in scores.items()
+            ):
+                raise ReportComparisonError(
+                    f"{label} critical_items_by_prompt disagrees with the per-prompt results "
+                    f"for {prompt_id}/{arm}"
+                )
+    rates: dict[str, dict[str, float]] = {}
+    for arm in ARMS:
+        items = len(results) * len(rubric_ids)
+        passed = sum(sum(results[prompt_id][arm].values()) for prompt_id in results)
+        critical_items = len(results) * len(critical_ids)
+        critical_passed = sum(
+            results[prompt_id][arm][rubric_id]
+            for prompt_id in results
+            for rubric_id in critical_ids
+        )
+        computed = {
+            "pass_rate": passed / items,
+            "critical_pass_rate": critical_passed / critical_items,
+        }
+        for metric, value in computed.items():
+            declared = _rate(report, arm, metric)
+            if abs(declared - value) > RATE_TOLERANCE:
+                raise ReportComparisonError(
+                    f"{label} metrics.{arm}.{metric} ({declared!r}) does not match the "
+                    f"per-prompt results ({value!r})"
+                )
+        counts = {
+            "rubric_items": items,
+            "passed": passed,
+            "critical_items": critical_items,
+            "critical_passed": critical_passed,
+        }
+        declared_arm = report["metrics"][arm]
+        for name, value in counts.items():
+            if name in declared_arm and declared_arm[name] != value:
+                raise ReportComparisonError(
+                    f"{label} metrics.{arm}.{name} ({declared_arm[name]!r}) does not match the "
+                    f"per-prompt results ({value})"
+                )
+        rates[arm] = computed
+    uplift = rates["with_skill"]["pass_rate"] - rates["without_skill"]["pass_rate"]
+    declared_uplift = report["metrics"].get("uplift")
+    if declared_uplift is not None and (
+        isinstance(declared_uplift, bool)
+        or not isinstance(declared_uplift, (int, float))
+        or abs(declared_uplift - uplift) > RATE_TOLERANCE
+    ):
+        raise ReportComparisonError(
+            f"{label} metrics.uplift ({declared_uplift!r}) does not match the per-prompt results"
+        )
+    return rates, rubric_ids
+
+
 def _evidence_reasons(
     baseline: Mapping[str, Any],
     candidate: Mapping[str, Any],
@@ -104,7 +294,17 @@ def _evidence_reasons(
     if calibration is None:
         reasons.append({"code": "calibration_missing"})
         return reasons
-    if calibration.get("report_type") != "calibration" or calibration.get("status") != "passed":
+    labels = calibration.get("labels_provenance")
+    if (
+        calibration.get("report_type") != "calibration"
+        or calibration.get("status") != "passed"
+        # only a calibration on labels that are all human counts (a hybrid label set's status
+        # is hybrid_labels; a report without labels_provenance proves nothing)
+        or not isinstance(labels, Mapping)
+        or labels.get("kind") != "human"
+        or not isinstance(labels.get("decisions"), Mapping)
+        or any(labels["decisions"].get(other) != 0 for other in ("model", "human_adjudicated"))
+    ):
         reasons.append({"code": "calibration_not_passed"})
     result = calibration.get("result")
     if not isinstance(result, Mapping):
@@ -204,8 +404,13 @@ def publish_gate(
     report: Mapping[str, Any],
     *,
     calibration: Mapping[str, Any] | None = None,
+    results: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate a single candidate report for first publication without needing a baseline."""
+    """Evaluate a single candidate report for first publication without needing a baseline.
+
+    The rates are recomputed from the per-prompt results (`results`, from load_prompt_results,
+    or else the report's metrics.rubric_items_by_prompt); missing results, or declared rates that
+    disagree with them, block publication (benchmark_incomplete)."""
     if calibration is not None and not isinstance(calibration, Mapping):
         raise ReportComparisonError("calibration report must be a JSON object")
     criteria_reasons = _benchmark_error_reasons(report, "candidate")
@@ -246,21 +451,10 @@ def publish_gate(
 
         outcomes = _critical_outcomes(report, "candidate")
         rubric_ids = set(next(iter(outcomes.values()))["with_skill"])
-        for arm in ("with_skill", "without_skill"):
-            total = len(outcomes) * len(rubric_ids)
-            passed = sum(
-                outcomes[prompt_id][arm][rubric_id]
-                for prompt_id in outcomes
-                for rubric_id in rubric_ids
-            )
-            declared_rate = _rate(report, arm, "critical_pass_rate")
-            if not math.isclose(declared_rate, passed / total, abs_tol=1e-9):
-                raise ReportComparisonError(
-                    f"metrics.{arm}.critical_pass_rate does not match per-prompt results"
-                )
+        recomputed, _ = _recomputed_rates(report, "candidate", outcomes, results)
 
-        candidate_with_skill_rate = _rate(report, "with_skill", "pass_rate")
-        without_skill_rate = _rate(report, "without_skill", "pass_rate")
+        candidate_with_skill_rate = recomputed["with_skill"]["pass_rate"]
+        without_skill_rate = recomputed["without_skill"]["pass_rate"]
         skill_uplift = candidate_with_skill_rate - without_skill_rate
         for rubric_id in sorted(rubric_ids):
             passed = sum(outcomes[prompt_id]["with_skill"][rubric_id] for prompt_id in outcomes)
@@ -389,8 +583,14 @@ def compare_reports(
     candidate: Mapping[str, Any],
     *,
     calibration: Mapping[str, Any] | None = None,
+    baseline_results: Mapping[str, Any] | None = None,
+    candidate_results: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Apply the AI-23 improvement and critical-item gates to a complete AI-16 report pair."""
+    """Apply the AI-23 improvement and critical-item gates to a complete AI-16 report pair.
+
+    Every rate is recomputed from the per-prompt results (`*_results`, from
+    load_prompt_results, or else each report's metrics.rubric_items_by_prompt); missing results,
+    or declared rates that disagree with them, raise ReportComparisonError."""
     identity_fields = (
         "report_type",
         "dataset",
@@ -414,7 +614,7 @@ def compare_reports(
         return _blocked_comparison(baseline, candidate, calibration)
 
     baseline_error_reasons = _benchmark_error_reasons(baseline, "baseline")
-    candidate_gate = publish_gate(candidate, calibration=calibration)
+    candidate_gate = publish_gate(candidate, calibration=calibration, results=candidate_results)
 
     try:
         baseline_n = baseline["metrics"]["n"]
@@ -461,29 +661,21 @@ def compare_reports(
     candidate_rubric_ids = set(next(iter(candidate_critical.values()))["with_skill"])
     if baseline_rubric_ids != candidate_rubric_ids:
         raise ReportComparisonError("reports differ in critical rubric ids")
-    for report, outcomes, label in (
-        (baseline, baseline_critical, "baseline"),
-        (candidate, candidate_critical, "candidate"),
-    ):
-        for arm in ("with_skill", "without_skill"):
-            total = len(outcomes) * len(baseline_rubric_ids)
-            passed = sum(
-                outcomes[prompt_id][arm][rubric_id]
-                for prompt_id in outcomes
-                for rubric_id in baseline_rubric_ids
-            )
-            declared_rate = _rate(report, arm, "critical_pass_rate")
-            if not math.isclose(declared_rate, passed / total, abs_tol=1e-9):
-                raise ReportComparisonError(
-                    f"{label} metrics.{arm}.critical_pass_rate does not match per-prompt results"
-                )
+    baseline_rates, baseline_all_ids = _recomputed_rates(
+        baseline, "baseline", baseline_critical, baseline_results
+    )
+    candidate_rates, candidate_all_ids = _recomputed_rates(
+        candidate, "candidate", candidate_critical, candidate_results
+    )
+    if baseline_all_ids != candidate_all_ids:
+        raise ReportComparisonError("reports differ in rubric ids")
 
     rates = {
         f"{arm}_{metric}": {
-            "baseline": _rate(baseline, arm, metric),
-            "candidate": _rate(candidate, arm, metric),
+            "baseline": baseline_rates[arm][metric],
+            "candidate": candidate_rates[arm][metric],
         }
-        for arm in ("with_skill", "without_skill")
+        for arm in ARMS
         for metric in ("pass_rate", "critical_pass_rate")
     }
     for values in rates.values():

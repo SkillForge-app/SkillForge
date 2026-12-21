@@ -17,7 +17,12 @@ from core.llm import load_prompt, track_usage
 from core.llm.gateway import BACKEND_ENV
 from evaluation.benchmarks.dataset import RubricRecord
 from evaluation.common import git_provenance, live_guard, model_for, run_all
-from evaluation.harness.data import Condition, HumanLabel, SkillBenchmark
+from evaluation.harness.data import (
+    CalibrationLabel,
+    Condition,
+    SkillBenchmark,
+    labels_provenance,
+)
 from evaluation.harness.ledger import CallLedger, CallTrace, check_max_cost
 
 ANSWER_PROMPT = "evaluation/answer"
@@ -136,7 +141,11 @@ def error_code_for(error: str | None) -> str | None:
     return _ERROR_CODES.get(error, "unexpected_error")
 
 
-def calibration_status(result: CalibrationResult) -> str:
+def calibration_status(result: CalibrationResult, labels_kind: str = "human") -> str:
+    """passed / failed; hybrid_labels when any decision is not a person's own label, which
+    never passes (labels_provenance's kind)."""
+    if labels_kind != "human":
+        return "hybrid_labels"
     return "passed" if result.passed else "failed"
 
 
@@ -243,6 +252,9 @@ def compute_metrics(results: Sequence[RunResult], rubric: Sequence[RubricRecord]
     }
     critical_ids = [item.id for item in rubric if item.critical]
     critical_items_by_prompt: dict[str, dict[str, dict[str, bool]]] = {}
+    # Every rubric decision per prompt and arm: the gates recompute the rates from these
+    # (comparison.py) instead of trusting the declared ones.
+    rubric_items_by_prompt: dict[str, dict[str, dict[str, bool]]] = {}
     for result in completed:
         for arm in _arm_rows(result):
             arm_scores[arm.condition].append(_scores(arm, rubric))
@@ -250,11 +262,15 @@ def compute_metrics(results: Sequence[RunResult], rubric: Sequence[RubricRecord]
             critical_items_by_prompt.setdefault(result.prompt_id, {})[arm.condition] = {
                 rubric_id: scores[rubric_id] for rubric_id in critical_ids
             }
+            rubric_items_by_prompt.setdefault(result.prompt_id, {})[arm.condition] = {
+                item.id: scores[item.id] for item in rubric
+            }
 
     metrics: dict[str, Any] = {
         "n": len(results),
         "completed": len(completed),
         "critical_items_by_prompt": critical_items_by_prompt,
+        "rubric_items_by_prompt": rubric_items_by_prompt,
     }
     for condition, rows in arm_scores.items():
         denominator = sum(int(row["n"]) for row in rows)
@@ -286,10 +302,12 @@ def _check_model_mode(live: bool) -> None:
         raise RuntimeError(f"live evaluation cannot use {BACKEND_ENV}=fake")
 
 
-def validate_calibration_labels(benchmark: SkillBenchmark, labels: Sequence[HumanLabel]) -> None:
+def validate_calibration_labels(
+    benchmark: SkillBenchmark, labels: Sequence[CalibrationLabel]
+) -> None:
     if len(labels) < MIN_CALIBRATION_LABELS:
         raise ValueError(
-            f"calibration requires at least {MIN_CALIBRATION_LABELS} human labels; "
+            f"calibration requires at least {MIN_CALIBRATION_LABELS} labelled answers; "
             f"got {len(labels)}"
         )
     label_keys = [
@@ -318,12 +336,15 @@ def validate_calibration_labels(benchmark: SkillBenchmark, labels: Sequence[Huma
 
 async def calibrate_judge(
     benchmark: SkillBenchmark,
-    labels: Sequence[HumanLabel],
+    labels: Sequence[CalibrationLabel],
     *,
     live: bool,
     concurrency: int = 2,
     ledger: CallLedger | None = None,
 ) -> tuple[CalibrationResult, list[dict[str, Any]]]:
+    """Judge agreement with the labels, per rubric decision. It passes only when every
+    decision is a person's own label (labels_provenance kind "human"): a label set with model
+    or adjudicated decisions is measured but never passes."""
     if concurrency < 1:
         raise ValueError("concurrency must be at least 1")
     validate_calibration_labels(benchmark, labels)
@@ -337,8 +358,10 @@ async def calibrate_judge(
         if refused is not None:
             raise RuntimeError(f"live calibration refused (code {refused})")
     rubric = {item.id for item in benchmark.rubric}
+    provenance = labels_provenance(labels)
+    human_only = provenance["kind"] == "human"
 
-    async def judge(label: HumanLabel) -> tuple[HumanLabel, JudgeResult, CallTrace]:
+    async def judge(label: CalibrationLabel) -> tuple[CalibrationLabel, JudgeResult, CallTrace]:
         result, call = await ledger.complete(
             "judge",
             JUDGE_PROMPT,
@@ -367,6 +390,7 @@ async def calibrate_judge(
         outcomes = await run_all(labels, judge, concurrency=concurrency)
     rows: list[dict[str, Any]] = []
     for outcome in outcomes:
+        decided_by = outcome.item.decision_provenance()
         if outcome.result is None:
             for rubric_id, human_passed in outcome.item.rubric_scores.items():
                 rows.append(
@@ -377,6 +401,7 @@ async def calibrate_judge(
                         "condition": outcome.item.condition,
                         "reviewer": outcome.item.reviewer,
                         "rubric_id": rubric_id,
+                        "label_provenance": decided_by[rubric_id],
                         "human_passed": human_passed,
                         "judge_passed": None,
                         "match": False,
@@ -400,6 +425,7 @@ async def calibrate_judge(
                     "condition": label.condition,
                     "reviewer": label.reviewer,
                     "rubric_id": rubric_id,
+                    "label_provenance": decided_by[rubric_id],
                     "human_passed": human_passed,
                     "judge_passed": predictions[rubric_id],
                     "match": predictions[rubric_id] == human_passed,
@@ -415,7 +441,13 @@ async def calibrate_judge(
     matches = sum(bool(row["match"]) for row in labeled_rows)
     agreement = matches / len(labeled_rows) if labeled_rows else None
     failed_calls = sum(row.get("error") is not None for row in rows)
-    passed = agreement is not None and agreement >= CALIBRATION_THRESHOLD and failed_calls == 0
+    passed = (
+        agreement is not None
+        and agreement >= CALIBRATION_THRESHOLD
+        and failed_calls == 0
+        and human_only
+    )
+    decisions = provenance["decisions"]
     return (
         CalibrationResult(
             n=len(labeled_rows),
@@ -430,7 +462,12 @@ async def calibrate_judge(
             else (
                 "judge calls failed"
                 if failed_calls
-                else (None if passed else "agreement is below 80%")
+                else (
+                    f"labels are not all human ({decisions['model']} model, "
+                    f"{decisions['human_adjudicated']} human-adjudicated decisions)"
+                    if not human_only
+                    else (None if passed else "agreement is below 80%")
+                )
             ),
             cohen_kappa=_cohen_kappa(labeled_rows),
         ),

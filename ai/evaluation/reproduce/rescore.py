@@ -822,12 +822,18 @@ def _harness_report(rows: list[dict[str, Any]], repo: Path, commit: str) -> dict
     return {"status": status, "metrics": metrics}
 
 
-def _calibration_report(rows: list[dict[str, Any]], repo: Path, commit: str) -> dict[str, Any]:
+def _calibration_report(
+    rows: list[dict[str, Any]],
+    repo: Path,
+    commit: str,
+    labels_provenance: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """AI-16 judge calibration (E21): status and result from the tracked per-arm counts, with
     calibrate_judge's own rule (evaluation/harness/evaluate.py; not imported: it calls the
     judge). The labels are not tracked, so Cohen's kappa can't be recomputed: an entry lists
     result.cohen_kappa in not_recomputable. A run stopped at the cap has a reason this can't
-    tell from counts either."""
+    tell from counts either. Nor can the labels' provenance: it is the report's own
+    labels_provenance (a report from before it existed was scored without the rule)."""
     from evaluation.harness.evaluate import CALIBRATION_THRESHOLD, MIN_CALIBRATION_LABELS
 
     ids, _ = harness_labels(repo, commit)
@@ -847,10 +853,23 @@ def _calibration_report(rows: list[dict[str, Any]], repo: Path, commit: str) -> 
                 n + decisions, matches + arm_matches, failed + arm_failed, labels + 1
             )  # fmt: skip
     agreement = matches / n if n else None
-    passed = agreement is not None and agreement >= CALIBRATION_THRESHOLD and failed == 0
-    reason = "judge calls failed" if failed else (None if passed else "agreement is below 80%")
+    human_only = labels_provenance is None or labels_provenance.get("kind") == "human"
+    passed = (
+        agreement is not None and agreement >= CALIBRATION_THRESHOLD and failed == 0 and human_only
+    )
+    if failed:
+        reason: str | None = "judge calls failed"
+    elif not human_only:
+        decisions = (labels_provenance or {}).get("decisions", {})
+        reason = (
+            f"labels are not all human ({decisions.get('model')} model, "
+            f"{decisions.get('human_adjudicated')} human-adjudicated decisions)"
+        )
+    else:
+        reason = None if passed else "agreement is below 80%"
+    status = "hybrid_labels" if not human_only else ("passed" if passed else "failed")
     return {
-        "status": "passed" if passed else "failed",  # calibration_status
+        "status": status,  # calibration_status
         "result": {
             "n": n,
             "matches": matches,
@@ -885,7 +904,9 @@ def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], li
         return ai15_diffs, ai15_left
     if "/harness/" in entry.report and report.get("report_type") == "calibration":  # AI-16
         calibration_want = {"status": report["status"], "result": dict(report["result"])}
-        calibration_got = _calibration_report(rows, repo, entry.recorded_at)
+        calibration_got = _calibration_report(
+            rows, repo, entry.recorded_at, report.get("labels_provenance")
+        )
         calibration_diffs: list[str] = []
         calibration_left: list[str] = []
         calibration_allowed = {x.metric for x in entry.not_recomputable}
@@ -901,6 +922,9 @@ def rescore(entry: Entry, registry: Registry, repo: Path) -> tuple[list[str], li
     if "/harness/" in entry.report:  # AI-16: the harness's own compute_metrics
         got = _harness_report(rows, repo, entry.recorded_at)
         harness_want = {"status": report["status"], "metrics": dict(report["metrics"])}
+        if "rubric_items_by_prompt" not in harness_want["metrics"]:
+            # reports made before AI-159 do not carry the per-prompt results of every item
+            got["metrics"].pop("rubric_items_by_prompt", None)
         harness_want["metrics"]["errors"] = _trigger_error_counts(
             harness_want["metrics"].get("errors", {})
         )

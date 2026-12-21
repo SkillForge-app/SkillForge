@@ -16,9 +16,13 @@ answer x rubric item where the model and the judge differ, showing the request, 
 the rubric item, but no verdict and no arm; its Export button saves the person's decisions.
 
 merge: each rubric decision takes the label the model and the judge agree on, or the person's
-decision where they differ. Writes calibration-labels.jsonl (labels_source "model:<model> +
-human adjudication (<name>)", the person-decided rubric ids per answer) and a summary with the
-counts. It does not run calibrate.
+decision where they differ. It refuses a label report that is not live and completed. Writes
+calibration-labels.jsonl (labels_source "model:<model> + human adjudication (<name>)", each
+decision's provenance: "model" where the model and the judge agreed, "human_adjudicated" where
+the person decided) and a summary with the counts, the labels file's sha256 and the sha256 of
+the run's answers. calibrate checks both hashes against what it scores, and a calibration on
+these labels never passes: only a label set that is all human can (calibrate_judge). It does
+not run calibrate.
 
 Every output holds benchmark answers: keep it under evaluation/harness/runs/ (gitignored).
 """
@@ -42,9 +46,13 @@ from core.llm.config import ModelConfig, ModelRole, key_env_for
 from core.llm.gateway import BACKEND_ENV, set_gateway
 from evaluation.common import AI_ROOT, run_all, text_sha256
 from evaluation.harness.data import (
+    CalibrationLabel,
     Condition,
-    HumanLabel,
+    LabelProvenance,
     SkillBenchmark,
+    answers_sha256,
+    label_answers_sha256,
+    labels_provenance,
     load_calibration,
     load_skill,
 )
@@ -76,6 +84,7 @@ MODEL_LABELS = "model_labels.jsonl"
 LABEL_REPORT = "label_report.json"
 DISAGREEMENTS = "disagreements.html"
 CALIBRATION_LABELS = "calibration-labels.jsonl"
+SUMMARY_SUFFIX = ".summary.json"
 
 
 @dataclass(frozen=True)
@@ -102,6 +111,61 @@ class Card:
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def run_answers_sha256(answers: Sequence[RunAnswer]) -> str:
+    """data.answers_sha256 of a run's answers: equal to label_answers_sha256 of labels that
+    carry exactly those answers."""
+    return answers_sha256(
+        (answer.prompt_id, answer.condition, answer.answer_sha256) for answer in answers
+    )
+
+
+def summary_path(labels_path: Path) -> Path:
+    """Where merge writes the summary of a labels file it wrote."""
+    return labels_path.with_name(labels_path.stem + SUMMARY_SUFFIX)
+
+
+def check_label_report(report: Mapping[str, Any]) -> None:
+    """merge takes only a live labelling run in which every answer was labelled."""
+    if report.get("report_type") != "cross_labels":
+        raise ValueError("the labels directory's report is not a cross_labels report")
+    if report.get("live") is not True:
+        raise ValueError("the model labels come from a fake run (live is not true); refusing")
+    if report.get("status") != "completed":
+        raise ValueError(
+            f"the labelling run did not complete (status {report.get('status')!r}); refusing"
+        )
+
+
+def verify_merged_labels(
+    labels_path: Path, labels: Sequence[CalibrationLabel], benchmark: SkillBenchmark
+) -> dict[str, Any] | None:
+    """For calibrate: labels that are not all human must come with merge's summary, and the
+    summary's labels sha256 and answers sha256 must be those of the file and the answers that
+    are scored. Hand labels need no summary; one next to them is checked all the same.
+    Returns the summary, or None when there is none."""
+    path = summary_path(labels_path)
+    hybrid = labels_provenance(labels)["kind"] != "human"
+    if not path.is_file():
+        if hybrid:
+            raise ValueError(
+                f"labels with model or adjudicated decisions need merge's summary {path.name}"
+            )
+        return None
+    try:
+        summary = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"cannot read the labels summary {path.name}: {exc}") from exc
+    if not isinstance(summary, dict):
+        raise ValueError(f"the labels summary {path.name} is not a JSON object")
+    if summary.get("labels_sha256") != text_sha256(labels_path):
+        raise ValueError("the labels file is not the one merge wrote (labels_sha256 differs)")
+    if summary.get("answers_sha256") != label_answers_sha256(labels):
+        raise ValueError("the labels score other answers than merge recorded (answers_sha256)")
+    if summary.get("dataset_sha256") != benchmark.dataset_sha256:
+        raise ValueError("the labels were merged on another benchmark release")
+    return summary
 
 
 def item_key(answer: RunAnswer, rubric_id: str) -> str:
@@ -459,8 +523,9 @@ def merge_labels(
     rows: Sequence[Mapping[str, Any]],
     decisions: Mapping[str, Any] | None,
     adjudicator: str,
-) -> tuple[list[HumanLabel], dict[str, Any]]:
-    """Calibration labels: the agreed label, or the person's decision where they differ."""
+) -> tuple[list[CalibrationLabel], dict[str, Any]]:
+    """Calibration labels: the agreed label ("model"), or the person's decision where they
+    differ ("human_adjudicated"). None of them is a human label."""
     if not adjudicator.strip():
         raise ValueError("--adjudicator must name the person who decided the disagreements")
     by_answer = _rows_by_answer(rows, answers)
@@ -494,20 +559,23 @@ def merge_labels(
             raise ValueError("every decision must be true or false")
 
     labels_source = f"model:{model} + human adjudication ({adjudicator.strip()})"
-    labels: list[HumanLabel] = []
+    labels: list[CalibrationLabel] = []
     for answer in answers:
         model_labels = by_answer[(answer.prompt_id, answer.condition)]["labels"]
         scores: dict[str, bool] = {}
         human: list[str] = []
+        provenance: dict[str, LabelProvenance] = {}
         for item in benchmark.rubric:
             key = item_key(answer, item.id)
             if key in keys:
                 scores[item.id] = chosen[key]
                 human.append(item.id)
+                provenance[item.id] = "human_adjudicated"
             else:
                 scores[item.id] = model_labels[item.id]
+                provenance[item.id] = "model"
         labels.append(
-            HumanLabel(
+            CalibrationLabel(
                 prompt_id=answer.prompt_id,
                 prompt=answer.prompt,
                 condition=answer.condition,
@@ -516,6 +584,7 @@ def merge_labels(
                 reviewer=labels_source,
                 labels_source=labels_source,
                 human_decided=tuple(human),
+                provenance=provenance,
             )
         )
     decisions_total = len(labels) * len(benchmark.rubric)
@@ -526,6 +595,8 @@ def merge_labels(
         "rubric_decisions": decisions_total,
         "human_decided": len(found),
         "model_judge_agreed": decisions_total - len(found),
+        "labels_provenance": labels_provenance(labels),
+        "answers_sha256": run_answers_sha256(answers),
     }
     return labels, summary
 
@@ -627,6 +698,7 @@ def _merge(args: argparse.Namespace) -> int:
     benchmark = load_skill(args.release, args.skill)
     answers = load_run(args.run, benchmark)
     report = json.loads((args.labels_dir / LABEL_REPORT).read_text(encoding="utf-8"))
+    check_label_report(report)
     if report.get("run_predictions_sha256") != text_sha256(args.run / "predictions.jsonl"):
         raise ValueError("the model labels were made on another run's predictions")
     rows = [
@@ -642,7 +714,10 @@ def _merge(args: argparse.Namespace) -> int:
     with out.open("x", encoding="utf-8", newline="\n") as file:
         for label in labels:
             file.write(label.model_dump_json() + "\n")
-    validate_calibration_labels(benchmark, load_calibration(out))  # as calibrate reads it
+    written = load_calibration(out)  # as calibrate reads it
+    validate_calibration_labels(benchmark, written)
+    if label_answers_sha256(written) != summary["answers_sha256"]:
+        raise ValueError("the written labels do not carry the run's exact answers")
     summary |= {
         "created": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "labels_sha256": text_sha256(out),
@@ -651,14 +726,14 @@ def _merge(args: argparse.Namespace) -> int:
         "run_predictions_sha256": report["run_predictions_sha256"],
         "dataset_sha256": benchmark.dataset_sha256,
     }
-    summary_path = out.with_name(out.stem + ".summary.json")
-    with summary_path.open("x", encoding="utf-8", newline="\n") as file:
+    with summary_path(out).open("x", encoding="utf-8", newline="\n") as file:
         file.write(json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
     print(
         f"wrote {summary['answers']} labels ({summary['rubric_decisions']} rubric decisions, "
         f"{summary['human_decided']} decided by a person) to {out}"
     )
     print(f"labels_source: {summary['labels_source']}")
+    print("these labels are not human labels: a calibration on them cannot pass")
     return 0
 
 

@@ -15,8 +15,10 @@ The harness writes JSON reports plus JSONL detail files. Consumers should branch
 A benchmark run status describes execution, not whether the skill passed an evaluation gate.
 `completed_with_errors` means at least one prompt failed; `failed` means no prompt completed.
 Every benchmark report starts with `calibration.status = "not_calibrated"` because calibration
-against reviewed human labels is a separate command. Calibration reports have status `passed` when the raw agreement gate passes and `failed` when the
-gate fails or judge calls fail. The calibration CLI requires at least 16 human-labeled answer
+against reviewed human labels is a separate command. Calibration reports have status `passed` when the raw agreement gate passes on labels that are all
+human, `failed` when the gate fails or judge calls fail, and `hybrid_labels` when any label
+decision is the second model's or human-adjudicated (`labels_provenance`; never passing, and never
+accepted by compare or the publish gate). The calibration CLI requires at least 16 human-labeled answer
 records, each with a complete rubric; invalid labels are rejected before reserving an output
 directory or making model calls.
 
@@ -62,7 +64,14 @@ Benchmark reports record `prompt_limit` (the value supplied to `--limit`, with `
 prompts), the exact selected `prompt_ids`, and `metrics.critical_items_by_prompt`. The latter maps
 each completed prompt ID to both arms, then each critical rubric ID to its judge `passed` boolean.
 This per-item detail is required by AI-23 compare; aggregate critical pass rates alone cannot
-establish that no individual critical item regressed.
+establish that no individual critical item regressed. `metrics.rubric_items_by_prompt` (since
+AI-159) has the same shape for every rubric item. The gates recompute every rate from it and do
+not trust the declared ones. A report whose `pass_rate`, `critical_pass_rate`, counts or `uplift`
+differ from these results by more than `RATE_TOLERANCE` (1e-9) is refused. `compare` raises an
+error; the publish gate returns `publish_blocked` with `benchmark_incomplete`. A report made before the
+field existed is compared with its run's `predictions.jsonl`, or the tracked id-only copy, given
+as `--baseline-results` / `--candidate-results` (`--results` for the publish gate). Their sha256
+is recorded in the output's `provenance`.
 
 ## Promotion gates (AI-18 and AI-23)
 

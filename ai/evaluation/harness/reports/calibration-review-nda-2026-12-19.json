@@ -13,6 +13,15 @@
     "working_tree_dirty": false
   },
   "human_labels_sha256": "1980dba793cb46f40c558507d9f31746e3d4ce45ec829addefe7fb0c54fe36ff",
+  "labels_provenance": {
+    "kind": "human",
+    "decisions": {
+      "human": 112,
+      "model": 0,
+      "human_adjudicated": 0
+    },
+    "answers_sha256": "3ba5fedd1f4066a52ce4b9c6e22a1b928312bda8c51112696f861e0daddfa001"
+  },
   "judge_prompt_version": 1,
   "judge_model": "openrouter/anthropic/claude-sonnet-5.5",
   "usage": {
