@@ -16,7 +16,7 @@ from evaluation.benchmarks.dataset import PromptRecord, RubricRecord, SkillRecor
 from evaluation.common import git_provenance
 from evaluation.harness import evaluate as harness_evaluate
 from evaluation.harness.__main__ import main as harness_main
-from evaluation.harness.data import HumanLabel, SkillBenchmark, load_calibration, load_skill
+from evaluation.harness.data import CalibrationLabel, SkillBenchmark, load_calibration, load_skill
 from evaluation.harness.evaluate import (
     GeneratedAnswer,
     JudgeResult,
@@ -124,9 +124,9 @@ def benchmark(review_status: str = "reviewed") -> SkillBenchmark:
     )
 
 
-def human_labels(count: int, *, passed: bool = True) -> list[HumanLabel]:
+def human_labels(count: int, *, passed: bool = True) -> list[CalibrationLabel]:
     return [
-        HumanLabel(
+        CalibrationLabel(
             prompt_id="test-skill/p-1",
             prompt="Write a short report.",
             condition="with_skill",
@@ -226,7 +226,7 @@ async def test_calibration_rejects_fewer_than_16_labels_before_model_calls(
     gateway = HarnessGateway()
     with (
         use_fake(gateway),  # type: ignore[arg-type]
-        pytest.raises(ValueError, match="at least 16 human labels"),
+        pytest.raises(ValueError, match="at least 16 labelled answers"),
     ):
         await calibrate_judge(benchmark(), human_labels(15), live=False)
 
@@ -270,7 +270,7 @@ async def test_exactly_80_percent_human_agreement_passes(
 ) -> None:
     monkeypatch.setenv("SKILLFORGE_LLM_BACKEND", "fake")
     labels = [
-        HumanLabel(
+        CalibrationLabel(
             prompt_id="test-skill/p-1",
             prompt="Write a short report.",
             condition="with_skill",
@@ -528,6 +528,8 @@ def test_calibration_cli_writes_schema_valid_report(
     assert report["status"] == "passed"
     assert report["result"]["labels"] == 16
     assert report["result"]["minimum_labels"] == 16
+    assert report["agreement_label"] == "Judge-human agreement"  # every label is human
+    assert "- Judge-human agreement: " in (out / "calibration.md").read_text(encoding="utf-8")
     assert validator.is_valid(report)
     assert len(decisions) == 16
     assert decisions[0]["record_type"] == "calibration_decision"
@@ -617,6 +619,9 @@ def test_compare_cli_writes_input_and_output_sha256_without_overwriting(
         result["provenance"]["candidate_report"]["sha256"]
         == hashlib.sha256(candidate.read_bytes()).hexdigest()
     )
+    # no --*-results: each report's own metrics.rubric_items_by_prompt is used
+    assert result["provenance"]["baseline_results"] is None
+    assert result["provenance"]["candidate_results"] is None
     assert (tmp_path / "comparison.json.sha256").read_text(encoding="ascii") == (
         f"{digest}  comparison.json\n"
     )
@@ -635,6 +640,79 @@ def test_compare_cli_writes_input_and_output_sha256_without_overwriting(
         == 2
     )
     assert output.read_bytes() == rendered
+
+
+def test_publish_gate_cli_writes_input_and_output_sha256(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    report = tmp_path / "candidate.json"
+    report.write_text('{"report_type":"benchmark"}\n', encoding="utf-8")
+    output = tmp_path / "publish-gate.json"
+    seen: list[tuple[dict[str, Any], dict[str, Any] | None, Any]] = []
+
+    def fake_gate(
+        input_report: dict[str, Any],
+        *,
+        calibration: dict[str, Any] | None = None,
+        results: Any = None,
+    ) -> dict[str, Any]:
+        seen.append((input_report, calibration, results))
+        return {
+            "report_type": "optimizer_publish_gate",
+            "status": "evidence_pending",
+            "reasons": [{"code": "calibration_missing"}],
+            "evidence_ready": False,
+            "criteria": {},
+        }
+
+    monkeypatch.setattr("evaluation.harness.__main__.publish_gate", fake_gate)
+    monkeypatch.setattr(
+        "evaluation.harness.__main__.git_provenance",
+        lambda: {"code_commit": "a" * 40, "working_tree_dirty": False},
+    )
+
+    assert harness_main(["publish-gate", "--report", str(report), "--out", str(output)]) == 0
+    result = json.loads(output.read_text(encoding="utf-8"))
+    rendered = output.read_bytes()
+    digest = hashlib.sha256(rendered).hexdigest()
+
+    assert seen == [({"report_type": "benchmark"}, None, None)]
+    assert (
+        result["provenance"]["report"]["sha256"] == hashlib.sha256(report.read_bytes()).hexdigest()
+    )
+    assert result["provenance"]["calibration_report"] is None
+    assert result["provenance"]["results"] is None
+    assert (tmp_path / "publish-gate.json.sha256").read_text(encoding="ascii") == (
+        f"{digest}  publish-gate.json\n"
+    )
+
+    # --results: the run's predictions are read (decisions only) and their sha256 recorded
+    predictions = tmp_path / "predictions.jsonl"
+    row = {
+        "record_type": "prediction",
+        "status": "completed",
+        "prompt_id": "s/tp-1",
+        "arms": {
+            arm: {"answer": "A", "scores": [{"rubric_id": "s/r-1", "passed": True}]}
+            for arm in ("with_skill", "without_skill")
+        },
+    }
+    predictions.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    second = tmp_path / "publish-gate-2.json"
+    assert (
+        harness_main(
+            ["publish-gate", "--report", str(report), "--results", str(predictions)]
+            + ["--out", str(second)]
+        )
+        == 0
+    )
+    assert seen[-1][2] == {
+        "s/tp-1": {arm: {"s/r-1": True} for arm in ("with_skill", "without_skill")}
+    }
+    assert json.loads(second.read_text(encoding="utf-8"))["provenance"]["results"] == {
+        "name": "predictions.jsonl",
+        "sha256": hashlib.sha256(predictions.read_bytes()).hexdigest(),
+    }
 
 
 async def test_report_does_not_overwrite_existing_directory(
@@ -683,8 +761,8 @@ def with_prompts(n: int) -> SkillBenchmark:
     )
 
 
-def human_label(index: int) -> HumanLabel:
-    return HumanLabel(
+def human_label(index: int) -> CalibrationLabel:
+    return CalibrationLabel(
         prompt_id="test-skill/p-1",
         prompt="Write a short report.",
         condition="with_skill",

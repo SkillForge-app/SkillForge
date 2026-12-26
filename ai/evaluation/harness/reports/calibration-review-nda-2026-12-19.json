@@ -1,0 +1,57 @@
+{
+  "report_type": "calibration",
+  "status": "passed",
+  "created": "2026-12-19T00:35:29Z",
+  "dataset": "skillforge-seed-benchmark",
+  "dataset_version": "1.0.0",
+  "dataset_sha256": "67bb9b8cb14183181ce8a80a260626e3006a5508a22e5a7523cb464b46b8b605",
+  "skill": "review-nda",
+  "live": true,
+  "max_cost_usd": 0.5,
+  "provenance": {
+    "code_commit": "e20daf494321496cbf9284951d89bc9f4fbb3995",
+    "working_tree_dirty": false
+  },
+  "human_labels_sha256": "1980dba793cb46f40c558507d9f31746e3d4ce45ec829addefe7fb0c54fe36ff",
+  "labels_provenance": {
+    "kind": "human",
+    "decisions": {
+      "human": 112,
+      "model": 0,
+      "human_adjudicated": 0
+    },
+    "answers_sha256": "3ba5fedd1f4066a52ce4b9c6e22a1b928312bda8c51112696f861e0daddfa001"
+  },
+  "judge_prompt_version": 1,
+  "judge_model": "openrouter/anthropic/claude-sonnet-5.5",
+  "usage": {
+    "calls": 16,
+    "errors": 0,
+    "input_tokens": 30302,
+    "output_tokens": 9195,
+    "cost_usd": 0.1526
+  },
+  "spend": {
+    "max_cost_usd": 0.5,
+    "spent_usd": 0.152554,
+    "stopped_at_cap": false,
+    "stop_reason": null
+  },
+  "models_answered": {
+    "judge": {
+      "openrouter/anthropic/claude-sonnet-5.5": 16
+    }
+  },
+  "result": {
+    "n": 112,
+    "matches": 90,
+    "agreement": 0.8035714285714286,
+    "threshold": 0.8,
+    "passed": true,
+    "labels": 16,
+    "minimum_labels": 16,
+    "reason": null,
+    "cohen_kappa": 0.6159600997506235
+  },
+  "run": "20261219T003348001173Z-calibration"
+}

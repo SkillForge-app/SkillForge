@@ -38,6 +38,8 @@ RENDERERS = {
     "architect": ("evaluation.architect.evaluate", "ArchitectReport"),  # AI-07
     "ai15": ("evaluation.ai15.evaluate", "AI15Report"),  # AI-15 (E19)
     "harness": ("evaluation.harness.evaluate", "HarnessReport"),  # AI-16
+    # AI-16 judge calibration (E21): a harness report whose report_type is "calibration"
+    "harness_calibration": ("evaluation.harness.calibration_report", "CalibrationReport"),
 }
 # Run in the tree at recorded_at: the .json must hold exactly the report's fields plus `run`.
 _SCRIPT = """
@@ -63,11 +65,20 @@ def area_of(entry: Entry) -> str | None:
 def render_current(area: str, data: dict[str, Any]) -> str | None:
     module = importlib.import_module(RENDERERS[area][0])
     cls = getattr(module, RENDERERS[area][1])
-    names = {f.name for f in dataclasses.fields(cls)}
-    if set(data) != names | {"run"}:
+    fields = dataclasses.fields(cls)
+    names = {f.name for f in fields}
+    # a field with a default may be absent: it was added after the report was written (e.g.
+    # the calibration report's agreement_label, 22 Dec 2026)
+    required = {
+        f.name
+        for f in fields
+        if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING
+    }
+    keys = set(data) - {"run"}
+    if "run" not in data or not required <= keys <= names:
         return None
     try:
-        return str(module.render_markdown(cls(**{k: data[k] for k in names})))
+        return str(module.render_markdown(cls(**{k: data[k] for k in keys})))
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
 
@@ -122,6 +133,8 @@ def markdown_issues(entry: Entry, repo: Path) -> list[Issue]:
         data = loads_unique(json_text)
     except DuplicateKeyError:
         return []  # reported by check itself
+    if area == "harness" and data.get("report_type") == "calibration":
+        area = "harness_calibration"
     if _matches(render_current(area, data), md, entry.md_addendum):
         return []
     try:
