@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:skillforge:ai-16-report:4",
+  "$id": "urn:skillforge:ai-16-report:5",
   "title": "AI-16 evaluation harness report and JSONL records",
   "description": "Validate report.json, calibration.json, or one record from a JSONL output.",
   "oneOf": [
@@ -327,6 +327,10 @@
           },
           "additionalProperties": false
         },
+        "agreement_label": {
+          "description": "The name of result.agreement: Judge-human agreement only when labels_provenance.kind is human, else Label agreement (not all human). Written by every calibrate run since 22 Dec 2026; absent in older reports, whose name follows labels_provenance.kind.",
+          "enum": ["Judge-human agreement", "Label agreement (not all human)"]
+        },
         "judge_prompt_version": { "type": "integer", "minimum": 1 },
         "judge_model": { "type": "string", "minLength": 1 },
         "usage": { "$ref": "#/$defs/usage" },
@@ -334,6 +338,26 @@
         "models_answered": { "$ref": "#/$defs/modelsAnswered" },
         "result": { "$ref": "#/$defs/calibrationResult" }
       },
+      "allOf": [
+        {
+          "if": {
+            "required": ["agreement_label", "labels_provenance"],
+            "properties": { "labels_provenance": { "properties": { "kind": { "const": "human" } } } }
+          },
+          "then": { "properties": { "agreement_label": { "const": "Judge-human agreement" } } }
+        },
+        {
+          "if": {
+            "required": ["agreement_label", "labels_provenance"],
+            "properties": {
+              "labels_provenance": { "properties": { "kind": { "not": { "const": "human" } } } }
+            }
+          },
+          "then": {
+            "properties": { "agreement_label": { "const": "Label agreement (not all human)" } }
+          }
+        }
+      ],
       "additionalProperties": false
     },
     "rubricScore": {

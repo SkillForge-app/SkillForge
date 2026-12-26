@@ -141,6 +141,18 @@ def error_code_for(error: str | None) -> str | None:
     return _ERROR_CODES.get(error, "unexpected_error")
 
 
+# The metric's name in calibration reports (`agreement_label`, the .md and the CLI): it is
+# "judge-human" only when every label decision is a person's own label (labels_provenance kind
+# "human"); any model or human-adjudicated decision makes it plain label agreement.
+JUDGE_HUMAN_AGREEMENT = "Judge-human agreement"
+LABEL_AGREEMENT_NOT_ALL_HUMAN = "Label agreement (not all human)"
+
+
+def agreement_label(labels_kind: str) -> str:
+    """The calibration metric's name for a labels_provenance kind."""
+    return JUDGE_HUMAN_AGREEMENT if labels_kind == "human" else LABEL_AGREEMENT_NOT_ALL_HUMAN
+
+
 def calibration_status(result: CalibrationResult, labels_kind: str = "human") -> str:
     """passed / failed; hybrid_labels when any decision is not a person's own label, which
     never passes (labels_provenance's kind)."""

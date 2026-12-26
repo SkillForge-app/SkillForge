@@ -65,11 +65,20 @@ def area_of(entry: Entry) -> str | None:
 def render_current(area: str, data: dict[str, Any]) -> str | None:
     module = importlib.import_module(RENDERERS[area][0])
     cls = getattr(module, RENDERERS[area][1])
-    names = {f.name for f in dataclasses.fields(cls)}
-    if set(data) != names | {"run"}:
+    fields = dataclasses.fields(cls)
+    names = {f.name for f in fields}
+    # a field with a default may be absent: it was added after the report was written (e.g.
+    # the calibration report's agreement_label, 22 Dec 2026)
+    required = {
+        f.name
+        for f in fields
+        if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING
+    }
+    keys = set(data) - {"run"}
+    if "run" not in data or not required <= keys <= names:
         return None
     try:
-        return str(module.render_markdown(cls(**{k: data[k] for k in names})))
+        return str(module.render_markdown(cls(**{k: data[k] for k in keys})))
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
 

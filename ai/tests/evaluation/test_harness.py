@@ -528,6 +528,8 @@ def test_calibration_cli_writes_schema_valid_report(
     assert report["status"] == "passed"
     assert report["result"]["labels"] == 16
     assert report["result"]["minimum_labels"] == 16
+    assert report["agreement_label"] == "Judge-human agreement"  # every label is human
+    assert "- Judge-human agreement: " in (out / "calibration.md").read_text(encoding="utf-8")
     assert validator.is_valid(report)
     assert len(decisions) == 16
     assert decisions[0]["record_type"] == "calibration_decision"
