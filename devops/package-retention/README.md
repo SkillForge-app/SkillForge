@@ -206,21 +206,38 @@ agrees** to switch deletion on, by whoever runs the deployment:
 
 Without it, every `--apply` run (scheduled or by hand) logs `delete_not_approved`, reads nothing, deletes nothing and
 exits 1, and the schedule says so when it starts. A value that isn't a run id (`true`, `yes`, `1 `) is a
-`config_error`, and the schedule doesn't start. The job doesn't look the run up: the id is the record of what the
-approval was based on, logged on every run's `start` line (`delete_approved`). To switch deletion off, remove either
-setting and run `up` again.
+`config_error`, and the schedule doesn't start. To switch deletion off, remove either setting and run `up` again.
+
+**The run is looked up, every run** (Yousef's follow-up on #162). Before anything is read, the job asks GitHub's public
+API (`SkillForge-app/SkillForge`, no token, two or three requests) about that run id. It counts as the approval only if:
+
+- the run exists in this repository;
+- it is completed with conclusion `success`;
+- it is the shared retention integration test, matched by workflow path: `.github/workflows/package-retention.yml`;
+- its head commit is on `DevOps` or `main` (GitHub's compare: the branch contains the commit). A PR branch merged with
+  a merge commit qualifies; a branch that was never merged, or was squashed or rebased in, doesn't.
+
+When any of that can't be shown, including no network, GitHub's rate limit (60 requests an hour per address without a
+token) or a GitHub outage, `--apply` reads nothing, deletes nothing, logs `delete_approval_unverified` with the reason
+and exits 1; the next day's run asks again. A dry run logs the same line as a warning and plans as usual. A run with no
+approval asks nothing. The job needs outbound HTTPS to `api.github.com` for this (the default compose network has it).
+The `start` line carries what was verified (`delete_approval_verified`: run id, workflow, head commit, the branch it is
+on, the run's URL; null when not verified) and the API asked (`approval_api`).
+
+`PACKAGE_RETENTION_GITHUB_API` points the job at another API: only test-stack.sh sets it (`-e`, at its stub,
+`github_stub.py`). It isn't in compose.package-retention.yaml's environment, so a deployment's `.env` can't set it.
 
 **Exit codes of `run`:** 0 done, or skipped because `report_package_deletion` isn't installed; 1 nothing, or not
 everything, deleted because of an error (invalid grace settings included) or because `--apply` was refused (no
-approval, Backend's TTL not read or longer than the grace allows); 3 done, but some skills held.
+approval, or its run not verified, Backend's TTL not read or longer than the grace allows); 3 done, but some skills held.
 
 **Output:** one JSON object per line on stdout (`"event": "package_retention"`), with these `what` values:
 
 - `start`, first, with the mode, `max_deletes`, the grace (`grace_seconds`, `grace`, `presign_ttl_seconds`,
   `grace_margin_seconds`), Backend's TTL (`backend_ttl_seconds`, null when not read) and `delete_approved` (the run
   id, or null);
-- `delete_not_approved`, `backend_ttl_unreadable`, `grace_under_backend_ttl`: why `--apply` refused (exit 1); the last
-  two also come as warnings (`"warning": true`) in a dry run;
+- `delete_not_approved`, `delete_approval_unverified`, `backend_ttl_unreadable`, `grace_under_backend_ttl`: why
+  `--apply` refused (exit 1); all but the first also come as warnings (`"warning": true`) in a dry run;
 - `would_delete` or `delete`, then `deleted` (or `delete_failed`), for each key, with its `reason` (`retention` or
   `takedown`) and `package_id`;
 - `reported` for each attempt, with `package_id`, `attempt_id`, `result` (`deleted` or `failed`) and the row's new

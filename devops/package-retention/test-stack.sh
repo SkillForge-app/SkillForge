@@ -23,7 +23,9 @@
 #   - a marked version the rule keeps (in use; incomplete metadata) is held, not deleted, not reported; a marked row
 #     whose object is already gone is reported deleted; the ledger is untouched by every run;
 #   - deletion's two guards (Yousef's review of #162): --apply without PACKAGE_RETENTION_DELETE_APPROVED deletes nothing
-#     and exits 1, saying why; package-retention-backend-settings reads Backend's DOWNLOAD_TTL_SECONDS (900) from
+#     and exits 1, saying why; the approval's run is looked up (github_stub.py, standing in for GitHub's API on the
+#     stack's network): a failed run, another workflow, a head commit on neither DevOps nor main, a rate limit, an API
+#     that can't be reached: --apply exits 1 and deletes nothing, a dry run warns and plans; package-retention-backend-settings reads Backend's DOWNLOAD_TTL_SECONDS (900) from
 #     Backend's own code in Backend's image; a Backend TTL the grace doesn't cover by 300 s, or a TTL that can't be
 #     read: --apply deletes nothing and exits 1, a dry run warns and plans;
 #   - --max-deletes refuses the whole run; the schedule is a dry run unless PACKAGE_RETENTION_APPLY=true, refuses any
@@ -50,9 +52,12 @@ export SKILLFORGE_IMAGE_TAG="${SKILLFORGE_IMAGE_TAG:-pkgret-test}"
 export COMPOSE_ENV_FILES=.env.example POSTGRES_PORT="${POSTGRES_PORT:-25439}" S3_PORT="${S3_PORT:-29019}"
 export PACKAGE_RETENTION_SECRETS_DIR="./${OUT}/secrets"
 export COMPOSE_PROJECT_NAME="${PROJECT}"
-# Deletion's second key, as the team sets it after the shared integration tests pass: a run id (a made-up one here).
-# The checks that need it unset say so.
+# Deletion's second key, as the team sets it after the shared integration tests pass: a run id. Here one github_stub.py
+# answers for (passed, the retention workflow, head on DevOps); the job asks the stub, never GitHub. The checks that
+# need it unset or another run say so.
 export PACKAGE_RETENTION_DELETE_APPROVED=1000000001
+STUB="${PROJECT}-github-stub"
+STUB_API="http://${STUB}:8080"
 ROOT="$(pwd -W 2> /dev/null || pwd)"
 
 env_value() { grep -E "^$1=" .env.example | head -n 1 | cut -d= -f2-; }
@@ -74,8 +79,10 @@ note() { printf -- '--    %s\n' "$*" | tee -a "${OUT}/results.txt" >&2; }
 
 cleanup() {
   if [ "${KEEP:-0}" = 1 ]; then
+    note "KEEP=1: the GitHub API stub ${STUB} left running too (docker rm -f ${STUB})"
     note "KEEP=1: project ${PROJECT} left running (docker compose -p ${PROJECT} down -v to remove it)"
   else
+    docker rm -f "${STUB}" > /dev/null 2>&1 || true
     compose --profile '*' down -v --remove-orphans > "${OUT}/down.log" 2>&1 || true
   fi
 }
@@ -89,17 +96,18 @@ admin() {
     -e S3_ACCESS_KEY="${S3_ADMIN}" -e S3_SECRET_KEY="${S3_ADMIN_SECRET}" \
     package-retention /fixture/stack_fixture.py "$@"
 }
-# The job, as compose runs it (its own key and role). Prints its exit code; output in OUT/<name>.jsonl.
+# The job, as compose runs it (its own key and role), asking the GitHub API stub. Prints its exit code; output in
+# OUT/<name>.jsonl.
 job() {
   local name="$1" rc=0
   shift
-  compose run --rm --no-deps -T package-retention "$@" > "${OUT}/${name}.jsonl" 2> "${OUT}/${name}.stderr" || rc=$?
+  compose run --rm --no-deps -T -e PACKAGE_RETENTION_GITHUB_API="${STUB_API}" package-retention "$@" > "${OUT}/${name}.jsonl" 2> "${OUT}/${name}.stderr" || rc=$?
   echo "${rc}"
 }
 # The job with extra environment: job_env <name> <VAR=value[,VAR=value...]> <args...>. Prints its exit code.
 job_env() {
   local name="$1" e rc=0
-  local -a flags=() vars=()
+  local -a flags=(-e PACKAGE_RETENTION_GITHUB_API="${STUB_API}") vars=()
   IFS=, read -r -a vars <<< "$2"
   shift 2
   for e in "${vars[@]}"; do flags+=(-e "${e}"); done
@@ -243,6 +251,11 @@ step() {  # step <log name> <command...>: stops the test, pointing at the log, i
 step build-migrate compose --profile api build migrate
 step build-job compose --profile package-retention-run build package-retention
 step up compose --profile objectstore up -d --wait postgres objectstore
+# The GitHub API stub, on the stack's network, as the job's user, read-only, no secret. The cleanup removes it.
+docker rm -f "${STUB}" > /dev/null 2>&1 || true
+step github-stub docker run -d --name "${STUB}" --network "${PROJECT}_default" --user 10001:10001 --read-only   --cap-drop ALL --security-opt no-new-privileges:true -v "${ROOT}/${HERE}/github_stub.py:/stub/github_stub.py:ro"   --entrypoint python "skillforge-package-retention:${SKILLFORGE_IMAGE_TAG}" /stub/github_stub.py --port 8080
+for _ in $(seq 1 40); do docker logs "${STUB}" 2>&1 | grep -q 'github-stub: ready' && break; sleep 0.25; done
+docker logs "${STUB}" 2>&1 | grep -q 'github-stub: ready' || { echo "test-stack: the GitHub API stub did not start" >&2; exit 1; }
 step objectstore-init compose --profile objectstore run --rm --no-deps -T objectstore-init
 step migrate compose --profile api run --rm --no-deps -T migrate
 rc=0
@@ -331,6 +344,20 @@ check "2. --apply without PACKAGE_RETENTION_DELETE_APPROVED: exit 1, delete_not_
 rc="$(job_env 2-not-approved-yes PACKAGE_RETENTION_DELETE_APPROVED=yes run --apply)"
 check "2. PACKAGE_RETENTION_DELETE_APPROVED=yes (not a run id): exit 1, config_error" \
   "${rc} $(whats 2-not-approved-yes)" "1 config_error,summary"
+# The approval's run, looked up (the stub's runs: github_stub.py). Each refusal: exit 1 before anything is read.
+rc1="$(job_env 2-run-failed PACKAGE_RETENTION_DELETE_APPROVED=1000000002 run --apply)"
+rc2="$(job_env 2-run-other PACKAGE_RETENTION_DELETE_APPROVED=1000000003 run --apply)"
+rc3="$(job_env 2-run-unmerged PACKAGE_RETENTION_DELETE_APPROVED=1000000004 run --apply)"
+rc4="$(job_env 2-run-ratelimit PACKAGE_RETENTION_DELETE_APPROVED=1000000005 run --apply)"
+rc5="$(job_env 2-run-missing PACKAGE_RETENTION_DELETE_APPROVED=999 run --apply)"
+rc6="$(job_env 2-run-noapi "PACKAGE_RETENTION_GITHUB_API=http://${PROJECT}-no-such-host:8080" run --apply)"
+check "2. approval run failed / another workflow / head on neither branch / rate limit / no such run / API unreachable: exit 1, delete_approval_unverified, nothing deleted"   "${rc1}${rc2}${rc3}${rc4}${rc5}${rc6} $(whats 2-run-failed) $(whats 2-run-noapi) $(versions A) $(admin reports)"   "111111 start,delete_approval_unverified,summary start,delete_approval_unverified,summary 1 2 3 4 5 6 deleted=0 failed=0"
+check "2. ...each says why"   "$(for n in failed other unmerged ratelimit missing noapi; do grep -c -E 'did not pass|not the shared retention|on neither DevOps nor main|rate limit|there is no run|could not be reached' "${OUT}/2-run-${n}.jsonl"; done | tr '
+' ' ')"   "1 1 1 1 1 1 "
+rc="$(job_env 2-run-failed-dry PACKAGE_RETENTION_DELETE_APPROVED=1000000002 run)"
+check "2. ...and a dry run with the failed run warns and still plans"   "${rc} $(field 2-run-failed-dry delete_approval_unverified warning) $(planned 2-run-failed-dry)"   "0 true A v1 retention,C v2 retention"
+rc="$(job_env 2-run-main PACKAGE_RETENTION_DELETE_APPROVED=1000000007 run)"
+check "2. a passed run whose head is on main is verified (on_branch main); 1000000001's on DevOps"   "${rc} $(py -c 'import json,sys; print(json.loads(open(sys.argv[1]).readline())["delete_approval_verified"]["on_branch"], end="")' "${OUT}/2-run-main.jsonl")"   "0 main"
 rc0="$(backend_settings 2-ttl-1800 --fake '{"download_ttl_seconds": 1800}')"
 rc1="$(job 2-ttl-short run --apply)"
 rc2="$(job 2-ttl-short-dry run)"
@@ -447,26 +474,26 @@ check "4. over --max-deletes: exit 1, nothing deleted or reported" \
   "${rc} $(summary 4-cap nothing_deleted) $(versions A) $(admin state A | cut -d' ' -f3)" \
   "1 true 3 4 5 6 7 8 3=pending_deletion/0"
 rc=0
-compose run --rm --no-deps -T -e PACKAGE_RETENTION_APPLY=yes package-retention-schedule schedule --once \
+compose run --rm --no-deps -T -e PACKAGE_RETENTION_GITHUB_API="${STUB_API}" -e PACKAGE_RETENTION_APPLY=yes package-retention-schedule schedule --once \
   > "${OUT}/4-schedule-yes.log" 2>&1 || rc=$?
 check "4. schedule with PACKAGE_RETENTION_APPLY=yes refuses to run" \
   "${rc} $(grep -c 'must be exactly true or false' "${OUT}/4-schedule-yes.log")" "1 1"
 rc=0
-compose run --rm --no-deps -T -e PACKAGE_RETENTION_GRACE_MARGIN_SECONDS=0 package-retention-schedule schedule --once \
+compose run --rm --no-deps -T -e PACKAGE_RETENTION_GITHUB_API="${STUB_API}" -e PACKAGE_RETENTION_GRACE_MARGIN_SECONDS=0 package-retention-schedule schedule --once \
   > "${OUT}/4-schedule-margin0.log" 2>&1 || rc=$?
 check "4. schedule with PACKAGE_RETENTION_GRACE_MARGIN_SECONDS=0 refuses to run" \
   "${rc} $(grep -c 'GRACE_MARGIN_SECONDS must be more than 0.*nothing was run' "${OUT}/4-schedule-margin0.log")" "1 1"
 rc=0
-compose run --rm --no-deps -T package-retention-schedule schedule --once > "${OUT}/4-schedule-default.jsonl" 2>&1 || rc=$?
+compose run --rm --no-deps -T -e PACKAGE_RETENTION_GITHUB_API="${STUB_API}" package-retention-schedule schedule --once > "${OUT}/4-schedule-default.jsonl" 2>&1 || rc=$?
 check "4. schedule by default: a dry run (exit 3 for C, D, E; A keeps 3-8)" \
   "${rc} $(summary 4-schedule-default mode) $(versions A)" '3 "dry-run" 3 4 5 6 7 8'
 rc=0
-compose run --rm --no-deps -T -e PACKAGE_RETENTION_APPLY=true -e PACKAGE_RETENTION_DELETE_APPROVED= \
+compose run --rm --no-deps -T -e PACKAGE_RETENTION_GITHUB_API="${STUB_API}" -e PACKAGE_RETENTION_APPLY=true -e PACKAGE_RETENTION_DELETE_APPROVED= \
   package-retention-schedule schedule --once > "${OUT}/4-schedule-not-approved.jsonl" 2>&1 || rc=$?
 check "4. schedule with PACKAGE_RETENTION_APPLY=true alone: the run refuses (exit 1, delete_not_approved), A keeps 3-8" \
   "${rc} $(grep -c '"what": "delete_not_approved"' "${OUT}/4-schedule-not-approved.jsonl") $(versions A)" "1 1 3 4 5 6 7 8"
 rc=0
-compose run --rm --no-deps -T -e PACKAGE_RETENTION_APPLY=true package-retention-schedule schedule --once \
+compose run --rm --no-deps -T -e PACKAGE_RETENTION_GITHUB_API="${STUB_API}" -e PACKAGE_RETENTION_APPLY=true package-retention-schedule schedule --once \
   > "${OUT}/4-schedule-true.jsonl" 2>&1 || rc=$?
 check "4. schedule with PACKAGE_RETENTION_APPLY=true deletes and reports: A v3 goes" \
   "${rc} $(summary 4-schedule-true mode) $(versions A) $(admin state A | cut -d' ' -f3)" \

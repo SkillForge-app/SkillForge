@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 import uuid
@@ -17,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import github_stub  # noqa: E402
 import package_retention as pr  # noqa: E402
 
 A = "3f2b9c1e-8a4d-4e6f-9b2a-7c5d1e0f4a6b"
@@ -401,15 +403,33 @@ class FunctionState(unittest.TestCase):
 
 
 APPROVED = "50424655609"  # a GitHub Actions run id's shape
+VERIFIED = {
+    "run_id": APPROVED,
+    "workflow": pr.APPROVAL_WORKFLOW,
+    "conclusion": "success",
+    "head_sha": "a" * 40,
+    "on_branch": "DevOps",
+    "run_url": f"https://github.com/{pr.APPROVAL_REPO}/actions/runs/{APPROVED}",
+}
 
 
 class RunBase(unittest.TestCase):
-    """By default the run is approved and Backend's TTL is 900 s (the file package-retention-backend-settings writes)."""
+    """By default the run is approved (and GitHub verifies it) and Backend's TTL is 900 s (the file
+    package-retention-backend-settings writes). No test here reaches the network."""
 
     def setUp(self):
         env = unittest.mock.patch.dict("os.environ", {pr.APPROVAL_ENV: APPROVED})
         env.start()
         self.addCleanup(env.stop)
+        self.verified_ids = []
+
+        def verify(run_id, get=None):
+            self.verified_ids.append(run_id)
+            return dict(VERIFIED, run_id=run_id)
+
+        self.verify = unittest.mock.patch.object(pr, "verify_approval", verify)
+        self.verify.start()
+        self.addCleanup(self.verify.stop)
         self.ttl = unittest.mock.patch.object(pr, "backend_ttl", lambda env=None: 900)
         self.ttl.start()
         self.addCleanup(self.ttl.stop)
@@ -641,6 +661,152 @@ class DeletionGuards(RunBase):
         self.assertEqual(
             [line["what"] for line in lines], ["start", "delete_not_approved", "backend_ttl_unreadable", "summary"]
         )
+
+
+class ApprovalGuard(RunBase):
+    """Yousef's follow-up on #162: the approval's run is looked up; one that can't be verified never deletes."""
+
+    DB = staticmethod(lambda: {A: mark(record(A, ok(6)), {1})})
+
+    def unverified(self, run_id, get=None):
+        self.verified_ids.append(run_id)
+        raise pr.ApprovalError(f"run {run_id} did not pass: status 'completed', conclusion 'failure'")
+
+    def test_a_verified_run_deletes_and_is_logged_on_the_start_line(self):
+        code, s3, _rep, lines = self.run_job(True, self.DB(), objects(A, range(1, 7)))
+        self.assertEqual((code, len(s3.deleted)), (0, 2))
+        self.assertEqual(self.verified_ids, [APPROVED])
+        self.assertEqual(lines[0]["delete_approval_verified"]["on_branch"], "DevOps")
+        self.assertEqual(lines[0]["approval_api"], pr.GITHUB_API)
+
+    def test_an_unverified_run_refuses_apply_before_anything_is_read(self):
+        with unittest.mock.patch.object(pr, "verify_approval", self.unverified):
+            code, s3, rep, lines = self.run_job(True, self.DB(), objects(A, range(1, 7)))
+        self.assertEqual((code, s3.deleted, rep.calls), (1, [], []))
+        self.assertEqual([line["what"] for line in lines], ["start", "delete_approval_unverified", "summary"])
+        self.assertEqual((self.s3_opened, self.state_checked), (False, False))
+        self.assertEqual((lines[1]["run_id"], lines[-1]["nothing_deleted"]), (APPROVED, True))
+        self.assertIn("conclusion 'failure'", lines[1]["detail"])
+        self.assertIsNone(lines[0]["delete_approval_verified"])
+
+    def test_an_unverified_run_only_warns_in_a_dry_run(self):
+        with unittest.mock.patch.object(pr, "verify_approval", self.unverified):
+            code, s3, _rep, lines = self.run_job(False, self.DB(), objects(A, range(1, 7)))
+        self.assertEqual((code, s3.deleted), (0, []))
+        warning = [line for line in lines if line["what"] == "delete_approval_unverified"]
+        self.assertEqual((len(warning), warning[0]["warning"]), (1, True))
+        self.assertEqual(sum(1 for line in lines if line["what"] == "would_delete"), 2)
+
+    def test_without_an_approval_nothing_is_looked_up(self):
+        with unittest.mock.patch.dict("os.environ", {}):
+            del os.environ[pr.APPROVAL_ENV]
+            for apply in (False, True):
+                _code, _s3, _rep, lines = self.run_job(apply, self.DB(), objects(A, range(1, 7)))
+                self.assertIsNone(lines[0]["approval_api"])
+        self.assertEqual(self.verified_ids, [])
+
+    def test_an_approval_that_is_not_a_run_id_is_never_looked_up(self):
+        with unittest.mock.patch.dict("os.environ", {pr.APPROVAL_ENV: "yes"}):
+            self.run_job(True, self.DB(), objects(A, range(1, 7)))
+        self.assertEqual(self.verified_ids, [])
+
+
+class VerifyApproval(unittest.TestCase):
+    """verify_approval and github_get against github_stub.py on 127.0.0.1 (a real HTTP server, no internet)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = github_stub.serve()
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.api = f"http://127.0.0.1:{cls.server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        env = unittest.mock.patch.dict("os.environ", {pr.GITHUB_API_ENV: self.api})
+        env.start()
+        self.addCleanup(env.stop)
+        github_stub.Handler.seen.clear()
+
+    def refused(self, run_id, *fragments):
+        with self.assertRaises(pr.ApprovalError) as caught:
+            pr.verify_approval(str(run_id))
+        for fragment in fragments:
+            self.assertIn(fragment, str(caught.exception))
+        return str(caught.exception)
+
+    def test_a_passed_run_on_devops_is_verified(self):
+        got = pr.verify_approval(str(github_stub.PASSED))
+        self.assertEqual(
+            {k: got[k] for k in ("run_id", "workflow", "conclusion", "head_sha", "on_branch")},
+            {
+                "run_id": str(github_stub.PASSED),
+                "workflow": ".github/workflows/package-retention.yml",
+                "conclusion": "success",
+                "head_sha": github_stub.ON_DEVOPS,
+                "on_branch": "DevOps",
+            },
+        )
+        self.assertEqual(
+            github_stub.Handler.seen,
+            [
+                f"/repos/SkillForge-app/SkillForge/actions/runs/{github_stub.PASSED}",
+                f"/repos/SkillForge-app/SkillForge/compare/DevOps...{github_stub.ON_DEVOPS}",
+            ],
+        )
+
+    def test_a_passed_run_on_main_only_is_verified(self):
+        self.assertEqual(pr.verify_approval(str(github_stub.ON_MAIN_ONLY))["on_branch"], "main")
+
+    def test_a_run_that_does_not_exist(self):
+        self.refused(999, "there is no run 999 in SkillForge-app/SkillForge")
+
+    def test_a_failed_run(self):
+        self.refused(github_stub.FAILED, "did not pass", "'failure'")
+
+    def test_a_run_still_in_progress(self):
+        self.refused(github_stub.IN_PROGRESS, "did not pass", "'in_progress'")
+
+    def test_another_workflow(self):
+        self.refused(github_stub.OTHER_WORKFLOW, "'.github/workflows/ci.yml'", "not the shared retention integration")
+
+    def test_a_head_commit_on_neither_branch(self):
+        self.refused(github_stub.NOT_MERGED, "on neither DevOps nor main")
+        self.assertEqual(sum(1 for p in github_stub.Handler.seen if "/compare/" in p), 2)
+
+    def test_the_rate_limit(self):
+        self.refused(github_stub.RATE_LIMITED, "rate limit", "HTTP 403", "2027-01-01T00:00:00+00:00")
+
+    def test_an_answer_that_is_not_json(self):
+        self.refused(github_stub.NOT_JSON, "is not JSON")
+
+    def test_no_network(self):
+        # A port nothing listens on: refused at once, as a missing route or DNS would be.
+        server = github_stub.serve()
+        port = server.server_address[1]
+        server.server_close()
+        with unittest.mock.patch.dict("os.environ", {pr.GITHUB_API_ENV: f"http://127.0.0.1:{port}"}):
+            self.refused(github_stub.PASSED, "could not be reached")
+
+    def test_an_answer_for_another_run_or_repository(self):
+        other = dict(github_stub.RUNS[github_stub.PASSED], repository={"full_name": "someone/SkillForge"})
+        for answer in (other, dict(github_stub.RUNS[github_stub.PASSED], id=5), ["not", "a", "run"]):
+            with self.subTest(answer=str(answer)[:40]), self.assertRaises(pr.ApprovalError):
+                pr.verify_approval(str(github_stub.PASSED), get=lambda _path, a=answer: a)
+
+    def test_a_bad_head_commit(self):
+        bad = dict(github_stub.RUNS[github_stub.PASSED], head_sha="../../evil")
+        with self.assertRaises(pr.ApprovalError) as caught:
+            pr.verify_approval(str(github_stub.PASSED), get=lambda _path: bad)
+        self.assertIn("no head commit", str(caught.exception))
+
+    def test_the_default_api_is_githubs(self):
+        self.assertEqual(pr.github_api({}), "https://api.github.com")
+        self.assertEqual(pr.github_api({pr.GITHUB_API_ENV: "http://stub:8080/"}), "http://stub:8080")
 
 
 class BackendSettings(unittest.TestCase):
