@@ -40,6 +40,7 @@ from evaluation.harness.comparison import (
 from evaluation.harness.cross_labels import verify_merged_labels
 from evaluation.harness.data import labels_provenance, load_calibration, load_skill
 from evaluation.harness.evaluate import (
+    agreement_label,
     calibrate_judge,
     calibration_status,
     run_benchmark,
@@ -146,6 +147,7 @@ def _calibrate(args: argparse.Namespace) -> int:
         "provenance": provenance,
         "human_labels_sha256": text_sha256(args.labels),
         "labels_provenance": label_provenance,
+        "agreement_label": agreement_label(label_provenance["kind"]),
         "judge_prompt_version": load_prompt("evaluation/judge").version,
         "judge_model": model_for("evaluation/judge"),
         "usage": {
@@ -168,7 +170,7 @@ def _calibrate(args: argparse.Namespace) -> int:
             file.write(json.dumps(row, ensure_ascii=False) + "\n")
     kappa = "n/a" if result.cohen_kappa is None else f"{result.cohen_kappa:.3f}"
     print(
-        f"judge-human agreement: "
+        f"{report['agreement_label']}: "
         f"{'n/a' if result.agreement is None else f'{result.agreement:.1%}'} "
         f"({result.matches}/{result.n}); "
         f"Cohen's kappa: {kappa} (informational); "

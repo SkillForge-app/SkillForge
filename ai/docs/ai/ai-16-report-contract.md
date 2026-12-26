@@ -8,7 +8,7 @@ The harness writes JSON reports plus JSONL detail files. Consumers should branch
 | File | `report_type` / `record_type` | Status values |
 |---|---|---|
 | `report.json` | `benchmark` | `completed`, `completed_with_errors`, `failed` |
-| `calibration.json` | `calibration` | `passed`, `failed` |
+| `calibration.json` | `calibration` | `passed`, `failed`, `hybrid_labels` |
 | `predictions.jsonl` | `prediction` | `completed`, `failed` |
 | `comparisons.jsonl` | `calibration_decision` | `completed`, `failed` |
 
@@ -18,7 +18,11 @@ Every benchmark report starts with `calibration.status = "not_calibrated"` becau
 against reviewed human labels is a separate command. Calibration reports have status `passed` when the raw agreement gate passes on labels that are all
 human, `failed` when the gate fails or judge calls fail, and `hybrid_labels` when any label
 decision is the second model's or human-adjudicated (`labels_provenance`; never passing, and never
-accepted by compare or the publish gate). The calibration CLI requires at least 16 human-labeled answer
+accepted by compare or the publish gate). The metric's name follows the labels:
+`agreement_label` (and the Markdown line) is `Judge-human agreement` only when every decision is
+human (`labels_provenance.kind = "human"`), and `Label agreement (not all human)` otherwise; the
+schema refuses any other pairing. Reports written before 22 Dec 2026 (E21) have no
+`agreement_label`; their name follows `labels_provenance.kind`. The calibration CLI requires at least 16 human-labeled answer
 records, each with a complete rubric; invalid labels are rejected before reserving an output
 directory or making model calls.
 
@@ -296,6 +300,12 @@ successful decision and one failed judge call:
     "working_tree_dirty": false
   },
   "human_labels_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "labels_provenance": {
+    "kind": "human",
+    "decisions": { "human": 112, "model": 0, "human_adjudicated": 0 },
+    "answers_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "agreement_label": "Judge-human agreement",
   "judge_prompt_version": 1,
   "judge_model": "openrouter/anthropic/claude-sonnet-5.5",
   "usage": {

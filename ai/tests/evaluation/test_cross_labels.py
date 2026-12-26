@@ -509,6 +509,10 @@ def test_calibrate_records_hybrid_labels_with_a_distinct_status(
         "answers_sha256": run_answers_sha256(load_run(run_dir, bench())),
     }
     assert "- Label provenance: hybrid (0 human, 16 model, 16 human-adjudicated" in md
+    # not all human: the metric is never called judge-human agreement (Yousef, #159)
+    assert report["agreement_label"] == "Label agreement (not all human)"
+    assert "- Label agreement (not all human): " in md
+    assert "judge-human" not in md.lower()
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER).validate(
         report

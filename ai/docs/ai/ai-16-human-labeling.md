@@ -62,7 +62,8 @@ second, non-Anthropic model labels every answer, and a person decides each rubri
 model and the judge disagree. These labels are not human labels. Every record names its
 source in `labels_source`, lists the person-decided rubric ids in `human_decided` and gives each
 decision's `provenance` (`model` or `human_adjudicated`). A calibration on them gets the status
-`hybrid_labels` and never passes; only labels a person gave by hand (`human`) can pass. See
+`hybrid_labels` and never passes, and its report calls the metric `Label agreement (not all
+human)`, not judge-human agreement; only labels a person gave by hand (`human`) can pass. See
 [the evaluation-harness documentation](evaluation-harness.md#cross-model-labels).
 
 The harness's 80% acceptance gate is raw agreement per rubric decision, not per answer. Cohen's

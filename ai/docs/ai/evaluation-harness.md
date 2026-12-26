@@ -127,7 +127,9 @@ label records each decision's provenance (`human`, `model` or `human_adjudicated
 `CalibrationLabel.decision_provenance` in `evaluation/harness/data.py`; a file without the
 field is read from its `labels_source`: none = a person's own labels). `calibrate` writes the
 counts as `labels_provenance` and gives a label set that is not all `human` the status
-`hybrid_labels`, with `result.passed` false, whatever its agreement. The publish gate and compare
+`hybrid_labels`, with `result.passed` false, whatever its agreement, and names the metric
+`Label agreement (not all human)` (`agreement_label`, the Markdown and the CLI line), never
+`Judge-human agreement`, which is only for labels that are all human. The publish gate and compare
 accept only a calibration whose `labels_provenance` is all human. For merged labels, `calibrate`
 needs the `.summary.json` next to the labels file and refuses when its `labels_sha256` or
 `answers_sha256` is not that of the file and answers it scores.

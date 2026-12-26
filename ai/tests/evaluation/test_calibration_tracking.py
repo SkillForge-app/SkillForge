@@ -5,11 +5,13 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
+from jsonschema import Draft202012Validator
 from pydantic import BaseModel
 
 from core.llm import load_prompt, use_fake
@@ -206,3 +208,56 @@ def test_e21_records_fully_human_labels_and_still_passes() -> None:
     got = _calibration_report(lines, REPO, "HEAD", report["labels_provenance"])
     assert got["status"] == report["status"] == "passed"
     assert (got["result"]["matches"], got["result"]["n"]) == (90, 112)
+
+
+def _e21_report() -> dict[str, Any]:
+    """E21's report as calibrate wrote it: without `run`, AI-25's tracked-run pointer, which
+    tracking adds (twins.py drops it the same way)."""
+    path = Path(AI_DIR) / "evaluation" / "harness" / "reports"
+    report: dict[str, Any] = json.loads(
+        (path / "calibration-review-nda-2026-12-19.json").read_text(encoding="utf-8")
+    )
+    del report["run"]
+    return report
+
+
+def test_agreement_is_called_judge_human_only_when_every_label_is_human() -> None:
+    """Yousef (#159): a calibration whose labels are not all human must not call its metric
+    judge-human agreement, in the JSON (agreement_label) or the Markdown."""
+    human = _e21_report()  # written before agreement_label: the name follows labels_provenance
+    assert "agreement_label" not in human
+    assert "- Judge-human agreement: 80.4% (90/112" in render_markdown(CalibrationReport(**human))
+
+    hybrid = deepcopy(human)
+    hybrid["status"] = "hybrid_labels"
+    hybrid["labels_provenance"]["kind"] = "hybrid"
+    hybrid["labels_provenance"]["decisions"] = {"human": 89, "model": 0, "human_adjudicated": 23}
+    for report in (hybrid, hybrid | {"agreement_label": "Label agreement (not all human)"}):
+        md = render_markdown(CalibrationReport(**report))
+        assert "- Label agreement (not all human): 80.4% (90/112" in md
+        assert "judge-human" not in md.lower()
+
+    with pytest.raises(ValueError, match="does not match labels_provenance"):
+        render_markdown(CalibrationReport(**hybrid | {"agreement_label": "Judge-human agreement"}))
+
+
+def test_schema_ties_agreement_label_to_labels_provenance() -> None:
+    validator = Draft202012Validator(
+        json.loads(
+            (Path(AI_DIR) / "evaluation" / "harness" / "report.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+    )
+    human = _e21_report()
+    hybrid = deepcopy(human)
+    hybrid["status"] = "hybrid_labels"
+    hybrid["labels_provenance"]["kind"] = "hybrid"
+    judge_human = {"agreement_label": "Judge-human agreement"}
+    not_all_human = {"agreement_label": "Label agreement (not all human)"}
+
+    assert validator.is_valid(human)  # older reports: no agreement_label
+    assert validator.is_valid(human | judge_human)
+    assert validator.is_valid(hybrid | not_all_human)
+    assert not validator.is_valid(hybrid | judge_human)
+    assert not validator.is_valid(human | not_all_human)

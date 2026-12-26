@@ -6,7 +6,7 @@ calibration.json holds them, and its Markdown. `calibrate` writes calibration.md
 from dataclasses import dataclass
 from typing import Any
 
-from evaluation.harness.evaluate import answered_by_text, spend_cap_text
+from evaluation.harness.evaluate import agreement_label, answered_by_text, spend_cap_text
 
 
 @dataclass
@@ -30,6 +30,22 @@ class CalibrationReport:
     spend: dict[str, Any]
     models_answered: dict[str, dict[str, int]]
     result: dict[str, Any]
+    # "Judge-human agreement" only when labels_provenance is all human, else "Label agreement
+    # (not all human)". None in reports written before 22 Dec 2026 (E21): it is then derived
+    # from labels_provenance, the field it must always agree with.
+    agreement_label: str | None = None
+
+
+def metric_label(report: CalibrationReport) -> str:
+    """The agreement metric's name; refuses a report whose agreement_label contradicts its
+    labels_provenance (a hybrid label set must never read as judge-human agreement)."""
+    label = agreement_label(report.labels_provenance["kind"])
+    if report.agreement_label is not None and report.agreement_label != label:
+        raise ValueError(
+            f"agreement_label {report.agreement_label!r} does not match labels_provenance kind "
+            f"{report.labels_provenance['kind']!r} (expected {label!r})"
+        )
+    return label
 
 
 def render_markdown(report: CalibrationReport) -> str:
@@ -59,7 +75,7 @@ def render_markdown(report: CalibrationReport) -> str:
         f"prompt `evaluation/judge` v{report.judge_prompt_version}",
         f"- Code: `{commit}`" + ("" if dirty is None else f" (working tree dirty: {dirty})"),
         "",
-        f"- Judge-human agreement: {agreement}; gate "
+        f"- {metric_label(report)}: {agreement}; gate "
         f"{'PASSED' if result['passed'] else 'NOT PASSED'} (threshold {result['threshold']:.0%})",
         f"- Reason: {result['reason'] or 'none'}",
         f"- Cohen's kappa (informational): {kappa}",

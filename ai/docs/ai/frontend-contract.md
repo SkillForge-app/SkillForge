@@ -301,7 +301,7 @@ Backend adds its own codes on top (for example `empty_result`, `runner.py:154`, 
 |---|---|---|---|
 | Benchmark report (`report.json`) | `benchmark` | `completed` \| `completed_with_errors` \| `failed` | **Whether the run executed**, not whether the skill is good. `completed_with_errors`: some prompts failed. `failed`: none completed (`ai/evaluation/harness/evaluate.py:524-528`) |
 | Its `calibration` block | | `not_calibrated` on every benchmark report | Calibration is a separate run against human labels |
-| Calibration report (`calibration.json`) | `calibration` | `passed` \| `failed` | Judge–human agreement ≥ 80% (`passed`), or below it / judge errors (`failed`) |
+| Calibration report (`calibration.json`) | `calibration` | `passed` \| `failed` \| `hybrid_labels` | Judge-human agreement ≥ 80% on labels that are all human (`passed`), or below it / judge errors (`failed`); `hybrid_labels`: some labels are a model's or human-adjudicated, never passing. Show `agreement_label`: `Judge-human agreement` only for all-human labels, else `Label agreement (not all human)` |
 | Prediction line (`predictions.jsonl`) | `prediction` | `completed` \| `failed` | One prompt. `arms.with_skill` / `arms.without_skill`: the answer, one score per rubric item, and `answered_by` (the model that actually answered the answer and judge calls, and its `fallback` position: 0 is the configured model) |
 | Calibration decision line (`comparisons.jsonl`) | `calibration_decision` | `completed` \| `failed` | One judge-vs-human decision; `judge_model` / `judge_fallback` name the model that answered (null when the call failed) |
 
