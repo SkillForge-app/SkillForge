@@ -65,7 +65,9 @@ x-retention-env: &retention-env
   PACKAGE_RETENTION_GRACE_MARGIN_SECONDS: ${PACKAGE_RETENTION_GRACE_MARGIN_SECONDS:-300}
   # Deletion's second key: the id of the shared integration test run that passed (a GitHub Actions run id). Set it
   # only after those tests pass and the team agrees (README, "Turning deletion on"). Unset (the default): --apply, and
-  # the schedule with PACKAGE_RETENTION_APPLY=true, delete nothing, exit 1 and say why.
+  # the schedule with PACKAGE_RETENTION_APPLY=true, delete nothing, exit 1 and say why. Every run looks the run up on
+  # GitHub's public API (passed, .github/workflows/package-retention.yml, head on DevOps or main): when it can't be
+  # verified, --apply deletes nothing and exits 1, a dry run warns.
   PACKAGE_RETENTION_DELETE_APPROVED: ${PACKAGE_RETENTION_DELETE_APPROVED:-}
   # Backend's TTL, as package-retention-backend-settings read it. --apply refuses unless the grace is at least that +
   # 300 s, and refuses when it is missing or unreadable; a dry run warns.

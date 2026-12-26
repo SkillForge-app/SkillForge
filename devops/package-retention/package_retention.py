@@ -52,6 +52,12 @@ Dry run by default: it plans and logs what it would delete and report. Deletion 
 Actions run id), set only after those tests pass and the team agrees. Unset (the default), --apply deletes nothing and
 exits 1, saying why. PACKAGE_RETENTION_APPLY=true alone never deletes.
 
+The approval is checked, not trusted: before anything is read, every run with an approval looks the run up through
+GitHub's public API (SkillForge-app/SkillForge, no token). It must exist, be completed with conclusion success, be the
+shared retention integration test workflow (.github/workflows/package-retention.yml, matched by path), and its head
+commit must be on DevOps or main. When that can't be shown (no network, a rate limit, another run, a failed run, a
+commit on neither branch), --apply deletes nothing and exits 1 (delete_approval_unverified, saying why); a dry run warns.
+
     python package_retention.py run [--apply] [--max-deletes N]
     python package_retention.py schedule [--once]       once a day at PACKAGE_RETENTION_AT (UTC)
     python package_retention.py healthcheck
@@ -61,8 +67,8 @@ Exit codes of `run`: 0 done, or skipped because report_package_deletion is not i
 `start` line and one `skipped` line, nothing read or deleted); 1 nothing or not everything was deleted and reported
 because of an error (the grace settings are invalid, an input could not be read completely, a ledger event is not
 understood, the function exists but the role cannot execute it, the plan is over --max-deletes, a delete or a report
-failed; with --apply also: PACKAGE_RETENTION_DELETE_APPROVED is unset, Backend's TTL could not be read, or the grace is
-under Backend's TTL + 300 s); 3 done, but some skills were held for a human (see the `held` lines). Every line on stdout is one JSON object
+failed; with --apply also: PACKAGE_RETENTION_DELETE_APPROVED is unset or its run could not be verified, Backend's TTL
+could not be read, or the grace is under Backend's TTL + 300 s); 3 done, but some skills were held for a human (see the `held` lines). Every line on stdout is one JSON object
 (event "package_retention"); the last is the summary, except for a skipped run.
 
 Environment: DATABASE_URL, S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION (default us-east-1),
@@ -76,6 +82,7 @@ How to run it, and the tests: devops/package-retention/README.md.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -83,6 +90,9 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable
@@ -111,6 +121,20 @@ MAX_GRACE = 7 * 24 * 3600
 # run id, digits only, so `true` or `yes` is never mistaken for an approval. Unset: --apply deletes nothing (exit 1).
 APPROVAL_ENV = "PACKAGE_RETENTION_DELETE_APPROVED"
 APPROVAL_FORMAT = re.compile(r"[1-9][0-9]{0,19}")
+# Yousef's follow-up on #162: the run id is looked up, not just checked for shape. The run must be in this repository,
+# completed with conclusion success, the shared retention integration test (this workflow, by path), and its head
+# commit on one of these branches. GitHub's public API, no token: the repository is public, and one lookup a day (two
+# or three requests) is far under the 60 an hour GitHub allows an address without one.
+APPROVAL_REPO = "SkillForge-app/SkillForge"
+APPROVAL_WORKFLOW = ".github/workflows/package-retention.yml"
+APPROVAL_BRANCHES = ("DevOps", "main")
+GITHUB_API = "https://api.github.com"
+# Only for test-stack.sh's stub. Not in compose.package-retention.yaml's environment, so a deployment's .env can't set
+# it; a run logs the API it asked on its `start` line (approval_api).
+GITHUB_API_ENV = "PACKAGE_RETENTION_GITHUB_API"
+GITHUB_TIMEOUT = 20
+GITHUB_MAX_BYTES = 4 << 20
+COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 # Backend's effective presigned-link TTL, as Backend's code has it, written by package-retention-backend-settings.
 BACKEND_SETTINGS_ENV = "PACKAGE_RETENTION_BACKEND_SETTINGS"
 DEFAULT_BACKEND_SETTINGS = "/backend-settings/backend-settings.json"
@@ -211,6 +235,103 @@ def delete_approval(env: dict[str, str] | None = None) -> str | None:
             f" only), got {raw[:40]!r}"
         )
     return raw
+
+
+class ApprovalError(Exception):
+    """The approval's run could not be verified: --apply deletes nothing (exit 1), a dry run warns."""
+
+
+class ApprovalNotFound(ApprovalError):
+    pass
+
+
+def github_api(env: dict[str, str] | None = None) -> str:
+    env = os.environ if env is None else env
+    return (env.get(GITHUB_API_ENV) or GITHUB_API).rstrip("/")
+
+
+def github_get(path: str) -> Any:
+    """GET GITHUB_API + path, as JSON. ApprovalError for anything but a 200 with JSON: ApprovalNotFound for a 404."""
+    request = urllib.request.Request(
+        github_api() + path,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "skillforge-package-retention",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=GITHUB_TIMEOUT) as answer:
+            body = answer.read(GITHUB_MAX_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        headers = exc.headers or {}
+        exc.close()
+        if exc.code in (403, 429) and (headers.get("x-ratelimit-remaining") == "0" or headers.get("retry-after")):
+            reset = headers.get("x-ratelimit-reset", "")
+            when = (
+                f", it resets at {datetime.fromtimestamp(int(reset), UTC).isoformat(timespec='seconds')}"
+                if reset.isdigit()
+                else ""
+            )
+            raise ApprovalError(f"GitHub's API rate limit was hit (HTTP {exc.code}{when}): try again later") from None
+        if exc.code == 404:
+            raise ApprovalNotFound(f"GitHub's API answered 404 for {path}") from None
+        raise ApprovalError(f"GitHub's API answered HTTP {exc.code} for {path}") from None
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise ApprovalError(f"GitHub's API could not be reached: {type(exc).__name__}: {reason}") from None
+    if len(body) > GITHUB_MAX_BYTES:
+        raise ApprovalError(f"GitHub's answer for {path} is over {GITHUB_MAX_BYTES} bytes")
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise ApprovalError(f"GitHub's answer for {path} is not JSON") from None
+
+
+def verify_approval(run_id: str, get=None) -> dict[str, Any]:
+    """The approval's run, as GitHub has it: what was verified, or ApprovalError saying why it isn't the approval."""
+    get = get or github_get
+    repo = APPROVAL_REPO
+    try:
+        found = get(f"/repos/{repo}/actions/runs/{run_id}")
+    except ApprovalNotFound:
+        raise ApprovalError(f"there is no run {run_id} in {repo}") from None
+    if not isinstance(found, dict):
+        raise ApprovalError(f"GitHub's answer for run {run_id} is not a run")
+    if str(found.get("id")) != run_id or (found.get("repository") or {}).get("full_name") != repo:
+        raise ApprovalError(f"GitHub's answer for run {run_id} is another run or another repository's")
+    if found.get("path") != APPROVAL_WORKFLOW:
+        raise ApprovalError(
+            f"run {run_id} is the workflow {str(found.get('path'))[:100]!r}, not the shared retention integration test"
+            f" ({APPROVAL_WORKFLOW})"
+        )
+    if found.get("status") != "completed" or found.get("conclusion") != "success":
+        raise ApprovalError(
+            f"run {run_id} did not pass: status {found.get('status')!r}, conclusion {found.get('conclusion')!r}"
+            " (it must be completed, conclusion success)"
+        )
+    sha = found.get("head_sha")
+    if not isinstance(sha, str) or not COMMIT_SHA.fullmatch(sha):
+        raise ApprovalError(f"run {run_id} has no head commit GitHub's API could name")
+    for branch in APPROVAL_BRANCHES:
+        try:
+            compare = get(f"/repos/{repo}/compare/{urllib.parse.quote(branch)}...{sha}?per_page=1")
+        except ApprovalNotFound:
+            continue
+        # base...head is "behind" (or "identical") when head is an ancestor of base: the commit is on that branch.
+        if isinstance(compare, dict) and compare.get("status") in ("behind", "identical"):
+            return {
+                "run_id": run_id,
+                "workflow": APPROVAL_WORKFLOW,
+                "conclusion": "success",
+                "head_sha": sha,
+                "on_branch": branch,
+                "run_url": found.get("html_url"),
+            }
+    raise ApprovalError(
+        f"run {run_id}'s head commit {sha[:12]} is on neither {' nor '.join(APPROVAL_BRANCHES)} (a branch that was not"
+        " merged, or one merged since by squash or rebase)"
+    )
 
 
 def probe_backend_ttl() -> int:
@@ -693,8 +814,11 @@ def delete_and_report(
 
 
 # ------------------------------------------------------------------ run
-def deletion_guards(grace: Grace, approval: str | None, ttl: int | None, ttl_problem: str) -> list[dict[str, Any]]:
-    """What stops --apply from deleting, in order; a dry run logs the TTL ones as warnings. Empty: --apply may delete."""
+def deletion_guards(
+    grace: Grace, approval: str | None, approval_problem: str, ttl: int | None, ttl_problem: str
+) -> list[dict[str, Any]]:
+    """What stops --apply from deleting, in order; a dry run logs all but delete_not_approved as warnings. Empty: --apply
+    may delete."""
     problems: list[dict[str, Any]] = []
     if approval is None:
         problems.append(
@@ -702,6 +826,14 @@ def deletion_guards(grace: Grace, approval: str | None, ttl: int | None, ttl_pro
                 "what": "delete_not_approved",
                 "detail": f"{APPROVAL_ENV} is not set: PACKAGE_RETENTION_APPLY alone never deletes. It is set to the id"
                 " of the shared integration test run only after those tests pass and the team agrees (README)",
+            }
+        )
+    elif approval_problem:
+        problems.append(
+            {
+                "what": "delete_approval_unverified",
+                "run_id": approval,
+                "detail": f"{APPROVAL_ENV}={approval} could not be verified through GitHub's API: {approval_problem}",
             }
         )
     if ttl is None:
@@ -736,6 +868,12 @@ def run(apply: bool, max_deletes: int) -> int:
         ttl = backend_ttl()
     except InputError as exc:
         ttl_problem = str(exc)
+    verified, approval_problem = None, ""
+    if approval is not None:
+        try:
+            verified = verify_approval(approval)
+        except ApprovalError as exc:
+            approval_problem = str(exc)
     log(
         "start",
         mode=mode,
@@ -743,8 +881,10 @@ def run(apply: bool, max_deletes: int) -> int:
         **grace.fields(),
         backend_ttl_seconds=ttl,
         delete_approved=approval,
+        delete_approval_verified=verified,
+        approval_api=github_api() if approval is not None else None,
     )
-    problems = deletion_guards(grace, approval, ttl, ttl_problem)
+    problems = deletion_guards(grace, approval, approval_problem, ttl, ttl_problem)
     if apply and problems:
         # Fail closed, before anything is read: nothing deleted, nothing reported.
         for problem in problems:
@@ -838,7 +978,8 @@ def run(apply: bool, max_deletes: int) -> int:
 # ------------------------------------------------------------------ schedule
 def schedule_settings() -> tuple[tuple[int, int], bool, int]:
     """(at, apply, timeout). Invalid settings: SystemExit, the schedule does not start. PACKAGE_RETENTION_APPLY=true
-    without PACKAGE_RETENTION_DELETE_APPROVED starts (each run then refuses, exit 1, and says why)."""
+    without PACKAGE_RETENTION_DELETE_APPROVED starts (each run then refuses, exit 1, and says why); so does one whose run
+    can't be verified (each run looks it up again, so a rate limit or an outage costs one day, not the schedule)."""
     at = os.environ.get("PACKAGE_RETENTION_AT", "05:00").strip()
     hh, sep, mm = at.partition(":")
     if not (sep and hh.isdigit() and mm.isdigit() and 0 <= int(hh) < 24 and 0 <= int(mm) < 60):
