@@ -92,6 +92,9 @@ written after the deploy.
 4. **`production.env`:** copy [production.env.example](production.env.example) to `~/skillforge/production.env`,
    `chmod 600` it, and fill it in with values made for production (`openssl rand -hex 32`), never ones from
    `.env.example`. The stack's secrets live in this file on the host and nowhere else ([secrets.md](../secrets.md)).
+   `APP_ENV` is `production` (or `staging`) and `PUBLIC_BASE_URL` the https address of the site: Backend then
+   refuses to start on an incomplete or invalid setting (both login secrets at least 32 bytes and different, an
+   https `S3_PUBLIC_ENDPOINT` in production), and deploy.sh rolls back.
 5. **After the first deploy:** `data/db/roles-local.sql` creates the read-only role `skillforge_ai_reader` with its
    local password. Set the production one (`AI_READER_PASSWORD`) on it once, typed at the prompt so it isn't in
    the shell history:
