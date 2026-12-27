@@ -96,9 +96,13 @@ configuration, so the key is no longer in the worker's environment. It is a comp
 live mode with a dummy key: 0 matches in the worker's `docker inspect`, also through the proxy.
 
 **Not covered yet:**
-- **Real AI events** flow once Backend's worker calls `install_json_logs(sys.stdout)` (AI's
-  backend-integration guide). Since OPS-03 the compose `worker` is Backend's real RQ worker, but Backend
-  6401120 does not call it yet, so only `test-cost`'s events appear (devops/compose.md, "For Backend").
+- **Real AI events from design runs** need the RQ worker to call AI's `install_json_logs(sys.stdout)` (AI's
+  backend-integration guide). Backend `ff14b2e` (the pin) does, in `configure_worker_logging()`
+  (`backend/app/core/worker_logging.py`), but only from its own entry points: `python -m backend.app.worker` (the
+  compose `compile-worker`, so AI's JSON events from a compile reach `ai-metrics`) and
+  `python -m backend.app.design_worker`. The compose `worker` starts the `rq worker` CLI instead (for `--worker-ttl`
+  and `--maintenance-interval`), which skips that call, so design runs' events don't appear yet
+  (devops/compose.md, "For Backend").
 - **Backend's job metrics** (`backend/app/core/metrics.py`, BE-18) are log events (`job_execution`), not
   Prometheus series; nothing reads them yet. The API's request metrics are covered (above).
 - **Logs:** no log store. AI's logs are metadata and already become metrics; `docker compose logs` /

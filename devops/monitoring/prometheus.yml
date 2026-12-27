@@ -89,8 +89,8 @@ scrape_configs:
   # Single-process uvicorn, so no multiprocess aggregation is needed. Found by compose's DNS name
   # like the probes, so an api that isn't running is not scraped. Internal only: the web's /api
   # rewrite keeps the /api prefix, so /metrics is not reachable through the web origin.
-  # A Backend from before BE-18 (e665b84; the release pin 6401120 is one) answers 404 here, so
-  # this job is down and OpsScrapeTargetDown opens a ticket until the pin moves past it.
+  # A Backend from before BE-18 (e665b84) answers 404 here, so this job is down and
+  # OpsScrapeTargetDown opens a ticket. The release pin, ff14b2e (devops/release/sources.env), has it.
   - job_name: api
     dns_sd_configs:
       - names: [api]
