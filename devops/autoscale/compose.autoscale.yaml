@@ -97,7 +97,8 @@ services:
         condition: service_healthy
 
   # The load test (devops/autoscale/loadgen.py): never started by `up`, only by `autoscale.sh prove|baseline`.
-  # No socket, no key, no port; writes its results to devops/autoscale/evidence/<run>/ (LOAD_OUT_DIR).
+  # No socket, no key, no port; writes its results to devops/autoscale/evidence/<run>/ (LOAD_OUT_DIR). It reads
+  # an API access token on stdin (autoscale.sh signs in first), so run it with stdin piped (`run -T`).
   autoscale-load:
     profiles: [autoscale-load]
     image: skillforge-autoscaler:${SKILLFORGE_IMAGE_TAG:-local}
