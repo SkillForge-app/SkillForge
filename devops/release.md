@@ -82,9 +82,12 @@ thrown away at the end. It is checked in two ways:
 - **Health:** `demo.sh` waits for every health check, runs the seed, and fails unless its health table is all up.
 - **Smoke test** (`devops/release/smoke.sh`):
   - the API answers `/health`;
-  - a project goes through a full round trip on the API (create, read, delete, then a 404);
+  - it signs in as its own account (`devops/demo/seed.py token` in the api container, as the integration check
+    does: Backend keeps projects to their owner), then a project goes through a full round trip on the API (create,
+    read, delete, then a 404). The account stays, owning nothing;
   - the web app serves its page and its static assets;
-  - every SkillForge container runs the image tagged with the version under test.
+  - every SkillForge container runs the image tagged with the version under test. `migrate`'s exited container is
+    checked when it is there: `demo.sh` leaves it, `devops/deploy/deploy.sh` runs it with `run --rm` and leaves none.
 
 You can run it locally after `demo.sh`: `SKILLFORGE_IMAGE_TAG=local bash devops/release/smoke.sh`.
 
