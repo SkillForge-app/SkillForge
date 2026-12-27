@@ -381,7 +381,7 @@ jobs:
           }
           tests backend/tests/test_ai_pipeline_integration.py backend/tests/test_pipeline_budget.py \
             backend/tests/test_real_pipeline_integration.py | tee /tmp/ai-tests.log
-          tail -n 1 /tmp/ai-tests.log | grep -qE '^=+ 8 passed in ' \
+          tail -n 1 /tmp/ai-tests.log | grep -qE '^=+ 8 passed(, [0-9]+ warnings?)? in ' \
             || { echo "::error::expected exactly 8 passed, nothing skipped"; exit 1; }
           if [ -d ai/evaluation/harness ]; then
             tests backend/tests/test_benchmark_worker.py
