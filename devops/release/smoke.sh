@@ -56,8 +56,7 @@ for service in "${EXPECTED[@]}"; do
   esac
 done
 for service in "${OPTIONAL[@]}"; do
-  image="$(printf '%s
-' "${containers}" | awk -v s="${service}" '$1 == s { print $2; exit }')"
+  image="$(printf '%s\n' "${containers}" | awk -v s="${service}" '$1 == s { print $2; exit }')"
   case "${image}" in
     "") echo "${service}: no container (deploy.sh removes it after the migrations): not checked" ;;
     skillforge-*:"${TAG}") ;;
@@ -71,16 +70,17 @@ printf '%s\n' "${health}"
 printf '%s' "${health}" | grep -q healthy || fail "/health does not say healthy"
 
 step "sign in: the smoke account's token, from devops/demo/seed.py token in the api container"
-api_container="$(docker ps --filter "label=com.docker.compose.project=${PROJECT}"   --filter label=com.docker.compose.service=api --format '{{.ID}}' | head -n 1 | tr -d '')"
+api_container="$(docker ps --filter "label=com.docker.compose.project=${PROJECT}" \
+  --filter label=com.docker.compose.service=api --format '{{.ID}}' | head -n 1 | tr -d '\r')"
 [ -n "${api_container}" ] || fail "no running api container in project ${PROJECT}"
 [ -f "${SEED}" ] || fail "no ${SEED}"
 email="smoke-$(date +%s)-$$@example.com"
 # The password reaches seed.py through the environment (-e NAME, no value on the command line).
-token="$(SEED_DEMO_EMAIL="${email}" SEED_DEMO_PASSWORD="smoke-$(od -An -N16 -tx1 /dev/urandom | tr -d ' 
-')"   docker exec -i -e SEED_DEMO_EMAIL -e SEED_DEMO_PASSWORD "${api_container}" python - token < "${SEED}" | tr -d '')"   || fail "devops/demo/seed.py token failed in the api container (is register/login answering?)"
+token="$(SEED_DEMO_EMAIL="${email}" SEED_DEMO_PASSWORD="smoke-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" \
+  docker exec -i -e SEED_DEMO_EMAIL -e SEED_DEMO_PASSWORD "${api_container}" python - token < "${SEED}" | tr -d '\r')" \
+  || fail "devops/demo/seed.py token failed in the api container (is register/login answering?)"
 [ -n "${token}" ] || fail "devops/demo/seed.py token printed no token"
-printf 'Authorization: Bearer %s
-' "${token}" > "${AUTH_HEADERS}"
+printf 'Authorization: Bearer %s\n' "${token}" > "${AUTH_HEADERS}"
 unset token
 echo "signed in as ${email}"
 
