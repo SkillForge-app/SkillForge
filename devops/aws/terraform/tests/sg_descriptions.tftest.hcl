@@ -17,7 +17,7 @@ variables {
   acme_email    = "ci@example.org"
   budget_emails = ["ci@example.org"]
   budget_start  = "2026-12-01_00:00"
-  settings      = { SKILLFORGE_ENV = "production" }
+  settings      = { APP_ENV = "production", SKILLFORGE_ENV = "production" }
 }
 
 run "the_pattern_refuses_an_apostrophe" {

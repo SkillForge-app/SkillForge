@@ -189,7 +189,8 @@ is nothing to register. `terraform output web_url files_url` prints both URLs.
   object store must see the path unchanged: a `/files` prefix that Caddy strips would break every link. On
   `files-<a-b-c-d>.sslip.io` Caddy passes only `GET` and `HEAD` under `/skillforge-packages/` to the object store and
   answers 404 to everything else, so its other buckets and its API are not reachable even with a valid key.
-  Terraform sets `S3_PUBLIC_ENDPOINT` from the mode (you don't set it).
+  Terraform sets `S3_PUBLIC_ENDPOINT` from the mode, and Backend's `PUBLIC_BASE_URL` (`https://<web host>`, the
+  `web_url` output) with it (you set neither).
 - **How the host follows the mode.** Terraform writes `MODE`, `WEB_HOST` and `FILES_HOST` under
   `/skillforge/staging/ingress/`. A timer on the host runs
   [skillforge-ingress.sh](terraform/files/skillforge-ingress.sh) every minute: in `sslip` mode it writes the
@@ -241,12 +242,14 @@ A variable change and the tunnel token; no new instance.
    `tunnel_web_hostname` and `tunnel_files_hostname` to the two public hostnames (the plan refuses tunnel mode
    without them). Commit that.
 4. `terraform plan` (with the exports from step 6): it **removes the 443 ingress rule** (80 was never open), adds the
-   two 7844 egress rules, and changes `MODE`, `WEB_HOST`, `FILES_HOST` and `S3_PUBLIC_ENDPOINT`. Nothing is
+   two 7844 egress rules, and changes `MODE`, `WEB_HOST`, `FILES_HOST`, `S3_PUBLIC_ENDPOINT` and `PUBLIC_BASE_URL`.
+   Nothing is
    replaced. `terraform apply` it.
 5. Within a minute the host stops Caddy and starts cloudflared (`journalctl -u skillforge-ingress -n 20`). The
    tunnel shows HEALTHY in Cloudflare.
 6. **Redeploy the running tag** (Actions → deploy-staging, action = the tag that runs now; `status` shows it), so
-   `production.env` gets the new `S3_PUBLIC_ENDPOINT`. Until then, download links still name the sslip.io host,
+   `production.env` gets the new `S3_PUBLIC_ENDPOINT` and `PUBLIC_BASE_URL`. Until then, download links still name
+   the sslip.io host,
    which no longer answers.
 
 Back to sslip: the same in reverse (`ingress_mode = "sslip"`, apply, redeploy the running tag). The token can stay in
@@ -338,7 +341,7 @@ Actions → Variables → New repository variable**.
 
 ```bash
 cd ~/SkillForge
-bash devops/aws/secrets.sh                      # the 7 generated secrets
+bash devops/aws/secrets.sh                      # the 8 generated secrets (existing ones are kept)
 bash devops/aws/secrets.sh --set TUNNEL_TOKEN   # tunnel mode only: paste the token from step 5 (hidden)
 bash devops/aws/secrets.sh --list               # names and dates only
 
@@ -364,7 +367,7 @@ terraform apply /tmp/skillforge.tfplan
 terraform output web_url files_url     # the site's two URLs
 ```
 
-Read the plan before applying: 41 resources in either mode, all named `skillforge-staging*` or
+Read the plan before applying: 43 resources in either mode, all named `skillforge-staging*` or
 `skillforge-*`, plus the account setting "EBS encryption by default". The security group has one ingress rule,
 TCP 443 from anywhere, in sslip mode, and none in tunnel mode.
 

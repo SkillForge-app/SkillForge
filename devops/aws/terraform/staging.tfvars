@@ -22,7 +22,13 @@ ingress_mode = "sslip"
 # new account gets its own spending allowance): real model calls only with sign-up restricted, or in tunnel mode
 # behind Cloudflare Access (README.md, "Real LLM calls on a public staging"). Then set real + litellm and add the
 # key with `secrets.sh --set OPENROUTER_API_KEY` first (a deploy refuses real without it).
+#
+# APP_ENV is Backend's environment: production, not staging, so staging runs Backend's exact production checks
+# (an https PUBLIC_BASE_URL and S3_PUBLIC_ENDPOINT, both from the ingress; two independent login secrets from
+# secrets.sh). All staging mode would add is PREVIEW_ALLOWED_ORIGIN_REGEX (OPS-08's preview origins): switch to
+# "staging" when previews are turned on. SKILLFORGE_ENV is AI's profile and stays production.
 settings = {
+  APP_ENV                 = "production"
   SKILLFORGE_ENV          = "production"
   SKILLFORGE_PIPELINE     = "fake"
   SKILLFORGE_LLM_BACKEND  = "fake"
