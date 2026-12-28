@@ -94,7 +94,9 @@ written after the deploy.
    `.env.example`. The stack's secrets live in this file on the host and nowhere else ([secrets.md](../secrets.md)).
    `APP_ENV` is `production` (or `staging`) and `PUBLIC_BASE_URL` the https address of the site: Backend then
    refuses to start on an incomplete or invalid setting (both login secrets at least 32 bytes and different, an
-   https `S3_PUBLIC_ENDPOINT` in production), and deploy.sh rolls back.
+   https `S3_PUBLIC_ENDPOINT` in production), and deploy.sh rolls back. deploy.sh itself refuses to deploy (exit 1,
+   nothing changed) unless `APP_ENV` is exactly `staging` or `production`, in this file or, when set there, in the
+   shell that runs it.
 5. **After the first deploy:** `data/db/roles-local.sql` creates the read-only role `skillforge_ai_reader` with its
    local password. Set the production one (`AI_READER_PASSWORD`) on it once, typed at the prompt so it isn't in
    the shell history:
