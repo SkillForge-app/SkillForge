@@ -130,10 +130,18 @@ and tag **`v0.1.0-rc.3`**. Never move or delete rc.2.
 
 ## Release notes (draft)
 
-The section `changelog.py update` writes lists every PR so far: about 118 on a trial merge of main + AI +
-DevOps (20 Dec), because the changelog lists everything since the last *final* release and there isn't one. Put
-this block under the section's heading. It uses plain `#N`, never `([#N](`, so `changelog.py check` ignores it.
-Checked on the trial merge: `check` passed with the block in place.
+Based on the 28 Dec changelog draft. Its PR list came from `changelog.py`'s own `entries()`, run over a trial
+merge of `origin/main` (`e3b3083`) and `origin/DevOps` (`d90ad2b`) that was never pushed. The section that
+`changelog.py update` writes lists **every PR so far**, because the changelog lists everything since the last
+*final* release and there isn't one. On 28 Dec that is 127 PRs (#178 and #179 merged into DevOps that day). With
+#162's own merge commit it is 128. The release PR itself is left out, as `check` allows. Don't copy a list from
+here: run `update` on the real release branch and diff it against this count.
+
+Put this block under the section's heading. It uses plain `#N`, never `([#N](`, so `changelog.py check` ignores
+it. `check` compares only the set of `([#N](` links, so generated lines can also be moved between groups. #175
+("Trivy: …") and #30, #31 and #66 land under "Other" because of their title prefixes. #179 ("Merge main into
+DevOps: …") lands there too. Checked on the trial merge (28 Dec): after `update`, with this block in place and
+#175, #30, #31 and #66 moved under AI, `check v0.1.0-rc.2 --rev HEAD` passed.
 
 ```markdown
 The first release deployed to AWS staging. It lists every pull request so far, because there is no final release yet.
@@ -141,31 +149,58 @@ The first release deployed to AWS staging. It lists every pull request so far, b
 **Highlights since v0.1.0-rc.1** (AI → main #159, DevOps → main #162):
 
 AI
+- All 25 AI tasks are closed. AI-05 was closed without meeting its done-when (kind 86% against a 90% gate);
+  prompt v3 ships (#138). (verify)
 - Promotion gates are enforced, and skills with no baseline get a first-publish gate (`publish-gate` CLI) (#148).
   Only `candidate_eligible` allows publishing. `evidence_pending` and `publish_blocked` both block it. Backend must
   treat any other status as blocking.
 - AI-16: the judge is calibrated on human labels for `review-nda`. It agreed on 80.4% (90/112, kappa 0.616), a
-  narrow pass (#139). Other skills still need human labels.
+  narrow pass (#139). Other skills still need human labels. The metric is named "Label agreement (not all human)"
+  unless every label is human (#174).
 - AI-23: a live `review-nda` comparison of the baseline against the optimizer's candidate returned
-  `candidate_eligible` (#155). This is **not** a real optimizer win yet: the candidate's direction came from the
-  fake AI-24 priority example, and each arm ran once.
+  `candidate_eligible` (skill effect +14.3 points) (#155). This is **not** a real optimizer win yet: the candidate's
+  direction came from the fake AI-24 priority example, and each arm ran once.
 - Contract: the with-errors benchmark example counts its failed provider call in `usage.errors` (#143).
+- Review fixes for #159: label provenance, merge hashes, recomputed gate rates (#171).
 
 DevOps
 - Staging on AWS (OPS-04): one t3.small in eu-north-1 runs the compose stack. Images are built on GitHub and pulled
   from ECR. Deploys run through SSM only, using OIDC with no AWS keys. Caddy serves HTTPS on port 443 only, at
-  sslip.io names. Deploys are manual: Actions → deploy-staging (#158, #163).
+  sslip.io names (#158, #163).
+- Staging deploys are manual by design: Actions → deploy-staging, from `main`, with a release tag. There is no
+  deploy on merge (OPS-06).
+- Release tags must be annotated, on `main`, and created by an org owner. `verify_tag.py` checks this on every
+  run (#169).
 - Package retention: the grace period is the presigned-link TTL plus a margin, from config (20 minutes by default,
-  failing closed). Backend's retention grant runs as an idempotent deployment step (#154).
+  failing closed). Backend's retention grant runs as an idempotent deployment step (#154). Deletions verify the
+  approval's run on GitHub first (#173).
 - Restore: `restore.sh` replays the takedown ledger after a restore. Exit 4 means the data is restored but the
-  registry must stay closed (#161).
+  registry must stay closed (#161). The Backend pin has the replay (#160), so the replay can run.
+- Backend runs with `APP_ENV=production` on staging, with Backend's production checks: an https `PUBLIC_BASE_URL`
+  and two separate login secrets. `smoke.sh` signs in, because Backend keeps projects to their owner (#177).
+- Monitoring: the `APIErrorRateHigh` alert and an API row on the Services dashboard. The integration check now
+  checks 401 without a login, and 404 for another user's project (#178).
 
 Known limits
+- This is an **API-checked** release. The web app at Frontend `4259274` doesn't sign users up or in yet, and its
+  new-skill, questions, result and install pages are previews that don't call the API. Browser sign-up, skill
+  creation, questions and download come in rc.3, after the Frontend wiring (FE-05/06/07/08/10).
 - Staging is public and anyone can sign up, so the LLM stays in fake mode: no real model calls.
-- The ledger replay stops at its API-image check until a Backend with #160 is pinned.
+- Refusals and clarifying questions appear only with the real LLM. In fake mode every design run completes with
+  the canned example. Only empty requests and requests over 4000 characters are still rejected.
 - Retention integration (#157) is not in this release. It follows Backend #156.
-- Built from Backend `<sha>` and Frontend `<sha>` (devops/release/sources.env).
+- Trivy ignores CVE-2026-120506 (orjson, no fixed release yet) until 2027-01-15 (#175, #176).
+- Built from Backend `ff14b2e6c79ad5001b790baf61d65ab07093fceb` and Frontend
+  `42592741beecb546f6393c5966d5c9218eb077f0` (devops/release/sources.env).
 ```
+
+**Built-from sources** (for the release PR body). `backend/` and `frontend/` come from `sources.env`, not from
+main:
+
+| Folder | rc.1 built from | rc.2 pin | Between the two |
+|---|---|---|---|
+| backend/ | `b1826fe` (BE-05, #63) | `ff14b2e` (BE-14 #172, 21 Dec) | Backend #73, #83, #90, #91, #92, #101, #102, #104, #105, #106, #109, #110, #117, #122, #123, #125, #126, #145, #146, #156, #160, #167, #172 |
+| frontend/ | `30d4f7a` | `4259274` (6 Dec, "route API through same-origin proxy") | `6e9f27c` (SSE progress events), `4aa0913` (Design Run API client and types), `06bb38b` (docs), `4259274` (same-origin /api) |
 
 ## Post-deploy smoke checklist (staging)
 
