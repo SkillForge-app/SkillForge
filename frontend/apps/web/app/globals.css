@@ -5711,3 +5711,5 @@
   background: var(--accent-soft);
 }
 
+
+.skill-library-toolbar-api { grid-template-columns: minmax(220px, 1fr) minmax(125px, 170px); }

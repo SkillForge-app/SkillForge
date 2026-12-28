@@ -1,256 +1,119 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Search, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { BookOpen, Search, Sparkles } from "lucide-react";
+import { createApiClient } from "@/lib/api/client";
+import { registryApi, type RegistrySkill } from "@/lib/api/registry";
 
-type Platform = "Claude Code" | "Codex";
-type Skill = {
-  id: string;
-  title: string;
-  category: string;
-  summary: string;
-  platforms: Platform[];
-  version: string;
-  sources: number;
-  updatedAt: string;
-};
-
-// Temporary preview data. Replace this list with the BE-11 registry response.
-const previewSkills: Skill[] = [
-  {
-    id: "code-review",
-    title: "مراجع الشيفرة",
-    category: "برمجة",
-    summary: "راجع التغييرات واكتشف المشكلات المحتملة مع توضيح أثرها واقتراح تحسينات.",
-    platforms: ["Claude Code", "Codex"],
-    version: "1.2.0",
-    sources: 4,
-    updatedAt: "2026-10-28",
-  },
-  {
-    id: "meeting-notes",
-    title: "ملخص الاجتماعات",
-    category: "إنتاجية",
-    summary: "حوّل ملاحظات الاجتماع إلى ملخص واضح وقرارات ومهام متابعة.",
-    platforms: ["Claude Code"],
-    version: "1.0.3",
-    sources: 3,
-    updatedAt: "2026-10-25",
-  },
-  {
-    id: "content-editor",
-    title: "محرر المحتوى",
-    category: "كتابة",
-    summary: "حسّن النصوص مع الحفاظ على نبرة الكاتب والجمهور المستهدف.",
-    platforms: ["Codex"],
-    version: "2.1.0",
-    sources: 5,
-    updatedAt: "2026-10-22",
-  },
-  {
-    id: "api-documentation",
-    title: "موثق واجهات API",
-    category: "برمجة",
-    summary: "أنشئ توثيقًا عمليًا لنقاط النهاية والطلبات والاستجابات والأخطاء.",
-    platforms: ["Claude Code", "Codex"],
-    version: "1.1.0",
-    sources: 2,
-    updatedAt: "2026-10-19",
-  },
-  {
-    id: "research-brief",
-    title: "موجز البحث",
-    category: "بحث",
-    summary: "نظّم المصادر والنتائج في موجز مختصر يوضح ما نعرفه وما يحتاج تحققًا.",
-    platforms: ["Claude Code"],
-    version: "1.0.1",
-    sources: 6,
-    updatedAt: "2026-10-15",
-  },
-  {
-    id: "requirements-helper",
-    title: "مساعد المتطلبات",
-    category: "إنتاجية",
-    summary: "حوّل وصف الفكرة إلى متطلبات واضحة وأسئلة مفتوحة ومعايير قبول.",
-    platforms: ["Codex"],
-    version: "1.0.0",
-    sources: 3,
-    updatedAt: "2026-10-10",
-  },
-  {
-    id: "test-case-writer",
-    title: "كاتب حالات الاختبار",
-    category: "برمجة",
-    summary: "استخرج سيناريوهات الاختبار من المتطلبات والحالات الحدّية.",
-    platforms: ["Claude Code", "Codex"],
-    version: "1.3.0",
-    sources: 4,
-    updatedAt: "2026-10-06",
-  },
-  {
-    id: "weekly-report",
-    title: "معدّ التقرير الأسبوعي",
-    category: "إنتاجية",
-    summary: "اجمع تحديثات الأسبوع في تقرير منظم للإنجازات والعوائق والخطوات التالية.",
-    platforms: ["Claude Code"],
-    version: "1.0.2",
-    sources: 2,
-    updatedAt: "2026-10-01",
-  },
-];
-
-const categories = ["الكل", ...new Set(previewSkills.map((skill) => skill.category))];
-const platforms: Array<"الكل" | Platform> = ["الكل", "Claude Code", "Codex"];
+const registry = registryApi(createApiClient());
 
 export default function LibraryPage() {
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("الكل");
-  const [platform, setPlatform] = useState<(typeof platforms)[number]>("الكل");
   const [sort, setSort] = useState<"relevant" | "newest">("relevant");
-  const [page, setPage] = useState(1);
+  const [skills, setSkills] = useState<RegistrySkill[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  const filteredSkills = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase("ar");
-    const matches = previewSkills.filter((skill) => {
-      const matchesQuery =
-        !normalizedQuery ||
-        `${skill.title} ${skill.summary} ${skill.category}`
-          .toLocaleLowerCase("ar")
-          .includes(normalizedQuery);
-      const matchesCategory = category === "الكل" || skill.category === category;
-      const matchesPlatform = platform === "الكل" || skill.platforms.includes(platform);
-      return matchesQuery && matchesCategory && matchesPlatform;
-    });
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void loadSkills(controller.signal);
+    }, query.trim() ? 250 : 0);
 
-    if (sort === "newest") {
-      return [...matches].sort((first, second) => second.updatedAt.localeCompare(first.updatedAt));
+    async function loadSkills(signal: AbortSignal) {
+      setLoading(true);
+      setError("");
+      try {
+        const result = query.trim()
+          ? await registry.searchPublic({ q: query.trim(), limit: 100, offset: 0 }, signal)
+          : await registry.listPublic({ limit: 100, offset: 0 }, signal);
+        if (!result.response.ok || result.error || !result.data) {
+          throw new Error("ØªØ¹Ø°Ø± ØªØ­Ù…ÙŠÙ„ Ù…ÙƒØªØ¨Ø© Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øª.");
+        }
+        setSkills(result.data);
+      } catch (loadError) {
+        if (signal.aborted) return;
+        setError(loadError instanceof Error ? loadError.message : "ØªØ¹Ø°Ø± ØªØ­Ù…ÙŠÙ„ Ù…ÙƒØªØ¨Ø© Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øª.");
+        setSkills([]);
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
     }
-    return matches;
-  }, [category, platform, query, sort]);
-  const pageSize = 6;
-  const pageCount = Math.ceil(filteredSkills.length / pageSize);
-  const visibleSkills = filteredSkills.slice((page - 1) * pageSize, page * pageSize);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
+
+  const visibleSkills = useMemo(() => {
+    if (sort === "relevant") return skills;
+    return [...skills].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }, [skills, sort]);
 
   return (
     <main className="skill-library-page" dir="rtl">
       <header className="skill-library-topbar">
-        <Link className="skill-library-back" href="/">
-          <ArrowRight size={17} /> الرجوع للرئيسية
+        <Link className="skill-library-brand" href="/" aria-label="SkillForge â€” Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©">
+          <span className="skill-library-brand-mark"><Sparkles size={18} /></span>
+          <span>skillforge<span className="brand-period">.</span></span>
         </Link>
-        <Link className="skill-library-brand" href="/" aria-label="SkillForge — الرئيسية">
-          <span className="skill-library-brand-mark">
-            <Sparkles size={17} />
-          </span>
-          <span>
-            skillforge<span className="brand-period">.</span>
-          </span>
-        </Link>
+        <Link className="skill-library-back" href="/skills/new">Ø£Ù†Ø´Ø¦ Ù…Ù‡Ø§Ø±Ø©</Link>
       </header>
 
       <section className="skill-library-content" aria-labelledby="library-title">
         <div className="skill-library-heading">
-          <span className="skill-library-eyebrow">
-            <BookOpen size={15} /> مكتبة SkillForge
-          </span>
-          <h1 id="library-title">اكتشف مهارات تناسب شغلك</h1>
-          <p>ابحث في المهارات المنشورة واعرف المنصات والمصادر والإصدار قبل ما تفتح التفاصيل.</p>
+          <span className="skill-library-eyebrow"><BookOpen size={15} /> Ù…ÙƒØªØ¨Ø© SkillForge</span>
+          <h1 id="library-title">Ø§ÙƒØªØ´Ù Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øª Ø§Ù„Ù…Ù†Ø´ÙˆØ±Ø©</h1>
+          <p>Ø§Ø¨Ø­Ø« ÙÙŠ Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øª Ø§Ù„Ø¹Ø§Ù…Ø© Ø§Ù„Ù…Ù†Ø´ÙˆØ±Ø© Ø¹Ù„Ù‰ SkillForge.</p>
         </div>
 
-        <div className="skill-library-preview-note" role="status">
-          <Sparkles size={16} />
-          <span>
-            المعروض هنا بيانات تجريبية. هنربط البحث بكتالوج المهارات لما BE-11 يوفّر العقد.
-          </span>
-        </div>
-
-        <div className="skill-library-toolbar">
+        <div className="skill-library-toolbar skill-library-toolbar-api">
           <label className="skill-library-search">
-            <Search size={18} aria-hidden="true" />
-            <span className="sr-only">ابحث عن مهارة</span>
+            <Search size={17} aria-hidden="true" />
+            <span className="sr-only">Ø§Ø¨Ø­Ø« ÙÙŠ Ø§Ù„Ù…ÙƒØªØ¨Ø©</span>
             <input
               type="search"
               value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setPage(1);
-              }}
-              placeholder="ابحث بالاسم أو الوصف..."
+              maxLength={300}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Ø§Ø¨Ø­Ø« Ø¨Ø§Ù„Ø§Ø³Ù… Ø£Ùˆ Ø§Ù„ÙˆØµÙâ€¦"
             />
           </label>
-
           <label className="skill-library-filter">
-            <span>التصنيف</span>
-            <select
-              value={category}
-              onChange={(event) => {
-                setCategory(event.target.value);
-                setPage(1);
-              }}
-            >
-              {categories.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="skill-library-filter">
-            <span>المنصة</span>
-            <select
-              value={platform}
-              onChange={(event) => {
-                setPlatform(event.target.value as (typeof platforms)[number]);
-                setPage(1);
-              }}
-            >
-              {platforms.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="skill-library-filter">
-            <span>الترتيب</span>
-            <select
-              value={sort}
-              onChange={(event) => {
-                setSort(event.target.value as typeof sort);
-                setPage(1);
-              }}
-            >
-              <option value="relevant">الأكثر صلة</option>
-              <option value="newest">الأحدث</option>
+            <span>Ø§Ù„ØªØ±ØªÙŠØ¨</span>
+            <select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
+              <option value="relevant">Ø§Ù„Ø£ÙƒØ«Ø± ØµÙ„Ø©</option>
+              <option value="newest">Ø§Ù„Ø£Ø­Ø¯Ø«</option>
             </select>
           </label>
         </div>
 
         <div className="skill-library-results-heading" aria-live="polite">
-          <h2>المهارات</h2>
-          <span>{filteredSkills.length} مهارات</span>
+          <h2>Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øª</h2>
+          {!loading && <span>{visibleSkills.length} Ù…Ù‡Ø§Ø±Ø§Øª</span>}
         </div>
 
-        {filteredSkills.length ? (
+        {loading ? (
+          <div className="skill-library-empty" role="status">Ø¬Ø§Ø±Ù ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øªâ€¦</div>
+        ) : error ? (
+          <div className="skill-library-empty" role="alert">{error}</div>
+        ) : visibleSkills.length ? (
           <div className="skill-library-grid">
             {visibleSkills.map((skill) => (
               <article className="skill-library-card" key={skill.id}>
                 <div className="skill-library-card-topline">
-                  <span className="skill-library-category">{skill.category}</span>
-                  <span className="skill-library-version">v{skill.version}</span>
+                  <span className="skill-library-category">Ù…Ù‡Ø§Ø±Ø© Ø¹Ø§Ù…Ø©</span>
+                  <span className="skill-library-version">
+                    {new Intl.DateTimeFormat("ar-EG", { dateStyle: "medium" }).format(new Date(skill.created_at))}
+                  </span>
                 </div>
-                <h3>{skill.title}</h3>
-                <p className="skill-library-summary">{skill.summary}</p>
-                <div className="skill-library-platforms" aria-label="المنصات المتاحة">
-                  {skill.platforms.map((item) => (
-                    <span key={item}>{item}</span>
-                  ))}
-                </div>
+                <h3>{skill.name}</h3>
+                <p className="skill-library-summary">{skill.description || "Ù„Ø§ ÙŠÙˆØ¬Ø¯ ÙˆØµÙ Ù„Ù‡Ø°Ù‡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©."}</p>
                 <div className="skill-library-card-footer">
-                  <span>{skill.sources} مصادر</span>
-                  <Link href={`/library/${skill.id}`}>التفاصيل</Link>
+                  <span>{skill.is_public ? "Ù…Ù†Ø´ÙˆØ±Ø©" : "ØºÙŠØ± Ù…Ù†Ø´ÙˆØ±Ø©"}</span>
+                  <Link href={`/library/${encodeURIComponent(skill.id)}`}>Ø§Ù„ØªÙØ§ØµÙŠÙ„</Link>
                 </div>
               </article>
             ))}
@@ -258,49 +121,9 @@ export default function LibraryPage() {
         ) : (
           <div className="skill-library-empty" role="status">
             <Search size={22} />
-            <h3>مفيش مهارات مطابقة</h3>
-            <p>جرّب كلمة بحث أو اختيارات مختلفة.</p>
-            <button
-              type="button"
-              onClick={() => {
-                setQuery("");
-                setCategory("الكل");
-                setPlatform("الكل");
-                setPage(1);
-              }}
-            >
-              مسح البحث والفلاتر
-            </button>
+            <h3>{query.trim() ? "Ù…ÙÙŠØ´ Ù†ØªØ§Ø¦Ø¬ Ù„Ù„Ø¨Ø­Ø« Ø¯Ù‡" : "Ù„Ø³Ù‡ Ù…ÙÙŠØ´ Ù…Ù‡Ø§Ø±Ø§Øª Ù…Ù†Ø´ÙˆØ±Ø©"}</h3>
+            <p>Ø¬Ø±Ù‘Ø¨ ÙƒÙ„Ù…Ø© Ø¨Ø­Ø« ØªØ§Ù†ÙŠØ© Ø£Ùˆ Ø§Ø±Ø¬Ø¹ Ù„Ù„Ù…ÙƒØªØ¨Ø© Ø¨Ø¹Ø¯ÙŠÙ†.</p>
           </div>
-        )}
-        {pageCount > 1 && (
-          <nav className="skill-library-pagination" aria-label="صفحات مكتبة المهارات">
-            <span>
-              عرض {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filteredSkills.length)} من{" "}
-              {filteredSkills.length}
-            </span>
-            <div>
-              <button
-                type="button"
-                aria-label="الصفحة السابقة"
-                disabled={page === 1}
-                onClick={() => setPage((current) => Math.max(1, current - 1))}
-              >
-                <ChevronRight size={16} />
-              </button>
-              <span aria-current="page">
-                {page} / {pageCount}
-              </span>
-              <button
-                type="button"
-                aria-label="الصفحة التالية"
-                disabled={page === pageCount}
-                onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-              >
-                <ChevronLeft size={16} />
-              </button>
-            </div>
-          </nav>
         )}
       </section>
     </main>
