@@ -15,8 +15,9 @@ the checks to run once it is deployed. **Nothing here has run yet:** no tag, no 
   `devops/deploy/deploy.sh` from the tag. `v0.1.0-rc.1` (5 Dec, commit `0115aef`) is older than OPS-07, so
   neither can deploy it.
 - There is no final release yet, so the version stays `0.1.0`, and release candidates come first
-  (release.md): the next rc is **`v0.1.0-rc.2`**. `v0.1.0` comes once rc.2 passes on staging, through its own changelog PR
-  (release.md step 7).
+  (release.md): the next rc is **`v0.1.0-rc.2`**. rc.2 is checked through the API only. The browser checks wait
+  for the Frontend wiring, in **`v0.1.0-rc.3`**. So `v0.1.0` comes once rc.3 passes on staging, through its own
+  changelog PR (release.md step 7).
 - **Tag the `Release v0.1.0-rc.2` merge commit on `main`.** That commit will contain #159, #162 and OPS-07, and
   `deploy-staging` runs only from `main` (AWS trusts only `main`).
 
@@ -226,17 +227,64 @@ the results in the release PR or the status issue.
 - [ ] `curl -sS -o /dev/null -w '%{http_code}\n' https://56-228-58-27.sslip.io/` prints `200` (no `-k`: the
       certificate must verify).
 
-**The product, in a browser at `https://56-228-58-27.sslip.io`**
-- [ ] **Sign up** with a new account (for example `staging-smoke-<date>@example.org`), then sign out and sign in again.
-- [ ] **Design:** start a design run and wait until it finishes. The LLM runs in fake mode, so the answer is canned.
-- [ ] **Compile** the result into a package.
-- [ ] **Download** the package. The link must start with
-      `https://files-56-228-58-27.sslip.io/skillforge-packages/`, the file must download, and `unzip -t` (or the
-      archive's own check) must pass. This is the check that `S3_PUBLIC_ENDPOINT` and the files host work.
-- [ ] The files host allows nothing else:
+**The product, through the API** (rc.2 is an API-checked release)
+
+These run on the host, in Session Manager as `skillforge`, from the release's own checkout. Both scripts use only
+`docker compose exec/logs/port/ps` against the running stack, and neither restarts anything (no `--kill`).
+```bash
+sudo -iu skillforge
+cd ~/skillforge/releases/v0.1.0-rc.2
+```
+- [ ] **`smoke.sh` passes** on the deployed stack. The release workflow ran it on the runner, and this run is on the
+      host. It signs in as its own `smoke-…@example.com` account, makes one project and deletes it. The account
+      stays.
+      ```bash
+      SKILLFORGE_IMAGE_TAG=0.1.0-rc.2 bash devops/release/smoke.sh
+      ```
+- [ ] **`integration-check.sh` passes, steps 0-4**, with deploy.sh's own compose command (`dc()` in deploy.sh):
+      ```bash
+      DC="docker compose --project-name skillforge --project-directory $PWD --env-file $HOME/skillforge/production.env \
+        -f compose.yaml -f devops/deploy/compose.production.yaml -f devops/monitoring/compose.monitoring.yaml \
+        --profile production" bash devops/compose/integration-check.sh
+      ```
+      - Step 0 refuses unless the worker logs `LLM mode FAKE`.
+      - Step 1 must print **`no login: 401`** and **`another account: 404`** (projects keep to their owner).
+      - Steps 2-3: a design run and a compile run complete.
+      - Step 4: an admin's presigned link, signed for `https://files-56-228-58-27.sslip.io`, downloads the package
+        with its recorded sha256, and a changed link is refused.
+
+      It leaves its own account, projects, runs and package on staging. Not yet run on the AWS host (verify). #177
+      and #178 ran it against a local `deploy.sh`-style stack.
+- [ ] **The ZIP opens:** the package that step 4 downloaded passes a full archive test.
+      ```bash
+      python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print(len(z.namelist()), "files")' .demo/check/package.zip
+      ```
+- [ ] From outside AWS, **no token gets 401**:
+      `curl -s -o /dev/null -w '%{http_code}\n' https://56-228-58-27.sslip.io/api/v1/projects` prints `401`.
+- [ ] From outside AWS, the files host allows nothing but signed links:
       `curl -s -o /dev/null -w '%{http_code}\n' https://files-56-228-58-27.sslip.io/` prints `404`;
-      the same with `-X PUT …/skillforge-packages/x` prints `404`; the download URL without its `?X-Amz-…` query
-      does **not** print `200`.
+      the same with `-X PUT …/skillforge-packages/x` prints `404`. Step 4 prints the link as `<url>?<signature>`.
+      That `<url>`, without its query, does **not** print `200`.
+
+**In a browser: rc.3, after Frontend wiring (FE-05/06/07/08/10)**
+
+Not part of rc.2. At Frontend `4259274` the sign-up and sign-in form, the new-skill page and the questions page
+don't call the API (checked in the code, 28 Dec), so these can't pass yet. Keep them for rc.3:
+- [ ] rc.3: **Sign up** with a new account (for example `staging-smoke-<date>@example.org`), then sign out and sign
+      in again.
+- [ ] rc.3: **Create a skill:** start a design run from the web app and wait until it finishes.
+- [ ] rc.3: **Questions:** answer the clarifying questions. With fake mode the run never asks any (see below), so
+      this needs a scripted case or the real LLM.
+- [ ] rc.3: **Download from the UI:** compile the result and download the package. The link starts with
+      `https://files-56-228-58-27.sslip.io/skillforge-packages/`, and `unzip -t` passes.
+
+**Fake mode: what the checks can't show.** Staging runs `SKILLFORGE_PIPELINE=fake`, and Backend then uses AI's
+`FakePipeline` with nothing scripted. Every analyze, clarify and design step returns `ok`, with the canned
+example. **Refusals ("we can't create this skill") and clarifying questions appear only with the real LLM.** In
+fake mode a design run always completes. The only exception is input the real rules also reject: an empty request,
+or one over 4000 characters (`failed`, `invalid_request`). A hand-written spec (`use_existing` or an edited spec)
+answers 503 "Manual spec screening unavailable in fake mode". A green rc.2 says nothing about the real model's
+answers.
 
 **Nothing else is reachable from outside**
 - [ ] Only 443 is open:
@@ -257,5 +305,6 @@ the results in the release PR or the status issue.
 **After**
 - [ ] `free -m` and `docker stats --no-stream` on the host: note the memory. Constant swapping means 2 GiB is too
       small (README, "Which instance").
-- [ ] When every item passes, cut `v0.1.0` (release.md step 7: a new changelog PR, then tag its merge commit). If
-      any item fails, fix it and tag `v0.1.0-rc.3`.
+- [ ] When every rc.2 item passes, rc.2 is done. Write it down in the status issue. `v0.1.0` waits for rc.3 and
+      its browser checks (release.md step 7: a new changelog PR, then tag its merge commit). If an rc.2 item
+      fails, fix it and tag `v0.1.0-rc.3`, which then also carries the browser checks.
