@@ -74,12 +74,12 @@ from `main` with a release tag. No workflow deploys on merge, and this release a
 What gates a staging deploy today:
 - The run has to come from `main`. AWS's OIDC trust and the `staging` environment's branch policy both require it.
 - The tag check has to pass.
+- **An approval.** The `staging` environment requires a reviewer, `zaid2658a-debug` or `engyousefk04-dot`
+  (checked 28 Dec 2026 with `gh api repos/SkillForge-app/SkillForge/environments/staging`). deploy-staging's
+  `staging` job waits under Review deployments → staging → Approve. Every action waits there: a tag, `rollback`
+  and `status`. Self-review is allowed, so a reviewer can approve a run they started.
+  **"Allow administrators to bypass" is on**, so an admin can skip the approval in an emergency.
 - By process only: the tag's release run is green and approved (step 3) first. deploy-staging doesn't check this.
-
-The **`staging` environment itself has no required reviewers** (checked 28 Dec 2026: only the `main` branch
-policy). So anyone with write access can start `deploy-staging` for a trusted tag. If a staging deploy should
-also need an approval, an admin adds required reviewers to the `staging` environment in the repository settings.
-This doc doesn't change that **(decide)**.
 
 ## How to cut and deploy it
 
@@ -115,6 +115,7 @@ gh run watch <run id>
 #    and after "Before you start" item 3 (secrets.sh + terraform apply for #177's settings)
 gh workflow run deploy-staging.yml --ref main -f action=v0.1.0-rc.2
 gh run list --workflow deploy-staging.yml --limit 1
+#    Actions → the run → Review deployments → staging → Approve (a staging reviewer; status waits for one too)
 gh run watch <run id>                                      # ends with "staging: v0.1.0-rc.2 done"
 gh workflow run deploy-staging.yml --ref main -f action=status
 ```
@@ -168,8 +169,8 @@ DevOps
 - Staging on AWS (OPS-04): one t3.small in eu-north-1 runs the compose stack. Images are built on GitHub and pulled
   from ECR. Deploys run through SSM only, using OIDC with no AWS keys. Caddy serves HTTPS on port 443 only, at
   sslip.io names (#158, #163).
-- Staging deploys are manual by design: Actions → deploy-staging, from `main`, with a release tag. There is no
-  deploy on merge (OPS-06).
+- Staging deploys are manual by design: Actions → deploy-staging, from `main`, with a release tag. Each run waits
+  for a `staging` environment reviewer to approve it (admins can bypass). There is no deploy on merge (OPS-06).
 - Release tags must be annotated, on `main`, and created by an org owner. `verify_tag.py` checks this on every
   run (#169).
 - Package retention: the grace period is the presigned-link TTL plus a margin, from config (20 minutes by default,
