@@ -5713,3 +5713,14 @@
 
 
 .skill-library-toolbar-api { grid-template-columns: minmax(220px, 1fr) minmax(125px, 170px); }
+
+
+.skill-detail-loading { min-height: 45vh; display: grid; place-items: center; color: var(--text-secondary); }
+.skill-detail-version-list, .skill-detail-source-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.skill-detail-version-list li, .skill-detail-source-list li { display: grid; gap: 7px; padding: 15px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
+.skill-detail-version-list li { grid-template-columns: 1fr auto; align-items: center; }
+.skill-detail-version-list code { grid-column: 1 / -1; color: var(--text-muted); font-size: 11px; }
+.skill-detail-version-list span, .skill-detail-source-list small { color: var(--text-muted); font-size: 12px; }
+.skill-detail-source-list a { display: flex; align-items: center; gap: 8px; color: var(--accent); overflow-wrap: anywhere; }
+.skill-detail-rating { display: flex; align-items: center; gap: 12px; padding: 20px; color: var(--text-primary); }
+.skill-detail-rating svg { color: var(--accent); }
