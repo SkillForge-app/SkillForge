@@ -150,8 +150,8 @@ The first release deployed to AWS staging. It lists every pull request so far, b
 **Highlights since v0.1.0-rc.1** (AI → main #159, DevOps → main #162):
 
 AI
-- All 25 AI tasks are closed. AI-05 was closed without meeting its done-when (kind 86% against a 90% gate);
-  prompt v3 ships (#138). (verify)
+- AI's 25 tasks are complete; AI-05 was closed without meeting its done-when (kind 86% vs 90%), prompt v3 ships
+  (#138).
 - Promotion gates are enforced, and skills with no baseline get a first-publish gate (`publish-gate` CLI) (#148).
   Only `candidate_eligible` allows publishing. `evidence_pending` and `publish_blocked` both block it. Backend must
   treat any other status as blocking.

@@ -402,8 +402,13 @@ deploy: Caddy is up, the web container isn't yet). The certificate takes up to a
    sudo -iu skillforge
    docker exec -it skillforge-postgres-1 psql -U skillforge -d skillforge -c '\password skillforge_ai_reader'
    ```
-5. Check: open the `web_url` output, sign up, run a design and a compile, and **download the package**. That
-   download is the check that `S3_PUBLIC_ENDPOINT` and the files host work (through Caddy, or through the tunnel).
+5. Check it through the API: run the API checks in the release's smoke checklist (for v0.1.0-rc.2:
+   [docs/devops/staging-release-v0.1.0-rc.2.md](../../docs/devops/staging-release-v0.1.0-rc.2.md), "The product,
+   through the API"). On the host, run `smoke.sh` and `integration-check.sh`: 401 without a login, 404 for another
+   account's project, a design and a compile run, and **the package download** with its sha256. That download is
+   the check that `S3_PUBLIC_ENDPOINT` and the files host work (through Caddy, or through the tunnel). The browser
+   check (sign up, design, compile and download in the web app) comes in rc.3, after the Frontend wiring
+   (FE-05/06/07/08/10). The pinned Frontend `4259274` doesn't call the API from those pages yet.
 
 ## Running it
 
