@@ -148,6 +148,7 @@ export default function SkillReviewPage({ skillId }: { skillId: string }) {
         }
         throw new Error("ØªØ¹Ø°Ø± Ø­ÙØ¸ Ù†Ø³Ø®Ø© Ø§Ù„Ù…ÙˆØ§ØµÙØ§Øª. Ø­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰.");
       }
+      window.sessionStorage.setItem(`skillforge_reviewed_spec_version:${skillId}`, result.data.id);
       setHasUnsavedEdits(false);
       setMessage(`ØªÙ… Ø­ÙØ¸ Ø§Ù„Ù†Ø³Ø®Ø© Ø±Ù‚Ù… ${result.data.version_number}.`);
     } catch (saveError) {

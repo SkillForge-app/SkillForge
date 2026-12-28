@@ -81,6 +81,14 @@ function saveCachedRunIds(designRunId: string, runIds: Partial<Record<TargetPlat
   }
 }
 
+function readReviewedSpecVersion(designRunId: string): string | null {
+  try {
+    return window.sessionStorage.getItem(`skillforge_reviewed_spec_version:${designRunId}`);
+  } catch {
+    return null;
+  }
+}
+
 function delay(milliseconds: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
     const finish = () => {
@@ -126,6 +134,9 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
         }
 
         const targets = readTargets(jobId);
+        const specVersionId = readReviewedSpecVersion(jobId) ?? designRun.spec_version_id;
+        if (!specVersionId)
+          throw new Error("Ã™â€¦Ã™ÂÃ™Å Ã˜Â´ Ã™â€ Ã˜Â³Ã˜Â®Ã˜Â© Ã™â€¦Ã™Ë†Ã˜Â§Ã˜ÂµÃ™ÂÃ˜Â§Ã˜Âª Ã˜Â¬Ã˜Â§Ã™â€¡Ã˜Â²Ã˜Â© Ã™â€žÃ™â€žÃ˜Â¨Ã™â€ Ã˜Â§Ã˜Â¡.");
         const runIds = readCachedRunIds(jobId);
         setPackages(
           targets.map((target) => ({ target, runId: runIds[target] ?? null, status: "starting" })),
@@ -136,7 +147,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
           const created = await compilationRuns.create(
             {
               project_id: designRun.project_id,
-              spec_version_id: designRun.spec_version_id,
+              spec_version_id: specVersionId,
               target_platform: target,
             },
             controller.signal,
