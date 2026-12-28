@@ -28,6 +28,10 @@ class LLMInputError(LLMError, ValueError):
     """The caller passed bad input (for example an empty text to embed)."""
 
 
+class LLMInputTooLong(LLMInputError):
+    """The rendered prompt is longer than the environment's max_input_chars (AI-21)."""
+
+
 class PromptInputError(LLMInputError):
     """Inputs do not match the prompt's declared inputs."""
 
@@ -42,6 +46,11 @@ class LLMRefused(LLMOutputInvalid):
 
 class LLMUnavailable(LLMError):
     """The provider failed: timeout, rate limit, outage, or all fallbacks exhausted."""
+
+
+class DeadlineExceeded(LLMUnavailable):
+    """A pipeline step ran past the environment's deadline for it (AI-21): its calls were cut
+    off. A subclass of LLMUnavailable, so the step returns `retry_later`."""
 
 
 class BudgetExceeded(LLMError):

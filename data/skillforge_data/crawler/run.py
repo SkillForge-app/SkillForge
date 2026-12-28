@@ -23,7 +23,7 @@ from ..interfaces import NormaliseUrl
 from ..licensing import web_page_licence
 from ..pipeline.process import RawPage
 from ..store import bump_crawl_run, finish_crawl_run, start_crawl_run, upsert_source
-from ..takedown import UrlDenyList
+from ..takedown import UrlDenyList, give_to_fetcher, load_removed_urls
 from .fetcher import FetchConfig, PageFetcher, Validators
 from .license import detect_license
 
@@ -113,7 +113,7 @@ class Crawler:
         config: FetchConfig,
         pipeline_version: str,
         validators: ValidatorStore | None = None,
-        denied: UrlDenyList | None = None,      # removed URLs; give the fetcher `url_denied` too, for redirects
+        denied: UrlDenyList | None = None,      # more removed URLs; the file of the config or the environment is read anyway
     ) -> None:
         self._conn = conn
         self._fetcher = fetcher
@@ -132,6 +132,9 @@ class Crawler:
         skill_domain: str | None = None,
     ) -> CrawlSummary:
         conn = self._conn
+        # Once, and before anything is written or requested: without the list of removed URLs nothing is crawled.
+        self._removed = load_removed_urls(self._normalise, self._config.deny_list_file)
+        give_to_fetcher(self._fetcher, self._removed)
         run_id = start_crawl_run(
             conn, user_agent=self._config.user_agent, pipeline_version=self._pipeline_version,
             config=self._config.as_dict(), skill_domain=skill_domain,
@@ -156,7 +159,7 @@ class Crawler:
         except ValueError as exc:
             self._failed(summary, url, f"not an http(s) URL: {exc}")
             return
-        if self._denied is not None and canonical in self._denied:
+        if canonical in self._removed or (self._denied is not None and canonical in self._denied):
             # Nothing is requested and no source row is written: a row would bring the URL back. No URL in the log either.
             summary.blocked += 1
             bump_crawl_run(self._conn, summary.run_id, "pages_blocked")

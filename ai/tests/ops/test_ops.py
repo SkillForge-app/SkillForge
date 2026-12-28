@@ -1,9 +1,11 @@
 """AI-21: environments and the startup check, the pipeline's budget handling and events, quality
 sampling, and the metric and alert files that OPS-10 loads. No network."""
 
+import asyncio
 import io
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ from core.llm import (
     load_config,
     set_limits,
     skill_run,
+    use_fake,
 )
 from core.ops import settings
 from core.ops.events import (
@@ -49,7 +52,7 @@ from core.ops.settings import (
 from core.pipeline import RealPipeline
 from evaluation.common import AI_ROOT
 from evaluation.extraction.data import load_pages
-from tests.agents.helpers import bad_spec, screened
+from tests.agents.helpers import cited_spec, screened
 
 SONNET = "openrouter/anthropic/claude-sonnet-5.5"
 ALERTS_PATH = AI_ROOT / "ops" / "alerts.yaml"
@@ -107,7 +110,7 @@ def test_apply_sets_defaults_but_explicit_variables_win(monkeypatch: pytest.Monk
     assert os.environ["SKILLFORGE_VECTOR_STORE"] == "pgvector"  # a default from the profile
     assert os.environ["SKILLFORGE_SEARCH"] == "fake"  # set explicitly, so it stays
     limits = get_limits()
-    assert limits.skill_budget_usd == profile.limits.skill_budget_usd == 1.50
+    assert limits.skill_budget_usd == profile.limits.skill_budget_usd == 0.50
     assert limits.for_role("architect").max_concurrency == 4
     assert sample_rate() == 0.05
 
@@ -141,7 +144,7 @@ def test_production_needs_the_openrouter_key_and_warns_about_the_direct_one(
 def test_production_starts_when_everything_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
     production_ready(monkeypatch)
     monkeypatch.setenv(ENV_VAR, "production")
-    assert startup().limits.skill_budget_usd == 1.50
+    assert startup().limits.skill_budget_usd == 0.50
     assert check_environment() == []
 
 
@@ -218,10 +221,56 @@ async def test_a_used_up_budget_fails_cleanly_in_every_step(fake: FakeGateway) -
         assert result.usage.calls == 0 and result.user_message  # no model attempt was made
 
 
+async def test_the_documented_skill_run_gets_the_environment_budget(fake: FakeGateway) -> None:
+    """production-config.md: `with skill_run(job.id, spent_usd=job.cost_so_far):`, with no
+    budget_usd. The profile's budget per skill ($0.50 in production, AI-20) must then apply."""
+    apply_environment("production")
+    fake.cost_usd = 0.40
+    with skill_run("job-1", spent_usd=0.50) as run:
+        stopped = await RealPipeline().design(screened())
+    assert run.budget_usd == 0.50
+    assert (stopped.status, stopped.error_code) == ("failed", "budget_exceeded")
+    assert stopped.usage.calls == 0
+    with skill_run("job-2", spent_usd=0.10) as run:
+        allowed = await RealPipeline().design(screened())
+    assert allowed.status == "ok" and run.total_usd == pytest.approx(0.50)
+
+
+class SlowGateway(FakeGateway):
+    """A provider that hangs: every call takes 5 s."""
+
+    async def complete(self, *args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(5)
+        return await super().complete(*args, **kwargs)
+
+
+@pytest.mark.parametrize("step", ["analyze", "design"])
+async def test_a_step_stops_at_its_deadline(step: str) -> None:
+    set_limits(Limits(step_timeout_s={step: 0.05}))
+    pipeline = RealPipeline()
+    start = time.perf_counter()
+    result: Any
+    with use_fake(SlowGateway()):
+        if step == "analyze":
+            result = await pipeline.analyze("A skill that writes press releases")
+        else:
+            result = await pipeline.design(screened())
+    assert time.perf_counter() - start < 2
+    # Still retry_later, but told apart from a provider outage (review batch C).
+    assert (result.status, result.error_code) == ("retry_later", "deadline_exceeded")
+
+
+def test_the_profiles_set_step_deadlines_from_the_latency_alerts() -> None:
+    apply_environment("production")
+    assert dict(get_limits().step_timeout_s) == {"analyze": 120, "clarify": 120, "design": 600}
+
+
 async def test_the_step_budget_stops_a_repair_loop(fake: FakeGateway) -> None:
     set_limits(Limits(step_budget_usd={"design": 0.50}))
     fake.cost_usd = 0.60
-    fake.register("architect/generate", bad_spec())  # invalid: the architect would repair
+    bad = cited_spec()  # the request has fixture passages: the cited prompt answers
+    bad["procedures"][0]["produces"].append("out-missing")  # invalid: the architect would repair
+    fake.register("architect/generate-cited", bad)
     result = await RealPipeline().design(screened())
     assert (result.status, result.error_code) == ("failed", "budget_exceeded")
     assert result.usage.calls == 1 and result.usage.cost_usd == pytest.approx(0.60)
@@ -365,7 +414,10 @@ def test_cost_thresholds_follow_the_production_profile() -> None:
     spend = float(by_name["AILLMSpendRateHigh"]["annotations"]["threshold"])
     assert spend == pytest.approx(prod.daily_spend_usd / 24 * 3)
     skill = float(by_name["AISkillCostHigh"]["annotations"]["threshold"])
-    assert skill == pytest.approx(0.8 * prod.limits.skill_budget_usd)
+    # AI-20: 2x the measured p95 per skill (E17: $0.094), below the budget, so a cost
+    # regression is seen before skills stop with budget_exceeded.
+    assert skill == pytest.approx(0.19)
+    assert skill < prod.limits.skill_budget_usd
 
 
 # ---------------------------------------------------------------- simulated incidents
