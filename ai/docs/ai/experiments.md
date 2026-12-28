@@ -1,6 +1,6 @@
 # Experiments: the log, and how each result is reproduced (AI-25)
 
-**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **37 final entries: 37 reproduce.** Every final entry on this branch reproduces (13 Dec 2026).
+**Done-when: "Results reproducible from tracked runs."** Every committed report under `ai/evaluation/<area>/reports/` has an entry in [`ai/evaluation/experiments.yaml`](../../evaluation/experiments.yaml). **38 final entries: 38 reproduce.** Every final entry on this branch reproduces (19 Dec 2026).
 
 ```bash
 cd ai
@@ -61,6 +61,7 @@ cd ai
   - **From 25 Nov on,** analyzer lines also keep the predicted and expected `mentioned_targets` (platform labels) and `question_rule_kept` (a boolean computed at run time, never question text).
   - **AI-15 (E19)** lines are one compiled package each, id `seed:seed:<skill>/req-1` (E15's seed ids). `expected` is empty; `predicted` holds counts (`md_files`, `refined_files`, `fallback_files`, `changed_files`, at most 64) and booleans (`refined`, `baseline_valid`, `package_valid`, `structure_ok`, `skeleton_ok`). Never file text or a check's message: those are in the report's `details`. `check` re-scores them with `evaluation/ai15/evaluate.py`'s `score()`, the function the run used.
   - **AI-16 harness (E20)** lines are one benchmark test prompt each, id `harness_<skill>:<prompt id>` (the release's `test` prompts at `recorded_at`). `expected` is empty; `predicted` holds each arm's judge decisions as sorted rubric ids (`with_skill_passed`, `with_skill_failed`, `without_skill_passed`, `without_skill_failed`; each id matches `<skill>/r-<n>`, all null for a failed prompt), and `error` is the prompt's `error_code` as a class. Never the prompt, an answer, a rationale or a model name. `check` rebuilds the results from these decisions, re-scores them with the harness's own `compute_metrics` against the release rubric at `recorded_at` (refusing any id outside it), and compares the status and every metric.
+  - **AI-16 calibration (E21)** lines use the same ids, one per test prompt. `expected` is empty; `predicted` holds counts only, per arm: the human-labelled rubric decisions, how many of them the judge matched, and how many judge calls failed (`with_skill_decisions`, `with_skill_matches`, `with_skill_judge_failed`, and the same for `without_skill`; null for an arm without labels). `error` is the first failed call's `error_code` as a class. Never a human label, a judge decision, a rubric id or a rationale, so the human labels stay out of Git. `check` re-scores the status, agreement and pass with `calibrate_judge`'s own rule; Cohen's kappa needs the labels and is `not_recomputable`. The report's `.md` is checked against its `.json` with `evaluation/harness/calibration_report.py`.
 - **Two hashes per tracked run:**
   - `source_sha256`: the original local file. For E8 it equals the report's `predictions_sha256`.
   - `sha256`: the tracked file, LF-normalised.
@@ -230,6 +231,12 @@ cd ai
 - **Final:** `harness-review-nda-2026-12-13`: review-nda's 8 test prompts (seed 1.0.0), each answered with and without the skill instructions (`evaluation/answer` v2) and graded against the rubric (`evaluation/judge` v1), Sonnet 5.5 for both. The instructions are the `CLAUDE.md` of E15's review-nda spec, compiled with Backend's `ClaudeCompiler` at 6401120 as in E19 (unrefined; `validate_package` passed). 8 of 8 prompts completed. Rubric pass rate **57.1% with the skill (32/56), 35.7% without (20/56): uplift +21.4 points**. Critical items: 16/16 with, 11/16 without. $0.3380 in 32 calls under a $1.00 cap (`--concurrency 1`); every call answered by the configured model.
 - **A baseline, not the gate:** the judge is not calibrated against human labels yet, so these are the judge's pass rates. One skill, one run, no variance estimate; the answer and judge model are the same.
 - **Re-scored** from the tracked id-only run (`runs/20261213T170708990328Z`) with the harness's own `compute_metrics`: the status and every metric match.
+
+### E21, AI-16 judge calibration against human labels (live)
+- **Final:** `calibration-review-nda-2026-12-19`: the judge (`evaluation/judge` v1, Sonnet 5.5) graded E20's 16 answers again, and its decisions were compared with human labels. **Agreement 80.4% (90/112 rubric decisions): PASSED** against the 80% gate. Cohen's kappa 0.616 (informational). $0.1526 in 16 calls under a $0.50 cap (`--concurrency 1`); every call answered by the configured model.
+- **Labels:** `human: Yousef (all), Ziad (23 adjudicated), no AI`. Yousef labelled all 16 answers x 7 items by hand; his labels are the calibration file (local and git-ignored, sha256 in the report). Ziad separately decided the 23 items where a second model (gpt-6.2-sol, the cross-model route) and the E20 judge disagreed. On those 23 hard items, Yousef and Ziad agree on 5. Yousef and the second model agree on 83 of 112 (74.1%).
+- **A narrow pass:** 89 matches would have been 79.5% and failed. One skill, one judge run, no variance estimate.
+- **Re-scored** from the tracked counts (`runs/20261219T003348001173Z-calibration`) with `calibrate_judge`'s rule: status, n, matches, agreement and pass match; kappa is `not_recomputable`.
 
 ## Invalid
 - **E12, `analyzer-gate-2026-11-24`** (prompt v3). Provider failure: 48 of 100 requests got no prediction. The 95% validity rule was added after it. Never used for any decision; replaced by the 28 Nov rerun (`analyzer-gate-2026-11-28`).

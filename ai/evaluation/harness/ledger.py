@@ -126,16 +126,22 @@ class CallLedger:
         return trace
 
     async def complete(
-        self, label: str, prompt_id: str, inputs: Mapping[str, Any], output_model: type[T]
+        self,
+        label: str,
+        prompt_id: str,
+        inputs: Mapping[str, Any],
+        output_model: type[T],
+        *,
+        model_role: str | None = None,
     ) -> tuple[T, CallTrace]:
         """`core.llm.complete` under the cap, with the model that answered. `label` groups the
-        call in the report ("answer", "judge")."""
+        call in the report ("answer", "judge"); `model_role` overrides the prompt's role."""
         self.admit()
         self.in_flight += 1
         records: list[CallRecord] = []
         try:
             with record_calls() as records:
-                result = await complete(prompt_id, inputs, output_model)
+                result = await complete(prompt_id, inputs, output_model, model_role=model_role)
         except BudgetExceeded:
             # the gateway's skill budget refused an attempt of this call (a retry, a fallback, or
             # the first one after calls in flight brought the spend to the cap)

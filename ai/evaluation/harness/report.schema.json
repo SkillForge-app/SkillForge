@@ -1,12 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:skillforge:ai-16-report:3",
+  "$id": "urn:skillforge:ai-16-report:5",
   "title": "AI-16 evaluation harness report and JSONL records",
   "description": "Validate report.json, calibration.json, or one record from a JSONL output.",
   "oneOf": [
     { "$ref": "#/$defs/benchmarkReport" },
     { "$ref": "#/$defs/calibrationReport" },
     { "$ref": "#/$defs/comparisonOutput" },
+    { "$ref": "#/$defs/publishGateOutput" },
     { "$ref": "#/$defs/predictionRecord" },
     { "$ref": "#/$defs/calibrationDecisionRecord" }
   ],
@@ -155,6 +156,11 @@
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/criticalPromptResults" }
         },
+        "rubric_items_by_prompt": {
+          "description": "Every rubric decision per prompt and arm; the gates recompute the rates from it. Absent in reports made before AI-159.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/criticalPromptResults" }
+        },
         "with_skill": { "$ref": "#/$defs/armMetrics" },
         "without_skill": { "$ref": "#/$defs/armMetrics" },
         "uplift": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
@@ -279,6 +285,7 @@
         "max_cost_usd",
         "provenance",
         "human_labels_sha256",
+        "labels_provenance",
         "judge_prompt_version",
         "judge_model",
         "usage",
@@ -288,7 +295,10 @@
       ],
       "properties": {
         "report_type": { "const": "calibration" },
-        "status": { "enum": ["passed", "failed"] },
+        "status": {
+          "description": "passed needs every label decision to be human; hybrid_labels = labels with model or human-adjudicated decisions, never passing.",
+          "enum": ["passed", "failed", "hybrid_labels"]
+        },
         "created": { "type": "string", "format": "date-time" },
         "dataset": { "type": "string", "minLength": 1 },
         "dataset_version": { "type": "string", "minLength": 1 },
@@ -298,6 +308,29 @@
         "max_cost_usd": { "type": ["number", "null"], "exclusiveMinimum": 0 },
         "provenance": { "$ref": "#/$defs/sourceProvenance" },
         "human_labels_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "labels_provenance": {
+          "type": "object",
+          "required": ["kind", "decisions", "answers_sha256"],
+          "properties": {
+            "kind": { "enum": ["human", "hybrid"] },
+            "decisions": {
+              "type": "object",
+              "required": ["human", "model", "human_adjudicated"],
+              "properties": {
+                "human": { "type": "integer", "minimum": 0 },
+                "model": { "type": "integer", "minimum": 0 },
+                "human_adjudicated": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            },
+            "answers_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+          },
+          "additionalProperties": false
+        },
+        "agreement_label": {
+          "description": "The name of result.agreement: Judge-human agreement only when labels_provenance.kind is human, else Label agreement (not all human). Written by every calibrate run since 22 Dec 2026; absent in older reports, whose name follows labels_provenance.kind.",
+          "enum": ["Judge-human agreement", "Label agreement (not all human)"]
+        },
         "judge_prompt_version": { "type": "integer", "minimum": 1 },
         "judge_model": { "type": "string", "minLength": 1 },
         "usage": { "$ref": "#/$defs/usage" },
@@ -305,6 +338,26 @@
         "models_answered": { "$ref": "#/$defs/modelsAnswered" },
         "result": { "$ref": "#/$defs/calibrationResult" }
       },
+      "allOf": [
+        {
+          "if": {
+            "required": ["agreement_label", "labels_provenance"],
+            "properties": { "labels_provenance": { "properties": { "kind": { "const": "human" } } } }
+          },
+          "then": { "properties": { "agreement_label": { "const": "Judge-human agreement" } } }
+        },
+        {
+          "if": {
+            "required": ["agreement_label", "labels_provenance"],
+            "properties": {
+              "labels_provenance": { "properties": { "kind": { "not": { "const": "human" } } } }
+            }
+          },
+          "then": {
+            "properties": { "agreement_label": { "const": "Label agreement (not all human)" } }
+          }
+        }
+      ],
       "additionalProperties": false
     },
     "rubricScore": {
@@ -374,6 +427,7 @@
         "condition",
         "reviewer",
         "rubric_id",
+        "label_provenance",
         "human_passed",
         "judge_passed",
         "match",
@@ -390,6 +444,7 @@
         "condition": { "enum": ["with_skill", "without_skill"] },
         "reviewer": { "type": "string", "minLength": 1 },
         "rubric_id": { "type": "string", "minLength": 1 },
+        "label_provenance": { "enum": ["human", "model", "human_adjudicated"] },
         "human_passed": { "type": "boolean" },
         "judge_passed": { "type": ["boolean", "null"] },
         "match": { "type": "boolean" },
@@ -432,10 +487,23 @@
         "evidence_ready": { "type": "boolean" },
         "criteria": {
           "type": "object",
-          "required": ["minimum_skill_effect_delta", "skill_effect_delta", "passed", "critical_items"],
+          "required": [
+            "minimum_with_skill_pass_rate",
+            "candidate_with_skill_pass_rate",
+            "minimum_skill_uplift",
+            "candidate_skill_uplift",
+            "minimum_skill_effect_delta",
+            "skill_effect_delta",
+            "passed",
+            "critical_items"
+          ],
           "properties": {
+            "minimum_with_skill_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "candidate_with_skill_pass_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+            "minimum_skill_uplift": { "type": "number", "minimum": 0, "maximum": 1 },
+            "candidate_skill_uplift": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
             "minimum_skill_effect_delta": { "type": "number" },
-            "skill_effect_delta": { "type": "number" },
+            "skill_effect_delta": { "type": ["number", "null"] },
             "passed": { "type": "boolean" },
             "critical_items": {
               "type": "array",
@@ -446,6 +514,8 @@
                   "baseline_passed_prompts",
                   "candidate_passed_prompts",
                   "delta_passed_prompts",
+                  "candidate_pass_rate",
+                  "candidate_meets_100_percent",
                   "non_regressed"
                 ],
                 "properties": {
@@ -453,6 +523,8 @@
                   "baseline_passed_prompts": { "type": "integer", "minimum": 0 },
                   "candidate_passed_prompts": { "type": "integer", "minimum": 0 },
                   "delta_passed_prompts": { "type": "integer" },
+                  "candidate_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "candidate_meets_100_percent": { "type": "boolean" },
                   "non_regressed": { "type": "boolean" }
                 },
                 "additionalProperties": false
@@ -465,8 +537,8 @@
         "dataset_version": { "type": "string", "minLength": 1 },
         "dataset_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "skill": { "type": "string", "minLength": 1 },
-        "prompt_count": { "type": "integer", "minimum": 1 },
-        "prompt_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "prompt_count": { "type": "integer", "minimum": 0 },
+        "prompt_ids": { "type": "array", "items": { "type": "string" }, "minItems": 0 },
         "prompt_versions": { "type": "object" },
         "models": { "type": "object" },
         "baseline_instructions_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
@@ -476,12 +548,76 @@
         "interpretation": { "type": "string" },
         "provenance": {
           "type": "object",
-          "required": ["code", "baseline_report", "candidate_report", "calibration_report"],
+          "required": [
+            "code",
+            "baseline_report",
+            "candidate_report",
+            "calibration_report",
+            "baseline_results",
+            "candidate_results"
+          ],
           "properties": {
             "code": { "$ref": "#/$defs/sourceProvenance" },
             "baseline_report": { "$ref": "#/$defs/inputReportProvenance" },
             "candidate_report": { "$ref": "#/$defs/inputReportProvenance" },
-            "calibration_report": { "$ref": "#/$defs/inputReportProvenance" }
+            "calibration_report": { "$ref": "#/$defs/inputReportProvenance" },
+            "baseline_results": { "$ref": "#/$defs/inputReportProvenance" },
+            "candidate_results": { "$ref": "#/$defs/inputReportProvenance" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "publishGateOutput": {
+      "type": "object",
+      "required": ["report_type", "status", "reasons", "evidence_ready", "criteria", "provenance"],
+      "properties": {
+        "report_type": { "const": "optimizer_publish_gate" },
+        "status": { "enum": ["publish_blocked", "evidence_pending", "candidate_eligible"] },
+        "reasons": { "type": "array", "items": { "type": "object" } },
+        "evidence_ready": { "type": "boolean" },
+        "criteria": {
+          "type": "object",
+          "required": [
+            "minimum_with_skill_pass_rate",
+            "candidate_with_skill_pass_rate",
+            "minimum_skill_uplift",
+            "candidate_skill_uplift",
+            "passed",
+            "critical_items"
+          ],
+          "properties": {
+            "minimum_with_skill_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "candidate_with_skill_pass_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+            "minimum_skill_uplift": { "type": "number", "minimum": 0, "maximum": 1 },
+            "candidate_skill_uplift": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
+            "passed": { "type": "boolean" },
+            "critical_items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["rubric_id", "candidate_passed_prompts", "candidate_pass_rate", "candidate_meets_100_percent"],
+                "properties": {
+                  "rubric_id": { "type": "string", "minLength": 1 },
+                  "candidate_passed_prompts": { "type": "integer", "minimum": 0, "maximum": 8 },
+                  "candidate_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "candidate_meets_100_percent": { "type": "boolean" }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "provenance": {
+          "type": "object",
+          "required": ["code", "report", "calibration_report", "results"],
+          "properties": {
+            "code": { "$ref": "#/$defs/sourceProvenance" },
+            "report": { "$ref": "#/$defs/inputReportProvenance" },
+            "calibration_report": { "$ref": "#/$defs/inputReportProvenance" },
+            "results": { "$ref": "#/$defs/inputReportProvenance" }
           },
           "additionalProperties": false
         }

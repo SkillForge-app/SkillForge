@@ -1,7 +1,7 @@
 {
   "report_type": "benchmark",
   "status": "completed",
-  "created": "2026-12-13T19:31:06Z",
+  "created": "2026-12-20T23:30:21Z",
   "live": false,
   "dataset": "skillforge-seed-benchmark",
   "dataset_version": "1.0.0",
@@ -16,7 +16,7 @@
   ],
   "max_cost_usd": null,
   "provenance": {
-    "code_commit": "2ee3522786f37ee211caa47525fb4875c34d419b",
+    "code_commit": "24642fdab0cbe3e2dc02c37f72fb657710e8b7ca",
     "working_tree_dirty": true
   },
   "prompts": {
@@ -45,6 +45,44 @@
         },
         "without_skill": {
           "ai-engineer/r-4": false
+        }
+      }
+    },
+    "rubric_items_by_prompt": {
+      "ai-engineer/tp-1": {
+        "with_skill": {
+          "ai-engineer/r-1": true,
+          "ai-engineer/r-2": true,
+          "ai-engineer/r-3": true,
+          "ai-engineer/r-4": true,
+          "ai-engineer/r-5": true,
+          "ai-engineer/r-6": true
+        },
+        "without_skill": {
+          "ai-engineer/r-1": true,
+          "ai-engineer/r-2": true,
+          "ai-engineer/r-3": true,
+          "ai-engineer/r-4": false,
+          "ai-engineer/r-5": true,
+          "ai-engineer/r-6": true
+        }
+      },
+      "ai-engineer/tp-2": {
+        "with_skill": {
+          "ai-engineer/r-1": true,
+          "ai-engineer/r-2": true,
+          "ai-engineer/r-3": true,
+          "ai-engineer/r-4": true,
+          "ai-engineer/r-5": true,
+          "ai-engineer/r-6": true
+        },
+        "without_skill": {
+          "ai-engineer/r-1": true,
+          "ai-engineer/r-2": true,
+          "ai-engineer/r-3": true,
+          "ai-engineer/r-4": false,
+          "ai-engineer/r-5": true,
+          "ai-engineer/r-6": true
         }
       }
     },

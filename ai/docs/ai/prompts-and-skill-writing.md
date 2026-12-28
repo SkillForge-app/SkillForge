@@ -33,7 +33,7 @@ Every role above falls back to a model at least as strong, never a weaker one (`
 
 **The writers are not wired into `RealPipeline.design` yet.** The shipped pipeline writes no reference files and no trigger descriptions; the results for step 3 come from the evaluation harness (`evaluation.architect run --writers`). Evidence: the E17 limitations, `evaluation/experiments.yaml:916`, `:942`, `:969`.
 
-The evaluation prompts measure the result: `evaluation/answer` and `evaluation/judge` compare answers with and without a skill (AI-16, `evaluation/harness/evaluate.py:1`, `:23-24`), and `evaluation/trigger` measures how well a trigger description selects its requests (AI-17, `evaluation/trigger/evaluate.py:1`, `:22`).
+The evaluation prompts measure the result: `evaluation/answer` and `evaluation/judge` compare answers with and without a skill (AI-16, `evaluation/harness/evaluate.py:1`, `:28-29`), and `evaluation/trigger` measures how well a trigger description selects its requests (AI-17, `evaluation/trigger/evaluate.py:1`, `:22`).
 
 ## Skill Architect prompts
 
@@ -106,19 +106,19 @@ The evaluation prompts measure the result: `evaluation/answer` and `evaluation/j
 
 ### `evaluation/answer` v2
 
-- **Purpose:** answer a benchmark request, with the compiled skill instructions (one arm) or without them (the other) (`prompts/evaluation/answer.md:5`; `evaluation/harness/evaluate.py:196-209`).
+- **Purpose:** answer a benchmark request, with the compiled skill instructions (one arm) or without them (the other) (`prompts/evaluation/answer.md:5`; `evaluation/harness/evaluate.py:216-219`).
 - **Role and model:** `default` (`prompts/evaluation/answer.md:4`): Sonnet 5.5, `max_tokens` 16000, `timeout_s` 120 (`core/llm/models.yaml:34-40`).
-- **Inputs:** `request` and `skill_instructions` (empty for the arm without the skill) (`prompts/evaluation/answer.md:6`; `evaluation/harness/evaluate.py:164-169`).
-- **Output:** `GeneratedAnswer`, one non-empty `answer` string (`evaluation/harness/evaluate.py:28-31`). The prompt tells the model never to mention the benchmark or reveal the skill instructions (`prompts/evaluation/answer.md:21-24`).
+- **Inputs:** `request` and `skill_instructions` (empty for the arm without the skill) (`prompts/evaluation/answer.md:6`; `evaluation/harness/evaluate.py:180-185`).
+- **Output:** `GeneratedAnswer`, one non-empty `answer` string (`evaluation/harness/evaluate.py:34-37`). The prompt tells the model never to mention the benchmark or reveal the skill instructions (`prompts/evaluation/answer.md:21-24`).
 - **Known failure cases:** none recorded. No live AI-16 run is registered in `evaluation/experiments.yaml`, and no answers have been generated for labelling yet ([ai-16-human-labeling.md](ai-16-human-labeling.md), lines 5-8).
 
 ### `evaluation/judge` v1
 
-- **Purpose:** grade one answer against a skill's rubric (`prompts/evaluation/judge.md:5`), in the paired benchmark run and in calibration against human labels (`evaluation/harness/evaluate.py:173-182`, `:326-349`).
+- **Purpose:** grade one answer against a skill's rubric (`prompts/evaluation/judge.md:5`), in the paired benchmark run and in calibration against human labels (`evaluation/harness/evaluate.py:189-198`, `:365-379`).
 - **Role and model:** `judge` (`prompts/evaluation/judge.md:4`): Sonnet 5.5, `max_tokens` 16000, `timeout_s` 120 (`core/llm/models.yaml:90-97`).
-- **Inputs:** `request`, `answer`, and `rubric` as JSON items `{id, text, critical}` (`prompts/evaluation/judge.md:6`; `evaluation/harness/evaluate.py:170-180`).
-- **Output:** `JudgeResult`: one score per rubric item, each `rubric_id` (the item's `id`), `passed` and a rationale of at most 1000 characters; duplicate ids are refused (`evaluation/harness/evaluate.py:34-52`). The code then requires exactly the rubric's ids, none missing and none extra, or the prompt fails (`evaluation/harness/evaluate.py:183-190`, `:343-348`).
-- **Limits:** calibration passes at 80% agreement with the human labels (`evaluation/harness/evaluate.py:25`); Cohen's kappa is reported, not gated ([ai-16-human-labeling.md](ai-16-human-labeling.md), line 61).
+- **Inputs:** `request`, `answer`, and `rubric` as JSON items `{id, text, critical}` (`prompts/evaluation/judge.md:6`; `evaluation/harness/evaluate.py:186-198`).
+- **Output:** `JudgeResult`: one score per rubric item, each `rubric_id` (the item's `id`), `passed` and a rationale of at most 1000 characters; duplicate ids are refused (`evaluation/harness/evaluate.py:40-58`). The code then requires exactly the rubric's ids, none missing and none extra, or the prompt fails (`evaluation/harness/evaluate.py:199-206`, `:381-385`).
+- **Limits:** calibration passes at 80% agreement with the human labels (`evaluation/harness/evaluate.py:30`); Cohen's kappa is reported, not gated ([ai-16-human-labeling.md](ai-16-human-labeling.md), line 61).
 - **Known failure cases:** **AI-16 judge calibration is still pending.** No calibration run is registered; every benchmark report starts as `not_calibrated` until a separate calibration against reviewed human labels runs ([ai-16-report-contract.md](ai-16-report-contract.md), lines 17-21), and the human labels do not exist yet ([ai-16-human-labeling.md](ai-16-human-labeling.md), lines 5-8). E18 did not measure it either (`evaluation/experiments.yaml:1006`). Until it runs, the judge's scores are unvalidated.
 
 ### `optimizer/revise` v2

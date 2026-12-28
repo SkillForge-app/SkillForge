@@ -21,6 +21,8 @@ data_files:
     why: "E18's source (AI-17): the AI-14 trigger descriptions of E15:architect-seed-2026-11-29, a byte copy of its run folder's descriptions.json (sha256 09675472d917d6258499ede7d377f04b39b1b2ba175a60441d8fa740d44831d8; the folder's raw predictions.jsonl matches E15's tracked_run.source_sha256 b5427d28...). No model call, $0. Provenance: ai/evaluation/trigger/profiles/README.md"
   - path: ai/evaluation/trigger/profiles/seed-1.0.0.json
     why: "E18's input (AI-17 --profiles): the 19 seed 1.0.0 skill/target pairs from e15-descriptions.json, text unchanged (sha256 3569eb6e10f9c413c52286db04029146aa14f82a8df2ba526a05b3b04be9840b). Left out explain-medical-results/codex (not a release pair). No model call, $0"
+  - path: ai/evaluation/harness/reports/optimizer-comparison-review-nda-2026-12-19.json
+    why: "E22's AI-23 decision (`harness compare`, no model call, $0): the two E22 reports with E21's calibration report; status candidate_eligible, skill_effect_delta 0.1429 (>= 0.04), both critical items 8/8 -> 8/8. Regenerated offline on 21 Dec 2026 (AI-159) at 21540c0 (clean tree), because compare now recomputes every rate from per-prompt results and accepts only an all-human calibration: the E22 reports predate metrics.rubric_items_by_prompt, so their tracked runs (registry tracked_run.sha256 fa0d39ff... and e80b808e...) were given as --baseline-results / --candidate-results; the calibration input is E21's report with labels_provenance (Git blob e2508dd1...). Status, reasons, rates, skill_effect_delta and the critical items are unchanged from the 19 Dec artifact; it adds the AI-18 criteria fields and validates against report.schema.json (ai-16-report:4), which the 19 Dec file did not. All input hashes are Git blobs (LF); re-running compare on them reproduces it except provenance.code. Its .sha256 sidecar holds the file's own hash. Not a report: compare's output has no renderer or re-score of its own"
 experiments:
   - id: E1:extraction-2026-10-25
     experiment: E1
@@ -1078,3 +1080,112 @@ experiments:
       - "One skill (review-nda), Claude Code only, one run of 8 prompts: no variance estimate. The answer and judge are the same model (Sonnet 5.5), so self-preference is possible."
       - "Instructions: the CLAUDE.md of E15's review-nda spec (run 20261129T230704Z, predictions sha256 b5427d28...) compiled with Backend's ClaudeCompiler at 6401120 (offline git archive, as in E19), unrefined; validate_package passed. The compiled file is not tracked; its sha256 is in the report."
       - "Spend: $0.3380 in 32 calls (16 answer, 16 judge), cap $1.00, not stopped; every call answered by the configured model (fallback 0)."
+  - id: E21:calibration-review-nda-2026-12-19
+    experiment: E21
+    task: AI-16
+    question: "AI-16 gate: on review-nda's E20 baseline answers (8 test prompts x 2 arms, seed release 1.0.0), does the judge agree with human rubric labels on at least 80% of rubric decisions?"
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/harness/reports/calibration-review-nda-2026-12-19.json
+    recorded_at: e20daf494321496cbf9284951d89bc9f4fbb3995
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked counts (per test prompt and arm: labelled decisions, judge matches, failed judge calls) with calibrate_judge's own rule: status, n, matches, agreement, threshold, passed, labels, minimum_labels and reason match (90/112 = 80.4%, passed). Cohen's kappa needs the labels, which are not tracked."
+    tracked_run:
+      path: ai/evaluation/harness/reports/runs/20261219T003348001173Z-calibration/predictions.jsonl
+      source_sha256: 74b50b8a8b9cb83770097ee298924d50fe5f9cc6e84e6f3343afb3c37a1d031f
+      sha256: 67d9fd062fc890fa7bdea219af51a45323f05df153031822a4704affdf6366a5
+      lines: 8
+    not_recomputable:
+      - metric: result.cohen_kappa
+        reason: "kappa needs each decision's human and judge label; only per-arm counts are tracked, so the human labels stay out of Git"
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: evaluation/judge v1
+    cost_usd: 0.1526
+    command: ["python", "-m", "evaluation.harness", "calibrate", "--release", "evaluation/benchmarks/seed/releases/1.0.0", "--skill", "review-nda", "--labels", "<human labels JSONL, sha256 1980dba793cb46f40c558507d9f31746e3d4ce45ec829addefe7fb0c54fe36ff>", "--concurrency", "1", "--max-cost", "0.50", "--live"]
+    inputs:
+      - path: ai/prompts/evaluation/judge.md
+        sha256: 5bf2e14c8b5602c2813e2dfdf2942eb29e75bbfe5280c15e9bf0c04870a5ff1d
+      - path: ai/core/llm/models.yaml
+        sha256: 3306a939c90bc5511720b04f8698082f83a09172df7ff71c440d392e8fccc0fd
+      - path: ai/evaluation/benchmarks/seed/releases/1.0.0/manifest.json
+        sha256: e06c7fd1d39b1b0a46dc96b0fbd724e26eb25747f89d89a5c2d32ea5660b4ed5
+    limitations:
+      - "Labels: labels_source \"human: Yousef (all), Ziad (23 adjudicated), no AI\". Yousef labelled all 16 answers x 7 items by hand, and his labels are the calibration file. Ziad separately decided the 23 items where the second model (gpt-6.2-sol) and the E20 judge disagreed (the cross-model route); those decisions are not in the calibration file. Neither reviewer used AI. The labels file is local and git-ignored; only its sha256 is recorded."
+      - "Human-human agreement on Ziad's 23 items: 5 of 23 (22%). These are the items where the second model and the judge disagreed, so they are the hardest ones, not a sample; there is no human-human figure on the other 89. Yousef vs the second model on all 112: 83 (74.1%, kappa 0.507)."
+      - "Narrow pass: 90 of 112 is 80.4%; one fewer match (89) would have been 79.5% and failed. One skill (review-nda), one judge run, no variance estimate; the E20 answers were made and judged by the same model (Sonnet 5.5)."
+      - "One label record (tp-7, without_skill): Yousef's saved answer had 6 stray capital letters inserted; at the user's decision, the record carries the run's exact answer with Yousef's 7 labels."
+      - "Spend: $0.1526 in 16 judge calls, cap $0.50, not stopped; every call answered by the configured model (fallback 0)."
+      - "labels_provenance added on 21 Dec 2026 (AI-159, review of #159), offline, no model call: kind human, 112 human / 0 model / 0 human-adjudicated decisions, answers_sha256 3ba5fedd... It was computed by the current data.labels_provenance from the local labels file, whose sha256 equals human_labels_sha256 (1980dba7...). That answers_sha256 is the one of E20's run (raw predictions, text sha256 32c0add5... = E20's tracked_run.source_sha256). The .md was re-rendered from the .json with the current renderer (one added line, one changed footer). status, result and every other field are unchanged; the re-score from the tracked counts, with the human-only rule, still gives passed 90/112."
+  - id: E22:harness-review-nda-ai23-baseline-2026-12-19
+    experiment: E22
+    task: AI-23
+    question: "AI-23 live comparison, baseline arm: on the 8 test prompts of review-nda (seed release 1.0.0), the judge's rubric pass rates with and without the current compiled skill instructions (E20's instructions, re-run with the current harness)."
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/harness/reports/harness-review-nda-ai23-baseline-2026-12-19.json
+    recorded_at: c75072c3832a9ab235872790f4e447d1e33f854e
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run (each arm's rubric decisions as rubric ids) with the harness's own compute_metrics on rebuilt results: the status and every metric match (with skill 32/56, critical 16/16; without 22/56, critical 14/16)."
+    tracked_run:
+      path: ai/evaluation/harness/reports/runs/20261219T134628Z-ai23-baseline/predictions.jsonl
+      source_sha256: 5ce70b944fdd6872ba0d165fb0c7b2c38185ccf36dd57930eb8a5922fad7ba69
+      sha256: fa0d39ff55394bf2c3892f697d2f7bff6d9eb1cc89a434ace1b086478e771d4a
+      lines: 8
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: evaluation/answer v2, evaluation/judge v1
+    cost_usd: 0.3518
+    command: ["python", "-m", "evaluation.harness", "run", "--release", "evaluation/benchmarks/seed/releases/1.0.0", "--skill", "review-nda", "--instructions", "<compiled CLAUDE.md, sha256 6d7ed67a1514a6ece5aa0ea0ec0fee8a4eb00446af153190e39c7e9efd3ad1ce>", "--concurrency", "1", "--max-cost", "3.00", "--live"]
+    inputs:
+      - path: ai/prompts/evaluation/answer.md
+        sha256: 7c62cc0335d720a68b96168af87f0173f8e2b2ee39224611f995aba28c9cf4f8
+      - path: ai/prompts/evaluation/judge.md
+        sha256: 5bf2e14c8b5602c2813e2dfdf2942eb29e75bbfe5280c15e9bf0c04870a5ff1d
+      - path: ai/core/llm/models.yaml
+        sha256: 3306a939c90bc5511720b04f8698082f83a09172df7ff71c440d392e8fccc0fd
+      - path: ai/evaluation/benchmarks/seed/releases/1.0.0/manifest.json
+        sha256: e06c7fd1d39b1b0a46dc96b0fbd724e26eb25747f89d89a5c2d32ea5660b4ed5
+    limitations:
+      - "A fresh baseline, because E20's report predates the benchmark schema compare needs (no prompt_ids, prompt_limit, max_cost_usd or provenance). Same instructions as E20: the CLAUDE.md of E15's review-nda spec (run 20261129T230704Z, spec sha256 80d0a28f...) compiled with Backend's ClaudeCompiler at 6401120 (offline git archive, as in E19/E20), re-compiled for this run and byte-identical to E20's (sha256 6d7ed67a...); validate_package passed. The compiled file is not tracked. Compiled by ai/evaluation/ai23/candidate.py (committed after the run; its dry run without --live reproduces 6d7ed67a...)."
+      - "One skill (review-nda), Claude Code target only, one run of 8 prompts: no variance estimate. Answer and judge are the same model (Sonnet 5.5), so self-preference is possible. The judge was calibrated on E20's answers (E21), not on this run's."
+      - "Spend: $0.3518 in 32 calls (16 answer, 16 judge), cap $3.00, not stopped; every call answered by the configured model (fallback 0)."
+  - id: E22:harness-review-nda-ai23-candidate-2026-12-19
+    experiment: E22
+    task: AI-23
+    question: "AI-23 live comparison, candidate arm: the same 8 test prompts of review-nda with and without the compiled instructions of one optimizer candidate (core.optimizer.generate_candidate on E15's review-nda spec)."
+    kind: live
+    status: active
+    role: final
+    report: ai/evaluation/harness/reports/harness-review-nda-ai23-candidate-2026-12-19.json
+    recorded_at: c75072c3832a9ab235872790f4e447d1e33f854e
+    reproduces: true
+    reproduces_note: "Re-scored offline from the tracked id-only run (each arm's rubric decisions as rubric ids) with the harness's own compute_metrics on rebuilt results: the status and every metric match (with skill 37/56, critical 16/16; without 19/56, critical 13/16)."
+    tracked_run:
+      path: ai/evaluation/harness/reports/runs/20261219T134839Z-ai23-candidate/predictions.jsonl
+      source_sha256: 12864542ec42dfd598f574d4432ce6e9eda15aead25c9b3ebb2710c41d380578
+      sha256: e80b808ee6677686fb8e1ae3b023cc744f1a36867b2a821130811005b2018bca
+      lines: 8
+    model: openrouter/anthropic/claude-sonnet-5.5
+    prompt: evaluation/answer v2, evaluation/judge v1
+    cost_usd: 0.3535
+    command: ["python", "-m", "evaluation.harness", "run", "--release", "evaluation/benchmarks/seed/releases/1.0.0", "--skill", "review-nda", "--instructions", "<compiled candidate CLAUDE.md, sha256 d59c26f57aa4d178d87ae8ed00c7f5b93ba9a4be44572c768af16465a9d144cc>", "--concurrency", "1", "--max-cost", "3.00", "--live"]
+    inputs:
+      - path: ai/prompts/evaluation/answer.md
+        sha256: 7c62cc0335d720a68b96168af87f0173f8e2b2ee39224611f995aba28c9cf4f8
+      - path: ai/prompts/evaluation/judge.md
+        sha256: 5bf2e14c8b5602c2813e2dfdf2942eb29e75bbfe5280c15e9bf0c04870a5ff1d
+      - path: ai/core/llm/models.yaml
+        sha256: 3306a939c90bc5511720b04f8698082f83a09172df7ff71c440d392e8fccc0fd
+      - path: ai/evaluation/benchmarks/seed/releases/1.0.0/manifest.json
+        sha256: e06c7fd1d39b1b0a46dc96b0fbd724e26eb25747f89d89a5c2d32ea5660b4ed5
+      - path: ai/prompts/optimizer/revise.md
+        sha256: 89441ad235f4e9d98e92be68e35de4c2a7c7aee1f16462e41787f813c89892e7
+      - path: ai/examples/optimizer-priorities/priorities.json
+        sha256: f8155df5a0ea0af840781d887bd1258aaad34a33262620c0709e1593cdf36c65
+    limitations:
+      - "The candidate's direction is FAKE: the only review-nda priority rows are the made-up AI-24 example (ai/examples/optimizer-priorities/priorities.json). Its skill name was mapped in memory from review-nda to the spec's own name nda-review (the file is unchanged); plan_optimization then gave ranks 2 and 4. No real user ratings exist yet."
+      - "Rank 2 (guardrail_strength) was tried first: its candidate was rejected by validate_candidate (must_guardrail_weakened on 3 existing must guardrails), so it was never benchmarked; one revise call, about $0.037 (from the provider's account usage; the script did not record it). Rank 4 (knowledge_depth, fields knowledge.references and sources) was then used: optimizer/revise v2 + safety screen, 2 calls, $0.0372, verdict allow (1 condition), all by the configured model (fallback 0). The revise changed evaluation, expertise, guardrails and procedures, not the row's own fields (knowledge, sources are unchanged)."
+      - "Candidate spec sha256 cee43005..., compiled with Backend's ClaudeCompiler at 6401120 (same offline git archive as the baseline); validate_package passed. Neither the spec nor the compiled file is tracked; the CLAUDE.md sha256 is in the report. Generated with ai/evaluation/ai23/candidate.py (see its README.md), committed after the run: `python -m evaluation.ai23.candidate --source-spec <E15 spec> --rank 4 --live`. The live run used a scratch copy with the same steps; the committed script's offline `--from-spec` mode on the saved candidate spec reproduces cee43005... and d59c26f5... byte for byte. A new --live call is not deterministic."
+      - "One skill, Claude Code target only, one run of 8 prompts: no variance estimate. The without-skill arm is the same request with no instructions in both runs, so its change between the two runs (22/56 -> 19/56) is run-to-run noise, and that noise enters skill_effect_delta. Here it is about 5 of the delta's 14 points, against a 4-point gate: real optimizer decisions after launch should average 2-3 runs per arm."
+      - "Spend: $0.3535 in 32 calls (16 answer, 16 judge), cap $3.00, not stopped; every call answered by the configured model (fallback 0)."

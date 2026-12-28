@@ -85,6 +85,55 @@ they do not include the `with_skill`/`without_skill` condition or the original s
 
 See [AI-16 human-labeling instructions](ai-16-human-labeling.md) before preparing labels.
 
+### Cross-model labels
+
+The approved alternative to labelling every answer by hand (option b, 14 Dec 2026):
+`evaluation/harness/cross_labels.py`. It has two steps.
+
+1. `label`: the `labeler` role (`openrouter/openai/gpt-6.2-sol`, `reasoning_effort` low, not an
+   Anthropic model, no fallbacks; defined in the script, not in `models.yaml`, whose roles must
+   all have fallbacks in production) labels each answer of a benchmark run. It uses the judge's
+   own prompt (`evaluation/judge`) with the inputs the judge got: the request, the answer and the
+   rubric JSON. It never sees the judge's scores or the answer's arm. `--max-cost` is required with
+   `--live`. The step writes `model_labels.jsonl`, `label_report.json` and `disagreements.html`.
+   The page has one card per answer x rubric item where the model and the judge differ. Each
+   card shows the request, the answer and the rubric item, with True/False buttons and no
+   verdict or arm. Its Export button saves the decisions as JSON.
+2. `merge`: every rubric decision takes the label the model and the judge agree on, or the
+   person's exported decision where they differ. The step writes `calibration-labels.jsonl` for
+   `calibrate`, with `labels_source` "model:<model> + human adjudication (<name>)",
+   `human_decided` and a per-decision `provenance` on every record: `model` where the model and
+   the judge agreed, `human_adjudicated` where the person decided. It also writes a
+   `.summary.json` with the counts, the labels file's `labels_sha256` and the `answers_sha256` of
+   the run's answers. It refuses a label report that is not live and `completed`, decisions that
+   are incomplete or from another page, and model labels made on another run.
+
+```powershell
+.\.venv\Scripts\python.exe -m evaluation.harness.cross_labels label `
+  --run .\evaluation\harness\runs\<run> --release .\evaluation\benchmarks\seed\releases\1.0.0 `
+  --skill review-nda --max-cost 0.50 --concurrency 1 --live
+.\.venv\Scripts\python.exe -m evaluation.harness.cross_labels merge `
+  --run .\evaluation\harness\runs\<run> --release .\evaluation\benchmarks\seed\releases\1.0.0 `
+  --skill review-nda --labels-dir .\evaluation\harness\runs\<run>-cross-labels `
+  --decisions <exported decisions JSON> --adjudicator <name>
+```
+
+Every output holds benchmark answers: keep it under `evaluation/harness/runs/` (gitignored). Open
+the page in a browser, not in VS Code. Agreed items are labels the judge already gave, so judge
+agreement on these labels is higher than it would be on fully independent human labels.
+
+These labels are not human labels, and a calibration on them never passes. Every calibration
+label records each decision's provenance (`human`, `model` or `human_adjudicated`;
+`CalibrationLabel.decision_provenance` in `evaluation/harness/data.py`; a file without the
+field is read from its `labels_source`: none = a person's own labels). `calibrate` writes the
+counts as `labels_provenance` and gives a label set that is not all `human` the status
+`hybrid_labels`, with `result.passed` false, whatever its agreement, and names the metric
+`Label agreement (not all human)` (`agreement_label`, the Markdown and the CLI line), never
+`Judge-human agreement`, which is only for labels that are all human. The publish gate and compare
+accept only a calibration whose `labels_provenance` is all human. For merged labels, `calibrate`
+needs the `.summary.json` next to the labels file and refuses when its `labels_sha256` or
+`answers_sha256` is not that of the file and answers it scores.
+
 ## Compare optimizer candidates
 
 Run the same immutable release and skill once with the baseline compiled instructions and once
@@ -105,9 +154,15 @@ calibration report bytes, along with source commit and dirty-tree provenance. Wh
 the command also writes a sibling `.sha256` file containing the output JSON hash. Neither output
 file may already exist.
 
+Compare recomputes every rate from the per-prompt results (each report's
+`metrics.rubric_items_by_prompt`) and refuses a report whose declared rates disagree with them. A
+report made before that field (E20, E22) needs its run's `predictions.jsonl`, or the tracked
+id-only copy under `evaluation/harness/reports/runs/`, given as `--baseline-results` /
+`--candidate-results`. Their sha256 goes into the output's `provenance`.
+
 Promotion evidence is not accepted from `status: passed` alone: compare also requires the
-calibration result to report at least 16 human-labeled answers, agreement at or above its declared
-threshold, and zero failed judge calls.
+calibration result to report at least 16 labelled answers, all of whose decisions are human
+(`labels_provenance`), agreement at or above its declared threshold, and zero failed judge calls.
 
 The comparison requires all eight prompts, `--limit 0`, matching experiment identities, and
 completed reports. It computes the skill effect as
@@ -172,8 +227,12 @@ claim independence between the answer and judge models.
 
 The checked-in workspace contains the reviewed seed release `1.0.0` and one live baseline run
 (E20, review-nda, 13 Dec 2026; see [experiments](experiments.md)), but no human-label release. The
-AI-16 calibration gate remains pending until humans label answers. No labels should be inferred from
-fake runs or generated by an LLM.
+judge was calibrated on review-nda against human labels (E21, 19 Dec 2026): 80.4% agreement
+(90/112), passed, narrowly, on 112 decisions that are all human (`labels_provenance`); the labels
+stay local and git-ignored. Other skills are not calibrated. No labels should be inferred from
+fake runs or generated by an LLM, except through the approved
+[cross-model route](#cross-model-labels), whose labels carry their provenance and can never
+pass a calibration.
 
 ## Tracked runs
 
@@ -183,4 +242,6 @@ A live run's `predictions.jsonl` holds answers and rationales, so it stays in th
 id-only copy of its predictions made by `evaluation/reproduce/track.py` `convert()` under
 `evaluation/harness/reports/runs/<run>/`: each line keeps the prompt id and each arm's rubric
 decisions as rubric ids, never text. `python -m evaluation.reproduce check` re-scores it with
-`compute_metrics` and checks that the `.md` is what the `.json` renders to.
+`compute_metrics` and checks that the `.md` is what the `.json` renders to. A calibration report
+(`calibrate` writes `calibration.json` and `calibration.md`) is tracked the same way, with per-arm
+counts instead of decisions, so no human label is committed (E21).

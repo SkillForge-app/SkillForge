@@ -169,6 +169,8 @@ Code and prompts ask for a **role**, never a model name. Roles live in `core/llm
 - **`reasoning_effort` is unset on every role** (`models.yaml`), so each model runs at its provider default. AI-20 left it that way on purpose for the gated roles (analysis, safety, architect): a change means re-running that role's gate.
 - **The Architect's 24000 and 300 s** come from writing a whole SkillSpec with thinking (`models.yaml`; E13 measured about 1,900 output tokens per call, [skill-architect.md](skill-architect.md#results)).
 
+One evaluation-only role is not in `models.yaml`: `labeler` (`openrouter/openai/gpt-6.2-sol`, `reasoning_effort` low, no fallbacks), defined in `evaluation/harness/cross_labels.py` for AI-16's cross-model labels. Production refuses to start with a `models.yaml` role that has no fallback (`core/ops/settings.py`), and the labeller must have none: every label comes from one model. Its price is in `model_info`.
+
 To switch one role without editing the file, set `SKILLFORGE_MODEL_<ROLE>=<provider>/<model>`, e.g. `SKILLFORGE_MODEL_EXTRACTION=anthropic/claude-haiku-5-5`.
 
 ### Fallback chains (AI-21)
