@@ -354,6 +354,10 @@ rc6="$(job_env 2-run-noapi "PACKAGE_RETENTION_GITHUB_API=http://${PROJECT}-no-su
 check "2. approval run failed / another workflow / head on neither branch / rate limit / no such run / API unreachable: exit 1, delete_approval_unverified, nothing deleted"   "${rc1}${rc2}${rc3}${rc4}${rc5}${rc6} $(whats 2-run-failed) $(whats 2-run-noapi) $(versions A) $(admin reports)"   "111111 start,delete_approval_unverified,summary start,delete_approval_unverified,summary 1 2 3 4 5 6 deleted=0 failed=0"
 check "2. ...each says why"   "$(for n in failed other unmerged ratelimit missing noapi; do grep -c -E 'did not pass|not the shared retention|on neither DevOps nor main|rate limit|there is no run|could not be reached' "${OUT}/2-run-${n}.jsonl"; done | tr '
 ' ' ')"   "1 1 1 1 1 1 "
+rc="$(job_env 2-run-old PACKAGE_RETENTION_DELETE_APPROVED=1000000009 run --apply)"
+check "2. a passed run created more than 7 days ago: exit 1, delete_approval_unverified, says why" \
+  "${rc} $(whats 2-run-old) $(grep -c 'from the last 7 days' "${OUT}/2-run-old.jsonl")" \
+  "1 start,delete_approval_unverified,summary 1"
 rc="$(job_env 2-run-failed-dry PACKAGE_RETENTION_DELETE_APPROVED=1000000002 run)"
 check "2. ...and a dry run with the failed run warns and still plans"   "${rc} $(field 2-run-failed-dry delete_approval_unverified warning) $(planned 2-run-failed-dry)"   "0 true A v1 retention,C v2 retention"
 rc="$(job_env 2-run-main PACKAGE_RETENTION_DELETE_APPROVED=1000000007 run)"

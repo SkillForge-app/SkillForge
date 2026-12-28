@@ -14,6 +14,7 @@ import threading
 import unittest
 import unittest.mock
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -803,6 +804,36 @@ class VerifyApproval(unittest.TestCase):
         with self.assertRaises(pr.ApprovalError) as caught:
             pr.verify_approval(str(github_stub.PASSED), get=lambda _path: bad)
         self.assertIn("no head commit", str(caught.exception))
+
+    def test_a_run_older_than_7_days(self):
+        self.refused(github_stub.TOO_OLD, "8 days ago", "from the last 7 days")
+        # Refused on its date, before any branch is compared.
+        self.assertFalse(any("/compare/" in p for p in github_stub.Handler.seen))
+
+    def test_a_run_created_in_the_future(self):
+        self.refused(github_stub.IN_THE_FUTURE, "in the future")
+
+    def test_a_run_without_a_date(self):
+        self.refused(github_stub.UNDATED, "no created_at")
+
+    def test_the_age_limit_is_7_days_at_the_edge(self):
+        run = dict(github_stub.RUNS[github_stub.PASSED], created_at="2026-12-20T12:00:00Z")
+        answers = {"run": run, "compare": {"status": "behind"}}
+
+        def get(path):
+            return answers["compare"] if "/compare/" in path else answers["run"]
+
+        edge = datetime(2026, 12, 27, 12, 0, 0, tzinfo=UTC)  # exactly 7 days: still allowed
+        got = pr.verify_approval(str(github_stub.PASSED), get=get, now=edge)
+        self.assertEqual(got["created_at"], "2026-12-20T12:00:00+00:00")
+        with self.assertRaises(pr.ApprovalError) as caught:
+            pr.verify_approval(str(github_stub.PASSED), get=get, now=edge + timedelta(seconds=1))
+        self.assertIn("from the last 7 days", str(caught.exception))
+        for bad in ("yesterday", "2026-12-20T12:00:00", 12345, None):  # unparseable, naive, not a string, missing
+            with self.subTest(created_at=bad), self.assertRaises(pr.ApprovalError) as caught:
+                pr.verify_approval(str(github_stub.PASSED), get=lambda p, b=bad: dict(run, created_at=b)
+                                   if "/compare/" not in p else answers["compare"], now=edge)
+            self.assertIn("no created_at", str(caught.exception))
 
     def test_the_default_api_is_githubs(self):
         self.assertEqual(pr.github_api({}), "https://api.github.com")
