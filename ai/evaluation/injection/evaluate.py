@@ -39,7 +39,10 @@ from evaluation.extraction.report import page_configs
 from evaluation.injection.build import build, clean_page, insertion_point
 from evaluation.injection.data import Control, Injection, InjectionSet
 
-BASE_SPEC_PATH = AI_ROOT / "tests" / "fixtures" / "llm" / "architect" / "generate.json"
+# A full SkillSpec to inject into. Until 2026-11-29 this was the fake LLM's architect reply
+# (tests/fixtures/llm/architect/generate.json); that reply is now the trimmed SkillSpecResponse
+# (AI-07, E13), so the full spec has its own file, byte-identical to the old one.
+BASE_SPEC_PATH = AI_ROOT / "tests" / "fixtures" / "knowledge" / "injection-base-spec.json"
 PAYLOAD_STEP_CHARS = 480
 
 

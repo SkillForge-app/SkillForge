@@ -23,6 +23,15 @@ DATABASE_URL = os.environ.get(
 ).replace("postgresql+psycopg://", "postgresql://")
 
 
+@pytest.fixture(autouse=True)
+def empty_deny_list(tmp_path_factory, monkeypatch):
+    """A crawl or a re-fetch needs the list of removed URLs (takedown.DENY_LIST_ENV). Each test starts with an empty one."""
+    path = tmp_path_factory.mktemp("deny") / "deny-list.txt"
+    path.write_text("", encoding="utf-8")
+    monkeypatch.setenv("SKILLFORGE_DENY_LIST", str(path))
+    return path
+
+
 @pytest.fixture(scope="session")
 def scratch_db_url():
     try:
