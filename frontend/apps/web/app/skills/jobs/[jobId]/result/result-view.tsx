@@ -325,12 +325,20 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                     <span>{downloading === target ? "Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªÙ†Ø²ÙŠÙ„â€¦" : "ØªÙ†Ø²ÙŠÙ„ ZIP"}</span>
                   </button>
                   {ready && runId && (
-                    <Link
-                      className="skill-result-secondary-action"
-                      href={`/skills/${encodeURIComponent(runId)}/preview`}
-                    >
-                      Ù…Ø¹Ø§ÙŠÙ†Ø© Ø§Ù„Ù…Ù„ÙØ§Øª
-                    </Link>
+                    <>
+                      <Link
+                        className="skill-result-secondary-action"
+                        href={`/skills/${encodeURIComponent(runId)}/preview`}
+                      >
+                        Ù…Ø¹Ø§ÙŠÙ†Ø© Ø§Ù„Ù…Ù„ÙØ§Øª
+                      </Link>
+                      <Link
+                        className="skill-result-secondary-action"
+                        href={`/skills/${encodeURIComponent(runId)}/install`}
+                      >
+                        ØªØ¹Ù„ÙŠÙ…Ø§Øª Ø§Ù„ØªØ«Ø¨ÙŠØª
+                      </Link>
+                    </>
                   )}
                 </article>
               );
