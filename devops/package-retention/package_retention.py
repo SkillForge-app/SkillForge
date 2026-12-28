@@ -54,9 +54,10 @@ exits 1, saying why. PACKAGE_RETENTION_APPLY=true alone never deletes.
 
 The approval is checked, not trusted: before anything is read, every run with an approval looks the run up through
 GitHub's public API (SkillForge-app/SkillForge, no token). It must exist, be completed with conclusion success, be the
-shared retention integration test workflow (.github/workflows/package-retention.yml, matched by path), and its head
-commit must be on DevOps or main. When that can't be shown (no network, a rate limit, another run, a failed run, a
-commit on neither branch), --apply deletes nothing and exits 1 (delete_approval_unverified, saying why); a dry run warns.
+shared retention integration test workflow (.github/workflows/package-retention.yml, matched by path), have been created
+within the last 7 days, and its head commit must be on DevOps or main. When that can't be shown (no network, a rate
+limit, another run, a failed run, an older run, a commit on neither branch), --apply deletes nothing and exits 1
+(delete_approval_unverified, saying why); a dry run warns.
 
     python package_retention.py run [--apply] [--max-deletes N]
     python package_retention.py schedule [--once]       once a day at PACKAGE_RETENTION_AT (UTC)
@@ -128,6 +129,10 @@ APPROVAL_FORMAT = re.compile(r"[1-9][0-9]{0,19}")
 APPROVAL_REPO = "SkillForge-app/SkillForge"
 APPROVAL_WORKFLOW = ".github/workflows/package-retention.yml"
 APPROVAL_BRANCHES = ("DevOps", "main")
+# #162 access review: the run must also be recent, so an old green run can't keep deletion on for good. Measured from
+# the run's created_at (GitHub's clock) to now; a created_at more than the skew in the future is refused too.
+APPROVAL_MAX_AGE = timedelta(days=7)
+APPROVAL_CLOCK_SKEW = timedelta(minutes=5)
 GITHUB_API = "https://api.github.com"
 # Only for test-stack.sh's stub. Not in compose.package-retention.yaml's environment, so a deployment's .env can't set
 # it; a run logs the API it asked on its `start` line (approval_api).
@@ -288,9 +293,29 @@ def github_get(path: str) -> Any:
         raise ApprovalError(f"GitHub's answer for {path} is not JSON") from None
 
 
-def verify_approval(run_id: str, get=None) -> dict[str, Any]:
+def approval_created(found: dict[str, Any], run_id: str, now: datetime) -> datetime:
+    """The run's created_at, if it is within APPROVAL_MAX_AGE of now; ApprovalError otherwise (fail closed)."""
+    raw = found.get("created_at")
+    try:
+        created = datetime.fromisoformat(raw.replace("Z", "+00:00")) if isinstance(raw, str) else None
+    except ValueError:
+        created = None
+    if created is None or created.tzinfo is None:
+        raise ApprovalError(f"run {run_id} has no created_at GitHub's API could date ({str(raw)[:40]!r})")
+    if created > now + APPROVAL_CLOCK_SKEW:
+        raise ApprovalError(f"run {run_id} was created at {created.isoformat()}, in the future: refused")
+    if now - created > APPROVAL_MAX_AGE:
+        raise ApprovalError(
+            f"run {run_id} was created at {created.isoformat()}, {(now - created).days} days ago: the approval must be"
+            f" a run from the last {APPROVAL_MAX_AGE.days} days (run the shared integration tests again)"
+        )
+    return created
+
+
+def verify_approval(run_id: str, get=None, now: datetime | None = None) -> dict[str, Any]:
     """The approval's run, as GitHub has it: what was verified, or ApprovalError saying why it isn't the approval."""
     get = get or github_get
+    now = now or datetime.now(UTC)
     repo = APPROVAL_REPO
     try:
         found = get(f"/repos/{repo}/actions/runs/{run_id}")
@@ -310,6 +335,7 @@ def verify_approval(run_id: str, get=None) -> dict[str, Any]:
             f"run {run_id} did not pass: status {found.get('status')!r}, conclusion {found.get('conclusion')!r}"
             " (it must be completed, conclusion success)"
         )
+    created = approval_created(found, run_id, now)
     sha = found.get("head_sha")
     if not isinstance(sha, str) or not COMMIT_SHA.fullmatch(sha):
         raise ApprovalError(f"run {run_id} has no head commit GitHub's API could name")
@@ -326,6 +352,7 @@ def verify_approval(run_id: str, get=None) -> dict[str, Any]:
                 "conclusion": "success",
                 "head_sha": sha,
                 "on_branch": branch,
+                "created_at": created.isoformat(),
                 "run_url": found.get("html_url"),
             }
     raise ApprovalError(

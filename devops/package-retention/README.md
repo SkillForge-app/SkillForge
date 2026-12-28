@@ -214,6 +214,9 @@ API (`SkillForge-app/SkillForge`, no token, two or three requests) about that ru
 - the run exists in this repository;
 - it is completed with conclusion `success`;
 - it is the shared retention integration test, matched by workflow path: `.github/workflows/package-retention.yml`;
+- it was created within the last **7 days** (its `created_at`; one more than 5 minutes in the future, or without a
+  date, is refused too), so an old green run can't keep deletion on for good: run the shared integration tests
+  again and set the new run's id at least once a week;
 - its head commit is on `DevOps` or `main` (GitHub's compare: the branch contains the commit). A PR branch merged with
   a merge commit qualifies; a branch that was never merged, or was squashed or rebased in, doesn't.
 

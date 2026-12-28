@@ -396,7 +396,10 @@ deploy: Caddy is up, the web container isn't yet). The certificate takes up to a
 2. A **release tag** made after OPS-07 reached main (deploy.sh refuses older tags; `v0.1.0-rc.1` is older). See
    [release.md](../release.md).
 3. **Actions → deploy-staging → Run workflow**, branch **main**, action = the tag. It builds and pushes the images,
-   then runs the deploy on the host and shows deploy.sh's output.
+   then runs the deploy on the host. The run's log (public, like the repository) shows only the exit code, the
+   release tag and its commit, what runs now, and the SSM command id: deploy.sh's own output, which can hold the
+   containers' last log lines, stays in AWS (Systems Manager → Run Command → Command history → the command id →
+   Output) and on the host (`~skillforge/skillforge/logs/`).
 4. Once, after the first deploy (deploy.sh's README, "Host setup", step 5), in a Session Manager shell. The password
    is the `AI_READER_PASSWORD` parameter: open it in the console (Systems Manager → Parameter Store → Show
    decrypted value) and type it at the prompt:

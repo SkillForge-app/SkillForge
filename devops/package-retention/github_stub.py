@@ -15,6 +15,11 @@ The runs it knows (any other id: 404, as GitHub answers for a run that does not 
     1000000006  the retention workflow, still in progress                   -> refused
     1000000007  passed, the retention workflow, head commit only on main    -> verified (on_branch main)
     1000000008  an answer that is not JSON                                  -> refused
+    1000000009  passed, the retention workflow, on DevOps, created 8 days ago -> refused (older than 7 days)
+    1000000010  passed, the retention workflow, on DevOps, created tomorrow   -> refused (in the future)
+    1000000011  passed, the retention workflow, on DevOps, no created_at      -> refused
+
+Every other run was created an hour before the stub started.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import argparse
 import json
 import re
 import sys
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REPO = "SkillForge-app/SkillForge"
@@ -38,10 +44,24 @@ RATE_LIMITED = 1000000005
 IN_PROGRESS = 1000000006
 ON_MAIN_ONLY = 1000000007
 NOT_JSON = 1000000008
+TOO_OLD = 1000000009
+IN_THE_FUTURE = 1000000010
+UNDATED = 1000000011
 
 
-def a_run(run_id: int, sha: str, path: str = WORKFLOW, status: str = "completed", conclusion: str | None = "success"):
-    return {
+def created(age: timedelta) -> str:
+    return (datetime.now(UTC) - age).strftime("%Y-%m-%dT%H:%M:%SZ")  # GitHub's format
+
+
+def a_run(
+    run_id: int,
+    sha: str,
+    path: str = WORKFLOW,
+    status: str = "completed",
+    conclusion: str | None = "success",
+    age: timedelta | None = timedelta(hours=1),
+):
+    run = {
         "id": run_id,
         "path": path,
         "status": status,
@@ -50,6 +70,9 @@ def a_run(run_id: int, sha: str, path: str = WORKFLOW, status: str = "completed"
         "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
         "repository": {"full_name": REPO},
     }
+    if age is not None:
+        run["created_at"] = created(age)
+    return run
 
 
 RUNS = {
@@ -59,6 +82,9 @@ RUNS = {
     NOT_MERGED: a_run(NOT_MERGED, ON_NEITHER),
     IN_PROGRESS: a_run(IN_PROGRESS, ON_DEVOPS, status="in_progress", conclusion=None),
     ON_MAIN_ONLY: a_run(ON_MAIN_ONLY, ON_MAIN),
+    TOO_OLD: a_run(TOO_OLD, ON_DEVOPS, age=timedelta(days=8)),
+    IN_THE_FUTURE: a_run(IN_THE_FUTURE, ON_DEVOPS, age=-timedelta(days=1)),
+    UNDATED: a_run(UNDATED, ON_DEVOPS, age=None),
 }
 # compare/<branch>...<sha>: "behind" when the commit is on the branch; "diverged" otherwise.
 ON = {("DevOps", ON_DEVOPS), ("main", ON_MAIN)}
