@@ -13,17 +13,21 @@ RunStatus = Literal[
     "cancelled",
 ]
 
+
 HarnessStatus = Literal[
     "completed",
     "completed_with_errors",
     "failed",
 ]
 
+
 CalibrationStatus = Literal[
     "not_calibrated",
     "passed",
     "failed",
+    "hybrid_labels",
 ]
+
 
 ComparisonStatus = Literal[
     "baseline_retained",
@@ -68,6 +72,7 @@ class BenchmarkMetrics(ResultModel):
     uplift: float | None = Field(ge=-1, le=1)
     errors: dict[str, int]
     critical_items_by_prompt: dict[str, dict[str, dict[str, bool]]] | None = None
+    rubric_items_by_prompt: dict[str, dict[str, dict[str, bool]]] | None = None
 
 
 class CalibrationResult(ResultModel):
@@ -104,7 +109,10 @@ class EvaluationReport(ResultModel):
     calibration: CalibrationResult
     usage: EvaluationUsage
     spend: EvaluationSpend | None = None
-    models_answered: dict[Literal["answer", "judge"], dict[str, Annotated[int, Field(ge=0)]]] | None = None
+    models_answered: dict[
+        Literal["answer", "judge"],
+        dict[str, Annotated[int, Field(ge=0)]],
+    ] | None = None
 
     report_sha256: str | None = None
     instructions_hash: str | None = None
@@ -143,7 +151,6 @@ class OptimizationCriteria(ResultModel):
     candidate_skill_uplift: float | None = Field(default=None, ge=-1, le=1)
     passed: bool
     critical_items: list[CriticalItemComparison]
-
 
 
 class SimpleComparisonReason(ResultModel):
@@ -241,10 +248,13 @@ class BenchmarkIncompleteReason(ResultModel):
     @model_validator(mode="after")
     def validate_reason_shape(self) -> "BenchmarkIncompleteReason":
         fields = self.model_fields_set - {"code"}
+
         if fields == {"detail"} and self.detail is not None:
             return self
+
         if fields == {"run", "status"} and self.run is not None:
             return self
+
         raise ValueError("Invalid benchmark_incomplete reason shape")
 
     @model_serializer(mode="plain")
@@ -253,13 +263,14 @@ class BenchmarkIncompleteReason(ResultModel):
     ) -> BenchmarkIncompleteDetailPayload | BenchmarkIncompleteRunPayload:
         if self.detail is not None:
             return {"code": self.code, "detail": self.detail}
+
         assert self.run is not None
+
         return {
             "code": self.code,
             "run": self.run,
             "status": self.status,
         }
-
 
 
 class EmptyComparisonRates(ResultModel):
@@ -299,7 +310,13 @@ class OptimizationComparison(ResultModel):
     models: dict[str, str]
     baseline_instructions_sha256: str
     candidate_instructions_sha256: str
-    judge_calibration: Literal["missing", "not_calibrated", "passed", "failed"]
+    judge_calibration: Literal[
+        "missing",
+        "not_calibrated",
+        "passed",
+        "failed",
+        "hybrid_labels",
+    ]
     rates: ComparisonRates | EmptyComparisonRates
     interpretation: str
 

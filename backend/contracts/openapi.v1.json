@@ -232,6 +232,26 @@
             "title": "N",
             "type": "integer"
           },
+          "rubric_items_by_prompt": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "additionalProperties": {
+                      "type": "boolean"
+                    },
+                    "type": "object"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rubric Items By Prompt"
+          },
           "uplift": {
             "anyOf": [
               {
@@ -803,7 +823,8 @@
             "enum": [
               "not_calibrated",
               "passed",
-              "failed"
+              "failed",
+              "hybrid_labels"
             ],
             "title": "Status",
             "type": "string"
@@ -2580,7 +2601,8 @@
               "missing",
               "not_calibrated",
               "passed",
-              "failed"
+              "failed",
+              "hybrid_labels"
             ],
             "title": "Judge Calibration",
             "type": "string"

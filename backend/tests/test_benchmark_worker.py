@@ -783,3 +783,55 @@ def test_be22_worker_rejects_disabled_live_run(
 
     assert gateway_resets == []
     assert os.environ["TEST_AI_BACKEND"] == "fake"
+
+
+@pytest.mark.parametrize("passed", [False, True])
+def test_be22_worker_preserves_hybrid_calibration(
+    worker_setup, monkeypatch, passed
+):
+    worker, db, run, run_id, _ = worker_setup
+
+    @dataclass
+    class HybridReport(FakeReport):
+        calibration: dict = None
+
+        def __post_init__(self):
+            super().__post_init__()
+            self.calibration = {
+                "status": "hybrid_labels",
+                "passed": passed,
+            }
+
+    async def hybrid_benchmark(*args, **kwargs):
+        return HybridReport(), []
+
+    monkeypatch.setattr(
+        worker,
+        "run_benchmark",
+        hybrid_benchmark,
+    )
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "completed"
+    assert run.report_data["calibration"]["status"] == "hybrid_labels"
+
+    assert run.summary["calibration_status"] == "hybrid_labels"
+    assert run.gates["calibration_status"] == "hybrid_labels"
+
+    assert run.summary["ai18_decision"] == "needs_review"
+    assert run.gates["ai18_decision"] == "needs_review"
+
+    scores = [
+        item for item in db.added
+        if isinstance(item, EvaluationScore)
+    ]
+
+    assert scores
+
+    assert all(
+        item.details["calibration_status"] == "hybrid_labels"
+        for item in scores
+    )
+
+    assert db.closed
