@@ -1,6 +1,6 @@
-# FE-14 — Skill library
+# FE-14 â€” Skill library
 
-**Status:** Search, local preview filters, and responsive skill cards implemented; BE-11 registry integration pending
+**Status:** Search, local preview filters, and responsive skill cards implemented; BE-11 registry/search contracts are available, integration pending
 **Route:** `/library`
 
 ## Frontend work completed
@@ -12,6 +12,7 @@
 
 ## Contract boundary
 
-The current Backend OpenAPI does not include the BE-11 skill-registry endpoint. Search/filter controls and pagination currently operate on local preview records. Replace those records and local filtering with the registry response when BE-11 defines supported query parameters, filters, sorting, pagination, and response fields. Opening skill details is the following task, FE-15.
+Backend confirms Registry, Search, and Version contracts are available. Search/filter controls and pagination still operate on local preview records; wire them to the published OpenAPI operations and remove preview data. Backend is reviewing the exact source fields required by FE-15.
 
-FE-14 is complete when the page uses the supported BE-11 search contract, displays the returned skill records, and handles the registry loading, empty, error, and pagination states.
+FE-14 is complete when the page uses the supported BE-11 search contract, displays returned skill records, and handles registry loading, empty, error, and pagination states.
+

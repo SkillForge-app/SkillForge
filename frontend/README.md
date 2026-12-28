@@ -46,5 +46,9 @@ There is no automated test script in the current package configuration. CI curre
 - [FE-15 skill detail](docs/frontend/FE-15-skill-detail.md)
 - [FE-16 my skills](docs/frontend/FE-16-my-skills.md)
 - [FE-17 page states](docs/frontend/FE-17-page-states.md)
+- [FE-22 legal pages](docs/frontend/FE-22-legal-pages.md)
+- [FE-23 error monitoring](docs/frontend/FE-23-error-monitoring.md)
+- [FE-24 security headers and same-origin API proxy](docs/frontend/FE-24-security-headers.md)
 - [FE-02 user flows and API touchpoints](docs/frontend/FE-02-user-flows.md)
 - [FE-02 low-fidelity wireframes](docs/frontend/FE-02-wireframes.md)
+

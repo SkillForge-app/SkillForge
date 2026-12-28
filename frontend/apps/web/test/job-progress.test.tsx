@@ -1,7 +1,14 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getRun } = vi.hoisted(() => ({ getRun: vi.fn() }));
+const { getRun, router } = vi.hoisted(() => ({
+  getRun: vi.fn(),
+  router: { replace: vi.fn() },
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+}));
 
 vi.mock("@/lib/api/design-runs", () => ({
   designRunsApi: () => ({ get: getRun }),
@@ -9,36 +16,24 @@ vi.mock("@/lib/api/design-runs", () => ({
 
 import JobProgressPage from "@/app/skills/jobs/[jobId]/progress-page";
 
-class MockEventSource extends EventTarget {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSED = 2;
-  static instances: MockEventSource[] = [];
-  readyState = MockEventSource.CONNECTING;
-  close = vi.fn(() => { this.readyState = MockEventSource.CLOSED; });
+const streamControllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+const fetchMock = vi.fn<typeof fetch>(async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      streamControllers.push(controller);
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+});
 
-  constructor(readonly url: string) {
-    super();
-    MockEventSource.instances.push(this);
-    queueMicrotask(() => this.open());
-  }
-
-  open() {
-    this.readyState = MockEventSource.OPEN;
-    this.dispatchEvent(new Event("open"));
-  }
-
-  emit(name: string, data: unknown, lastEventId = "") {
-    this.dispatchEvent(new MessageEvent(name, {
-      data: JSON.stringify(data),
-      lastEventId,
-    }));
-  }
-
-  disconnect() {
-    this.readyState = MockEventSource.CONNECTING;
-    this.dispatchEvent(new Event("error"));
-  }
+function emit(event: string, data: unknown, id?: string) {
+  const controller = streamControllers.at(-1);
+  if (!controller) throw new Error("No active fetch event stream");
+  const frame = `${id === undefined ? "" : `id: ${id}\n`}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  act(() => controller.enqueue(new TextEncoder().encode(frame)));
 }
 
 function run(status: string, progress: Record<string, unknown>[] = []) {
@@ -62,81 +57,106 @@ function respondWithRun(snapshot: ReturnType<typeof run>) {
   });
 }
 
-describe("FE-10 live Design Run progress", () => {
+describe("FE-10 authenticated Design Run progress stream", () => {
   beforeEach(() => {
     getRun.mockReset();
-    MockEventSource.instances = [];
-    vi.stubGlobal("EventSource", MockEventSource);
+    router.replace.mockReset();
+    fetchMock.mockClear();
+    streamControllers.length = 0;
+    window.sessionStorage.clear();
+    window.sessionStorage.setItem("skillforge_access_token", "test-access-token");
+    vi.stubGlobal("fetch", fetchMock);
   });
 
-  it("connects through the same-origin backend rewrite and displays the pipeline state", async () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("sends the bearer token with the fetch stream and displays progress", async () => {
     respondWithRun(run("running"));
     render(<JobProgressPage jobId="run-123" />);
 
-    const liveUpdates = await screen.findByText(/التحديثات المباشرة متصلة/);
-    expect(liveUpdates).toBeInTheDocument();
-    expect(MockEventSource.instances[0]?.url).toBe("/api/v1/design-runs/run-123/events");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-access-token");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/design-runs/run-123/events");
 
-    act(() => MockEventSource.instances[0]?.emit("progress", {
+    emit("progress", {
       step: "analyze",
       stage: "started",
       attempt: 1,
       message: "private raw pipeline message is not rendered",
-    }, "1"));
+    }, "1");
 
-    expect(await screen.findByText("فهم الطلب — بدأت المرحلة (1)")).toBeInTheDocument();
+    expect(await screen.findAllByRole("listitem")).toHaveLength(1);
     expect(screen.queryByText("private raw pipeline message is not rendered")).not.toBeInTheDocument();
   });
 
-  it("orders out-of-order events by their SSE IDs and ignores replay duplicates", async () => {
+  it("orders progress by event ID and ignores replay duplicates", async () => {
     respondWithRun(run("running"));
     render(<JobProgressPage jobId="run-order" />);
-    await screen.findByText(/التحديثات المباشرة متصلة/);
-    const stream = MockEventSource.instances[0]!;
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
 
-    act(() => {
-      stream.emit("progress", { step: "design", stage: "done", attempt: 1 }, "2");
-      stream.emit("progress", { step: "analyze", stage: "started", attempt: 1 }, "1");
-      stream.emit("progress", { step: "analyze", stage: "started", attempt: 1 }, "1");
-    });
+    emit("progress", { step: "design", stage: "done", attempt: 1, message: "done" }, "2");
+    emit("progress", { step: "analyze", stage: "started", attempt: 1, message: "started" }, "1");
+    emit("progress", { step: "analyze", stage: "started", attempt: 1, message: "started" }, "1");
 
     const items = await screen.findAllByRole("listitem");
     expect(items).toHaveLength(2);
-    expect(items[0]).toHaveTextContent("فهم الطلب");
-    expect(items[1]).toHaveTextContent("تصميم المهارة");
+    expect(items[0]).toHaveAttribute("data-step", "analyze");
+    expect(items[1]).toHaveAttribute("data-step", "design");
   });
 
-  it("leaves EventSource open on a network interruption so native Last-Event-ID reconnect can run", async () => {
+  it("ignores malformed progress events", async () => {
+    respondWithRun(run("running"));
+    render(<JobProgressPage jobId="run-invalid-event" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+
+    emit("progress", { step: "unknown", message: "ignore" }, "1");
+
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  });
+
+  it("reconnects with the last event ID and the bearer token", async () => {
     respondWithRun(run("running"));
     render(<JobProgressPage jobId="run-reconnect" />);
-    await screen.findByText(/التحديثات المباشرة متصلة/);
-    const stream = MockEventSource.instances[0]!;
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    emit("progress", { step: "analyze", stage: "started", message: "started" }, "7");
+    expect(await screen.findAllByRole("listitem")).toHaveLength(1);
 
-    act(() => stream.disconnect());
+    act(() => streamControllers[0]?.error(new Error("network interrupted")));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([, init]) =>
+        new Headers(init?.headers).get("last-event-id") === "7",
+      )).toBe(true);
+    }, { timeout: 3000 });
+    await waitFor(() => expect(streamControllers.length).toBeGreaterThan(1));
 
-    expect(await screen.findByText(/بنحاول نرجع تلقائيًا/)).toBeInTheDocument();
-    expect(stream.close).not.toHaveBeenCalled();
-
-    act(() => {
-      stream.open();
-      stream.emit("progress", { step: "analyze", stage: "started" }, "1");
-    });
-    expect(await screen.findByText("فهم الطلب — بدأت المرحلة")).toBeInTheDocument();
+    const reconnectCall = fetchMock.mock.calls.find(([, init]) =>
+      new Headers(init?.headers).get("last-event-id") === "7",
+    );
+    expect(reconnectCall).toBeDefined();
+    const [, reconnectInit] = reconnectCall!;
+    const reconnectHeaders = new Headers(reconnectInit?.headers);
+    expect(reconnectHeaders.get("last-event-id")).toBe("7");
+    expect(reconnectHeaders.get("authorization")).toBe("Bearer test-access-token");
+    emit("progress", { step: "design", stage: "attempt", attempt: 2, message: "next" }, "8");
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
   });
 
-  it("uses the Design Run response as the final status source when the stream completes", async () => {
+  it("uses the Design Run response as the final status source", async () => {
     getRun
       .mockResolvedValueOnce({ data: run("running"), error: undefined, response: { ok: true, status: 200 } })
       .mockResolvedValueOnce({ data: run("completed"), error: undefined, response: { ok: true, status: 200 } });
     render(<JobProgressPage jobId="run-done" />);
-    await screen.findByText(/التحديثات المباشرة متصلة/);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
 
-    act(() => MockEventSource.instances[0]?.emit("done", run("failed")));
+    emit("done", run("failed"));
 
-    expect(await screen.findByRole("link", { name: /عرض النتيجة/ })).toHaveAttribute(
-      "href",
-      "/skills/jobs/run-done/result",
-    );
-    await waitFor(() => expect(MockEventSource.instances[0]?.close).toHaveBeenCalled());
+    await waitFor(() => expect(getRun).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(document.querySelector('a[href="/skills/jobs/run-done/result"]')).toBeInTheDocument();
+    });
   });
 });
+

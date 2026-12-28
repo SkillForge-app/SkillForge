@@ -3,8 +3,13 @@ import type { paths } from "./schema";
 
 type RepositoryCreateInput =
   paths["/api/v1/projects/{project_id}/repositories"]["post"]["requestBody"]["content"]["application/json"];
-type RepositoryUpdateInput =
+type RepositoryUpdateContractInput =
   paths["/api/v1/repositories/{repository_id}"]["patch"]["requestBody"]["content"]["application/json"];
+// Backend confirms these required values cannot be cleared with null. The OpenAPI snapshot is too permissive.
+type RepositoryUpdateInput = Omit<RepositoryUpdateContractInput, "provider" | "repository_url"> & {
+  provider?: Exclude<RepositoryUpdateContractInput["provider"], null>;
+  repository_url?: Exclude<RepositoryUpdateContractInput["repository_url"], null>;
+};
 
 export const repositoriesApi = (client: ApiClient) => ({
   list: (projectId: string) =>
@@ -34,3 +39,4 @@ export const repositoriesApi = (client: ApiClient) => ({
       params: { path: { repository_id: repositoryId } },
     }),
 });
+
