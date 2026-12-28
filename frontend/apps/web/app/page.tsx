@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowUp,
   BookOpen,
@@ -57,14 +58,8 @@ const suggestions = [
   { icon: FilePlus2, title: "ØªØ­Ø³ÙŠÙ† Ù…Ù‡Ø§Ø±Ø©", detail: "Ø·ÙˆÙ‘Ø± Ù…Ø§ Ù„Ø¯ÙŠÙƒ" },
 ];
 
-const recent = [
-  "Ù…Ù‡Ø§Ø±Ø© Ù…Ø±Ø§Ø¬Ø¹Ø© Ø§Ù„ÙƒÙˆØ¯",
-  "ÙˆÙƒÙŠÙ„ Ø¯Ø¹Ù… Ø§Ù„Ø¹Ù…Ù„Ø§Ø¡",
-  "Ù…Ø³Ø§Ø¹Ø¯ ÙƒØªØ§Ø¨Ø© Ø§Ù„Ù…Ø­ØªÙˆÙ‰",
-  "Ø£ØªÙ…ØªØ© ØªÙ‚Ø§Ø±ÙŠØ± Ø£Ø³Ø¨ÙˆØ¹ÙŠØ©",
-];
-
 export default function Home() {
+  const router = useRouter();
   const [displayName, setDisplayName] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
@@ -177,15 +172,16 @@ export default function Home() {
     event?.preventDefault();
     const text = draft.trim();
     if (!text) return;
-    setMessages((current) => [
-      ...current,
-      { role: "user", text },
-      {
-        role: "assistant",
-        text: "Ø¬Ù…ÙŠÙ„ØŒ Ø®Ù„Ù‘ÙŠÙ†Ø§ Ù†Ø­ÙˆÙ‘Ù„ ÙÙƒØ±ØªÙƒ Ø¥Ù„Ù‰ Ù…Ù‡Ø§Ø±Ø© ÙˆØ§Ø¶Ø­Ø© ÙˆØ³Ù‡Ù„Ø© Ø§Ù„Ø§Ø³ØªØ®Ø¯Ø§Ù…. Ù…Ø§ Ø§Ù„Ù†ØªÙŠØ¬Ø© Ø§Ù„ØªÙŠ ØªØ±ÙŠØ¯ Ø£Ù† ÙŠØ­ØµÙ„ Ø¹Ù„ÙŠÙ‡Ø§ Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù… ÙÙŠ Ù†Ù‡Ø§ÙŠØ© Ù‡Ø°Ù‡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©ØŸ",
-      },
-    ]);
     setDraft("");
+    if (
+      /(?:\u0627\u0628\u062d\u062b|\u0628\u062d\u062b|\u0627\u0643\u062a\u0634\u0641|\u0627\u0644\u0645\u0643\u062a\u0628\u0629|\u062a\u0635\u0641\u062d|browse|search|discover)/iu.test(
+        text,
+      )
+    ) {
+      router.push(`/library?q=${encodeURIComponent(text.slice(0, 300))}`);
+      return;
+    }
+    router.push(`/skills/new?request=${encodeURIComponent(text)}`);
   }
 
   return (
@@ -252,24 +248,19 @@ export default function Home() {
           </Link>
         </nav>
 
-        <div className="history-section">
+        <div className="history-section" aria-live="polite">
           <div className="section-label">
-            <span>Ø£Ø­Ø¯Ø« Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øª</span>
+            <span>Ø§Ù„Ù…Ø­Ø§Ø¯Ø«Ø§Øª Ø§Ù„Ù…Ø­ÙÙˆØ¸Ø©</span>
           </div>
-          {recent.map((item, index) => (
-            <div className={`history-item ${index === 0 ? "history-current" : ""}`} key={item}>
-              <span className="history-dot" />
-              <span>{item}</span>
-            </div>
-          ))}
+          <p>Ø³Ø¬Ù„ Ø§Ù„Ù…Ø­Ø§Ø¯Ø«Ø§Øª ØºÙŠØ± Ù…ØªØ§Ø­ Ø­Ø§Ù„ÙŠÙ‹Ø§. ØªÙ‚Ø¯Ø± ØªØªØ§Ø¨Ø¹ Ù…Ù‡Ø§Ø±Ø§ØªÙƒ Ù…Ù† Ù…Ø³Ø§Ø­Ø© Ø§Ù„Ø¹Ù…Ù„.</p>
         </div>
 
         <div className="sidebar-bottom">
-          <Link className="profile-button" href="/auth/sign-in">
-            <span className="avatar">Ø¯</span>
+          <Link className="profile-button" href={displayName ? "/my/skills" : "/auth/sign-in"}>
+            <span className="avatar">{displayName?.[0] ?? "Ø¹"}</span>
             <span className="profile-copy">
-              <strong>ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„</strong>
-              <small>Ø­Ø³Ø§Ø¨Ùƒ Ø§Ù„Ø´Ø®ØµÙŠ</small>
+              <strong>{displayName || "ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„"}</strong>
+              <small>{displayName ? "Ù…Ù‡Ø§Ø±Ø§ØªÙŠ" : "Ø­Ø³Ø§Ø¨Ùƒ Ø§Ù„Ø´Ø®ØµÙŠ"}</small>
             </span>
           </Link>
         </div>
@@ -453,4 +444,3 @@ export default function Home() {
     </main>
   );
 }
-

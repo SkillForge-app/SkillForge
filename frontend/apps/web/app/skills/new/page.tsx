@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import {
   ArrowRight,
@@ -46,6 +46,11 @@ export default function NewSkillPage() {
   const [ready, setReady] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
+
+  useEffect(() => {
+    const request = new URLSearchParams(window.location.search).get("request");
+    if (request) setDescription(request);
+  }, []);
 
   const hasDescription = description.trim().length > 0;
   const hasPlatform = selectedPlatforms.length > 0;
@@ -282,4 +287,3 @@ export default function NewSkillPage() {
     </main>
   );
 }
-

@@ -16,10 +16,18 @@ export default function LibraryPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    const initialQuery = new URLSearchParams(window.location.search).get("q");
+    if (initialQuery) setQuery(initialQuery.slice(0, 300));
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void loadSkills(controller.signal);
-    }, query.trim() ? 250 : 0);
+    const timer = window.setTimeout(
+      () => {
+        void loadSkills(controller.signal);
+      },
+      query.trim() ? 250 : 0,
+    );
 
     async function loadSkills(signal: AbortSignal) {
       setLoading(true);
@@ -56,15 +64,23 @@ export default function LibraryPage() {
     <main className="skill-library-page" dir="rtl">
       <header className="skill-library-topbar">
         <Link className="skill-library-brand" href="/" aria-label="SkillForge â€” Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©">
-          <span className="skill-library-brand-mark"><Sparkles size={18} /></span>
-          <span>skillforge<span className="brand-period">.</span></span>
+          <span className="skill-library-brand-mark">
+            <Sparkles size={18} />
+          </span>
+          <span>
+            skillforge<span className="brand-period">.</span>
+          </span>
         </Link>
-        <Link className="skill-library-back" href="/skills/new">Ø£Ù†Ø´Ø¦ Ù…Ù‡Ø§Ø±Ø©</Link>
+        <Link className="skill-library-back" href="/skills/new">
+          Ø£Ù†Ø´Ø¦ Ù…Ù‡Ø§Ø±Ø©
+        </Link>
       </header>
 
       <section className="skill-library-content" aria-labelledby="library-title">
         <div className="skill-library-heading">
-          <span className="skill-library-eyebrow"><BookOpen size={15} /> Ù…ÙƒØªØ¨Ø© SkillForge</span>
+          <span className="skill-library-eyebrow">
+            <BookOpen size={15} /> Ù…ÙƒØªØ¨Ø© SkillForge
+          </span>
           <h1 id="library-title">Ø§ÙƒØªØ´Ù Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øª Ø§Ù„Ù…Ù†Ø´ÙˆØ±Ø©</h1>
           <p>Ø§Ø¨Ø­Ø« ÙÙŠ Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øª Ø§Ù„Ø¹Ø§Ù…Ø© Ø§Ù„Ù…Ù†Ø´ÙˆØ±Ø© Ø¹Ù„Ù‰ SkillForge.</p>
         </div>
@@ -96,9 +112,13 @@ export default function LibraryPage() {
         </div>
 
         {loading ? (
-          <div className="skill-library-empty" role="status">Ø¬Ø§Ø±Ù ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øªâ€¦</div>
+          <div className="skill-library-empty" role="status">
+            Ø¬Ø§Ø±Ù ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øªâ€¦
+          </div>
         ) : error ? (
-          <div className="skill-library-empty" role="alert">{error}</div>
+          <div className="skill-library-empty" role="alert">
+            {error}
+          </div>
         ) : visibleSkills.length ? (
           <div className="skill-library-grid">
             {visibleSkills.map((skill) => (
@@ -106,11 +126,15 @@ export default function LibraryPage() {
                 <div className="skill-library-card-topline">
                   <span className="skill-library-category">Ù…Ù‡Ø§Ø±Ø© Ø¹Ø§Ù…Ø©</span>
                   <span className="skill-library-version">
-                    {new Intl.DateTimeFormat("ar-EG", { dateStyle: "medium" }).format(new Date(skill.created_at))}
+                    {new Intl.DateTimeFormat("ar-EG", { dateStyle: "medium" }).format(
+                      new Date(skill.created_at),
+                    )}
                   </span>
                 </div>
                 <h3>{skill.name}</h3>
-                <p className="skill-library-summary">{skill.description || "Ù„Ø§ ÙŠÙˆØ¬Ø¯ ÙˆØµÙ Ù„Ù‡Ø°Ù‡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©."}</p>
+                <p className="skill-library-summary">
+                  {skill.description || "Ù„Ø§ ÙŠÙˆØ¬Ø¯ ÙˆØµÙ Ù„Ù‡Ø°Ù‡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©."}
+                </p>
                 <div className="skill-library-card-footer">
                   <span>{skill.is_public ? "Ù…Ù†Ø´ÙˆØ±Ø©" : "ØºÙŠØ± Ù…Ù†Ø´ÙˆØ±Ø©"}</span>
                   <Link href={`/library/${encodeURIComponent(skill.id)}`}>Ø§Ù„ØªÙØ§ØµÙŠÙ„</Link>
