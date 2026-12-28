@@ -74,7 +74,7 @@ from `main` with a release tag. No workflow deploys on merge, and this release a
 What gates a staging deploy today:
 - The run has to come from `main`. AWS's OIDC trust and the `staging` environment's branch policy both require it.
 - The tag check has to pass.
-- The tag's own release run has passed the `production` approval.
+- By process only: the tag's release run is green and approved (step 3) first. deploy-staging doesn't check this.
 
 The **`staging` environment itself has no required reviewers** (checked 28 Dec 2026: only the `main` branch
 policy). So anyone with write access can start `deploy-staging` for a trusted tag. If a staging deploy should
@@ -273,8 +273,8 @@ don't call the API (checked in the code, 28 Dec), so these can't pass yet. Keep 
 - [ ] rc.3: **Sign up** with a new account (for example `staging-smoke-<date>@example.org`), then sign out and sign
       in again.
 - [ ] rc.3: **Create a skill:** start a design run from the web app and wait until it finishes.
-- [ ] rc.3: **Questions:** answer the clarifying questions. With fake mode the run never asks any (see below), so
-      this needs a scripted case or the real LLM.
+- [ ] rc.3: **Questions:** the questions page loads and the run goes on to its result. In fake mode the run never
+      asks a question (see below). Answering real questions needs the real LLM, which public staging doesn't run.
 - [ ] rc.3: **Download from the UI:** compile the result and download the package. The link starts with
       `https://files-56-228-58-27.sslip.io/skillforge-packages/`, and `unzip -t` passes.
 
