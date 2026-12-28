@@ -3,13 +3,24 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, CircleAlert, CircleCheck, LoaderCircle, RefreshCw, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  CircleAlert,
+  CircleCheck,
+  LoaderCircle,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react";
 import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
 import { designRunsApi, type DesignRun } from "@/lib/api/design-runs";
 import { consumeEventStream } from "@/lib/api/event-stream";
 
-type RunStatus = "queued" | "running" | "needs_input" | "completed" | "blocked" | "retry_later" | "failed";
-type ProgressRun = Omit<Pick<DesignRun, "id" | "status" | "progress" | "questions" | "user_message">, "status"> & { status: RunStatus };
+type RunStatus =
+  "queued" | "running" | "needs_input" | "completed" | "blocked" | "retry_later" | "failed";
+type ProgressRun = Omit<
+  Pick<DesignRun, "id" | "status" | "progress" | "questions" | "user_message">,
+  "status"
+> & { status: RunStatus };
 type ProgressEvent = DesignRun["progress"][number];
 
 const api = designRunsApi(createApiClient());
@@ -76,7 +87,8 @@ function readRun(value: unknown): ProgressRun | null {
     !Array.isArray(run.progress) ||
     !Array.isArray(run.questions) ||
     (run.user_message !== null && typeof run.user_message !== "string")
-  ) return null;
+  )
+    return null;
   const progress = run.progress.filter(isProgressEvent);
   return { ...value, progress } as ProgressRun;
 }
@@ -87,35 +99,43 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
   const [loadError, setLoadError] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [streamEnabled, setStreamEnabled] = useState(false);
-  const [connectionState, setConnectionState] = useState<"connecting" | "connected" | "reconnecting" | "closed">("connecting");
+  const [connectionState, setConnectionState] = useState<
+    "connecting" | "connected" | "reconnecting" | "closed"
+  >("connecting");
   const streamState = streamEnabled ? connectionState : "closed";
   const progressById = useRef(new Map<number, ProgressEvent>());
   const initialSnapshot = useRef(true);
 
-  const refresh = useCallback(async (signal?: AbortSignal): Promise<ProgressRun | null> => {
-    try {
-      const { data, error, response } = await api.get(jobId, { signal });
-      if (!response.ok || error) throw new Error(`Run status request failed: ${response.status}`);
-      const nextRun = readRun(data);
-      if (!nextRun) throw new Error("Run status response did not match the expected contract");
-      const nextProgress = new Map<number, ProgressEvent>();
-      nextRun.progress.forEach((event, index) => nextProgress.set(index + 1, event));
-      progressById.current = nextProgress;
-      setRun({ ...nextRun, progress: [...nextProgress.entries()].sort(([a], [b]) => a - b).map(([, event]) => event) });
-      if (initialSnapshot.current) {
-        initialSnapshot.current = false;
-        setStreamEnabled(streamingStatuses.has(nextRun.status));
-      } else if (streamingStatuses.has(nextRun.status)) {
-        setStreamEnabled(true);
+  const refresh = useCallback(
+    async (signal?: AbortSignal): Promise<ProgressRun | null> => {
+      try {
+        const { data, error, response } = await api.get(jobId, { signal });
+        if (!response.ok || error) throw new Error(`Run status request failed: ${response.status}`);
+        const nextRun = readRun(data);
+        if (!nextRun) throw new Error("Run status response did not match the expected contract");
+        const nextProgress = new Map<number, ProgressEvent>();
+        nextRun.progress.forEach((event, index) => nextProgress.set(index + 1, event));
+        progressById.current = nextProgress;
+        setRun({
+          ...nextRun,
+          progress: [...nextProgress.entries()].sort(([a], [b]) => a - b).map(([, event]) => event),
+        });
+        if (initialSnapshot.current) {
+          initialSnapshot.current = false;
+          setStreamEnabled(streamingStatuses.has(nextRun.status));
+        } else if (streamingStatuses.has(nextRun.status)) {
+          setStreamEnabled(true);
+        }
+        setLoadError(false);
+        return nextRun;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return null;
+        setLoadError(true);
+        return null;
       }
-      setLoadError(false);
-      return nextRun;
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return null;
-      setLoadError(true);
-      return null;
-    }
-  }, [jobId]);
+    },
+    [jobId],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -129,51 +149,54 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
     if (!streamEnabled) return;
 
     const controller = new AbortController();
-    void consumeEventStream(
-      `/api/v1/design-runs/${encodeURIComponent(jobId)}/events`,
-      {
-        signal: controller.signal,
-        getToken: getAccessToken,
-        onConnectionState: setConnectionState,
-        onHttpError: (statusCode) => {
-          setLoadError(true);
-          if (statusCode === 401) {
-            clearAccessToken();
-            router.replace("/auth/sign-in");
-          }
-        },
-        onEvent: (event) => {
-          if (event.event === "progress") {
-            const eventId = Number(event.id);
-            if (!Number.isSafeInteger(eventId) || eventId < 1) return;
-
-            try {
-              const payload: unknown = JSON.parse(event.data);
-              if (!isProgressEvent(payload) || progressById.current.has(eventId)) return;
-              progressById.current.set(eventId, payload);
-              setRun((current) => current ? {
-                ...current,
-                progress: [...progressById.current.entries()].sort(([a], [b]) => a - b).map(([, item]) => item),
-              } : current);
-            } catch {
-              // Ignore malformed progress payloads; the Design Run status endpoint remains authoritative.
-            }
-          } else if (event.event === "status") {
-            void refresh();
-          } else if (event.event === "done") {
-            void refresh().finally(() => setStreamEnabled(false));
-            return true;
-          } else if (event.event === "reset") {
-            progressById.current.clear();
-            setRun((current) => current ? { ...current, progress: [] } : current);
-          } else if (event.event === "run_error") {
-            setLoadError(true);
-            setStreamEnabled(false);
-            return true;
-          }
-        },
+    void consumeEventStream(`/api/v1/design-runs/${encodeURIComponent(jobId)}/events`, {
+      signal: controller.signal,
+      getToken: getAccessToken,
+      onConnectionState: setConnectionState,
+      onHttpError: (statusCode) => {
+        setLoadError(true);
+        if (statusCode === 401) {
+          clearAccessToken();
+          router.replace("/auth/sign-in");
+        }
       },
-    );
+      onEvent: (event) => {
+        if (event.event === "progress") {
+          const eventId = Number(event.id);
+          if (!Number.isSafeInteger(eventId) || eventId < 1) return;
+
+          try {
+            const payload: unknown = JSON.parse(event.data);
+            if (!isProgressEvent(payload) || progressById.current.has(eventId)) return;
+            progressById.current.set(eventId, payload);
+            setRun((current) =>
+              current
+                ? {
+                    ...current,
+                    progress: [...progressById.current.entries()]
+                      .sort(([a], [b]) => a - b)
+                      .map(([, item]) => item),
+                  }
+                : current,
+            );
+          } catch {
+            // Ignore malformed progress payloads; the Design Run status endpoint remains authoritative.
+          }
+        } else if (event.event === "status") {
+          void refresh();
+        } else if (event.event === "done") {
+          void refresh().finally(() => setStreamEnabled(false));
+          return true;
+        } else if (event.event === "reset") {
+          progressById.current.clear();
+          setRun((current) => (current ? { ...current, progress: [] } : current));
+        } else if (event.event === "run_error") {
+          setLoadError(true);
+          setStreamEnabled(false);
+          return true;
+        }
+      },
+    });
 
     return () => controller.abort();
   }, [jobId, refresh, router, streamEnabled]);
@@ -187,20 +210,45 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
     <main className="job-progress-page" dir="rtl">
       <header className="job-progress-topbar">
         <Link className="job-progress-brand" href="/" aria-label="SkillForge â€” Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©">
-          <span className="job-progress-brand-mark"><Sparkles size={18} /></span>
-          <span>skillforge<span className="brand-period">.</span></span>
+          <span className="job-progress-brand-mark">
+            <Sparkles size={18} />
+          </span>
+          <span>
+            skillforge<span className="brand-period">.</span>
+          </span>
         </Link>
         <Link className="job-progress-exit" href="/skills/new">
-          <ArrowRight size={17} /><span>Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ø¥Ù†Ø´Ø§Ø¡ Ù…Ù‡Ø§Ø±Ø©</span>
+          <ArrowRight size={17} />
+          <span>Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ø¥Ù†Ø´Ø§Ø¡ Ù…Ù‡Ø§Ø±Ø©</span>
         </Link>
       </header>
 
       <section className="job-progress-main" aria-labelledby="job-progress-title">
-        <div className={`job-progress-status ${isFailure ? "job-progress-status-failed" : isSuccess ? "job-progress-status-ready" : ""}`}>
-          {isActive ? <LoaderCircle size={16} className="job-progress-spinner" /> : isFailure ? <CircleAlert size={16} /> : <CircleCheck size={16} />}
-          <span>{loadError ? "ØªØ¹Ø°Ø± ØªØ­Ù…ÙŠÙ„ Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©" : status ? statusLabels[status] : "Ø¬Ø§Ø±ÙŠ ØªØ­Ù…ÙŠÙ„ Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©"}</span>
+        <div
+          className={`job-progress-status ${isFailure ? "job-progress-status-failed" : isSuccess ? "job-progress-status-ready" : ""}`}
+        >
+          {isActive ? (
+            <LoaderCircle size={16} className="job-progress-spinner" />
+          ) : isFailure ? (
+            <CircleAlert size={16} />
+          ) : (
+            <CircleCheck size={16} />
+          )}
+          <span>
+            {loadError
+              ? "ØªØ¹Ø°Ø± ØªØ­Ù…ÙŠÙ„ Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©"
+              : status
+                ? statusLabels[status]
+                : "Ø¬Ø§Ø±ÙŠ ØªØ­Ù…ÙŠÙ„ Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©"}
+          </span>
         </div>
-        <h1 id="job-progress-title">{loadError ? "Ù…Ø´ Ù‚Ø§Ø¯Ø±ÙŠÙ† Ù†Ø¹Ø±Ø¶ Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©" : status ? statusLabels[status] : "Ø¨Ù†Ø¬Ù‡Ø² Ù…Ù‡Ø§Ø±ØªÙƒ"}</h1>
+        <h1 id="job-progress-title">
+          {loadError
+            ? "Ù…Ø´ Ù‚Ø§Ø¯Ø±ÙŠÙ† Ù†Ø¹Ø±Ø¶ Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©"
+            : status
+              ? statusLabels[status]
+              : "Ø¨Ù†Ø¬Ù‡Ø² Ù…Ù‡Ø§Ø±ØªÙƒ"}
+        </h1>
         <p className="job-progress-intro">
           {loadError
             ? "ØªØ­Ù‚Ù‚ Ù…Ù† Ø§ØªØµØ§Ù„Ùƒ ÙˆØ­Ø§ÙˆÙ„ ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ø­Ø§Ù„Ø© Ù…Ø±Ø© Ø£Ø®Ø±Ù‰. Ù„Ù… Ù†ØºÙŠÙ‘Ø± Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø© Ø¹Ù„Ù‰ Ø§Ù„Ø®Ø§Ø¯Ù…."
@@ -218,35 +266,61 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
         </p>
 
         {loadError ? (
-          <button className="job-primary-action" type="button" onClick={() => { setRun(null); setRefreshKey((key) => key + 1); }}>
+          <button
+            className="job-primary-action"
+            type="button"
+            onClick={() => {
+              setRun(null);
+              setRefreshKey((key) => key + 1);
+            }}
+          >
             <RefreshCw size={16} /> Ø¥Ø¹Ø§Ø¯Ø© ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ø­Ø§Ù„Ø©
           </button>
         ) : null}
 
         {!loadError && run && run.progress.length > 0 ? (
           <section className="job-stage-card" aria-labelledby="job-stages-title">
-            <div className="job-stage-heading"><h2 id="job-stages-title">Ù…Ø±Ø§Ø­Ù„ Ø§Ù„ØªÙ†ÙÙŠØ°</h2></div>
+            <div className="job-stage-heading">
+              <h2 id="job-stages-title">Ù…Ø±Ø§Ø­Ù„ Ø§Ù„ØªÙ†ÙÙŠØ°</h2>
+            </div>
             <ol className="job-stage-list">
               {run.progress.map((event, index) => {
-                const step = typeof event.step === "string" ? stepLabels[event.step] ?? "Ù…Ø±Ø­Ù„Ø© Ø§Ù„ØªÙ†ÙÙŠØ°" : "Ù…Ø±Ø­Ù„Ø© Ø§Ù„ØªÙ†ÙÙŠØ°";
-                const stage = typeof event.stage === "string" ? stageLabels[event.stage] ?? "ØªØ­Ø¯ÙŠØ« Ø§Ù„Ø­Ø§Ù„Ø©" : "ØªØ­Ø¯ÙŠØ« Ø§Ù„Ø­Ø§Ù„Ø©";
-                return <li
-                  className="job-stage job-stage-complete"
-                  data-step={event.step}
-                  data-stage={event.stage}
-                  key={`${index}-${event.step}-${event.stage}`}
-                >
-                  <span className="job-stage-icon" aria-hidden="true"><CircleCheck size={15} /></span>
-                  <span>{step} â€” {stage}{typeof event.attempt === "number" ? ` (${event.attempt})` : ""}</span>
-                </li>;
+                const step =
+                  typeof event.step === "string"
+                    ? (stepLabels[event.step] ?? "Ù…Ø±Ø­Ù„Ø© Ø§Ù„ØªÙ†ÙÙŠØ°")
+                    : "Ù…Ø±Ø­Ù„Ø© Ø§Ù„ØªÙ†ÙÙŠØ°";
+                const stage =
+                  typeof event.stage === "string"
+                    ? (stageLabels[event.stage] ?? "ØªØ­Ø¯ÙŠØ« Ø§Ù„Ø­Ø§Ù„Ø©")
+                    : "ØªØ­Ø¯ÙŠØ« Ø§Ù„Ø­Ø§Ù„Ø©";
+                return (
+                  <li
+                    className="job-stage job-stage-complete"
+                    data-step={event.step}
+                    data-stage={event.stage}
+                    key={`${index}-${event.step}-${event.stage}`}
+                  >
+                    <span className="job-stage-icon" aria-hidden="true">
+                      <CircleCheck size={15} />
+                    </span>
+                    <span>
+                      {step} â€” {stage}
+                      {typeof event.attempt === "number" ? ` (${event.attempt})` : ""}
+                    </span>
+                  </li>
+                );
               })}
             </ol>
           </section>
         ) : null}
 
         {isSuccess ? (
-          <Link className="job-primary-action job-result-link" href={`/skills/jobs/${encodeURIComponent(jobId)}/result`}>
-            <span>Ø¹Ø±Ø¶ Ø§Ù„Ù†ØªÙŠØ¬Ø©</span><ArrowRight size={16} />
+          <Link
+            className="job-primary-action job-result-link"
+            href={`/skills/jobs/${encodeURIComponent(jobId)}/result`}
+          >
+            <span>Ø¹Ø±Ø¶ Ø§Ù„Ù†ØªÙŠØ¬Ø©</span>
+            <ArrowRight size={16} />
           </Link>
         ) : null}
         {status === "needs_input" && run?.questions.length ? (
@@ -254,20 +328,40 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
             className="job-primary-action job-result-link"
             href={`/skills/requests/${encodeURIComponent(jobId)}/questions`}
           >
-            <span>Ø§Ø³ØªÙƒÙ…Ø§Ù„ Ø§Ù„Ø£Ø³Ø¦Ù„Ø©</span><ArrowRight size={16} />
+            <span>Ø§Ø³ØªÙƒÙ…Ø§Ù„ Ø§Ù„Ø£Ø³Ø¦Ù„Ø©</span>
+            <ArrowRight size={16} />
           </Link>
         ) : null}
         {isFailure ? (
           <section className="job-failure-card" aria-live="polite">
-            <span className="job-failure-icon"><CircleAlert size={21} /></span>
-            <div><h2>ØªÙˆÙ‚ÙØª Ø§Ù„Ù…Ù‡Ù…Ø©</h2><p>{run?.user_message || "Ø§Ø±Ø¬Ø¹ Ù„ØµÙØ­Ø© Ø§Ù„Ø·Ù„Ø¨ Ù„Ù…Ø±Ø§Ø¬Ø¹ØªÙ‡ Ø£Ùˆ Ø§Ø¨Ø¯Ø£ Ø·Ù„Ø¨Ù‹Ø§ Ø¬Ø¯ÙŠØ¯Ù‹Ø§."}</p>
-              <div className="job-progress-actions"><Link className="job-secondary-action" href="/skills/new">Ø¨Ø¯Ø¡ Ø·Ù„Ø¨ Ø¬Ø¯ÙŠØ¯</Link></div>
+            <span className="job-failure-icon">
+              <CircleAlert size={21} />
+            </span>
+            <div>
+              <h2>ØªÙˆÙ‚ÙØª Ø§Ù„Ù…Ù‡Ù…Ø©</h2>
+              <p>{run?.user_message || "Ø§Ø±Ø¬Ø¹ Ù„ØµÙØ­Ø© Ø§Ù„Ø·Ù„Ø¨ Ù„Ù…Ø±Ø§Ø¬Ø¹ØªÙ‡ Ø£Ùˆ Ø§Ø¨Ø¯Ø£ Ø·Ù„Ø¨Ù‹Ø§ Ø¬Ø¯ÙŠØ¯Ù‹Ø§."}</p>
+              <div className="job-progress-actions">
+                <Link className="job-secondary-action" href="/skills/new">
+                  Ø¨Ø¯Ø¡ Ø·Ù„Ø¨ Ø¬Ø¯ÙŠØ¯
+                </Link>
+              </div>
             </div>
           </section>
         ) : null}
 
-        {isActive ? <p className="job-preview-note" role="status">{streamState === "connected" ? "Ø§Ù„ØªØ­Ø¯ÙŠØ«Ø§Øª Ø§Ù„Ù…Ø¨Ø§Ø´Ø±Ø© Ù…ØªØµÙ„Ø©." : streamState === "reconnecting" ? "Ø§Ù„Ø§ØªØµØ§Ù„ Ø§Ù†Ù‚Ø·Ø¹Ø› Ø¨Ù†Ø­Ø§ÙˆÙ„ Ù†Ø±Ø¬Ø¹ ØªÙ„Ù‚Ø§Ø¦ÙŠÙ‹Ø§." : "Ø¬Ø§Ø±Ù Ø§Ù„Ø§ØªØµØ§Ù„ Ø¨Ø§Ù„ØªØ­Ø¯ÙŠØ«Ø§Øª Ø§Ù„Ù…Ø¨Ø§Ø´Ø±Ø©."} Ø§Ù„Ø­Ø§Ù„Ø© Ø§Ù„Ù†Ù‡Ø§Ø¦ÙŠØ© Ø¨ØªØªØ­Ø¯Ø¯ Ù…Ù† Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©.</p> : null}
-        <p className="job-id-label">Ù…Ø¹Ø±Ù‘Ù Ø§Ù„Ù…Ù‡Ù…Ø©: <span dir="ltr">{jobId}</span></p>
+        {isActive ? (
+          <p className="job-preview-note" role="status">
+            {streamState === "connected"
+              ? "Ø§Ù„ØªØ­Ø¯ÙŠØ«Ø§Øª Ø§Ù„Ù…Ø¨Ø§Ø´Ø±Ø© Ù…ØªØµÙ„Ø©."
+              : streamState === "reconnecting"
+                ? "Ø§Ù„Ø§ØªØµØ§Ù„ Ø§Ù†Ù‚Ø·Ø¹Ø› Ø¨Ù†Ø­Ø§ÙˆÙ„ Ù†Ø±Ø¬Ø¹ ØªÙ„Ù‚Ø§Ø¦ÙŠÙ‹Ø§."
+                : "Ø¬Ø§Ø±Ù Ø§Ù„Ø§ØªØµØ§Ù„ Ø¨Ø§Ù„ØªØ­Ø¯ÙŠØ«Ø§Øª Ø§Ù„Ù…Ø¨Ø§Ø´Ø±Ø©."}{" "}
+            Ø§Ù„Ø­Ø§Ù„Ø© Ø§Ù„Ù†Ù‡Ø§Ø¦ÙŠØ© Ø¨ØªØªØ­Ø¯Ø¯ Ù…Ù† Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©.
+          </p>
+        ) : null}
+        <p className="job-id-label">
+          Ù…Ø¹Ø±Ù‘Ù Ø§Ù„Ù…Ù‡Ù…Ø©: <span dir="ltr">{jobId}</span>
+        </p>
       </section>
     </main>
   );

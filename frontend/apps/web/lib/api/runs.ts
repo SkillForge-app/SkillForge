@@ -30,7 +30,9 @@ export async function downloadRunZip(runId: string) {
   const disposition = response.headers.get("content-disposition") ?? "";
   const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
   const plainName = disposition.match(/filename="?([^";]+)"?/i)?.[1];
-  let fileName = encodedName ? decodeURIComponent(encodedName) : plainName ?? `skill-${runId}.zip`;
+  let fileName = encodedName
+    ? decodeURIComponent(encodedName)
+    : (plainName ?? `skill-${runId}.zip`);
   fileName = fileName.replace(/[\\/:*?"<>|\r\n]/g, "-");
   if (!fileName.toLowerCase().endsWith(".zip")) fileName += ".zip";
 

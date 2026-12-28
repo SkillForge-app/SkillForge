@@ -73,7 +73,8 @@ export default function NewSkillPage() {
     const selectedKind = skillKinds.find((item) => item.id === kind)?.title ?? "Ù…Ù‡Ø§Ø±Ø©";
     const cleanDescription = description.trim();
     const request = `Ù†ÙˆØ¹ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©: ${selectedKind}\n\n${cleanDescription}`;
-    const projectName = `${selectedKind} â€” ${cleanDescription.replace(/\s+/g, " ").slice(0, 170)}`.slice(0, 255);
+    const projectName =
+      `${selectedKind} â€” ${cleanDescription.replace(/\s+/g, " ").slice(0, 170)}`.slice(0, 255);
 
     try {
       const projectResult = await projectApi.create({
@@ -81,20 +82,26 @@ export default function NewSkillPage() {
         description: cleanDescription,
       });
       if (projectResult.error || !projectResult.response.ok || !projectResult.data?.id) {
-        throw new Error(projectResult.response.status === 401
-          ? "Ø§Ù†ØªÙ‡Øª Ø¬Ù„Ø³Ø© ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„. Ø³Ø¬Ù‘Ù„ Ø§Ù„Ø¯Ø®ÙˆÙ„ ÙˆØ­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰."
-          : "Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ù†Ø´Ø¦ Ø§Ù„Ù…Ø´Ø±ÙˆØ¹. Ø±Ø§Ø¬Ø¹ Ø§ØªØµØ§Ù„Ùƒ ÙˆØ­Ø§ÙˆÙ„ ØªØ§Ù†ÙŠ.");
+        throw new Error(
+          projectResult.response.status === 401
+            ? "Ø§Ù†ØªÙ‡Øª Ø¬Ù„Ø³Ø© ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„. Ø³Ø¬Ù‘Ù„ Ø§Ù„Ø¯Ø®ÙˆÙ„ ÙˆØ­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰."
+            : "Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ù†Ø´Ø¦ Ø§Ù„Ù…Ø´Ø±ÙˆØ¹. Ø±Ø§Ø¬Ø¹ Ø§ØªØµØ§Ù„Ùƒ ÙˆØ­Ø§ÙˆÙ„ ØªØ§Ù†ÙŠ.",
+        );
       }
 
       const designRunResult = await designRunApi.create({
         project_id: projectResult.data.id,
         request,
-        targets: selectedPlatforms.map((platform) => platform === "claude_code" ? "claude" : platform),
+        targets: selectedPlatforms.map((platform) =>
+          platform === "claude_code" ? "claude" : platform,
+        ),
       });
       if (designRunResult.error || !designRunResult.response.ok || !designRunResult.data?.id) {
-        throw new Error(designRunResult.response.status === 401
-          ? "Ø§Ù†ØªÙ‡Øª Ø¬Ù„Ø³Ø© ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„. Ø³Ø¬Ù‘Ù„ Ø§Ù„Ø¯Ø®ÙˆÙ„ ÙˆØ­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰."
-          : "Ø§Ù„Ù…Ø´Ø±ÙˆØ¹ Ø§ØªØ¹Ù…Ù„ØŒ Ù„ÙƒÙ† Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø¨Ø¯Ø£ Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©. Ø­Ø§ÙˆÙ„ ØªØ§Ù†ÙŠ.");
+        throw new Error(
+          designRunResult.response.status === 401
+            ? "Ø§Ù†ØªÙ‡Øª Ø¬Ù„Ø³Ø© ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„. Ø³Ø¬Ù‘Ù„ Ø§Ù„Ø¯Ø®ÙˆÙ„ ÙˆØ­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰."
+            : "Ø§Ù„Ù…Ø´Ø±ÙˆØ¹ Ø§ØªØ¹Ù…Ù„ØŒ Ù„ÙƒÙ† Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø¨Ø¯Ø£ Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©. Ø­Ø§ÙˆÙ„ ØªØ§Ù†ÙŠ.",
+        );
       }
 
       try {
@@ -103,11 +110,15 @@ export default function NewSkillPage() {
           JSON.stringify(selectedPlatforms),
         );
       } catch {
-        setSubmitError("Ø§Ù„Ø·Ù„Ø¨ Ø¨Ø¯Ø£ØŒ Ù„ÙƒÙ† Ø§Ù„Ù…ØªØµÙØ­ Ù…Ø´ Ù‚Ø§Ø¯Ø± ÙŠØ­ÙØ¸ Ø§Ù„Ù…Ù†ØµØ§Øª Ø§Ù„Ù…Ø®ØªØ§Ø±Ø©. Ø§ÙØªØ­ Ø§Ù„ØªÙ‚Ø¯Ù… Ù„Ù„Ù…ØªØ§Ø¨Ø¹Ø©.");
+        setSubmitError(
+          "Ø§Ù„Ø·Ù„Ø¨ Ø¨Ø¯Ø£ØŒ Ù„ÙƒÙ† Ø§Ù„Ù…ØªØµÙØ­ Ù…Ø´ Ù‚Ø§Ø¯Ø± ÙŠØ­ÙØ¸ Ø§Ù„Ù…Ù†ØµØ§Øª Ø§Ù„Ù…Ø®ØªØ§Ø±Ø©. Ø§ÙØªØ­ Ø§Ù„ØªÙ‚Ø¯Ù… Ù„Ù„Ù…ØªØ§Ø¨Ø¹Ø©.",
+        );
       }
       router.push(`/skills/jobs/${encodeURIComponent(designRunResult.data.id)}`);
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : "Ø­ØµÙ„Øª Ù…Ø´ÙƒÙ„Ø© ÙˆØ¥Ø­Ù†Ø§ Ø¨Ù†Ø¨Ø¯Ø£ Ø§Ù„Ø·Ù„Ø¨. Ø­Ø§ÙˆÙ„ ØªØ§Ù†ÙŠ.");
+      setSubmitError(
+        error instanceof Error ? error.message : "Ø­ØµÙ„Øª Ù…Ø´ÙƒÙ„Ø© ÙˆØ¥Ø­Ù†Ø§ Ø¨Ù†Ø¨Ø¯Ø£ Ø§Ù„Ø·Ù„Ø¨. Ø­Ø§ÙˆÙ„ ØªØ§Ù†ÙŠ.",
+      );
     } finally {
       setSubmitting(false);
     }

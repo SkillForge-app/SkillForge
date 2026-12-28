@@ -78,14 +78,17 @@ export default function Home() {
   useEffect(() => {
     if (!getAccessToken()) return;
     const controller = new AbortController();
-    void currentUserApi.me(controller.signal).then(({ data, error, response }) => {
-      if (controller.signal.aborted) return;
-      if (response.status === 401) {
-        clearAccessToken();
-        return;
-      }
-      if (response.ok && !error && data?.full_name) setDisplayName(data.full_name);
-    }).catch(() => undefined);
+    void currentUserApi
+      .me(controller.signal)
+      .then(({ data, error, response }) => {
+        if (controller.signal.aborted) return;
+        if (response.status === 401) {
+          clearAccessToken();
+          return;
+        }
+        if (response.ok && !error && data?.full_name) setDisplayName(data.full_name);
+      })
+      .catch(() => undefined);
     return () => controller.abort();
   }, []);
 

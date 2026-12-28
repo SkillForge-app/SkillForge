@@ -90,16 +90,24 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
     <main className="questions-page" dir="rtl">
       <header className="questions-topbar">
         <Link className="questions-brand" href="/" aria-label="SkillForge â€” Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©">
-          <span className="questions-brand-mark"><Sparkles size={18} strokeWidth={1.8} /></span>
-          <span>skillforge<span className="brand-period">.</span></span>
+          <span className="questions-brand-mark">
+            <Sparkles size={18} strokeWidth={1.8} />
+          </span>
+          <span>
+            skillforge<span className="brand-period">.</span>
+          </span>
         </Link>
         <Link className="questions-exit" href={`/skills/jobs/${encodeURIComponent(requestId)}`}>
-          <ArrowRight size={17} /><span>Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ø­Ø§Ù„Ø© Ø§Ù„Ø·Ù„Ø¨</span>
+          <ArrowRight size={17} />
+          <span>Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ø­Ø§Ù„Ø© Ø§Ù„Ø·Ù„Ø¨</span>
         </Link>
       </header>
 
       <section className="questions-main" aria-labelledby="questions-title">
-        <div className="questions-preview-label"><CircleHelp size={15} />Ø£Ø³Ø¦Ù„Ø© ØªÙˆØ¶ÙŠØ­ Ø§Ù„Ø·Ù„Ø¨</div>
+        <div className="questions-preview-label">
+          <CircleHelp size={15} />
+          Ø£Ø³Ø¦Ù„Ø© ØªÙˆØ¶ÙŠØ­ Ø§Ù„Ø·Ù„Ø¨
+        </div>
         {loading ? (
           <div className="questions-loading" role="status" aria-live="polite">
             <LoaderCircle size={18} className="job-progress-spinner" /> Ø¨Ù†Ø­Ù…Ù‘Ù„ Ø§Ù„Ø£Ø³Ø¦Ù„Ø© Ù…Ù† Ø§Ù„Ø·Ù„Ø¨â€¦
@@ -119,15 +127,19 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                     <h2>{question.text}</h2>
                     <p>{aboutLabels[question.about]}</p>
                   </div>
-                  <label className="sr-only" htmlFor={`answer-${question.id}`}>Ø¥Ø¬Ø§Ø¨ØªÙƒ</label>
+                  <label className="sr-only" htmlFor={`answer-${question.id}`}>
+                    Ø¥Ø¬Ø§Ø¨ØªÙƒ
+                  </label>
                   <textarea
                     id={`answer-${question.id}`}
                     className="question-textarea"
                     value={answers[question.id] ?? ""}
-                    onChange={(event) => setAnswers((current) => ({
-                      ...current,
-                      [question.id]: event.target.value,
-                    }))}
+                    onChange={(event) =>
+                      setAnswers((current) => ({
+                        ...current,
+                        [question.id]: event.target.value,
+                      }))
+                    }
                     placeholder="Ø§ÙƒØªØ¨ Ø¥Ø¬Ø§Ø¨ØªÙƒ Ø£Ùˆ Ø§ØªØ±ÙƒÙ‡ ÙØ§Ø±ØºÙ‹Ø§ Ù„Ù„ØªØ®Ø·ÙŠ"
                     maxLength={500}
                     rows={3}
@@ -135,25 +147,50 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                 </article>
               ))}
             </div>
-            {error && <p className="question-validation" role="alert">{error}</p>}
+            {error && (
+              <p className="question-validation" role="alert">
+                {error}
+              </p>
+            )}
             <div className="questions-actions">
-              <Link className="questions-back" href={`/skills/jobs/${encodeURIComponent(requestId)}`}>
+              <Link
+                className="questions-back"
+                href={`/skills/jobs/${encodeURIComponent(requestId)}`}
+              >
                 <ArrowRight size={16} /> Ø­Ø§Ù„Ø© Ø§Ù„Ø·Ù„Ø¨
               </Link>
-              <button className="questions-continue" type="button" onClick={submitAnswers} disabled={submitting}>
+              <button
+                className="questions-continue"
+                type="button"
+                onClick={submitAnswers}
+                disabled={submitting}
+              >
                 <span>{submitting ? "Ø¨Ù†Ø¨Ø¹Øª Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø§Øªâ€¦" : "Ø¥Ø±Ø³Ø§Ù„ Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø§Øª"}</span>
-                {submitting ? <LoaderCircle size={17} className="job-progress-spinner" /> : <ChevronLeft size={17} />}
+                {submitting ? (
+                  <LoaderCircle size={17} className="job-progress-spinner" />
+                ) : (
+                  <ChevronLeft size={17} />
+                )}
               </button>
             </div>
           </>
         ) : (
           <div className="questions-heading">
             <h1 id="questions-title">Ù…Ø´ Ù‚Ø§Ø¯Ø±ÙŠÙ† Ù†Ø¹Ø±Ø¶ Ø§Ù„Ø£Ø³Ø¦Ù„Ø©</h1>
-            <p role={error ? "alert" : undefined}>{error || "Ø§Ù„Ø·Ù„Ø¨ Ù…ÙÙŠÙ‡ÙˆØ´ Ø£Ø³Ø¦Ù„Ø© Ù…Ø­ØªØ§Ø¬Ø© Ø¥Ø¬Ø§Ø¨Ø© Ø¯Ù„ÙˆÙ‚ØªÙŠ."}</p>
-            <Link className="questions-continue" href={`/skills/jobs/${encodeURIComponent(requestId)}`}>Ø§Ù„Ø±Ø¬ÙˆØ¹ Ù„Ù„ØªÙ‚Ø¯Ù…</Link>
+            <p role={error ? "alert" : undefined}>
+              {error || "Ø§Ù„Ø·Ù„Ø¨ Ù…ÙÙŠÙ‡ÙˆØ´ Ø£Ø³Ø¦Ù„Ø© Ù…Ø­ØªØ§Ø¬Ø© Ø¥Ø¬Ø§Ø¨Ø© Ø¯Ù„ÙˆÙ‚ØªÙŠ."}
+            </p>
+            <Link
+              className="questions-continue"
+              href={`/skills/jobs/${encodeURIComponent(requestId)}`}
+            >
+              Ø§Ù„Ø±Ø¬ÙˆØ¹ Ù„Ù„ØªÙ‚Ø¯Ù…
+            </Link>
           </div>
         )}
-        <p className="questions-request-id">Ù…Ø¹Ø±Ù‘Ù Ø§Ù„Ø·Ù„Ø¨: <span dir="ltr">{requestId}</span></p>
+        <p className="questions-request-id">
+          Ù…Ø¹Ø±Ù‘Ù Ø§Ù„Ø·Ù„Ø¨: <span dir="ltr">{requestId}</span>
+        </p>
       </section>
     </main>
   );

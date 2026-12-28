@@ -41,10 +41,13 @@ const compilationRuns = runsApi(client);
 
 function readTargets(designRunId: string): TargetPlatform[] {
   try {
-    const saved: unknown = JSON.parse(window.sessionStorage.getItem(targetsKey(designRunId)) ?? "null");
+    const saved: unknown = JSON.parse(
+      window.sessionStorage.getItem(targetsKey(designRunId)) ?? "null",
+    );
     if (Array.isArray(saved)) {
-      const valid = saved.filter((target): target is TargetPlatform =>
-        typeof target === "string" && Object.hasOwn(targetInfo, target),
+      const valid = saved.filter(
+        (target): target is TargetPlatform =>
+          typeof target === "string" && Object.hasOwn(targetInfo, target),
       );
       if (valid.length) return [...new Set(valid)];
     }
@@ -56,10 +59,14 @@ function readTargets(designRunId: string): TargetPlatform[] {
 
 function readCachedRunIds(designRunId: string): Partial<Record<TargetPlatform, string>> {
   try {
-    const value: unknown = JSON.parse(window.sessionStorage.getItem(compilationRunsKey(designRunId)) ?? "{}");
+    const value: unknown = JSON.parse(
+      window.sessionStorage.getItem(compilationRunsKey(designRunId)) ?? "{}",
+    );
     if (!value || typeof value !== "object" || Array.isArray(value)) return {};
     return Object.fromEntries(
-      Object.entries(value).filter(([target, runId]) => Object.hasOwn(targetInfo, target) && typeof runId === "string"),
+      Object.entries(value).filter(
+        ([target, runId]) => Object.hasOwn(targetInfo, target) && typeof runId === "string",
+      ),
     ) as Partial<Record<TargetPlatform, string>>;
   } catch {
     return {};
@@ -120,15 +127,20 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
 
         const targets = readTargets(jobId);
         const runIds = readCachedRunIds(jobId);
-        setPackages(targets.map((target) => ({ target, runId: runIds[target] ?? null, status: "starting" })));
+        setPackages(
+          targets.map((target) => ({ target, runId: runIds[target] ?? null, status: "starting" })),
+        );
 
         for (const target of targets) {
           if (runIds[target]) continue;
-          const created = await compilationRuns.create({
-            project_id: designRun.project_id,
-            spec_version_id: designRun.spec_version_id,
-            target_platform: target,
-          }, controller.signal);
+          const created = await compilationRuns.create(
+            {
+              project_id: designRun.project_id,
+              spec_version_id: designRun.spec_version_id,
+              target_platform: target,
+            },
+            controller.signal,
+          );
           if (!created.response.ok || created.error || !created.data?.id) {
             if (created.response.status === 401) {
               clearAccessToken();
@@ -140,36 +152,46 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
           runIds[target] = created.data.id;
           saveCachedRunIds(jobId, runIds);
           if (active) {
-            setPackages((current) => current.map((item) => item.target === target
-              ? { ...item, runId: created.data.id, status: created.data.status }
-              : item));
+            setPackages((current) =>
+              current.map((item) =>
+                item.target === target
+                  ? { ...item, runId: created.data.id, status: created.data.status }
+                  : item,
+              ),
+            );
           }
         }
 
-        const entries = targets.map((target) => ({ target, runId: runIds[target] })).filter(
-          (entry): entry is { target: TargetPlatform; runId: string } => Boolean(entry.runId),
-        );
+        const entries = targets
+          .map((target) => ({ target, runId: runIds[target] }))
+          .filter((entry): entry is { target: TargetPlatform; runId: string } =>
+            Boolean(entry.runId),
+          );
         for (let attempt = 0; attempt < 80 && active; attempt += 1) {
-          const statuses = await Promise.all(entries.map(async ({ target, runId }) => {
-            const result = await compilationRuns.get(runId, controller.signal);
-            if (!result.response.ok || result.error || !result.data) {
-              if (result.response.status === 401) {
-                clearAccessToken();
-                router.replace("/auth/sign-in");
-                throw new Error("Ø§Ù†ØªÙ‡Øª Ø¬Ù„Ø³Ø© ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„. Ø³Ø¬Ù‘Ù„ Ø§Ù„Ø¯Ø®ÙˆÙ„ ÙˆØ­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰.");
+          const statuses = await Promise.all(
+            entries.map(async ({ target, runId }) => {
+              const result = await compilationRuns.get(runId, controller.signal);
+              if (!result.response.ok || result.error || !result.data) {
+                if (result.response.status === 401) {
+                  clearAccessToken();
+                  router.replace("/auth/sign-in");
+                  throw new Error("Ø§Ù†ØªÙ‡Øª Ø¬Ù„Ø³Ø© ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„. Ø³Ø¬Ù‘Ù„ Ø§Ù„Ø¯Ø®ÙˆÙ„ ÙˆØ­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰.");
+                }
+                throw new Error(`Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†ØªØ­Ù‚Ù‚ Ù…Ù† Ø­Ø²Ù…Ø© ${targetInfo[target].title}.`);
               }
-              throw new Error(`Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†ØªØ­Ù‚Ù‚ Ù…Ù† Ø­Ø²Ù…Ø© ${targetInfo[target].title}.`);
-            }
-            return { target, runId, status: result.data.status };
-          }));
+              return { target, runId, status: result.data.status };
+            }),
+          );
           if (!active) return;
           setPackages(statuses);
-          if (statuses.every((item) => item.status === "completed" || item.status === "failed")) return;
+          if (statuses.every((item) => item.status === "completed" || item.status === "failed"))
+            return;
           await delay(1500, controller.signal);
         }
         if (active) setError("ØªØ¬Ù‡ÙŠØ² Ø§Ù„Ù…Ù„ÙØ§Øª Ø¨ÙŠØ§Ø®Ø¯ ÙˆÙ‚Øª Ø£Ø·ÙˆÙ„ Ù…Ù† Ø§Ù„Ù…Ø¹ØªØ§Ø¯. Ø§Ø±Ø¬Ø¹ Ù„Ù„ØµÙØ­Ø© Ø¨Ø¹Ø¯ Ø´ÙˆÙŠØ©.");
       } catch (loadError) {
-        if (!active || (loadError instanceof DOMException && loadError.name === "AbortError")) return;
+        if (!active || (loadError instanceof DOMException && loadError.name === "AbortError"))
+          return;
         setError(loadError instanceof Error ? loadError.message : "Ø­ØµÙ„Øª Ù…Ø´ÙƒÙ„Ø© ÙˆØ¥Ø­Ù†Ø§ Ø¨Ù†Ø¬Ù‡Ù‘Ø² Ø§Ù„Ø­Ø²Ù….");
       } finally {
         if (active) setLoading(false);
@@ -190,7 +212,8 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
     try {
       await downloadRunZip(runId);
     } catch (downloadError) {
-      const message = downloadError instanceof Error ? downloadError.message : "Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ù†Ø²Ù‘Ù„ Ø§Ù„Ø­Ø²Ù…Ø©.";
+      const message =
+        downloadError instanceof Error ? downloadError.message : "Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ù†Ø²Ù‘Ù„ Ø§Ù„Ø­Ø²Ù…Ø©.";
       if (message.includes("(401)")) {
         clearAccessToken();
         router.replace("/auth/sign-in");
@@ -208,21 +231,36 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
     <main className="skill-result-page" dir="rtl">
       <header className="skill-result-topbar">
         <Link className="skill-result-brand" href="/" aria-label="SkillForge â€” Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©">
-          <span className="skill-result-brand-mark"><Sparkles size={18} strokeWidth={1.8} /></span>
-          <span>skillforge<span className="brand-period">.</span></span>
+          <span className="skill-result-brand-mark">
+            <Sparkles size={18} strokeWidth={1.8} />
+          </span>
+          <span>
+            skillforge<span className="brand-period">.</span>
+          </span>
         </Link>
         <Link className="skill-result-back" href={`/skills/jobs/${encodeURIComponent(jobId)}`}>
-          <ArrowRight size={17} /><span>Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ù„ØªÙ‚Ø¯Ù…</span>
+          <ArrowRight size={17} />
+          <span>Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ù„ØªÙ‚Ø¯Ù…</span>
         </Link>
       </header>
 
       <section className="skill-result-main" aria-live="polite" aria-busy={loading}>
         <div className="skill-result-state">
-          <div className={`skill-result-status-icon ${allFailed ? "skill-result-status-failed" : loading ? "skill-result-status-pending" : "skill-result-status-ready"}`}>
-            {allFailed ? <AlertCircle size={23} /> : loading ? <LoaderCircle size={23} /> : <Check size={23} />}
+          <div
+            className={`skill-result-status-icon ${allFailed ? "skill-result-status-failed" : loading ? "skill-result-status-pending" : "skill-result-status-ready"}`}
+          >
+            {allFailed ? (
+              <AlertCircle size={23} />
+            ) : loading ? (
+              <LoaderCircle size={23} />
+            ) : (
+              <Check size={23} />
+            )}
           </div>
           <span className="skill-result-eyebrow">Ø·Ù„Ø¨ Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©</span>
-          <h1>{allFailed ? "Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø¬Ù‡Ù‘Ø² Ø§Ù„Ø­Ø²Ù…" : loading ? "Ø¨Ù†Ø¬Ù‡Ù‘Ø² Ø­Ø²Ù… Ø§Ù„Ù…Ù‡Ø§Ø±Ø©" : "Ø§Ù„Ø­Ø²Ù… Ø¬Ø§Ù‡Ø²Ø©"}</h1>
+          <h1>
+            {allFailed ? "Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø¬Ù‡Ù‘Ø² Ø§Ù„Ø­Ø²Ù…" : loading ? "Ø¨Ù†Ø¬Ù‡Ù‘Ø² Ø­Ø²Ù… Ø§Ù„Ù…Ù‡Ø§Ø±Ø©" : "Ø§Ù„Ø­Ø²Ù… Ø¬Ø§Ù‡Ø²Ø©"}
+          </h1>
           <p className="skill-result-description">
             {loading
               ? "Ø¨Ù†Ø­ÙˆÙ‘Ù„ Ù†Ø³Ø®Ø© Ø§Ù„Ù…Ù‡Ø§Ø±Ø© Ø¥Ù„Ù‰ Ù…Ù„ÙØ§Øª Ù‚Ø§Ø¨Ù„Ø© Ù„Ù„ØªÙ†Ø²ÙŠÙ„. ØªÙ‚Ø¯Ø± ØªØ³ÙŠØ¨ Ø§Ù„ØµÙØ­Ø© ÙˆØªØ±Ø¬Ø¹ Ù„Ù‡Ø§."
@@ -231,8 +269,13 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                 : "Ù†Ø²Ù‘Ù„ Ù…Ù„Ù ZIP Ù„Ù„Ù…Ù†ØµØ© Ø§Ù„Ù„ÙŠ Ø§Ø®ØªØ±ØªÙ‡Ø§ ÙˆÙ‚Øª Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ø·Ù„Ø¨."}
           </p>
           <div className="skill-result-job-card">
-            <span className="skill-result-job-icon"><FileCode2 size={18} /></span>
-            <span><strong>Ù…Ø¹Ø±Ù‘Ù Ø§Ù„Ø·Ù„Ø¨</strong><small dir="ltr">{jobId}</small></span>
+            <span className="skill-result-job-icon">
+              <FileCode2 size={18} />
+            </span>
+            <span>
+              <strong>Ù…Ø¹Ø±Ù‘Ù Ø§Ù„Ø·Ù„Ø¨</strong>
+              <small dir="ltr">{jobId}</small>
+            </span>
           </div>
 
           <div className="skill-result-package-list">
@@ -241,29 +284,53 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
               const ready = status === "completed" && Boolean(runId);
               return (
                 <article className="skill-result-package-card" key={target}>
-                  <span className="skill-result-package-icon"><Icon size={19} /></span>
+                  <span className="skill-result-package-icon">
+                    <Icon size={19} />
+                  </span>
                   <span className="skill-result-package-copy">
                     <strong>{title}</strong>
-                    <small>{status === "completed" ? "Ø¬Ø§Ù‡Ø²Ø© Ù„Ù„ØªÙ†Ø²ÙŠÙ„" : status === "failed" ? "ØªØ¹Ø°Ø± ØªØ¬Ù‡ÙŠØ²Ù‡Ø§" : "Ø¬Ø§Ø±ÙŠ ØªØ¬Ù‡ÙŠØ² Ø§Ù„Ù…Ù„ÙØ§Øª"}</small>
+                    <small>
+                      {status === "completed"
+                        ? "Ø¬Ø§Ù‡Ø²Ø© Ù„Ù„ØªÙ†Ø²ÙŠÙ„"
+                        : status === "failed"
+                          ? "ØªØ¹Ø°Ø± ØªØ¬Ù‡ÙŠØ²Ù‡Ø§"
+                          : "Ø¬Ø§Ø±ÙŠ ØªØ¬Ù‡ÙŠØ² Ø§Ù„Ù…Ù„ÙØ§Øª"}
+                    </small>
                   </span>
                   <button
-                    className={ready ? "skill-result-primary-action" : "skill-result-download-disabled"}
+                    className={
+                      ready ? "skill-result-primary-action" : "skill-result-download-disabled"
+                    }
                     type="button"
                     disabled={!ready || downloading !== null}
                     onClick={() => runId && void handleDownload(target, runId)}
                     aria-label={`ØªÙ†Ø²ÙŠÙ„ Ø­Ø²Ù…Ø© ${title} Ø¨ØµÙŠØºØ© ZIP`}
                   >
-                    {downloading === target ? <LoaderCircle size={16} className="job-progress-spinner" /> : <Download size={16} />}
+                    {downloading === target ? (
+                      <LoaderCircle size={16} className="job-progress-spinner" />
+                    ) : (
+                      <Download size={16} />
+                    )}
                     <span>{downloading === target ? "Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªÙ†Ø²ÙŠÙ„â€¦" : "ØªÙ†Ø²ÙŠÙ„ ZIP"}</span>
                   </button>
                 </article>
               );
             })}
           </div>
-          {error && <p className="skill-result-preview-note" role="alert">{error}</p>}
-          {loading && packages.length === 0 && <p className="skill-result-preview-note" role="status">Ø¬Ø§Ø±ÙŠ Ù‚Ø±Ø§Ø¡Ø© Ù†ØªÙŠØ¬Ø© Ø§Ù„Ø·Ù„Ø¨â€¦</p>}
+          {error && (
+            <p className="skill-result-preview-note" role="alert">
+              {error}
+            </p>
+          )}
+          {loading && packages.length === 0 && (
+            <p className="skill-result-preview-note" role="status">
+              Ø¬Ø§Ø±ÙŠ Ù‚Ø±Ø§Ø¡Ø© Ù†ØªÙŠØ¬Ø© Ø§Ù„Ø·Ù„Ø¨â€¦
+            </p>
+          )}
           <div className="skill-result-actions">
-            <Link className="skill-result-secondary-action" href="/skills/new">Ø¥Ù†Ø´Ø§Ø¡ Ø·Ù„Ø¨ Ø¬Ø¯ÙŠØ¯</Link>
+            <Link className="skill-result-secondary-action" href="/skills/new">
+              Ø¥Ù†Ø´Ø§Ø¡ Ø·Ù„Ø¨ Ø¬Ø¯ÙŠØ¯
+            </Link>
           </div>
         </div>
       </section>

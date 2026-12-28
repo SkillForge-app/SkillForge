@@ -8,9 +8,7 @@ type EvaluationTaskListQuery = NonNullable<
   paths["/api/v1/evaluations/tasks"]["get"]["parameters"]["query"]
 >;
 
-export type EvaluationModelsAnswered = Partial<
-  Record<"answer" | "judge", Record<string, number>>
->;
+export type EvaluationModelsAnswered = Partial<Record<"answer" | "judge", Record<string, number>>>;
 export type EvaluationSpend = components["schemas"]["EvaluationSpend"];
 export type EvaluationReport = Omit<
   components["schemas"]["EvaluationReport"],
@@ -18,10 +16,7 @@ export type EvaluationReport = Omit<
 > & {
   models_answered?: EvaluationModelsAnswered | null;
 };
-export type EvaluationRun = Omit<
-  components["schemas"]["EvaluationRunResponse"],
-  "report_data"
-> & {
+export type EvaluationRun = Omit<components["schemas"]["EvaluationRunResponse"], "report_data"> & {
   report_data: EvaluationReport | null;
 };
 export type EvaluationTask = components["schemas"]["EvaluationTaskResponse"];

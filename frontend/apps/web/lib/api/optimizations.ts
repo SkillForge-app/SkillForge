@@ -10,8 +10,7 @@ type OptimizationListQuery = NonNullable<
 export type OptimizationRun = components["schemas"]["OptimizationRunResponse"];
 export type OptimizationResult = components["schemas"]["OptimizationResult"];
 export type OptimizationCandidate = components["schemas"]["OptimizationCandidate"];
-export type RejectedOptimizationCandidate =
-  components["schemas"]["RejectedOptimizationCandidate"];
+export type RejectedOptimizationCandidate = components["schemas"]["RejectedOptimizationCandidate"];
 export type OptimizationCandidateResult = OptimizationResult["candidates"][number];
 export type OptimizationComparison = components["schemas"]["OptimizationComparison"];
 export type OptimizationReason =
