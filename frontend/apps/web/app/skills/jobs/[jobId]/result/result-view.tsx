@@ -328,6 +328,12 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
             </p>
           )}
           <div className="skill-result-actions">
+            <Link
+              className="skill-result-secondary-action"
+              href={`/skills/${encodeURIComponent(jobId)}/review`}
+            >
+              Ù…Ø±Ø§Ø¬Ø¹Ø© Ø§Ù„Ù…ÙˆØ§ØµÙØ§Øª
+            </Link>
             <Link className="skill-result-secondary-action" href="/skills/new">
               Ø¥Ù†Ø´Ø§Ø¡ Ø·Ù„Ø¨ Ø¬Ø¯ÙŠØ¯
             </Link>
@@ -337,4 +343,3 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
     </main>
   );
 }
-
