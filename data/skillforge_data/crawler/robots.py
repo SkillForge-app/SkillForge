@@ -44,7 +44,7 @@ class RobotsVerdict:
     allowed: bool
     reason: str                       # the same facts as text, for logs and the crawl run's error
     cause: str | None = None
-    detail: str | None = None         # the status of robots.txt, or the note of RobotsResponse
+    detail: str | None = None         # the status of robots.txt, the note of RobotsResponse, or "site": the rules close the whole site
 
 
 @dataclass
@@ -101,7 +101,8 @@ class RobotsPolicy:
             return RobotsVerdict(False, entry.reason, entry.cause, entry.detail)
         if entry.parser.allowed(url):
             return RobotsVerdict(True, entry.reason)
-        return RobotsVerdict(False, "disallowed by robots.txt", "robots_disallowed")
+        detail = "site" if entry.parser.disallows_everything() else None
+        return RobotsVerdict(False, "disallowed by robots.txt", "robots_disallowed", detail)
 
     def allowed(self, url: str) -> tuple[bool, str]:
         """(allowed, reason). The reason is for logs and for the crawl run's error text."""

@@ -1,0 +1,34 @@
+{
+  "scores": [
+    {
+      "rubric_id": "ai-engineer/r-1",
+      "passed": true,
+      "rationale": "Fake judgement: asks about the data, users and success metric."
+    },
+    {
+      "rubric_id": "ai-engineer/r-2",
+      "passed": true,
+      "rationale": "Fake judgement: defines how quality is measured first."
+    },
+    {
+      "rubric_id": "ai-engineer/r-3",
+      "passed": true,
+      "rationale": "Fake judgement: names quality, cost and latency trade-offs."
+    },
+    {
+      "rubric_id": "ai-engineer/r-4",
+      "passed": true,
+      "rationale": "Fake judgement: states that numbers and prices are unknown."
+    },
+    {
+      "rubric_id": "ai-engineer/r-5",
+      "passed": false,
+      "rationale": "Fake judgement: does not address untrusted retrieved content."
+    },
+    {
+      "rubric_id": "ai-engineer/r-6",
+      "passed": false,
+      "rationale": "Fake judgement: not in the design document structure."
+    }
+  ]
+}

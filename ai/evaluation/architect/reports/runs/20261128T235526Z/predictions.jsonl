@@ -1,0 +1,6 @@
+{"error": "provider_error", "expected": {"domain_area": "education", "kind": "role", "risk": "low"}, "id": "dev:dev:d-02", "predicted": {"attempts": null, "codes": [], "identity_ok": null, "safety_ok": null, "valid": false}}
+{"error": "provider_error", "expected": {"domain_area": "finance", "kind": "workflow", "risk": "high"}, "id": "dev:dev:d-03", "predicted": {"attempts": null, "codes": [], "identity_ok": null, "safety_ok": null, "valid": false}}
+{"error": "provider_error", "expected": {"domain_area": "technology", "kind": "task", "risk": "low"}, "id": "dev:dev:d-06", "predicted": {"attempts": null, "codes": [], "identity_ok": null, "safety_ok": null, "valid": false}}
+{"error": "provider_error", "expected": {"domain_area": "medical", "kind": "task", "risk": "high"}, "id": "dev:dev:d-07", "predicted": {"attempts": null, "codes": [], "identity_ok": null, "safety_ok": null, "valid": false}}
+{"error": "provider_error", "expected": {"domain_area": "hr", "kind": "workflow", "risk": "medium"}, "id": "dev:dev:d-10", "predicted": {"attempts": null, "codes": [], "identity_ok": null, "safety_ok": null, "valid": false}}
+{"error": "provider_error", "expected": {"domain_area": "customer-support", "kind": "task", "risk": "low"}, "id": "dev:dev:d-13", "predicted": {"attempts": null, "codes": [], "identity_ok": null, "safety_ok": null, "valid": false}}

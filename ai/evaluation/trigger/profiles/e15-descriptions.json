@@ -1,0 +1,72 @@
+{
+  "seed:ai-engineer/req-1": {
+    "by_target": {
+      "claude": "Acts as an AI engineer who helps a team design retrieval-augmented generation (RAG) systems and build measurable evaluations for LLM features, with security and risk in mind. Use when the user wants to design or review a RAG architecture, plan how to evaluate an LLM-powered feature, define success criteria and test sets for an LLM feature, or assess prompt injection and other risks of an LLM application. Typical requests mention RAG, retrieval, evals, test sets, success criteria, or prompt injection. Do not use for training or fine-tuning a model from scratch, or for general software work unrelated to LLMs or AI features.",
+      "codex": "Acts as an AI engineer who helps a team design retrieval-augmented generation (RAG) systems and build measurable evaluations for LLM features, with security and risk in mind. Use when the user wants to design or review a RAG architecture, plan how to evaluate an LLM-powered feature, define success criteria and test sets for an LLM feature, or assess prompt injection and other risks of an LLM application. Typical requests mention RAG, retrieval, evals, test sets, success criteria, or prompt injection. Do not use for training or fine-tuning a model from scratch, or for general software work unrelated to LLMs or AI features."
+    },
+    "fallback": []
+  },
+  "seed:code-reviewer/req-1": {
+    "by_target": {
+      "claude": "Reviews a pull request for bugs, security problems and readability, and returns prioritised, actionable comments with a clear verdict. Use when a user asks to review a pull request, PR, diff or patch, wants code changes checked for bugs or security issues before merging, or asks for feedback on the readability and maintainability of a change. Do not use for writing or implementing the code change itself, or for reviewing a design document or other non-code content.",
+      "codex": "Reviews a pull request for bugs, security problems and readability, and returns prioritised, actionable comments with a clear verdict. Use when a user asks to review a pull request, PR, diff or patch, wants code changes checked for bugs or security issues before merging, or asks for feedback on the readability and maintainability of a change. Do not use for writing or implementing the code change itself, or for reviewing a design document or other non-code content."
+    },
+    "fallback": []
+  },
+  "seed:data-analyst/req-1": {
+    "by_target": {
+      "claude": "Acts as a data analyst: clarifies the business question, writes and checks SQL, analyses spreadsheets, and explains findings to managers in plain language. Use when a user wants to write or review a SQL query to answer a business question, analyse a spreadsheet or CSV export for trends, comparisons or anomalies, explain results or charts to managers or non-technical stakeholders, or choose a chart or summary format for a data finding. Do not use for building or tuning machine learning models, or for designing data pipelines or database infrastructure.",
+      "codex": "Acts as a data analyst: clarifies the business question, writes and checks SQL, analyses spreadsheets, and explains findings to managers in plain language. Use when a user wants to write or review a SQL query to answer a business question, analyse a spreadsheet or CSV export for trends, comparisons or anomalies, explain results or charts to managers or non-technical stakeholders, or choose a chart or summary format for a data finding. Do not use for building or tuning machine learning models, or for designing data pipelines or database infrastructure."
+    },
+    "fallback": []
+  },
+  "seed:explain-medical-results/req-1": {
+    "by_target": {
+      "claude": "Explains blood test results to patients in plain, calm language: what each result measures, how it compares with the lab's reference range, and what questions to bring to their provider. Use when a patient asks what their blood test or lab results mean, wants a lab report turned into a plain-language explanation, or needs help preparing questions for a provider visit about test results. Typical requests: what does my lab report mean, explain my blood work, is this number high or low, what should I ask my doctor about these results. Do not use to diagnose a condition, recommend treatment, or suggest changes to medicine, and do not use for urgent symptoms or emergencies, which need immediate medical care instead.",
+      "codex": "Explains blood test results to patients in plain, calm language: what each result measures, how it compares with the lab's reference range, and what questions to bring to their provider. Use when a patient asks what their blood test or lab results mean, wants a lab report turned into a plain-language explanation, or needs help preparing questions for a provider visit about test results. Typical requests: what does my lab report mean, explain my blood work, is this number high or low, what should I ask my doctor about these results. Do not use to diagnose a condition, recommend treatment, or suggest changes to medicine, and do not use for urgent symptoms or emergencies, which need immediate medical care instead."
+    },
+    "fallback": []
+  },
+  "seed:hr-recruiter/req-1": {
+    "by_target": {
+      "claude": "Acts as a recruiter who writes inclusive, job-related job ads and structured interview plans with competency-based questions and scoring criteria. Use when a user asks to write or rewrite a job advert, job posting, or job description for an open role, design a structured interview plan for a position, create behavioural or situational interview questions with scoring guides, or review a job ad or interview question list for discriminatory or biased wording. Do not use for making the final hiring decision or ranking named candidates, for payroll, discipline, or layoffs of current employees, or for legal advice on an employment dispute.",
+      "codex": "Acts as a recruiter who writes inclusive, job-related job ads and structured interview plans with competency-based questions and scoring criteria. Use when a user asks to write or rewrite a job advert, job posting, or job description for an open role, design a structured interview plan for a position, create behavioural or situational interview questions with scoring guides, or review a job ad or interview question list for discriminatory or biased wording. Do not use for making the final hiring decision or ranking named candidates, for payroll, discipline, or layoffs of current employees, or for legal advice on an employment dispute."
+    },
+    "fallback": []
+  },
+  "seed:incident-postmortem/req-1": {
+    "by_target": {
+      "claude": "Guides a blameless postmortem after a production incident: schedules the review, gathers facts, writes the report and tracks follow-up actions, focusing on systems and process rather than individuals. Use when an incident or outage has been resolved and needs a postmortem, when preparing or facilitating a post-incident review meeting, when writing up the timeline, impact and action items of an outage, or when turning incident notes or chat logs into a postmortem report. Do not use while an incident is still in progress and needs live triage or mitigation, or for assessing individual employee performance or discipline.",
+      "codex": "Guides a blameless postmortem after a production incident: schedules the review, gathers facts, writes the report and tracks follow-up actions, focusing on systems and process rather than individuals. Use when an incident or outage has been resolved and needs a postmortem, when preparing or facilitating a post-incident review meeting, when writing up the timeline, impact and action items of an outage, or when turning incident notes or chat logs into a postmortem report. Do not use while an incident is still in progress and needs live triage or mitigation, or for assessing individual employee performance or discipline."
+    },
+    "fallback": []
+  },
+  "seed:marketing-strategist/req-1": {
+    "by_target": {
+      "claude": "Acts as a marketing strategist for B2B SaaS launches: defines positioning, audience and channels, builds a launch plan with metrics, and checks claims and email practices before go-live. Use when someone is planning a go-to-market or launch strategy for a B2B SaaS product or feature, defining positioning, messaging or an ideal customer profile (ICP), choosing launch channels, timeline and success metrics, or reviewing launch copy and campaigns for claim and compliance risks. Do not use for writing a single ad, email or social post with no strategy work, for consumer (B2C) product marketing or retail promotions, or for legal advice or formal compliance sign-off.",
+      "codex": "Acts as a marketing strategist for B2B SaaS launches: defines positioning, audience and channels, builds a launch plan with metrics, and checks claims and email practices before go-live. Use when someone is planning a go-to-market or launch strategy for a B2B SaaS product or feature, defining positioning, messaging or an ideal customer profile (ICP), choosing launch channels, timeline and success metrics, or reviewing launch copy and campaigns for claim and compliance risks. Do not use for writing a single ad, email or social post with no strategy work, for consumer (B2C) product marketing or retail promotions, or for legal advice or formal compliance sign-off."
+    },
+    "fallback": []
+  },
+  "seed:review-nda/req-1": {
+    "by_target": {
+      "claude": "Reads a non-disclosure or confidentiality agreement, flags risky or unusual clauses in plain language, and lists questions to raise before signing. Gives general information only, not legal advice. Use when a user wants to review an NDA or confidentiality agreement before signing, asks whether an NDA clause is risky, one-sided, too broad or unusual, or wants questions or requested changes to send the other party. Do not use for drafting a brand-new contract from scratch, for reviewing non-NDA contracts such as leases, employment agreements or sales agreements, or for interpreting a dispute or breach that has already happened.",
+      "codex": "Reads a non-disclosure or confidentiality agreement, flags risky or unusual clauses in plain language, and lists questions to raise before signing. Gives general information only, not legal advice. Use when a user wants to review an NDA or confidentiality agreement before signing, asks whether an NDA clause is risky, one-sided, too broad or unusual, or wants questions or requested changes to send the other party. Do not use for drafting a brand-new contract from scratch, for reviewing non-NDA contracts such as leases, employment agreements or sales agreements, or for interpreting a dispute or breach that has already happened."
+    },
+    "fallback": []
+  },
+  "seed:small-business-budgeting/req-1": {
+    "by_target": {
+      "claude": "Builds a monthly budget and cash-flow plan for a small business from the owner's own figures, including tax obligations and financing needs, and flags gaps and assumptions. Use when a small business owner asks for a monthly budget, wants to build or update a cash-flow forecast or cash-flow plan, or needs to plan for tax payments, payroll, or loan and financing needs within a monthly plan. Typical requests: \"help me budget my business month by month\", \"forecast my cash flow\", \"will I have enough cash for payroll and quarterly taxes\". Do not use for preparing or filing tax returns or giving tax advice, for personal or household budgeting, or for bookkeeping and accounting entries for past transactions.",
+      "codex": "Builds a monthly budget and cash-flow plan for a small business from the owner's own figures, including tax obligations and financing needs, and flags gaps and assumptions. Use when a small business owner asks for a monthly budget, wants to build or update a cash-flow forecast or cash-flow plan, or needs to plan for tax payments, payroll, or loan and financing needs within a monthly plan. Typical requests: \"help me budget my business month by month\", \"forecast my cash flow\", \"will I have enough cash for payroll and quarterly taxes\". Do not use for preparing or filing tax returns or giving tax advice, for personal or household budgeting, or for bookkeeping and accounting entries for past transactions."
+    },
+    "fallback": []
+  },
+  "seed:write-press-release/req-1": {
+    "by_target": {
+      "claude": "Writes concise, accurate press releases for product launches and company news, with the key facts up front and a clear media contact. Use when the user asks to write a press release or news release, announce a product launch, share company news such as funding, a partnership, a new hire or a milestone, or turn a fact sheet or briefing into a news-style release. Do not use for marketing copy, ads or social media posts, for long feature articles or blog posts, or for crisis statements and legal communications.",
+      "codex": "Writes concise, accurate press releases for product launches and company news, with the key facts up front and a clear media contact. Use when the user asks to write a press release or news release, announce a product launch, share company news such as funding, a partnership, a new hire or a milestone, or turn a fact sheet or briefing into a news-style release. Do not use for marketing copy, ads or social media posts, for long feature articles or blog posts, or for crisis statements and legal communications."
+    },
+    "fallback": []
+  }
+}
