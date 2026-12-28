@@ -249,6 +249,14 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
             <span>Ø¹Ø±Ø¶ Ø§Ù„Ù†ØªÙŠØ¬Ø©</span><ArrowRight size={16} />
           </Link>
         ) : null}
+        {status === "needs_input" && run?.questions.length ? (
+          <Link
+            className="job-primary-action job-result-link"
+            href={`/skills/requests/${encodeURIComponent(jobId)}/questions`}
+          >
+            <span>Ø§Ø³ØªÙƒÙ…Ø§Ù„ Ø§Ù„Ø£Ø³Ø¦Ù„Ø©</span><ArrowRight size={16} />
+          </Link>
+        ) : null}
         {isFailure ? (
           <section className="job-failure-card" aria-live="polite">
             <span className="job-failure-icon"><CircleAlert size={21} /></span>
