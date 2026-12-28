@@ -372,9 +372,11 @@ jobs:
           testdb="postgresql+psycopg://skillforge:skillforge_dev@postgres:5432/skillforge_test"
           ${DC} exec -T postgres psql -v ON_ERROR_STOP=1 -U skillforge -d skillforge -c "CREATE DATABASE skillforge_test"
           ${DC} run --rm --no-deps -e DATABASE_URL="${testdb}" migrate
+          # TESTS_NETWORK / TESTS_DB: where the tests run and which database they use (see the benchmark run).
+          TESTS_NETWORK=skillforge_default TESTS_DB="${testdb}"
           tests() {
-            docker run --rm --network skillforge_default --read-only --tmpfs /tmp \
-              -e DATABASE_URL="${testdb}" -e REDIS_URL=redis://redis:6379/1 \
+            docker run --rm --network "${TESTS_NETWORK}" --read-only --tmpfs /tmp \
+              -e DATABASE_URL="${TESTS_DB}" -e REDIS_URL=redis://redis:6379/1 \
               -e SKILLFORGE_PIPELINE=fake -e SKILLFORGE_LLM_BACKEND=fake -e ARTIFACTS_DIR=/tmp/artifacts \
               -v "$(realpath "${SKILLFORGE_BACKEND_SRC}")/tests:/app/backend/tests:ro" -w /app \
               skillforge-backend-tests:local python -m pytest -p no:cacheprovider -rs "$@"
@@ -384,7 +386,14 @@ jobs:
           tail -n 1 /tmp/ai-tests.log | grep -qE '^=+ 8 passed(, [0-9]+ warnings?)? in ' \
             || { echo "::error::expected exactly 8 passed, nothing skipped"; exit 1; }
           if [ -d ai/evaluation/harness ]; then
-            tests backend/tests/test_benchmark_worker.py
+            # Backend's tests/database_guard.py accepts a test database on localhost only (it skips the whole
+            # module otherwise, and pytest exits 5), so these run inside postgres's network namespace: there
+            # 127.0.0.1:5432 is postgres, and compose names such as redis still resolve (same embedded DNS).
+            TESTS_NETWORK="container:$(${DC} ps -q postgres)"
+            TESTS_DB="postgresql+psycopg://skillforge:skillforge_dev@127.0.0.1:5432/skillforge_test"
+            tests backend/tests/test_benchmark_worker.py | tee /tmp/benchmark-tests.log
+            tail -n 1 /tmp/benchmark-tests.log | grep -qE '^=+ [0-9]+ passed(, [0-9]+ warnings?)? in ' \
+              || { echo "::error::benchmark worker tests: expected passes only, nothing skipped"; exit 1; }
           else
             echo "::notice::no ai/evaluation/harness/ in this ai/ (AI-16 is on the AI branch): benchmark worker tests skipped; run with ai-ref: AI"
           fi
