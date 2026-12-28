@@ -23,15 +23,62 @@ the checks to run once it is deployed. **Nothing here has run yet:** no tag, no 
 ## Before you start
 
 1. **#159 (AI → main) and #162 (DevOps → main) are merged**, each with a merge commit, and CI on `main` is green.
-   #162 now also includes #163 (security group descriptions). The DevOps freeze ends when #162 lands.
-2. **Staging is applied and the host has been checked:** `terraform apply` succeeded after #163, and
-   [README step 7](../../devops/aws/README.md#7-check-the-host) passes. Before the first deploy,
-   `https://56-228-58-27.sslip.io` should answer 502 with a valid certificate.
-3. **Decide the source pins with Backend and Frontend.** `devops/release/sources.env` still pins Backend
-   `6401120` and Frontend `4259274`, which are the OPS-03 pins. The smoke checklist below needs a frontend whose UI
-   handles sign-up, design, compile and download against that backend. #94's re-pin to Backend `909d60a` is on hold
-   until someone confirms the Frontend login works. Pick commits that build and pass their department's CI. Neither
-   pinned Backend has the takedown ledger replay (#160), so a restore still stops at #161's API-image check.
+   #159 is in: merged 28 Dec 2026 as `e3b3083`. #162 is still open. Besides #163 (security group descriptions)
+   it now carries #169, #173, #176, #177, #178 and #179. The DevOps freeze ends when #162 lands.
+2. **The source pins are set, and need no change for rc.2.** Since #177, `devops/release/sources.env` pins
+   Backend **`ff14b2e`** (`ff14b2e6c79ad5001b790baf61d65ab07093fceb`, BE-14 #172, the Backend head on 27 Dec).
+   That replaces the OPS-03 pin `6401120`, which let anyone list every project and download every package without
+   a token. Frontend stays at **`4259274`** (`42592741beecb546f6393c5966d5c9218eb077f0`). `ff14b2e` contains
+   Backend #160 (`684651f`, the ledger replay foreign-key fix) and `backend.app.services.moderation_ledger`. That is
+   the module #161's API-image check imports, so the check no longer stops a restore. `ff14b2e` needs AI's
+   `screen_spec` (`ai/` from AI-06, on main since #96). With an older `ai/`, compile answers 503.
+3. **The #177 settings exist in AWS, before the first `deploy-staging`.** In CloudShell, on an up-to-date
+   checkout of `main` (after #162 lands, never from a branch). The steps are in
+   [README step 6](../../devops/aws/README.md#6-cloudshell-secrets-then-terraform):
+   ```bash
+   bash devops/aws/secrets.sh          # creates /skillforge/staging/env/SESSION_SECRET_KEY; keeps every existing secret
+   bash devops/aws/secrets.sh --list   # names and dates only: SESSION_SECRET_KEY is listed
+   cd devops/aws/terraform             # with the exports from README step 6
+   terraform plan -var-file=staging.tfvars -out=/tmp/skillforge.tfplan
+   #   review the plan BEFORE applying:
+   #   - staging already applied: it adds two String parameters, /skillforge/staging/env/APP_ENV ("production")
+   #     and /skillforge/staging/env/PUBLIC_BASE_URL ("https://56-228-58-27.sslip.io"), and changes nothing else
+   #   - first apply: 43 resources (README step 6), these two included
+   #   anything destroyed or replaced: stop and ask DevOps
+   terraform apply /tmp/skillforge.tfplan
+   ```
+   Without these, `deploy.sh` refuses the host before it changes anything (exit 1).
+   `production.env.example` now requires `APP_ENV`, `PUBLIC_BASE_URL` and `SESSION_SECRET_KEY`. Backend at
+   `APP_ENV=production` also refuses to start with an empty `SESSION_SECRET_KEY` or an http `PUBLIC_BASE_URL`.
+4. **The host has been checked:** [README step 7](../../devops/aws/README.md#7-check-the-host) passes. Before the
+   first deploy, `https://56-228-58-27.sslip.io` should answer 502 with a valid certificate.
+
+### Staging deploys are manual, by design (OPS-06)
+
+OPS-06 as written in [devops/go-live.md](../../devops/go-live.md) asks for a deploy on every merge to `main`. For
+staging that is **replaced, not postponed**. Staging is deployed only when someone runs **Actions → deploy-staging**
+from `main` with a release tag. No workflow deploys on merge, and this release adds none. The reasons:
+
+- **A merge to `main` is not a release.** `backend/` and `frontend/` aren't on main. What gets built comes from
+  `devops/release/sources.env`, which changes only in a changelog PR. A tag fixes the code and both pins. It is
+  annotated, immutable and created by an org owner, and `verify_tag.py` checks it before anything runs.
+- **A tag is tested before staging sees it.** The release workflow's `staging` job starts the whole stack on the
+  runner and runs `smoke.sh`. Then the release waits for the `production` approval (step 3 below). Deploying each
+  merge would skip both.
+- **One small host, no high availability.** It is one t3.small with 2 GiB. A deploy builds and pushes about 3.5 GB
+  of images and runs migrations, and the `pg_dump` taken before them sits on the same disk. A failed first deploy
+  ends in exit 3, and someone has to look in Session Manager. Every department merge would start one.
+- **Staging is public, and anyone can sign up.** What runs there should be something a person chose.
+
+What gates a staging deploy today:
+- The run has to come from `main`. AWS's OIDC trust and the `staging` environment's branch policy both require it.
+- The tag check has to pass.
+- The tag's own release run has passed the `production` approval.
+
+The **`staging` environment itself has no required reviewers** (checked 28 Dec 2026: only the `main` branch
+policy). So anyone with write access can start `deploy-staging` for a trusted tag. If a staging deploy should
+also need an approval, an admin adds required reviewers to the `staging` environment in the repository settings.
+This doc doesn't change that **(decide)**.
 
 ## How to cut and deploy it
 
@@ -39,9 +86,9 @@ the checks to run once it is deployed. **Nothing here has run yet:** no tag, no 
 # 1. Changelog PR into main, from an up-to-date main
 git fetch origin
 git switch -c release-v0.1.0-rc.2 origin/main
-python3 devops/release/changelog.py update v0.1.0-rc.2     # writes the section (about 118 PRs: no final release yet)
+python3 devops/release/changelog.py update v0.1.0-rc.2     # writes the section: every PR so far (128 once #162 lands)
 #    paste the "Highlights" block below under the section's heading; keep every generated ([#N](…)) line
-#    set RELEASE_BACKEND_REF / RELEASE_FRONTEND_REF in devops/release/sources.env (full 40-char SHAs)
+#    sources.env already pins Backend ff14b2e and Frontend 4259274 (#177): no change for rc.2
 bash devops/release/sources.sh                             # both pins print; it refuses short or missing SHAs
 python3 devops/release/changelog.py check v0.1.0-rc.2 --rev HEAD
 git commit -am "Release v0.1.0-rc.2: changelog and source pins"
@@ -63,7 +110,8 @@ gh run watch <run id>
 #    green: Actions → the run → Review deployments → production → Approve
 #    (publishes the GitHub pre-release; the deploy step is a no-op; deploy.yml stays off without PRODUCTION_SSH_HOST)
 
-# 4. Deploy to AWS staging, only after step 3's staging job is green (deploy-staging doesn't check it)
+# 4. Deploy to AWS staging, by hand, only after step 3's staging job is green (deploy-staging doesn't check it)
+#    and after "Before you start" item 3 (secrets.sh + terraform apply for #177's settings)
 gh workflow run deploy-staging.yml --ref main -f action=v0.1.0-rc.2
 gh run list --workflow deploy-staging.yml --limit 1
 gh run watch <run id>                                      # ends with "staging: v0.1.0-rc.2 done"
