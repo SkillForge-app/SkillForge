@@ -3,7 +3,7 @@
   "private": true,
   "description": "OPS-08: the pinned tool versions for Frontend PR previews (see README.md). Not an app.",
   "devDependencies": {
-    "@opennextjs/cloudflare": "1.20.20",
-    "wrangler": "4.171.0"
+    "@opennextjs/cloudflare": "1.21.0",
+    "wrangler": "4.173.1"
   }
 }
