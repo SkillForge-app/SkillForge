@@ -1,0 +1,2 @@
+{"allowlist": ["api.anthropic.com", "api.openai.com", "openrouter.ai"], "decision": "start", "listen": "0.0.0.0:3128", "ts": "2026-12-08T12:10:26Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "healthcheck.invalid", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:10:27Z"}

@@ -3,9 +3,11 @@
 #   docker compose --profile web up -d --build
 # web.Dockerfile.dockerignore (next to this file) decides what of frontend/ is sent to the build.
 #
-# NEXT_PUBLIC_API_BASE_URL is baked into the browser code at build time, so it is a build arg, and it
-# is the URL the browser uses (a host URL such as http://localhost:8000, not a compose service name).
-# Changing it means rebuilding the image.
+# The browser calls the API on its own origin, /api/*, and the Next.js server rewrites that to
+# API_INTERNAL_URL (Frontend's next.config.ts; devops/security.md, OPS-11). A standalone build fixes
+# its rewrites when it is built, so API_INTERNAL_URL is a build arg: a compose service name
+# (http://api:8000), since the server, not the browser, calls it. NEXT_PUBLIC_API_BASE_URL stays
+# empty (same origin; the CSP allows nothing else). Changing either means rebuilding the image.
 
 # Node 24.21.0 (frontend/.nvmrc), Debian slim, pinned by digest (multi-arch index) to an image at
 # least two weeks old. Keep it in step with frontend/.nvmrc.
@@ -20,8 +22,10 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 
 # ---------------------------------------------------------------- build
 FROM deps AS build
-ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
-ENV NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL} \
+ARG API_INTERNAL_URL=http://api:8000
+ARG NEXT_PUBLIC_API_BASE_URL=
+ENV API_INTERNAL_URL=${API_INTERNAL_URL} \
+    NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL} \
     NEXT_TELEMETRY_DISABLED=1
 COPY . .
 RUN npm run build && rm -rf apps/web/.next/cache

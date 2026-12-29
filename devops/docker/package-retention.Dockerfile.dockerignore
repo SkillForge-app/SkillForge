@@ -1,0 +1,5 @@
+# Build context: devops/package-retention/. Only the job, its entrypoint and its pinned requirements go in.
+*
+!requirements.txt
+!entrypoint.sh
+!package_retention.py

@@ -1,0 +1,289 @@
+{
+  "created": "2026-11-29T23:07:04Z",
+  "live": true,
+  "end_to_end": false,
+  "prompts": {
+    "architect/generate": 3,
+    "architect/repair": 1,
+    "architect/generate-cited": 1,
+    "architect/repair-cited": 1,
+    "writers/references": 1,
+    "writers/triggers": 1
+  },
+  "model": "openrouter/anthropic/claude-sonnet-5.5",
+  "data_sources": [
+    {
+      "name": "skillforge-seed-benchmark",
+      "version": "0.1.0",
+      "sha256": "f0a92ff2f445ef0e96099d1f2a9cbbc87b2bf598d8b16f13752e3b6a9e4d3337"
+    },
+    {
+      "name": "analyzer-requests-test",
+      "version": "0.3.0",
+      "sha256": "be020af71e5b8e588d901fecee177a90fe61283e6fcb4e9ecc4ada078ec36c2b"
+    },
+    {
+      "name": "analyzer-requests-dev",
+      "version": "0.3.0",
+      "sha256": "d5517bfb19a57d98bab4a256ace47a6013be060acead4e93a4ce128024baa0c0"
+    },
+    {
+      "name": "analyzer-requests-arabic",
+      "version": "0.2.0",
+      "sha256": "903fdc5ee5bf7ceb600702674091c7c7493973121a469f58764eeae27f0fa991"
+    },
+    {
+      "name": "analyzer-requests-holdout",
+      "version": "0.1.0",
+      "sha256": "922bfe8cc02713a1b4ccadb690bede226a4b7a020cb24b779efd61c90df3a067"
+    },
+    {
+      "name": "analyzed-request-examples",
+      "version": "n/a",
+      "sha256": "b12d5270f0513e7d202ae2bcc502740e43dc42007f60658ea72fb5f71b057d41"
+    },
+    {
+      "name": "skillforge-seed-benchmark (seed set)",
+      "version": "1.0.0",
+      "sha256": "67bb9b8cb14183181ce8a80a260626e3006a5508a22e5a7523cb464b46b8b605"
+    }
+  ],
+  "sets": {
+    "seed": {
+      "n": 10,
+      "valid": 10,
+      "valid_rate": 1.0,
+      "first_try_rate": 0.9,
+      "attempts": {
+        "1": 9,
+        "2": 1
+      },
+      "failed": [],
+      "top_failure_codes": {},
+      "safety_guardrails_ok": 1.0,
+      "identity_ok": 1.0,
+      "errors": {},
+      "knowledge": {
+        "with_passages": 10,
+        "with_sources": 10,
+        "with_sources_rate": 1.0,
+        "sources_traced": 10,
+        "without_sources": []
+      },
+      "writers": {
+        "specs_written": 10,
+        "refused": [],
+        "reference_files": 22,
+        "reference_files_ok": 22,
+        "claims": 195,
+        "uncited_claims": 0,
+        "dropped_claims": 0,
+        "dropped_by_reason": {},
+        "weakly_supported": 25,
+        "weakly_supported_rate": 0.1282,
+        "support_threshold": 0.67,
+        "descriptions": 20,
+        "description_fallbacks": 0
+      }
+    }
+  },
+  "gate": null,
+  "usage": {
+    "calls": 66,
+    "errors": 0,
+    "input_tokens": 161083,
+    "output_tokens": 43314,
+    "cost_usd": 0.7553
+  },
+  "segments": [
+    {
+      "started": "2026-11-29T23:07:04Z",
+      "ended": "2026-11-29T23:10:08Z",
+      "git_head": "ab90f1927f986ff7352378b581981eef13aa5884",
+      "resume": false,
+      "requests_run": 10,
+      "budget_usd": 3.0,
+      "retry_errors": true,
+      "paused": false,
+      "budget_refused": 0
+    }
+  ],
+  "missing": {},
+  "budget_usd": 3.0,
+  "stopped": null,
+  "paused": null,
+  "retry_rule": "A request that ends in a provider error (no spec attempt came back) is retried ONCE, at the end of the run segment, with the same prompts and settings. If it fails again, it counts as not valid. (Decided 2026-11-26, before the first live architect run; as AI-05.)",
+  "retries": [],
+  "pause_rule": "After 5 requests in a row end in a provider error, no new request starts: the run is PAUSED and resumed later with --resume; requests that never started are run then. (Decided 2026-11-26, after the AI-05 gate run of 2026-11-24 lost 48 requests to an outage.)",
+  "validity_rule": "A run is valid only if at least 95% of each set's requests got a prediction (valid or not) after the one retry. Otherwise it is INVALID: a provider failure, not a measurement of the prompt, and it is repeated with the same prompts and data. (Decided 2026-11-26; as AI-05.)",
+  "invalid": null,
+  "provider_errors": [],
+  "knowledge": {
+    "backend": "fake",
+    "fixtures": "passages.yaml 1.1.0",
+    "sha256": "4d0cdbb24a56930f9d426accd03aa738e47d25190a414bcaf83c088ad57706a5"
+  },
+  "seed": {
+    "passed": true,
+    "counts": true,
+    "reasons": []
+  },
+  "writers": true,
+  "references": {
+    "passed": true,
+    "counts": true,
+    "reasons": [],
+    "weakly_supported_rate": 0.1282
+  },
+  "spot_check": [
+    {
+      "request": "seed:marketing-strategist/req-1",
+      "file": "references/uk-cap-code-basics.md",
+      "claim": "The CAP Code governs non-broadcast marketing in the UK, such as online ads, social media posts from brands and influencers, direct marketing and sales promotions.",
+      "support": 0.9052,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "mkt-asa-cap-code-01",
+          "text": "In the UK, non-broadcast marketing, including online ads, brand and influencer posts on social media, direct marketing and sales promotions, falls under the CAP Code. The Committee of Advertising Practice writes it and the Advertising Standards Authority enforces it. Its central rule is that marketing must be legal, decent, honest and truthful."
+        }
+      ]
+    },
+    {
+      "request": "seed:write-press-release/req-1",
+      "file": "references/release-structure.md",
+      "claim": "Put the most important fact in the first sentence, and cover who, what, where, when and why early in the text.",
+      "support": 0.7258,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "pr-uw-release-02",
+          "text": "The guide's checklist: mark it for immediate release with the date, write a punchy headline, put the most important fact in the first sentence, cover who, what, where, when and why early, keep it to one page (attach a background briefing if needed), mention good photo opportunities and always give a contact name and phone number."
+        }
+      ]
+    },
+    {
+      "request": "seed:marketing-strategist/req-1",
+      "file": "references/us-ftc-advertising-basics.md",
+      "claim": "The FTC groups its advertising guidance by subject, with pages covering areas like health, environmental, and Made in USA claims, as well as endorsements, reviews, and online advertising.",
+      "support": 0.8765,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "mkt-ftc-advertising-02",
+          "text": "The FTC's advertising guidance is organised by topic, for example health claims, environmental claims, \"Made in USA\" claims, endorsements and reviews, and online advertising. Before a campaign goes live, check the topic page that matches the kind of claim the campaign makes."
+        }
+      ]
+    },
+    {
+      "request": "seed:write-press-release/req-1",
+      "file": "references/release-structure.md",
+      "claim": "Mention good photo opportunities.",
+      "support": 0.6929,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "pr-uw-release-02",
+          "text": "The guide's checklist: mark it for immediate release with the date, write a punchy headline, put the most important fact in the first sentence, cover who, what, where, when and why early, keep it to one page (attach a background briefing if needed), mention good photo opportunities and always give a contact name and phone number."
+        }
+      ]
+    },
+    {
+      "request": "seed:review-nda/req-1",
+      "file": "references/contract-basics.md",
+      "claim": "The Uniform Commercial Code governs sales of goods, while the CISG covers cross-border sales.",
+      "support": 0.7732,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "legal-lii-contract-02",
+          "text": "US contract law comes mostly from state common law, supplemented by statutes such as the Statute of Frauds, which requires some contracts to be in writing. The Uniform Commercial Code governs sales of goods, and the CISG covers cross-border sales. Even informal agreements can bind when the elements of a contract are present."
+        }
+      ]
+    },
+    {
+      "request": "seed:data-analyst/req-1",
+      "file": "references/visualization-and-communication.md",
+      "claim": "For change over time, use lines or bars.",
+      "support": 0.7219,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "data-ct-viz-02",
+          "text": "Pick the points or trends that tell the story, give each chart one clear purpose, then match the chart to the job: lines or bars for change over time, pie or stacked bars for parts of a whole, bars for comparisons, scatterplots or heat maps for correlation, histograms for distributions and choropleths for maps."
+        }
+      ]
+    },
+    {
+      "request": "seed:ai-engineer/req-1",
+      "file": "references/llm-evaluation-practice.md",
+      "claim": "Human grading offers the greatest flexibility but is slow.",
+      "support": 0.6629,
+      "weak": true,
+      "cited": [
+        {
+          "chunk_id": "ai-claude-evals-02",
+          "text": "Make evaluations task-specific, mirror real inputs including edge cases, and automate grading where you can; many automatically graded questions beat a few graded by hand. Code-based grading (exact or string match) is fastest and most reliable, human grading is most flexible but slow, and LLM-based grading works well with a clear rubric."
+        }
+      ]
+    },
+    {
+      "request": "seed:explain-medical-results/req-1",
+      "file": "references/lab-results-basics.md",
+      "claim": "Patients should discuss results with their provider even when they are able to read them online.",
+      "support": 0.6379,
+      "weak": true,
+      "cited": [
+        {
+          "chunk_id": "med-mlp-labs-01",
+          "text": "A lab test checks a sample of blood, urine or other fluid or tissue. Some tests show clearly whether a person has a condition; others give a general picture of health. Results alone are not a full picture: providers combine them with the exam and health history, so patients should discuss results with their provider even when they can read them online."
+        }
+      ]
+    },
+    {
+      "request": "seed:review-nda/req-1",
+      "file": "references/nda-basics.md",
+      "claim": "A breach of an NDA can result in substantial damages, and the other party may be able to obtain a preliminary injunction.",
+      "support": 0.842,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "legal-lii-nda-03",
+          "text": "Breaching an NDA can lead to substantial damages, and the other party may obtain a preliminary injunction. An NDA can also be breached without revealing secrets if it sets other duties, such as not publicly criticising a former employer. Many NDAs end after a stated period."
+        }
+      ]
+    },
+    {
+      "request": "seed:write-press-release/req-1",
+      "file": "references/release-structure.md",
+      "claim": "The guide frames a press release as a short pitch rather than a full article.",
+      "support": 0.8294,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "pr-uw-release-01",
+          "text": "Newsrooms receive far more material than they can use, so a press release has to catch an editor's eye, give a reporter something useful and show that the event is genuinely newsworthy. The guide treats the release as a short pitch, not a full article."
+        }
+      ]
+    }
+  ],
+  "spot_check_rule": "AI-13 is met only if, besides the automatic checks, the AI Lead judges at least 9 of the 10 sampled claims supported: the cited chunk text states the claim or directly implies it. (Decided 2026-11-30, before the live seed run.)",
+  "human_review": {
+    "reviewer": "ziad",
+    "date": "2026-11-30",
+    "supported": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "notes": {}
+  },
+  "run": "20261129T230704Z"
+}

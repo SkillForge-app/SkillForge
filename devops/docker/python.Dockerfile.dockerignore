@@ -1,0 +1,37 @@
+# What of the repo is sent to the Python image build (python.Dockerfile, context: the repo root).
+# BuildKit uses this file instead of any .dockerignore, so DevOps owns it. An allow-list: nothing
+# goes in unless listed, so no .env, venv, model cache or other department's files can be baked in.
+# backend/ is not in this context: it comes in as the named context `backend` (see python.Dockerfile).
+*
+
+# AI's code and everything it reads through its own folder: prompts, the canned examples of the
+# fake LLM mode, evaluation/ (benchmark jobs import it and read its releases), ops/ (metrics.yaml),
+# the fixtures its fake backends read, and the locked dependencies.
+!ai/core/
+!ai/evaluation/
+!ai/prompts/
+!ai/examples/
+!ai/ops/
+!ai/tests/fixtures/
+!ai/pyproject.toml
+!ai/uv.lock
+
+# DevOps's files in the image: the model check, the health check, the entrypoint that reads the key
+# from its secret file, and the pinned build backend for the ai/ package.
+!devops/docker/worker_check.py
+!devops/docker/worker_health.py
+!devops/docker/worker-entrypoint.sh
+!devops/docker/ai-build-requirements.txt
+
+# Never, even inside the folders above. The evaluation runs/ folders hold raw per-call outputs of
+# live runs, kept local by ai/.gitignore.
+ai/evaluation/*/runs/
+**/.env*
+**/*.egg-info
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.DS_Store
+**/Thumbs.db

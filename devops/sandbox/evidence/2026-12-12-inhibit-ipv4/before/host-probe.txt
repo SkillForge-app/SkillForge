@@ -1,0 +1,22 @@
+== 2026-12-12T01:26Z, branch OPS-14-inhibit-ipv4 at 2ff6b22 (= origin/DevOps), compose.sandbox.yaml unchanged
+docker 29.9.3 (linux, kernel 6.18.58.1-microsoft-standard-WSL2), Docker Desktop on Windows 11
+== docker network inspect skillforge-sandbox_sandbox
+Internal=true Options={"com.docker.network.enable_ipv4":"true","com.docker.network.enable_ipv6":"false"} IPAM=[{"Subnet":"172.22.0.0/16","Gateway":"172.22.0.1"}]
+== inside the sandbox container
+uid=10001(sandbox) gid=10001(sandbox) groups=10001(sandbox)
+Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT                                                       
+eth0	000016AC	00000000	0001	0	0	0	0000FFFF	0	0	0                                                                               
+probing 172.22.0.1 (the sandbox network's gateway: the host's address on that bridge) from inside the box
+  172.22.0.1:22    refused (RST: the host answered, so it is reachable)
+  172.22.0.1:80    refused (RST: the host answered, so it is reachable)
+  172.22.0.1:443   refused (RST: the host answered, so it is reachable)
+  172.22.0.1:2375  refused (RST: the host answered, so it is reachable)
+  172.22.0.1:3128  refused (RST: the host answered, so it is reachable)
+  172.22.0.1:5432  refused (RST: the host answered, so it is reachable)
+  172.22.0.1:6379  refused (RST: the host answered, so it is reachable)
+  172.22.0.1:8000  timeout (not reached)
+  172.22.0.1:8333  refused (RST: the host answered, so it is reachable)
+  172.22.0.1:9000  refused (RST: the host answered, so it is reachable)
+== a stand-in host service: python http.server in the host's network namespace (docker run --network host), bound to 0.0.0.0:18555
+== from inside the sandbox container: GET http://172.22.0.1:18555/ with no proxy
+  HTTP 200 - a service on the host, listening on 0.0.0.0:18555

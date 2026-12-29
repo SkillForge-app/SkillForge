@@ -1,0 +1,35 @@
+# Tests the deploy script (OPS-07, devops/deploy/README.md) when it or its workflows change: SkillForge's compose
+# files render with the production overlay, then devops/deploy/test-deploy.sh deploys and rolls back a throwaway
+# compose project on the runner (no SkillForge image is built, no secret is used). On Linux it also covers pulling
+# the images from a registry, which Docker Desktop can't run locally.
+name: deploy-test
+
+on:
+  pull_request:
+    branches: [main, DevOps]
+    paths:
+      - compose.yaml
+      - devops/deploy/**
+      - devops/monitoring/compose.monitoring.yaml
+      - .github/workflows/deploy.yml
+      - .github/workflows/deploy-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy-test:
+    name: deploy-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy and roll back a throwaway compose project
+        run: bash devops/deploy/test-deploy.sh

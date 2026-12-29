@@ -1,0 +1,23 @@
+{"allowlist": ["api.anthropic.com", "api.openai.com", "openrouter.ai"], "decision": "start", "listen": "0.0.0.0:3128", "ts": "2026-12-08T12:08:29Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "healthcheck.invalid", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:08:30Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "openrouter.ai", "port": 443, "ts": "2026-12-08T12:08:59Z"}
+{"bytes_down": 21192, "bytes_up": 755, "client": "172.22.0.3", "decision": "closed", "host": "openrouter.ai", "port": 443, "seconds": 1.398, "ts": "2026-12-08T12:09:00Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "api.anthropic.com", "port": 443, "ts": "2026-12-08T12:09:00Z"}
+{"bytes_down": 4003, "bytes_up": 755, "client": "172.22.0.3", "decision": "closed", "host": "api.anthropic.com", "port": 443, "seconds": 0.386, "ts": "2026-12-08T12:09:00Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "api.openai.com", "port": 443, "ts": "2026-12-08T12:09:01Z"}
+{"bytes_down": 4681, "bytes_up": 752, "client": "172.22.0.3", "decision": "closed", "host": "api.openai.com", "port": 443, "seconds": 0.529, "ts": "2026-12-08T12:09:01Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "example.com", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:09:01Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "pypi.org", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:09:01Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "github.com", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:09:01Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "registry.npmjs.org", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:09:02Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "www.anthropic.com", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:09:02Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "chatgpt.com", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:09:02Z"}
+{"client": "172.22.0.3", "decision": "deny", "reason": "method GET (only CONNECT)", "ts": "2026-12-08T12:09:02Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "api.anthropic.com", "port": 80, "reason": "port not allowed", "ts": "2026-12-08T12:09:02Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "openrouter.ai", "port": 22, "reason": "port not allowed", "ts": "2026-12-08T12:09:02Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "1.1.1.1", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:09:02Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "169.254.169.254", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:09:02Z"}
+{"client": "172.22.0.3", "decision": "deny", "host": "openrouter.ai.example.com", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:09:02Z"}
+{"client": "172.22.0.3", "decision": "allow", "host": "openrouter.ai", "port": 443, "ts": "2026-12-08T12:09:19Z"}
+{"bytes_down": 4661, "bytes_up": 1074, "client": "172.22.0.3", "decision": "closed", "host": "openrouter.ai", "port": 443, "seconds": 0.64, "ts": "2026-12-08T12:09:20Z"}
+{"client": "127.0.0.1", "decision": "deny", "host": "healthcheck.invalid", "port": 443, "reason": "host not allowed", "ts": "2026-12-08T12:09:34Z"}

@@ -1,0 +1,4 @@
+# devops/sandbox/sandbox.sh's local files: the ai/ export, the key files of a run, and run outputs.
+/.build/
+/.secrets/
+/out/

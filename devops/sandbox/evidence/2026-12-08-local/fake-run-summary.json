@@ -1,0 +1,171 @@
+{
+  "mode": "fake (SKILLFORGE_LLM_BACKEND=fake, no --live): smoke check, not AI-16 evidence",
+  "dataset": "skillforge-seed-benchmark",
+  "dataset_version": "1.0.0",
+  "dataset_sha256": "67bb9b8cb14183181ce8a80a260626e3006a5508a22e5a7523cb464b46b8b605",
+  "release": "/app/ai/evaluation/benchmarks/seed/releases/1.0.0",
+  "skills": {
+    "ai-engineer": {
+      "exit_code": 0,
+      "status": "completed",
+      "live": false,
+      "prompts": "8/8",
+      "fake_calls": 32,
+      "usage_calls": 32,
+      "cost_usd": 0.0,
+      "dataset_sha256_matches": true,
+      "files": [
+        "predictions.jsonl",
+        "report.json",
+        "report.md"
+      ],
+      "ok": true
+    },
+    "code-reviewer": {
+      "exit_code": 0,
+      "status": "completed",
+      "live": false,
+      "prompts": "8/8",
+      "fake_calls": 32,
+      "usage_calls": 32,
+      "cost_usd": 0.0,
+      "dataset_sha256_matches": true,
+      "files": [
+        "predictions.jsonl",
+        "report.json",
+        "report.md"
+      ],
+      "ok": true
+    },
+    "data-analyst": {
+      "exit_code": 0,
+      "status": "completed",
+      "live": false,
+      "prompts": "8/8",
+      "fake_calls": 32,
+      "usage_calls": 32,
+      "cost_usd": 0.0,
+      "dataset_sha256_matches": true,
+      "files": [
+        "predictions.jsonl",
+        "report.json",
+        "report.md"
+      ],
+      "ok": true
+    },
+    "explain-medical-results": {
+      "exit_code": 0,
+      "status": "completed",
+      "live": false,
+      "prompts": "8/8",
+      "fake_calls": 32,
+      "usage_calls": 32,
+      "cost_usd": 0.0,
+      "dataset_sha256_matches": true,
+      "files": [
+        "predictions.jsonl",
+        "report.json",
+        "report.md"
+      ],
+      "ok": true
+    },
+    "hr-recruiter": {
+      "exit_code": 0,
+      "status": "completed",
+      "live": false,
+      "prompts": "8/8",
+      "fake_calls": 32,
+      "usage_calls": 32,
+      "cost_usd": 0.0,
+      "dataset_sha256_matches": true,
+      "files": [
+        "predictions.jsonl",
+        "report.json",
+        "report.md"
+      ],
+      "ok": true
+    },
+    "incident-postmortem": {
+      "exit_code": 0,
+      "status": "completed",
+      "live": false,
+      "prompts": "8/8",
+      "fake_calls": 32,
+      "usage_calls": 32,
+      "cost_usd": 0.0,
+      "dataset_sha256_matches": true,
+      "files": [
+        "predictions.jsonl",
+        "report.json",
+        "report.md"
+      ],
+      "ok": true
+    },
+    "marketing-strategist": {
+      "exit_code": 0,
+      "status": "completed",
+      "live": false,
+      "prompts": "8/8",
+      "fake_calls": 32,
+      "usage_calls": 32,
+      "cost_usd": 0.0,
+      "dataset_sha256_matches": true,
+      "files": [
+        "predictions.jsonl",
+        "report.json",
+        "report.md"
+      ],
+      "ok": true
+    },
+    "review-nda": {
+      "exit_code": 0,
+      "status": "completed",
+      "live": false,
+      "prompts": "8/8",
+      "fake_calls": 32,
+      "usage_calls": 32,
+      "cost_usd": 0.0,
+      "dataset_sha256_matches": true,
+      "files": [
+        "predictions.jsonl",
+        "report.json",
+        "report.md"
+      ],
+      "ok": true
+    },
+    "small-business-budgeting": {
+      "exit_code": 0,
+      "status": "completed",
+      "live": false,
+      "prompts": "8/8",
+      "fake_calls": 32,
+      "usage_calls": 32,
+      "cost_usd": 0.0,
+      "dataset_sha256_matches": true,
+      "files": [
+        "predictions.jsonl",
+        "report.json",
+        "report.md"
+      ],
+      "ok": true
+    },
+    "write-press-release": {
+      "exit_code": 0,
+      "status": "completed",
+      "live": false,
+      "prompts": "8/8",
+      "fake_calls": 32,
+      "usage_calls": 32,
+      "cost_usd": 0.0,
+      "dataset_sha256_matches": true,
+      "files": [
+        "predictions.jsonl",
+        "report.json",
+        "report.md"
+      ],
+      "ok": true
+    }
+  },
+  "passed": true,
+  "failed": []
+}

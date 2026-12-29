@@ -1,0 +1,5 @@
+{"check": "SKILLFORGE_DENY_LIST is set, on the deny-list volume", "detail": "/var/lib/skillforge/deny/deny-list.txt", "group": "deny-list", "ok": true}
+{"check": "DE's UrlDenyList opens it, every line a sha256 (AI's normalise_url as the key)", "detail": "0 removed URL(s)", "group": "deny-list", "ok": true}
+{"check": "/var/lib/skillforge/deny is read-only (only remove-url writes it)", "detail": "EROFS", "group": "deny-list", "ok": true}
+{"check": "the deny-list file cannot be appended to", "detail": "EROFS", "group": "deny-list", "ok": true}
+{"summary": true, "mode": "deny", "checks": 4, "failed": 0, "seconds": 0.6}

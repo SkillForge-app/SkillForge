@@ -1,0 +1,23 @@
+s3tool: note: PutObject WITHOUT If-None-Match onto an existing key: 200, current now {"v":2}
+s3tool: ok   If-None-Match: * on a new key: 200
+s3tool: ok   If-None-Match: * on the same key again: 412 PreconditionFailed
+s3tool: ok   the first body is still the one stored
+s3tool: ok   ledger key: DeleteObject refused (AccessDenied)
+s3tool: ok   ledger key: DeleteObjects (batch) refused for the key
+s3tool: ok   admin key: DeleteObject refused too (the bucket policy)
+s3tool: ok   the object survived every delete
+s3tool: ok   ledger key: PutObject in another bucket refused
+s3tool: ok   ledger key: ListObjects refused
+s3tool: ok   race: 16 writers x 50 rounds, exactly one 200 per key and its body stored (outcomes {"200":50,"412 PreconditionFailed":750})
+s3tool: ok   versioning is Enabled on the ledger
+s3tool: ok   the overwrite added a version: 2 versions, the newest current
+s3tool: ok   the original body is still there, as the prior version (get with its VersionId)
+s3tool: ok   ledger key: deleting the prior version refused
+s3tool: ok   admin key: deleting the prior version refused too
+s3tool: ok   admin key: DeleteObjects (batch) of the version refused
+s3tool: ok   a delete without a version (a delete marker) refused
+s3tool: ok   still 2 versions and no delete marker
+s3tool: ok   ledger key: ListObjectVersions refused
+s3tool: ok   ledger key: suspending versioning refused
+s3tool: ok   race keys: one version each (50 versions, 50 keys)
+s3tool: ledger-check ok

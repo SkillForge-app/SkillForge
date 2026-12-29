@@ -1,0 +1,3 @@
+# The job's credentials (package-retention.sh secrets) and test-stack.sh's output.
+.secrets/
+out/

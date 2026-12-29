@@ -1,0 +1,20 @@
+{"event": "scraping.schedule", "job": "retention", "mode": "dry-run", "next_run": "2026-12-12T22:01:00+00:00", "ts": "2026-12-12T21:59:07+00:00", "what": "waiting"}
+{"command": "-m skillforge_data.daily --retention", "event": "scraping.schedule", "job": "retention", "mode": "dry-run", "ts": "2026-12-12T22:01:00+00:00", "what": "run"}
+2026-12-12 22:01:00,560 INFO skillforge.data.daily DRY RUN: nothing is deleted. The database changes below are rolled back at the end and the object store is only read, so lines of the jobs such as 'cleared the key' did not happen.
+2026-12-12 22:01:01,237 INFO skillforge_data.storage retention job: RetentionReport(documents_deleted=0, crawl_runs_deleted=0, objects_deleted=0, errors=[])
+2026-12-12 22:01:01,252 INFO skillforge.data.daily {"crawl_runs_deleted": 0, "documents_deleted": 0, "error_count": 0, "errors": [], "event": "daily.step", "mode": "dry-run", "objects_deleted": 0, "ok": true, "orphans_deleted": 0, "raw_expired": 0, "rows_cleared": 0, "seconds": 0.658, "started_at": "2026-12-12T22:01:00.594036+00:00", "step": "retention"}
+{"event": "scraping.schedule", "exit_code": 0, "job": "retention", "mode": "dry-run", "seconds": 1.373, "ts": "2026-12-12T22:01:01+00:00", "what": "done"}
+{"event": "scraping.schedule", "job": "checks", "mode": "read-only", "next_run": "2026-12-12T22:02:00+00:00", "ts": "2026-12-12T22:01:01+00:00", "what": "waiting"}
+{"command": "-m skillforge_data.daily --checks", "event": "scraping.schedule", "job": "checks", "mode": "read-only", "ts": "2026-12-12T22:02:00+00:00", "what": "run"}
+2026-12-12 22:02:01,944 INFO skillforge.data.monitoring {"alerts": 0, "check": "failed_runs", "event": "monitoring.check"}
+2026-12-12 22:02:01,950 INFO skillforge.data.monitoring {"alerts": 0, "check": "empty_runs", "event": "monitoring.check"}
+2026-12-12 22:02:01,953 INFO skillforge.data.monitoring {"alerts": 0, "check": "stuck_runs", "event": "monitoring.check"}
+2026-12-12 22:02:01,957 INFO skillforge.data.monitoring {"alerts": 1, "check": "no_recent_success", "event": "monitoring.check"}
+2026-12-12 22:02:01,961 INFO skillforge.data.monitoring {"alerts": 0, "check": "volume_drop", "event": "monitoring.check"}
+2026-12-12 22:02:01,975 INFO skillforge.data.monitoring {"alerts": 0, "check": "unprocessed_documents", "event": "monitoring.check"}
+2026-12-12 22:02:01,977 INFO skillforge.data.monitoring {"alerts": 0, "check": "no_new_data", "event": "monitoring.check"}
+2026-12-12 22:02:01,977 ERROR skillforge.data.monitoring {"check": "no_recent_success", "details": {"days": 3, "last_success": null}, "event": "monitoring.alert", "key": "no_recent_success", "message": "no successful crawl run in 3 days: there has never been one", "raised_at": "2026-12-12T22:02:01.869448+00:00", "severity": "critical"}
+2026-12-12 22:02:01,977 INFO skillforge.data.monitoring {"alerts": 1, "checks": 7, "critical": 1, "event": "monitoring.run", "notify_errors": 0}
+2026-12-12 22:02:01,978 INFO skillforge.data.daily {"alerts": 1, "checks_run": 7, "crashed_checks": 0, "critical": 1, "error_count": 0, "errors": [], "event": "daily.step", "notify_errors": 0, "ok": true, "seconds": 0.109, "started_at": "2026-12-12T22:02:01.869468+00:00", "step": "checks"}
+{"event": "scraping.schedule", "exit_code": 0, "job": "checks", "mode": "read-only", "seconds": 2.115, "ts": "2026-12-12T22:02:02+00:00", "what": "done"}
+{"event": "scraping.schedule", "job": "retention", "mode": "dry-run", "next_run": "2026-12-13T22:01:00+00:00", "ts": "2026-12-12T22:02:02+00:00", "what": "waiting"}

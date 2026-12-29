@@ -1,0 +1,7 @@
+# Layered after compose.isolated.yaml for a restore TARGET (OPS-12, devops/backup/restore.sh and drill.sh):
+# postgres without the first-start init (no data/db/ SQL, no pgvector yet), so the database is empty and the
+# restore brings everything, the extension included. Only the project's own volume is mounted.
+services:
+  postgres:
+    volumes: !override
+      - pgdata:/var/lib/postgresql

@@ -1,0 +1,9 @@
+{
+  "name": "skillforge-frontend-preview-tools",
+  "private": true,
+  "description": "OPS-08: the pinned tool versions for Frontend PR previews (see README.md). Not an app.",
+  "devDependencies": {
+    "@opennextjs/cloudflare": "1.20.20",
+    "wrangler": "4.171.0"
+  }
+}

@@ -1,0 +1,98 @@
+# Worker autoscaling (OPS-20, devops/autoscale/README.md). Not a required check.
+# - checks: the overlay is valid, only the autoscaler has the Docker socket, the policy unit tests, the alert rules
+#           and their promtool tests.
+# - prove:  the done-when on a GitHub runner: the whole stack in fake LLM mode (no key exists in CI) with the
+#           autoscaler, then the load test (a burst of design and compile runs, then quiet). Fails unless the p95
+#           queue wait of both queues is under the 30 s target. The evidence (summary, every job's wait, samples,
+#           graph, decision log) is uploaded as an artifact and summarised on the run page.
+# backend/ comes from this checkout when it has it, else from the commit releases pin
+# (devops/release/sources.env), through devops/compose/ci-sources.sh.
+name: autoscale
+
+on:
+  pull_request:
+    branches: [DevOps]
+    paths:
+      - devops/autoscale/**
+      - devops/docker/autoscale.Dockerfile
+      - devops/docker/autoscale.Dockerfile.dockerignore
+      - devops/monitoring/rules/autoscale.yaml
+      - devops/monitoring/prometheus.yml
+      - compose.yaml
+      - .github/workflows/autoscale.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autoscale-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OPENROUTER_API_KEY: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the autoscaler image
+        run: docker compose -f compose.yaml -f devops/autoscale/compose.autoscale.yaml --env-file .env.example build autoscaler
+      - name: Checks (overlay, socket, unit tests, alert rules)
+        run: bash devops/autoscale/checks.sh
+
+  prove:
+    name: prove (fake LLM mode)
+    runs-on: ubuntu-24.04
+    # Measured locally: about 5 minutes to build and start, 9 for the load test and the scale-down.
+    timeout-minutes: 40
+    env:
+      # Set and empty: the worker's compose secret needs the variable to exist (no key in CI).
+      OPENROUTER_API_KEY: ""
+      COMPOSE_PROJECT_NAME: ops20ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: backend/ (this checkout or the pinned commit)
+        run: bash devops/compose/ci-sources.sh
+      - name: Use the example settings
+        run: cp .env.example .env
+      - name: Build and start the stack with the autoscaler and Prometheus
+        run: bash devops/autoscale/autoscale.sh up
+      - name: Load test (the done-when)
+        run: RUN_NAME=ci bash devops/autoscale/autoscale.sh prove
+      - name: Summary
+        if: always()
+        run: |
+          out=devops/autoscale/evidence/ci
+          {
+            echo "## Worker autoscaling: load test"
+            echo '```json'
+            cat "$out/summary.json" 2> /dev/null || echo "(no summary)"
+            echo '```'
+            echo '### Scale events'
+            echo '```'
+            grep -E '"event": "(scaled|scale_error|config_check)"' "$out/autoscaler.log" 2> /dev/null || echo "(no log)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: autoscale-evidence
+          path: devops/autoscale/evidence/ci/
+          if-no-files-found: warn
+      - name: Logs on failure
+        if: failure()
+        run: |
+          bash devops/autoscale/autoscale.sh status || true
+          docker compose -f compose.yaml -f devops/autoscale/compose.autoscale.yaml \
+            --profile api --profile worker --profile autoscale logs --tail 100 worker compile-worker autoscaler || true
+      - name: Clean up
+        if: always()
+        run: bash devops/autoscale/autoscale.sh down

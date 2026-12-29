@@ -1,0 +1,124 @@
+# promtool test rules for devops/monitoring/rules/autoscale.yaml (OPS-20). Run by devops/autoscale/checks.sh:
+#   promtool test rules devops/autoscale/tests/alerts_test.yaml
+rule_files:
+  - ../../monitoring/rules/autoscale.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # 10 jobs a minute, 1 of them over 30 s: 10% over target. Fires 5 minutes after it first holds.
+  - interval: 1m
+    input_series:
+      - series: 'skillforge_queue_wait_seconds_bucket{queue="skills",le="30.0"}'
+        values: '0+9x20'
+      - series: 'skillforge_queue_wait_seconds_count{queue="skills"}'
+        values: '0+10x20'
+      - series: 'skillforge_queue_oldest_job_age_seconds{queue="skills"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: OpsQueueWaitHigh
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OpsQueueWaitHigh
+        exp_alerts:
+          - exp_labels: {queue: skills, severity: ticket, team: ops}
+            exp_annotations:
+              summary: "Queue wait in skills is over its 30 s target (p95) for 5 minutes"
+              threshold: "30"
+              runbook_url: devops/runbooks/alerts/opsqueuewaithigh.md
+
+  # 50 jobs a minute, 2% over target: p95 is under 30 s. No alert.
+  - interval: 1m
+    input_series:
+      - series: 'skillforge_queue_wait_seconds_bucket{queue="compile",le="30.0"}'
+        values: '0+49x20'
+      - series: 'skillforge_queue_wait_seconds_count{queue="compile"}'
+        values: '0+50x20'
+      - series: 'skillforge_queue_oldest_job_age_seconds{queue="compile"}'
+        values: '5x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OpsQueueWaitHigh
+        exp_alerts: []
+
+  # A quiet queue: 3 jobs in 10 minutes, all slow. Too few for a p95: no alert.
+  - interval: 1m
+    input_series:
+      - series: 'skillforge_queue_wait_seconds_bucket{queue="skills",le="30.0"}'
+        values: '0x20'
+      - series: 'skillforge_queue_wait_seconds_count{queue="skills"}'
+        values: '0 0 1 1 1 2 2 2 3 3 3 3 3 3 3 3 3 3 3 3'
+      - series: 'skillforge_queue_oldest_job_age_seconds{queue="skills"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OpsQueueWaitHigh
+        exp_alerts: []
+
+  # Stuck: no job starts (no waits recorded) while the oldest one waits longer and longer. Fires.
+  - interval: 1m
+    input_series:
+      - series: 'skillforge_queue_oldest_job_age_seconds{queue="skills"}'
+        values: '0 60+60x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OpsQueueWaitHigh
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OpsQueueWaitHigh
+        exp_alerts:
+          - exp_labels: {queue: skills, severity: ticket, team: ops}
+            exp_annotations:
+              summary: "Queue wait in skills is over its 30 s target (p95) for 5 minutes"
+              threshold: "30"
+              runbook_url: devops/runbooks/alerts/opsqueuewaithigh.md
+
+  # A burst: one job waits 40 s for 2 minutes while workers start, then the queue drains. No alert.
+  - interval: 1m
+    input_series:
+      - series: 'skillforge_queue_oldest_job_age_seconds{queue="skills"}'
+        values: '0 40 40 0 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpsQueueWaitHigh
+        exp_alerts: []
+
+  # Scale errors for the worker service: fires after 5 minutes; compile-worker's counter stays at 0.
+  - interval: 1m
+    input_series:
+      - series: 'skillforge_autoscaler_scale_errors_total{service="worker"}'
+        values: '0 1 2 3 4 5 6 7 8 9 10'
+      - series: 'skillforge_autoscaler_scale_errors_total{service="compile-worker"}'
+        values: '0x10'
+      - series: 'skillforge_autoscaler_config_match{service="worker"}'
+        values: '1x10'
+      - series: 'skillforge_autoscaler_config_match{service="compile-worker"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OpsAutoscalerFailing
+        exp_alerts:
+          - exp_labels: {service: worker, severity: ticket, team: ops}
+            exp_annotations:
+              summary: "The autoscaler can't scale worker (scale errors or a configuration mismatch)"
+              runbook_url: devops/runbooks/alerts/opsautoscalerfailing.md
+
+  # A configuration mismatch on compile-worker (the autoscaler refuses to scale it): fires.
+  - interval: 1m
+    input_series:
+      - series: 'skillforge_autoscaler_scale_errors_total{service="compile-worker"}'
+        values: '0x10'
+      - series: 'skillforge_autoscaler_config_match{service="compile-worker"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OpsAutoscalerFailing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OpsAutoscalerFailing
+        exp_alerts:
+          - exp_labels: {service: compile-worker, severity: ticket, team: ops}
+            exp_annotations:
+              summary: "The autoscaler can't scale compile-worker (scale errors or a configuration mismatch)"
+              runbook_url: devops/runbooks/alerts/opsautoscalerfailing.md

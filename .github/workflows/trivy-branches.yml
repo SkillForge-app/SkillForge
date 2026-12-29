@@ -1,0 +1,62 @@
+# Trivy on PRs into the department branches (OPS-11). trivy.yml scans main only, so backend/,
+# frontend/ and data/ were never scanned before they reached main. This scans the same way
+# (lock files and misconfigurations, same version, same skips) on every PR into a department
+# branch: HIGH and CRITICAL go to the job summary, and only a CRITICAL fails the job. Not a
+# required check, and no upload to code scanning: the Security tab stays about main.
+# It runs on a PR once the department branch (or the PR) has this file, i.e. after it reaches
+# main and the department merges main. devops/security.md, "What runs".
+name: Trivy (department branches)
+
+on:
+  pull_request:
+    branches: [AI, Backend, Frontend, Data-Engineering, DevOps]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trivy-branches-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same scan as trivy.yml; only the severity and the exit code differ per step.
+  TRIVY_SCANNERS: vuln,misconfig
+  TRIVY_SKIP_DIRS: ai/tests/fixtures
+
+jobs:
+  scan:
+    name: trivy-critical
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Trivy
+        env:
+          VERSION: 0.76.0
+          SHA256: e24b1c51293c1b15e4ba8d45bbc7891ba053f90278ec2698f3562c993e145fe7
+        run: |
+          curl -sSfL -o /tmp/trivy.tar.gz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${VERSION}/trivy_${VERSION}_Linux-64bit.tar.gz"
+          echo "${SHA256}  /tmp/trivy.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/trivy.tar.gz -C /tmp trivy
+      - name: Report HIGH and CRITICAL
+        run: |
+          /tmp/trivy fs --severity HIGH,CRITICAL --exit-code 0 --format table --output /tmp/report.txt .
+          cat /tmp/report.txt
+          {
+            echo "## Trivy: HIGH and CRITICAL in this PR's merge result"
+            if [ -s /tmp/report.txt ]; then
+              echo '```'
+              cat /tmp/report.txt
+              echo '```'
+            else
+              echo "None."
+            fi
+            echo "Only CRITICAL fails this job. Who fixes what: devops/security.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fail on CRITICAL
+        # The database is already downloaded by the step above.
+        run: /tmp/trivy fs --severity CRITICAL --exit-code 1 --skip-db-update --format table .

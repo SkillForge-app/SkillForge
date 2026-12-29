@@ -1,0 +1,45 @@
+{"check": "deny-list volume: crawler and crawler-schedule read-only, remove-url read-write, no one else", "detail": "{\"crawler\": [\"ro\", \"/var/lib/skillforge/deny\"], \"crawler-schedule\": [\"ro\", \"/var/lib/skillforge/deny\"], \"remove-url\": [\"rw\", \"/var/lib/skillforge/deny\"]}", "group": "config", "ok": true}
+{"check": "remove-url: SKILLFORGE_DENY_LIST is the crawler's file", "detail": "/var/lib/skillforge/deny/deny-list.txt", "group": "config", "ok": true}
+{"check": "crawler: SKILLFORGE_DENY_LIST is set to the same file", "detail": "/var/lib/skillforge/deny/deny-list.txt", "group": "config", "ok": true}
+{"check": "crawler-schedule: SKILLFORGE_DENY_LIST is set to the same file", "detail": "/var/lib/skillforge/deny/deny-list.txt", "group": "config", "ok": true}
+{"check": "remove-url: the database secret only (no S3 key)", "detail": "secrets=['scraping_db_password'] SCRAPING_S3=none", "group": "config", "ok": true}
+{"check": "remove-url: the scraping-data network only (no proxy, no internet)", "detail": "scraping-data", "group": "config", "ok": true}
+{"check": "remove-url: read-only root, uid 10001", "detail": "read_only=True user=10001:10001", "group": "config", "ok": true}
+{"check": "crawler: a container exists", "detail": "1 container(s)", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-1: networks are scraping and scraping-data only", "detail": "scraping, scraping-data", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-1: read-only root, uid 10001, not privileged", "detail": "ReadonlyRootfs=True User=10001:10001 Privileged=False", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-1: all capabilities dropped, no-new-privileges", "detail": "CapDrop=['ALL'] CapAdd=None SecurityOpt=['no-new-privileges:true']", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-1: 1 GiB memory (no swap), 1 CPU, 128 processes", "detail": "Memory=1073741824 MemorySwap=1073741824 NanoCpus=1000000000 PidsLimit=128", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-1: no published port", "detail": "none", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-1: no mount but its 3 secret files and the deny-list volume (no Docker socket, no host folder)", "detail": "/run/secrets/scraping_db_password, /run/secrets/scraping_s3_access_key, /run/secrets/scraping_s3_secret_key, /var/lib/skillforge/deny", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-1: the deny-list volume skillforge-ops09_scraping-deny-list is mounted read-only", "detail": "[{\"Name\": \"skillforge-ops09_scraping-deny-list\", \"Destination\": \"/var/lib/skillforge/deny\", \"RW\": false}]", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-1: SKILLFORGE_DENY_LIST=/var/lib/skillforge/deny/deny-list.txt", "detail": "/var/lib/skillforge/deny/deny-list.txt", "group": "inspect", "ok": true}
+{"check": "crawler-schedule: a container exists", "detail": "1 container(s)", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-schedule-1: networks are scraping and scraping-data only", "detail": "scraping, scraping-data", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-schedule-1: read-only root, uid 10001, not privileged", "detail": "ReadonlyRootfs=True User=10001:10001 Privileged=False", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-schedule-1: all capabilities dropped, no-new-privileges", "detail": "CapDrop=['ALL'] CapAdd=None SecurityOpt=['no-new-privileges:true']", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-schedule-1: 1 GiB memory (no swap), 1 CPU, 128 processes", "detail": "Memory=1073741824 MemorySwap=1073741824 NanoCpus=1000000000 PidsLimit=128", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-schedule-1: no published port", "detail": "none", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-schedule-1: no mount but its 3 secret files and the deny-list volume (no Docker socket, no host folder)", "detail": "/run/secrets/scraping_db_password, /run/secrets/scraping_s3_access_key, /run/secrets/scraping_s3_secret_key, /var/lib/skillforge/deny", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-schedule-1: the deny-list volume skillforge-ops09_scraping-deny-list is mounted read-only", "detail": "[{\"Name\": \"skillforge-ops09_scraping-deny-list\", \"Destination\": \"/var/lib/skillforge/deny\", \"RW\": false}]", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-crawler-schedule-1: SKILLFORGE_DENY_LIST=/var/lib/skillforge/deny/deny-list.txt", "detail": "/var/lib/skillforge/deny/deny-list.txt", "group": "inspect", "ok": true}
+{"check": "network scraping: internal=True", "detail": "Internal=True", "group": "inspect", "ok": true}
+{"check": "network scraping: the host has no address on it (inhibit_ipv4, no gateway)", "detail": "inhibit_ipv4=true gateways=none", "group": "inspect", "ok": true}
+{"check": "network scraping: only crawler, crawler-schedule, scraping-proxy", "detail": "crawler, crawler-schedule, scraping-proxy", "group": "inspect", "ok": true}
+{"check": "network scraping-data: internal=True", "detail": "Internal=True", "group": "inspect", "ok": true}
+{"check": "network scraping-data: the host has no address on it (inhibit_ipv4, no gateway)", "detail": "inhibit_ipv4=true gateways=none", "group": "inspect", "ok": true}
+{"check": "network scraping-data: only crawler, crawler-schedule, postgres, remove-url, scraping-s3-relay", "detail": "crawler, crawler-schedule, postgres, scraping-s3-relay", "group": "inspect", "ok": true}
+{"check": "network scraping-egress: internal=False", "detail": "Internal=False", "group": "inspect", "ok": true}
+{"check": "network scraping-egress: only scraping-proxy", "detail": "scraping-proxy", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-api-1: on no scraping network", "detail": "none", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-migrate-1: on no scraping network", "detail": "none", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-objectstore-1: on no scraping network", "detail": "none", "group": "inspect", "ok": true}
+{"check": "skillforge-ops09-redis-1: on no scraping network", "detail": "none", "group": "inspect", "ok": true}
+{"check": "the crawler's 3 secret files are there", "detail": "scraping_db_password / scraping_s3_access_key / scraping_s3_secret_key", "group": "secrets", "ok": true}
+{"check": "scraping_db_password: in no container's docker inspect", "detail": "13 containers", "group": "secrets", "ok": true}
+{"check": "scraping_db_password: in no container's log", "detail": "13 containers", "group": "secrets", "ok": true}
+{"check": "scraping_s3_access_key: in no container's docker inspect", "detail": "13 containers", "group": "secrets", "ok": true}
+{"check": "scraping_s3_access_key: in no container's log", "detail": "13 containers", "group": "secrets", "ok": true}
+{"check": "scraping_s3_secret_key: in no container's docker inspect", "detail": "13 containers", "group": "secrets", "ok": true}
+{"check": "scraping_s3_secret_key: in no container's log", "detail": "13 containers", "group": "secrets", "ok": true}
+{"summary": true, "mode": "inspect", "checks": 44, "failed": 0}

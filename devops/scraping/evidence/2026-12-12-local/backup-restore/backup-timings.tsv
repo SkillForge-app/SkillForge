@@ -1,0 +1,7 @@
+step	seconds
+pg_dump	0.6
+pg_dumpall --globals-only	0.6
+fingerprint (postgres)	0.7
+objects (s3tool backup)	2.7
+fingerprint (objects)	2.3
+deny-list (scraping volume)	2.8

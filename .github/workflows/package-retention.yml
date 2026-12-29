@@ -1,0 +1,68 @@
+# Package retention (devops/package-retention/README.md): the job on a throwaway stack, with Backend's real schema (its
+# migrations at the pinned commit test-stack.sh names) and SeaweedFS. Not a required check. No secret: test-stack.sh
+# makes throwaway credentials for the job, and .env.example's local values do the rest. No outside connection but the
+# image pulls and the fetch of Backend's pinned commit.
+name: package-retention
+
+on:
+  pull_request:
+    branches: [DevOps]
+    paths:
+      - compose.package-retention.yaml
+      - compose.yaml
+      - devops/package-retention/**
+      - devops/docker/package-retention.Dockerfile
+      - devops/docker/package-retention.Dockerfile.dockerignore
+      - devops/docker/python.Dockerfile
+      - devops/objectstore/**
+      - devops/docker/s3tools.Dockerfile
+      - .github/workflows/package-retention.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-retention-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stack:
+    name: retention on a throwaway stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every pulled image in the overlay is pinned by digest
+        run: |
+          set -o pipefail
+          unpinned="$(grep -E '^\s+image:' compose.package-retention.yaml | grep -v '@sha256:' | grep -v 'image: skillforge-' || true)"
+          if [ -n "${unpinned}" ]; then
+            echo "::error::image without a digest in compose.package-retention.yaml:"; echo "${unpinned}"; exit 1
+          fi
+          grep -E '^ARG PYTHON_IMAGE=.*@sha256:[0-9a-f]{64}$' devops/docker/package-retention.Dockerfile
+      - name: Unit tests
+        run: python3 -m unittest discover -s devops/package-retention -p 'test_*.py'
+      - name: The job on a throwaway stack
+        run: bash devops/package-retention/test-stack.sh
+      - name: Results
+        if: always()
+        run: |
+          cat devops/package-retention/out/test/results.txt 2> /dev/null || echo "(no results)"
+          {
+            echo '## Package retention on a throwaway stack'
+            echo '```'
+            cat devops/package-retention/out/test/results.txt 2> /dev/null || echo "(no results)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-retention-test
+          path: |
+            devops/package-retention/out/test/
+            !devops/package-retention/out/test/secrets/
+          retention-days: 14

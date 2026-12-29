@@ -1,0 +1,3 @@
+# The crawler's secret files (scraping.sh secrets) and the check outputs (scraping.sh check). Never commit them.
+.secrets/
+out/

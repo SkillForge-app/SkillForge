@@ -1,0 +1,85 @@
+# The evaluation sandbox (OPS-14, devops/sandbox/README.md): build it, prove its isolation, and run the
+# AI-16 harness inside it in fake mode. Not a required check. No secret and no model call: the key
+# files stay empty (the isolation check uses a made-up key to prove no key leaks), and fake mode
+# refuses real calls. The only outside connections are the isolation check's: HTTPS to the three
+# allowed model hosts without a key (any answer, 401 included, proves reachability) and attempts
+# at other hosts, which must fail.
+# ai/ is not this checkout's: devops/sandbox/sources.env pins the AI commit, fetched by sandbox.sh.
+name: sandbox
+
+on:
+  pull_request:
+    branches: [DevOps]
+    paths:
+      - devops/sandbox/**
+      - devops/docker/ai-build-requirements.txt
+      - .github/workflows/sandbox.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sandbox:
+    name: isolation + fake harness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: compose.sandbox.yaml is valid
+        run: |
+          mkdir -p devops/sandbox/.secrets
+          touch devops/sandbox/.secrets/{openrouter,anthropic,openai}_api_key
+          docker compose -f devops/sandbox/compose.sandbox.yaml config --quiet
+      - name: Build (ai/ at the pinned commit)
+        run: bash devops/sandbox/sandbox.sh build
+      - name: Isolation checks
+        run: bash devops/sandbox/sandbox.sh check
+      - name: AI-16 harness in the sandbox, fake mode, every seed skill
+        run: bash devops/sandbox/sandbox.sh fake
+      - name: Summary
+        if: always()
+        run: |
+          out=devops/sandbox/out
+          {
+            echo "## Evaluation sandbox"
+            echo "ai/ commit: \`$(cat "$out/fake/ai-ref" 2> /dev/null || echo '?')\`"
+            echo
+            echo '### Inside the box'
+            echo '```'
+            cat "$out/check/inside.txt" 2> /dev/null || echo "(no output)"
+            echo '```'
+            echo '### From the host (docker inspect)'
+            echo '```'
+            cat "$out/check/outside.txt" 2> /dev/null || echo "(no output)"
+            echo '```'
+            echo '### Fake harness run'
+            echo '```'
+            grep -E '^(PASS|FAIL|[0-9]+/[0-9]+)' "$out/fake/run.log" 2> /dev/null || echo "(no output)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Clean up
+        if: always()
+        run: bash devops/sandbox/sandbox.sh down
+
+  agents:
+    name: agent CLIs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build with claude and codex (package-lock.json, hash-checked)
+        run: bash devops/sandbox/sandbox.sh build --agents
+      - name: Versions and the recipe flags (no model call)
+        run: bash devops/sandbox/sandbox.sh agents
+      - name: Clean up
+        if: always()
+        run: bash devops/sandbox/sandbox.sh down

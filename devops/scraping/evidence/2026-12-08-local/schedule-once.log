@@ -1,0 +1,5 @@
+{"command": "-m skillforge_data.daily --retention", "event": "scraping.schedule", "mode": "dry-run", "ts": "2026-12-08T17:26:42+00:00", "what": "run"}
+2026-12-08 17:26:42,953 INFO skillforge.data.daily DRY RUN: nothing is deleted. The database changes below are rolled back at the end and the object store is only read, so lines of the jobs such as 'cleared the key' did not happen.
+2026-12-08 17:26:43,347 INFO skillforge_data.storage retention job: RetentionReport(documents_deleted=0, crawl_runs_deleted=0, objects_deleted=0, errors=[])
+2026-12-08 17:26:43,358 INFO skillforge.data.daily {"crawl_runs_deleted": 0, "documents_deleted": 0, "error_count": 0, "errors": [], "event": "daily.step", "mode": "dry-run", "objects_deleted": 0, "ok": true, "orphans_deleted": 0, "raw_expired": 0, "rows_cleared": 0, "seconds": 0.39, "started_at": "2026-12-08T17:26:42.967745+00:00", "step": "retention"}
+{"event": "scraping.schedule", "exit_code": 0, "mode": "dry-run", "seconds": 0.918, "ts": "2026-12-08T17:26:43+00:00", "what": "done"}
