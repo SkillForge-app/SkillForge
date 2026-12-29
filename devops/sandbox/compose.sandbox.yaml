@@ -1,0 +1,110 @@
+# The evaluation sandbox (OPS-14): isolated containers for AI-16 benchmark runs and Claude Code / Codex
+# runs. Its own compose project, separate from compose.yaml. Use it through devops/sandbox/sandbox.sh,
+# which exports the pinned ai/, writes the key files and passes the limits below; README.md explains.
+#
+#   sandbox       one container per run. Read-only root file system; the only writable place is /work,
+#                 a tmpfs made for this container and gone with it. Non-root, no capabilities, no new
+#                 privileges, no /dev/shm (ipc: none), CPU/memory/process limits, no Docker socket and no
+#                 host folder: the only files from outside are the three key files, read-only.
+#                 Network: `sandbox` only, which is `internal` (no route out) and has no host address
+#                 (inhibit_ipv4, below). Its HTTP(S) clients are pointed at egress-proxy.
+#   egress-proxy  the only service on both networks. Lets through CONNECT to the hosts in
+#                 proxy/allowlist.txt (the model APIs) on port 443, and nothing else. Logs every decision.
+#
+# Keys are compose secrets from files (never `environment:`, which `docker inspect` shows). Not
+# env-sourced secrets: compose copies those into the container's file system, which a read-only root
+# refuses. The files are empty unless a live run fills one (sandbox.sh).
+name: ${SANDBOX_PROJECT:-skillforge-sandbox}
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  ipc: none
+  restart: "no"
+  ulimits:
+    core: 0
+    # /dev/mqueue (POSIX message queues) is mounted mode 1777 even with ipc: none. With no queue
+    # bytes allowed, nothing can be created there, so /work stays the only writable place.
+    msgqueue: 0
+
+services:
+  egress-proxy:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: sandbox.Dockerfile
+      target: proxy
+    image: skillforge-sandbox-proxy:${SANDBOX_TAG:-local}
+    networks: [sandbox, egress]
+    cpus: 0.5
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "python", "/opt/proxy/egress_proxy.py", "--healthcheck"]
+      start_period: 20s
+      start_interval: 1s
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+  sandbox:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: sandbox.Dockerfile
+      target: ${SANDBOX_TARGET:-sandbox}
+      additional_contexts:
+        ai: ${SANDBOX_AI_SRC:-./.build/ai}
+        docker: ../docker
+      args:
+        SANDBOX_AI_REF: ${SANDBOX_AI_REF:-unknown}
+    image: ${SANDBOX_IMAGE:-skillforge-sandbox}:${SANDBOX_TAG:-local}
+    user: "10001:10001"
+    tmpfs:
+      # The run's workdir: HOME, TMPDIR, inputs and outputs. Private to the sandbox user, size-capped
+      # (tmpfs pages also count against mem_limit). nosuid, nodev; exec stays allowed for the CLIs.
+      - /work:rw,nosuid,nodev,size=${SANDBOX_WORK_BYTES:-536870912},mode=0700,uid=10001,gid=10001
+    cpus: ${SANDBOX_CPUS:-2}
+    mem_limit: ${SANDBOX_MEMORY_BYTES:-2147483648}
+    memswap_limit: ${SANDBOX_MEMORY_BYTES:-2147483648}
+    pids_limit: ${SANDBOX_PIDS:-256}
+    networks: [sandbox]
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    environment:
+      HTTPS_PROXY: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      HTTP_PROXY: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+      # Names of the keys to export (entrypoint.sh), never values. Empty: no key at all.
+      SANDBOX_KEYS: ${SANDBOX_KEYS:-}
+      # fake unless sandbox.sh live sets litellm.
+      SKILLFORGE_LLM_BACKEND: ${SANDBOX_LLM_BACKEND:-fake}
+    secrets:
+      - openrouter_api_key
+      - anthropic_api_key
+      - openai_api_key
+
+networks:
+  # internal: no route out. inhibit_ipv4: the bridge itself gets no address, so the HOST is not on this network
+  # either. Without it an internal network still has a gateway address on the host, and anything the host
+  # serves on 0.0.0.0 answers the box there with no proxy in the way: a stand-in web server on the host
+  # answered HTTP 200 from inside the box (devops/sandbox/evidence/2026-12-12-inhibit-ipv4/before/).
+  sandbox:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  egress: {}
+
+secrets:
+  openrouter_api_key:
+    file: ${SANDBOX_SECRETS_DIR:-./.secrets}/openrouter_api_key
+  anthropic_api_key:
+    file: ${SANDBOX_SECRETS_DIR:-./.secrets}/anthropic_api_key
+  openai_api_key:
+    file: ${SANDBOX_SECRETS_DIR:-./.secrets}/openai_api_key

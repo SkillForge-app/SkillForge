@@ -1,0 +1,4 @@
+ Container skillforge-ops09-crawler-schedule-run-3d4aab573774 Creating 
+ Container skillforge-ops09-crawler-schedule-run-3d4aab573774 Created 
+schedule: SCRAPING_RETENTION_APPLY must be exactly true or false, got 'yes'; nothing was run
+

@@ -1,0 +1,22 @@
+# Grafana served over HTTPS (OPS-11): in a codespace, GitHub's port forwarding terminates TLS at
+# https://<codespace>-3001.<forwarding domain>/ and passes plain HTTP to the container. Only then
+# are these settings right, so only then are they used: monitor.sh adds this file when
+# CODESPACES=true. On a laptop Grafana stays on plain http://127.0.0.1:3001, unchanged.
+#   docker compose -f compose.yaml -f devops/monitoring/compose.monitoring.yaml \
+#     -f devops/monitoring/compose.monitoring.https.yaml --profile monitoring ...
+# Why each one: devops/security.md, "HTTPS".
+
+services:
+  grafana:
+    environment:
+      # The browser's address. Grafana builds redirects and links from it, and its CSP's
+      # connect-src (live updates over wss://) comes from it. The forwarded port is the host port.
+      GF_SERVER_ROOT_URL: "https://${CODESPACE_NAME:?not in a codespace}-${GRAFANA_PORT:-3001}.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:?not in a codespace}/"
+      # The login cookie is only sent over HTTPS (Grafana's default is false).
+      GF_SECURITY_COOKIE_SECURE: "true"
+      # HSTS, one day, this host only: no includeSubDomains and no preload. The codespace's
+      # address changes with each codespace, so a long max-age would only add stale entries.
+      GF_SECURITY_STRICT_TRANSPORT_SECURITY: "true"
+      GF_SECURITY_STRICT_TRANSPORT_SECURITY_MAX_AGE_SECONDS: "86400"
+      # Grafana's own default CSP template (off by default).
+      GF_SECURITY_CONTENT_SECURITY_POLICY: "true"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Applies the OPS-01 GitHub settings to SkillForge-app/SkillForge: org defaults, repo settings,
-# teams (sends invites), team access, labels and both rulesets. Safe to re-run.
+# teams (sends invites), team access, deployment environments (OPS-05), labels and the rulesets.
+# Safe to re-run.
 #
 # Needs: gh logged in as an org owner with scopes repo, admin:org, workflow.
 # Usage (Git Bash, from the repo root):
@@ -24,23 +25,51 @@ TEAMS=(
   "devops|DevOps department: repo rules, CI/CD, infrastructure"
 )
 
+# Org owners (GitHub role "admin"). Owners may bypass ruleset-main.json on pull requests.
+# mmtrabya, the original repo owner (mmtrabya/AgentForge), reviews all departments' work.
+OWNERS=(
+  "zaid2658a-debug"
+  "mmtrabya"
+)
+
 # Members: "team user role". Anyone not listed here is removed from the team.
-# The lead (zaid2658a-debug) is in every team so they can approve any department's PRs. As org owner,
-# GitHub always shows them as maintainer, whatever role is set here.
+# The lead (zaid2658a-debug) and the reviewer (mmtrabya) are in every team so they can approve any
+# department's PRs. As org owners, GitHub always shows them as maintainer, whatever role is set here.
 MEMBERS=(
   "ai zaid2658a-debug maintainer"
   "ai engyousefk04-dot member"
+  "ai mmtrabya member"
   "backend AbdelrahmanMohamedahmed22 member"
   "backend abdonader061-wq member"
   "backend zaid2658a-debug member"
+  "backend mmtrabya member"
   "data-engineering Mo-mgay1 member"
   "data-engineering mohamed-shahba-dev member"
   "data-engineering zaid2658a-debug member"
+  "data-engineering mmtrabya member"
   "frontend omark243 member"
   "frontend mohammedhamdy33 member"
   "frontend zaid2658a-debug member"
+  "frontend mmtrabya member"
   "devops zaid2658a-debug maintainer"
   "devops engyousefk04-dot member"
+  "devops mmtrabya member"
+)
+
+# Deployment environments (OPS-05, devops/secrets.md). staging: no rules. production: one of these
+# users must approve each deployment, and only the refs below may deploy. The lead, and the on-call
+# backup (devops/oncall.md) for when the lead is away. prevent_self_review stays off: with it on, a
+# deployment either of them starts would wait for the other one.
+PRODUCTION_REVIEWERS=(
+  "zaid2658a-debug"
+  "engyousefk04-dot"
+)
+# "name|type". Release tags (OPS-15, devops/release.md) run on refs/tags/v..., not on a branch. Only org
+# owners may create them and nobody may move or delete them (ruleset-release-tags-*.json), and
+# release.yml refuses a final release whose commit is not on main.
+PRODUCTION_REFS=(
+  "main|branch"
+  "v*|tag"
 )
 
 # Labels: "name|color|description"
@@ -90,6 +119,19 @@ echo "== Security"
 run gh api -X PUT "repos/$ORG/$REPO/vulnerability-alerts" --silent
 run gh api -X PUT "repos/$ORG/$REPO/automated-security-fixes" --silent
 
+# A non-member gets an org invite with the owner role; a pending invite is left as it is.
+echo "== Org owners"
+for user in "${OWNERS[@]}"; do
+  role="$(gh api "orgs/$ORG/memberships/$user" --jq .role 2>/dev/null)" || role=""
+  if [ "$role" = "admin" ]; then
+    echo "   $user is an owner"
+  elif [ -z "$role" ] && gh api "orgs/$ORG/invitations" --jq '.[].login' | grep -qx "$user"; then
+    echo "   $user has a pending invite"
+  else
+    run gh api -X PUT "orgs/$ORG/memberships/$user" --silent -f role=admin
+  fi
+done
+
 echo "== Teams"
 for entry in "${TEAMS[@]}"; do
   team="${entry%%|*}"; desc="${entry#*|}"
@@ -119,6 +161,33 @@ for entry in "${TEAMS[@]}"; do
   done
 done
 
+echo "== Environments"
+run gh api -X PUT "repos/$ORG/$REPO/environments/staging" --silent
+# preview (OPS-08, devops/previews/README.md): the Cloudflare token for Frontend PR previews. No rules:
+# PR refs deploy to it. Its two secrets are added by hand.
+run gh api -X PUT "repos/$ORG/$REPO/environments/preview" --silent
+reviewers=""
+for user in "${PRODUCTION_REVIEWERS[@]}"; do
+  id="$(gh api "users/$user" --jq .id)"
+  reviewers="${reviewers:+$reviewers,}{\"type\":\"User\",\"id\":$id}"
+done
+production="{\"wait_timer\":0,\"prevent_self_review\":false,\"reviewers\":[$reviewers],"
+production="$production\"deployment_branch_policy\":{\"protected_branches\":false,\"custom_branch_policies\":true}}"
+printf '+ production environment: %s\n' "$production"
+[ "$DRY_RUN" = 1 ] || printf '%s' "$production" \
+  | gh api -X PUT "repos/$ORG/$REPO/environments/production" --silent --input -
+policies="$(gh api "repos/$ORG/$REPO/environments/production/deployment-branch-policies" \
+  --jq '.branch_policies[] | "\(.name)|\(.type)"' 2>/dev/null)" || policies=""
+for policy in "${PRODUCTION_REFS[@]}"; do
+  IFS='|' read -r name type <<<"$policy"
+  if printf '%s\n' "$policies" | grep -qxF "$policy"; then
+    echo "   production accepts the $type $name"
+  else
+    run gh api -X POST "repos/$ORG/$REPO/environments/production/deployment-branch-policies" --silent \
+      -f name="$name" -f type="$type"
+  fi
+done
+
 echo "== Labels"
 for entry in "${LABELS[@]}"; do
   IFS='|' read -r name color desc <<<"$entry"
@@ -127,7 +196,10 @@ done
 
 echo "== Rulesets"
 # ruleset-main-ci.json has no bypass actors: CI is required for everyone, the owner included.
-for file in "$HERE/ruleset-main.json" "$HERE/ruleset-main-ci.json" "$HERE/ruleset-departments.json"; do
+# Release tags v* (OPS-15): only org owners create them (release-tags-create), and nobody, owners
+# included, moves or deletes them (release-tags-immutable, no bypass; disable it on purpose if ever needed).
+for file in "$HERE/ruleset-main.json" "$HERE/ruleset-main-ci.json" "$HERE/ruleset-departments.json" \
+  "$HERE/ruleset-release-tags-create.json" "$HERE/ruleset-release-tags-immutable.json"; do
   name="$(sed -n 's/^  "name": "\(.*\)",$/\1/p' "$file")"
   id="$(gh api "repos/$ORG/$REPO/rulesets" --jq ".[] | select(.name == \"$name\") | .id")"
   if [ -n "$id" ]; then

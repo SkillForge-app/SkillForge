@@ -44,12 +44,18 @@ updates:
       python-major:
         patterns: ["*"]
         update-types: [major]
+    # en-core-web-sm is a direct URL dependency (a GitHub release wheel, hash-pinned in ai/uv.lock),
+    # not on PyPI: Dependabot's fetch of it fails the whole /ai job. Skipped here, so the rest of
+    # ai/ still gets update PRs; AI moves it by hand, with spacy (its 3.8 line must match).
+    ignore:
+      - dependency-name: en-core-web-sm
     labels: [dependencies, ai]
     commit-message:
       prefix: chore
       include: scope
 
-  # backend/ (uv, backend/uv.lock).
+  # backend/ (uv, backend/uv.lock). Like frontend/ below: not on main yet, so this entry's update
+  # runs report "no dependency files" until Backend merges; it then covers backend/ with no edit.
   - package-ecosystem: uv
     directory: /backend
     schedule:
@@ -95,12 +101,48 @@ updates:
       prefix: chore
       include: scope
 
-  # Enable this once frontend/ is on main.
-  # - package-ecosystem: npm
-  #   directory: /frontend
-  #   schedule: {interval: weekly, day: monday, time: "06:00", timezone: Africa/Cairo}
-  #   cooldown: {default-days: 14}
-  #   open-pull-requests-limit: 3
-  #   groups: {frontend: {patterns: ["*"], update-types: [minor, patch]}}
-  #   labels: [dependencies, frontend]
-  #   commit-message: {prefix: chore, include: scope}
+  # frontend/ (npm workspaces: frontend/package.json + frontend/package-lock.json, app in apps/web).
+  # Enabled ahead of the merge (OPS-11): until frontend/ is on main its update runs report "no
+  # dependency files"; once Frontend merges, updates and security updates start with no edit.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Cairo
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 3
+    groups:
+      frontend:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      frontend-major:
+        patterns: ["*"]
+        update-types: [major]
+    labels: [dependencies, frontend]
+    commit-message:
+      prefix: chore
+      include: scope
+
+  # devops/previews/ (OPS-08): the pinned OpenNext and wrangler for Frontend PR previews. A bump of
+  # @opennextjs/cloudflare can raise its minimum next version: the PR's build job shows it
+  # (devops/previews/README.md, "Next.js version").
+  - package-ecosystem: npm
+    directory: /devops/previews
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Cairo
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 2
+    groups:
+      previews:
+        patterns: ["*"]
+    labels: [dependencies, devops]
+    commit-message:
+      prefix: chore
+      include: scope

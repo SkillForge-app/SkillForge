@@ -1,0 +1,3 @@
+# Build context: devops/perf/. Only what the image needs; never the backend/ export or old results.
+*
+!locust/

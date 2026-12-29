@@ -1,0 +1,174 @@
+{
+  "report_type": "benchmark",
+  "status": "completed",
+  "created": "2026-12-19T13:46:28Z",
+  "live": true,
+  "dataset": "skillforge-seed-benchmark",
+  "dataset_version": "1.0.0",
+  "dataset_sha256": "67bb9b8cb14183181ce8a80a260626e3006a5508a22e5a7523cb464b46b8b605",
+  "skill": "review-nda",
+  "skill_instructions_sha256": "6d7ed67a1514a6ece5aa0ea0ec0fee8a4eb00446af153190e39c7e9efd3ad1ce",
+  "review_status": "reviewed",
+  "prompt_limit": 0,
+  "prompt_ids": [
+    "review-nda/tp-1",
+    "review-nda/tp-2",
+    "review-nda/tp-3",
+    "review-nda/tp-4",
+    "review-nda/tp-5",
+    "review-nda/tp-6",
+    "review-nda/tp-7",
+    "review-nda/tp-8"
+  ],
+  "max_cost_usd": 3.0,
+  "provenance": {
+    "code_commit": "c75072c3832a9ab235872790f4e447d1e33f854e",
+    "working_tree_dirty": false
+  },
+  "prompts": {
+    "evaluation/answer": 2,
+    "evaluation/judge": 1
+  },
+  "models": {
+    "answer": "openrouter/anthropic/claude-sonnet-5.5",
+    "judge": "openrouter/anthropic/claude-sonnet-5.5"
+  },
+  "metrics": {
+    "n": 8,
+    "completed": 8,
+    "critical_items_by_prompt": {
+      "review-nda/tp-1": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-2": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-3": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-4": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-5": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-6": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-7": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": false,
+          "review-nda/r-2": true
+        }
+      },
+      "review-nda/tp-8": {
+        "with_skill": {
+          "review-nda/r-1": true,
+          "review-nda/r-2": true
+        },
+        "without_skill": {
+          "review-nda/r-1": false,
+          "review-nda/r-2": true
+        }
+      }
+    },
+    "with_skill": {
+      "rubric_items": 56,
+      "passed": 32,
+      "pass_rate": 0.5714285714285714,
+      "critical_items": 16,
+      "critical_passed": 16,
+      "critical_pass_rate": 1.0
+    },
+    "without_skill": {
+      "rubric_items": 56,
+      "passed": 22,
+      "pass_rate": 0.39285714285714285,
+      "critical_items": 16,
+      "critical_passed": 14,
+      "critical_pass_rate": 0.875
+    },
+    "uplift": 0.17857142857142855,
+    "errors": {}
+  },
+  "calibration": {
+    "n": 0,
+    "matches": 0,
+    "agreement": null,
+    "threshold": 0.8,
+    "passed": false,
+    "labels": 0,
+    "minimum_labels": 16,
+    "reason": "calibrate separately against reviewed human labels",
+    "cohen_kappa": null,
+    "status": "not_calibrated"
+  },
+  "usage": {
+    "calls": 32,
+    "errors": 0,
+    "input_tokens": 52384,
+    "output_tokens": 24706,
+    "cost_usd": 0.3518
+  },
+  "spend": {
+    "max_cost_usd": 3.0,
+    "spent_usd": 0.351828,
+    "stopped_at_cap": false,
+    "stop_reason": null
+  },
+  "models_answered": {
+    "answer": {
+      "openrouter/anthropic/claude-sonnet-5.5": 16
+    },
+    "judge": {
+      "openrouter/anthropic/claude-sonnet-5.5": 16
+    }
+  },
+  "run": "20261219T134628Z-ai23-baseline"
+}

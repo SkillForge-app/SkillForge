@@ -1,0 +1,13 @@
+PASS  ai-engineer: {'exit_code': 0, 'status': 'completed', 'live': False, 'prompts': '8/8', 'fake_calls': 32, 'usage_calls': 32, 'cost_usd': 0.0, 'dataset_sha256_matches': True, 'files': ['predictions.jsonl', 'report.json', 'report.md'], 'ok': True}
+PASS  code-reviewer: {'exit_code': 0, 'status': 'completed', 'live': False, 'prompts': '8/8', 'fake_calls': 32, 'usage_calls': 32, 'cost_usd': 0.0, 'dataset_sha256_matches': True, 'files': ['predictions.jsonl', 'report.json', 'report.md'], 'ok': True}
+PASS  data-analyst: {'exit_code': 0, 'status': 'completed', 'live': False, 'prompts': '8/8', 'fake_calls': 32, 'usage_calls': 32, 'cost_usd': 0.0, 'dataset_sha256_matches': True, 'files': ['predictions.jsonl', 'report.json', 'report.md'], 'ok': True}
+PASS  explain-medical-results: {'exit_code': 0, 'status': 'completed', 'live': False, 'prompts': '8/8', 'fake_calls': 32, 'usage_calls': 32, 'cost_usd': 0.0, 'dataset_sha256_matches': True, 'files': ['predictions.jsonl', 'report.json', 'report.md'], 'ok': True}
+PASS  hr-recruiter: {'exit_code': 0, 'status': 'completed', 'live': False, 'prompts': '8/8', 'fake_calls': 32, 'usage_calls': 32, 'cost_usd': 0.0, 'dataset_sha256_matches': True, 'files': ['predictions.jsonl', 'report.json', 'report.md'], 'ok': True}
+PASS  incident-postmortem: {'exit_code': 0, 'status': 'completed', 'live': False, 'prompts': '8/8', 'fake_calls': 32, 'usage_calls': 32, 'cost_usd': 0.0, 'dataset_sha256_matches': True, 'files': ['predictions.jsonl', 'report.json', 'report.md'], 'ok': True}
+PASS  marketing-strategist: {'exit_code': 0, 'status': 'completed', 'live': False, 'prompts': '8/8', 'fake_calls': 32, 'usage_calls': 32, 'cost_usd': 0.0, 'dataset_sha256_matches': True, 'files': ['predictions.jsonl', 'report.json', 'report.md'], 'ok': True}
+PASS  review-nda: {'exit_code': 0, 'status': 'completed', 'live': False, 'prompts': '8/8', 'fake_calls': 32, 'usage_calls': 32, 'cost_usd': 0.0, 'dataset_sha256_matches': True, 'files': ['predictions.jsonl', 'report.json', 'report.md'], 'ok': True}
+PASS  small-business-budgeting: {'exit_code': 0, 'status': 'completed', 'live': False, 'prompts': '8/8', 'fake_calls': 32, 'usage_calls': 32, 'cost_usd': 0.0, 'dataset_sha256_matches': True, 'files': ['predictions.jsonl', 'report.json', 'report.md'], 'ok': True}
+PASS  write-press-release: {'exit_code': 0, 'status': 'completed', 'live': False, 'prompts': '8/8', 'fake_calls': 32, 'usage_calls': 32, 'cost_usd': 0.0, 'dataset_sha256_matches': True, 'files': ['predictions.jsonl', 'report.json', 'report.md'], 'ok': True}
+10/10 skills ran to completion in fake mode
+sandbox: proxy: 0 connection attempts during the fake run
+sandbox: fake run: passed (C:/AgentForge-worktrees/OPS-14-inhibit-ipv4/devops/sandbox/out/fake)

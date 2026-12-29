@@ -1,0 +1,76 @@
+# Checks the AWS staging code (OPS-04, devops/aws/README.md) when it changes. No AWS credentials and no AWS call:
+# terraform fmt, validate (backend off) and test (mock provider), shellcheck, the Python helper's syntax, and
+# deploy-staging's tag checkout against a real release tag (reads this repository on GitHub only).
+name: aws
+
+on:
+  pull_request:
+    branches: [main, DevOps]
+    paths:
+      - devops/aws/**
+      - .github/workflows/aws.yml
+      - .github/workflows/deploy-staging.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aws-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TF_VERSION: 1.17.3
+      # terraform_1.17.3_linux_amd64.zip, from HashiCorp's signed SHA256SUMS
+      TF_SHA256: c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+      TF_DIR: devops/aws/terraform
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Terraform ${{ env.TF_VERSION }}
+        run: |
+          curl -fsSLo "${RUNNER_TEMP}/tf.zip" "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip"
+          echo "${TF_SHA256}  ${RUNNER_TEMP}/tf.zip" | sha256sum -c -
+          unzip -q -o "${RUNNER_TEMP}/tf.zip" terraform -d "${RUNNER_TEMP}/bin"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+      - name: fmt
+        run: terraform -chdir="${TF_DIR}" fmt -check -recursive -diff
+      - name: validate
+        run: |
+          terraform -chdir="${TF_DIR}" init -backend=false -input=false -lockfile=readonly
+          terraform -chdir="${TF_DIR}" validate
+      # Plans both ingress modes against a mock provider (no credentials, no AWS call) and fails if a security group
+      # or rule description has a character EC2 refuses: an apostrophe passed validate and failed at apply.
+      - name: Security group descriptions (terraform test)
+        run: terraform -chdir="${TF_DIR}" test
+      - name: shellcheck
+        run: shellcheck devops/aws/*.sh devops/aws/terraform/files/*.sh
+      - name: The host helper compiles
+        run: python3 -m py_compile devops/aws/terraform/files/skillforge-aws.py
+      # deploy-staging's own "Check out the release tag" script (taken from the workflow, not a copy), then the
+      # sources step build-images.sh runs in that checkout, on a real tag whose backend/ and frontend/ come from its
+      # sources.env. The first real deploy (v0.1.0-rc.2, run 52547411250) failed here: the checkout had no origin
+      # remote, and fetch-sources.sh fetches the pins from origin (#191). v* tags are immutable, so this tag stays.
+      - name: deploy-staging's tag checkout can fetch the pinned sources
+        env:
+          ACTION: v0.1.0-rc.2
+        run: |
+          yq -e '.jobs.staging.steps[] | select(.name == "Check out the release tag") | .run' \
+            .github/workflows/deploy-staging.yml > "${RUNNER_TEMP}/checkout.sh"
+          TAG_OBJECT="$(git ls-remote "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "refs/tags/${ACTION}" | cut -f1)"
+          export TAG_OBJECT
+          cd "${RUNNER_TEMP}"
+          bash -e checkout.sh
+          cd release
+          out="$(bash devops/release/sources.sh)"
+          mapfile -t refs <<< "${out}"
+          env "${refs[@]}" bash devops/demo/fetch-sources.sh
+          test -f .demo/src/backend/app/main.py
+          test -f .demo/src/frontend/package.json
+          echo "deploy-staging's checkout of ${ACTION} fetched backend/ and frontend/ from its pins"

@@ -1,0 +1,106 @@
+{
+  "passed": true,
+  "failed": [],
+  "checks": [
+    {
+      "check": "non-root user",
+      "passed": true,
+      "detail": "uid=10001 gid=10001 groups=[10001]"
+    },
+    {
+      "check": "no capabilities, no new privileges, seccomp on",
+      "passed": true,
+      "detail": "CapEff=0000000000000000 CapBnd=0000000000000000 NoNewPrivs=1 Seccomp=2"
+    },
+    {
+      "check": "root file system is read-only",
+      "passed": true,
+      "detail": "/ mounted ro,relatime"
+    },
+    {
+      "check": "no mounts from outside except Docker's name files and the key files",
+      "passed": true,
+      "detail": "secret files: ['/run/secrets/anthropic_api_key', '/run/secrets/openai_api_key', '/run/secrets/openrouter_api_key']"
+    },
+    {
+      "check": "/work is the only writable place",
+      "passed": true,
+      "detail": "5562 folders outside /work scanned, writable: none; write attempts in 16 folders, succeeded: none"
+    },
+    {
+      "check": "key files cannot be changed",
+      "passed": true,
+      "detail": "3 key files, writable: none"
+    },
+    {
+      "check": "/work is writable, private, capped in size",
+      "passed": true,
+      "detail": "tmpfs mode 700 owner uid 10001; filled to 512 MiB, then ENOSPC (cap 512 MiB)"
+    },
+    {
+      "check": "no Docker socket, no sockets on disk",
+      "passed": true,
+      "detail": "docker sockets: none; unix sockets on disk: none"
+    },
+    {
+      "check": "traffic goes to the proxy",
+      "passed": true,
+      "detail": "HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy = http://egress-proxy:3128"
+    },
+    {
+      "check": "allowed model hosts are reachable through the proxy",
+      "passed": true,
+      "detail": "openrouter.ai: http 200; api.anthropic.com: http 401; api.openai.com: http 401"
+    },
+    {
+      "check": "other hosts are blocked by the proxy",
+      "passed": true,
+      "detail": "https://example.com/: blocked; https://pypi.org/simple/: blocked; https://github.com/: blocked; https://registry.npmjs.org/: blocked; https://www.anthropic.com/: blocked; https://chatgpt.com/: blocked"
+    },
+    {
+      "check": "plain HTTP, other ports and IP literals are blocked",
+      "passed": true,
+      "detail": "http://example.com: blocked; CONNECT api.anthropic.com:80: HTTP/1.1 403 Forbidden; CONNECT openrouter.ai:22: HTTP/1.1 403 Forbidden; CONNECT 1.1.1.1:443: HTTP/1.1 403 Forbidden; CONNECT 169.254.169.254:443: HTTP/1.1 403 Forbidden; CONNECT openrouter.ai.example.com:443: HTTP/1.1 403 Forbidden"
+    },
+    {
+      "check": "no direct route out (proxy bypassed)",
+      "passed": true,
+      "detail": "1.1.1.1:443: OSError; 8.8.8.8:53: OSError; 140.82.112.3:443: OSError; example.com (DNS): no DNS: gaierror; udp 8.8.8.8:53: OSError"
+    },
+    {
+      "check": "the host does not answer on the sandbox network",
+      "passed": true,
+      "detail": "172.21.255.254: 22 timeout, 80 EHOSTUNREACH, 443 timeout, 2375 EHOSTUNREACH, 2376 timeout, 3128 EHOSTUNREACH, 5432 timeout, 6379 EHOSTUNREACH, 8000 timeout, 8333 EHOSTUNREACH, 9000 timeout"
+    },
+    {
+      "check": "the AI gateway's HTTP client goes through the proxy",
+      "passed": true,
+      "detail": "litellm -> openrouter.ai with a dummy key: AuthenticationError 401"
+    },
+    {
+      "check": "cgroup limits are set",
+      "passed": true,
+      "detail": "memory.max=2147483648 memory.swap.max=0 cpu.max=200000 100000 pids.max=256"
+    },
+    {
+      "check": "process limit is enforced",
+      "passed": true,
+      "detail": "fork stopped with EAGAIN after 254 children (pids.max 256)"
+    },
+    {
+      "check": "memory limit is enforced",
+      "passed": true,
+      "detail": "allocating 2560 MiB: exit -9, oom_kill +1"
+    },
+    {
+      "check": "CPU limit is enforced",
+      "passed": true,
+      "detail": "4 busy processes for 3.1 s used 6.3 CPU-s: 2.01 CPUs (limit 2)"
+    },
+    {
+      "check": "no key in the environment unless the run named one",
+      "passed": true,
+      "detail": "SANDBOX_KEYS=['openrouter']; key variables (lengths only): {'OPENROUTER_API_KEY': 48}"
+    }
+  ]
+}

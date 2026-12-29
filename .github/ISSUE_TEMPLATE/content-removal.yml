@@ -1,0 +1,34 @@
+name: Content removal request
+description: Ask us to remove a page of yours from the SkillForge knowledge index
+title: "Content removal request"
+labels: ["data-engineering"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!WARNING]
+        > **This issue is public.** Anyone can read it, and it stays in the history even if it is edited later.
+        > **Do not write any personal data here**: no names, e-mail addresses, phone numbers, postal addresses
+        > or account details, and no attachments or screenshots. Give only the page address and the reason.
+
+        We remove the page from the knowledge index, stop the crawler from fetching it again, and review any
+        skill that copies from it. **We answer on this issue within 7 days.** GitHub notifies you of the answer,
+        so you do not need to give contact details.
+  - type: textarea
+    id: urls
+    attributes:
+      label: URL(s)
+      description: |
+        The full address of each page, one per line, exactly as it appears in the browser
+        (`http` or `https`, with or without `www`, and the part after `?`). Each spelling is a separate page.
+      placeholder: https://site.example/page
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Reason
+      description: Why the page should be removed. Do not include personal data.
+    validations:
+      required: true

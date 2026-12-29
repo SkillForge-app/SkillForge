@@ -1,0 +1,18 @@
+claude --version: 2.1.331 (Claude Code)
+codex --version: codex-cli 0.171.0
+claude --help lists --print
+claude --help lists --output-format
+claude --help lists --verbose
+claude --help lists --model
+claude --help does NOT list --max-turns
+claude --help lists --max-budget-usd
+claude --help lists --allowedTools
+claude --help lists --no-session-persistence
+claude --help lists --bare
+codex exec --help lists --json
+codex exec --help lists --model
+codex exec --help lists --sandbox
+codex exec --help lists --skip-git-repo-check
+codex exec --help lists --ephemeral
+codex exec --help lists --ignore-user-config
+/etc/codex/skills: absent

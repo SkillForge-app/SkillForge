@@ -1,0 +1,3 @@
+{"check": "AI's normalise_url gives the canonical URL", "detail": "https://example.com/", "group": "crawl", "ok": true}
+{"check": "a crawl gets past URL normalisation and fetches https://example.com/ (rolled back)", "detail": "fetched=1 blocked=0 failed=0 requested=1 source row=yes errors=[]", "group": "crawl", "ok": true}
+{"summary": true, "mode": "crawl", "checks": 2, "failed": 0, "seconds": 1.4}

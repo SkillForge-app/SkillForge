@@ -1,0 +1,15 @@
+ Container skillforge-ops09-remove-url-run-50b28c8b3d02 Creating 
+ Container skillforge-ops09-remove-url-run-50b28c8b3d02 Created 
+no source is stored under this URL: check the spelling (http or https, www, query)
+{
+ "applied": true,
+ "found": false,
+ "url_sha256": "259d42710f405dd74e600e76c8cabe49d49b4248874d7cca612ca12d4599eb68",
+ "documents": 0,
+ "chunks": 0,
+ "embeddings": 0,
+ "raw_objects": 0,
+ "clean_objects": 0,
+ "raw_shared": 0,
+ "visible_copies": []
+}

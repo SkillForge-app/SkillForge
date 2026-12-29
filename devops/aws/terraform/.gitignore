@@ -1,0 +1,15 @@
+# Terraform's working files. The state lives in S3 (versions.tf); the lock file IS committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+# Local values: the account id, the budget emails.
+*.auto.tfvars
+*.auto.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json

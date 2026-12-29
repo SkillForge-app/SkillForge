@@ -1,0 +1,43 @@
+# Production, over the root compose.yaml (OPS-07). Used only through devops/deploy/deploy.sh, which runs, from the
+# release's own checkout on the host:
+#   docker compose -p skillforge --env-file <deploy dir>/production.env \
+#     -f compose.yaml -f devops/deploy/compose.production.yaml [-f devops/monitoring/compose.monitoring.yaml] \
+#     --profile production ...
+# The `production` profile turns on everything the site runs: migrate, api, model-init, worker, compile-worker,
+# web, and the object store with its init. postgres and redis have no profile, so they always run.
+# Settings and secrets come from production.env (devops/deploy/production.env.example); none are in this file.
+# Every port stays on 127.0.0.1, as in compose.yaml: a reverse proxy on the host serves the web app over HTTPS
+# (README.md, "What this does not do").
+
+services:
+  postgres:
+    restart: unless-stopped
+  redis:
+    restart: unless-stopped
+
+  migrate:
+    profiles: [production]
+  api:
+    profiles: [production]
+    restart: unless-stopped
+  model-init:
+    profiles: [production]
+  worker:
+    profiles: [production]
+  compile-worker:
+    profiles: [production]
+
+  # frontend/ from the release, or from the pinned export (deploy.sh sets both variables, as demo.sh does for
+  # the demo). The Dockerfile path is absolute so its web.Dockerfile.dockerignore still applies.
+  web:
+    profiles: [production]
+    restart: unless-stopped
+    build:
+      context: ${DEPLOY_FRONTEND_CONTEXT:-./frontend}
+      dockerfile: ${DEPLOY_ROOT:?run devops/deploy/deploy.sh}/devops/docker/web.Dockerfile
+
+  objectstore:
+    profiles: [production]
+    restart: unless-stopped
+  objectstore-init:
+    profiles: [production]

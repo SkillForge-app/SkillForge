@@ -1,0 +1,40 @@
+# OPS-20's autoscaler on the performance environment (OPS-13). Used by devops/perf/run.sh only, after
+# compose.yaml, devops/autoscale/compose.autoscale.yaml and devops/perf/compose.perf.yaml, never on its own:
+#   docker compose -p skillforge-perf --env-file devops/perf/perf.env -f compose.yaml \
+#     -f devops/autoscale/compose.autoscale.yaml -f devops/perf/compose.perf.yaml \
+#     -f devops/perf/compose.perf-autoscale.yaml --profile api --profile worker --profile autoscale ...
+#
+# The autoscaler resizes `worker` and `compile-worker` from the queues, as production is designed (BE-19's
+# 30 s end-to-end target was set with it). Its code, its trust boundary (the Docker socket) and its policy
+# are OPS-20's, unchanged: devops/autoscale/README.md. This file only lets it scale THIS stack.
+#
+# It scales a service only when its own `docker compose config --hash` equals the running replicas', so it
+# must compute the workers' configuration exactly as run.sh started them:
+#   - the files that shape the workers: compose.yaml and compose.perf.yaml (the autoscale overlays don't);
+#   - perf.env instead of the repo's .env (COMPOSE_ENV_FILES does what run.sh's --env-file does);
+#   - run.sh's image tag and backend/ export (POSTGRES_PASSWORD and SKILLFORGE_IMAGE_TAG already pass
+#     through compose.autoscale.yaml);
+#   - the api's two keys, which compose.perf.yaml requires to interpolate the file: placeholders here. They
+#     are not part of either worker's configuration, so not of the hash, and no replica gets them.
+# Checked on compose 5.7: with these, the autoscaler's hashes for both workers equal run.sh's.
+# This is a separate file because an `autoscaler` entry inside compose.perf.yaml would break that file
+# without the autoscale overlay (no image, no build), and so the autoscaler's own hash computation.
+#
+# The limits are literal, OPS-20's own (worker 1-6, compile-worker 1-5): a perf run's sizing never comes
+# from a shell. The autoscaler is on the default network (Redis and PostgreSQL are on both networks) and
+# runs none of Backend's or AI's code; its compose secret is empty (run.sh sets no provider key).
+
+services:
+  autoscaler:
+    environment:
+      AUTOSCALE_COMPOSE_FILES: compose.yaml:devops/perf/compose.perf.yaml
+      COMPOSE_ENV_FILES: devops/perf/perf.env
+      SKILLFORGE_BACKEND_SRC: ${SKILLFORGE_BACKEND_SRC:?run devops/perf/run.sh}
+      JWT_SECRET_KEY: not-used-by-the-workers
+      SESSION_SECRET_KEY: not-used-by-the-workers
+      AUTOSCALE_ENABLED: "true"
+      AUTOSCALE_WORKER_MIN: "1"
+      AUTOSCALE_WORKER_MAX: "6"
+      AUTOSCALE_COMPILE_MIN: "1"
+      AUTOSCALE_COMPILE_MAX: "5"
+    cpus: 0.5

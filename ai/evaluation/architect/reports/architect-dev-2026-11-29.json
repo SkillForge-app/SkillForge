@@ -1,0 +1,90 @@
+{
+  "created": "2026-11-29T00:33:54Z",
+  "live": true,
+  "end_to_end": false,
+  "prompts": {
+    "architect/generate": 3,
+    "architect/repair": 1
+  },
+  "model": "openrouter/anthropic/claude-sonnet-5.5",
+  "data_sources": [
+    {
+      "name": "skillforge-seed-benchmark",
+      "version": "0.1.0",
+      "sha256": "f0a92ff2f445ef0e96099d1f2a9cbbc87b2bf598d8b16f13752e3b6a9e4d3337"
+    },
+    {
+      "name": "analyzer-requests-test",
+      "version": "0.3.0",
+      "sha256": "be020af71e5b8e588d901fecee177a90fe61283e6fcb4e9ecc4ada078ec36c2b"
+    },
+    {
+      "name": "analyzer-requests-dev",
+      "version": "0.3.0",
+      "sha256": "d5517bfb19a57d98bab4a256ace47a6013be060acead4e93a4ce128024baa0c0"
+    },
+    {
+      "name": "analyzer-requests-arabic",
+      "version": "0.2.0",
+      "sha256": "903fdc5ee5bf7ceb600702674091c7c7493973121a469f58764eeae27f0fa991"
+    },
+    {
+      "name": "analyzer-requests-holdout",
+      "version": "0.1.0",
+      "sha256": "922bfe8cc02713a1b4ccadb690bede226a4b7a020cb24b779efd61c90df3a067"
+    },
+    {
+      "name": "analyzed-request-examples",
+      "version": "n/a",
+      "sha256": "b12d5270f0513e7d202ae2bcc502740e43dc42007f60658ea72fb5f71b057d41"
+    }
+  ],
+  "sets": {
+    "dev": {
+      "n": 8,
+      "valid": 8,
+      "valid_rate": 1.0,
+      "first_try_rate": 1.0,
+      "attempts": {
+        "1": 8
+      },
+      "failed": [],
+      "top_failure_codes": {},
+      "safety_guardrails_ok": 1.0,
+      "identity_ok": 1.0,
+      "errors": {}
+    }
+  },
+  "gate": null,
+  "usage": {
+    "calls": 8,
+    "errors": 0,
+    "input_tokens": 42642,
+    "output_tokens": 15093,
+    "cost_usd": 0.2362
+  },
+  "segments": [
+    {
+      "started": "2026-11-29T00:33:54Z",
+      "ended": "2026-11-29T00:35:02Z",
+      "git_head": "19ae08005854e328631f959407a3485ae535db57",
+      "resume": false,
+      "requests_run": 8,
+      "budget_usd": 2.0,
+      "retry_errors": true,
+      "paused": false,
+      "budget_refused": 0
+    }
+  ],
+  "missing": {},
+  "budget_usd": 2.0,
+  "stopped": null,
+  "paused": null,
+  "retry_rule": "A request that ends in a provider error (no spec attempt came back) is retried ONCE, at the end of the run segment, with the same prompts and settings. If it fails again, it counts as not valid. (Decided 2026-11-26, before the first live architect run; as AI-05.)",
+  "retries": [],
+  "pause_rule": "After 5 requests in a row end in a provider error, no new request starts: the run is PAUSED and resumed later with --resume; requests that never started are run then. (Decided 2026-11-26, after the AI-05 gate run of 2026-11-24 lost 48 requests to an outage.)",
+  "validity_rule": "A run is valid only if at least 95% of each set's requests got a prediction (valid or not) after the one retry. Otherwise it is INVALID: a provider failure, not a measurement of the prompt, and it is repeated with the same prompts and data. (Decided 2026-11-26; as AI-05.)",
+  "invalid": null,
+  "provider_errors": [],
+  "run": "20261129T003353Z"
+}
