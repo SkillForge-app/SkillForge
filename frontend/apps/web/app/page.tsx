@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   FilePlus2,
   FolderOpen,
+  LogOut,
   Menu,
   Moon,
   PanelLeftClose,
@@ -65,7 +66,8 @@ const recent = [
 ];
 
 export default function Home() {
-  const [displayName, setDisplayName] = useState("");\n  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [displayName, setDisplayName] = useState("");
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
