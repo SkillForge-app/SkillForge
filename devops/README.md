@@ -35,6 +35,7 @@ places (listed below).
 | `scraping/`, `../compose.scraping.yaml` | The scraping network (OPS-09): Data Engineering's crawler in its own image, on `internal` networks shared with no app service, with its own least-privilege database role and S3 key (compose secrets), an egress proxy that refuses private, loopback and link-local addresses (SSRF) as its only way out, and DE-14's daily retention job on a schedule (dry run unless `SCRAPING_RETENTION_APPLY=true`). `scraping.sh` starts it and checks its isolation; CI: `.github/workflows/scraping.yml`. [scraping/README.md](scraping/README.md) |
 | `package-retention/`, `../compose.package-retention.yaml`, `docker/package-retention.Dockerfile` | Package retention: the job that deletes skill packages from `skillforge-packages` (keep the last 5 successful versions and every version in use; a takedown in the ledger deletes every version). Reads Backend's database through a read-only role and the ledger through an S3 key that can't write it; dry run unless `--apply`; daily schedule, dry run unless `PACKAGE_RETENTION_APPLY=true`. `test-stack.sh` tests it on a throwaway stack; CI: `.github/workflows/package-retention.yml`. [package-retention/README.md](package-retention/README.md) |
 | `aws/` | Staging on AWS (OPS-04): one EC2 instance in eu-north-1 running the compose stack with `deploy/deploy.sh`. `bootstrap.sh` (once, in CloudShell: the state bucket, GitHub's OIDC provider, the deploy role), `secrets.sh` (SecureString parameters), `terraform/` (network with no inbound, the instance, ECR, settings, the deploy document, the budget alarm), `build-images.sh`; workflows `deploy-staging.yml` (off until `AWS_STAGING_ROLE_ARN` exists) and `aws.yml`. Sizing, cost and the steps: [aws/README.md](aws/README.md) |
+| `uptime/` | The uptime check of the demo/production environment (OPS-16): `uptime.sh` probes the web host (200 over valid TLS) and the files host (404 on `/`), and sends one Telegram alert and one recovery message; run every 15 minutes by `.github/workflows/uptime.yml`. Guide: [docs/devops/production.md](../docs/devops/production.md#uptime-check) |
 | `runbooks/` | What to do when something breaks (OPS-18): `README.md` indexes every alert's runbook; `alerts/` has one per DevOps alert; the demo on Codespaces, a leaked secret, the LLM budget, and `backup-restore.md` (OPS-12) |
 | `oncall.md` | Who is on call, severities, response times, escalation, handover, and the status issue (OPS-18) |
 | `incidents/` | The incident flow and the blameless postmortem template; postmortems go here (OPS-18) |
@@ -45,6 +46,15 @@ See [docs/devops/demo-codespaces.md](../docs/devops/demo-codespaces.md). In shor
 `post-create.sh` build everything once, then `bash devops/demo/demo.sh`. Without the `OPENROUTER_API_KEY` Codespaces
 secret it runs in fake LLM mode. Every port is Private; only port 3000 may be made Public, by hand.
 `.github/workflows/devcontainer.yml` checks the dev container; it isn't a required check.
+
+## Production (OPS-16)
+
+See [docs/devops/production.md](../docs/devops/production.md). In short: for the project discussion, the AWS
+staging environment (`https://56-228-58-27.sslip.io`, [aws/README.md](aws/README.md)) **is** production: TLS by
+Caddy (Let's Encrypt, then ZeroSSL), deploys and the one-command rollback through `deploy-staging`
+(action `rollback`), OPS-12's backups as they apply on one host, an uptime check every 15 minutes with Telegram
+alerts (`uptime.yml`), what is deferred (domain, CDN: cost; tunnel mode is ready), and the teardown on
+15 February 2027 (the discussion is on 21 January).
 
 ## Local stack (OPS-03)
 
