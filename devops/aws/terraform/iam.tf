@@ -73,6 +73,15 @@ data "aws_iam_policy_document" "host" {
     actions   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
     resources = [for repo in aws_ecr_repository.image : repo.arn]
   }
+
+  # The daily backup (backup.tf, files/skillforge-backup.sh): new archives under daily/ in the backup bucket, and
+  # nothing else there. No read, list or delete, so whoever controls the host can't read old backups or remove them.
+  # SSE-S3 needs no KMS permission. One PUT per archive, so no multipart permissions either.
+  statement {
+    sid       = "PutBackups"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.backup.arn}/daily/*"]
+  }
 }
 
 resource "aws_iam_role_policy" "host" {

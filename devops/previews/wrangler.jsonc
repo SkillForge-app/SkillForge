@@ -1,0 +1,22 @@
+// OPS-08: the Cloudflare Worker that serves Frontend PR previews (DevOps-owned, not Frontend's).
+// .github/workflows/frontend-preview.yml copies this file and open-next.config.ts into
+// frontend/apps/web/ on the runner, builds with OpenNext, and runs `wrangler preview --name pr-<N>`.
+// Nothing here is ever deployed to the Worker's production URL: only Previews are created.
+// Paths are relative to frontend/apps/web/, where the workflow puts this file.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "skillforge-web-preview",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "workers_dev": true,
+  // Previews do not inherit top-level settings; the block is required even when empty.
+  "previews": {
+    "vars": { "SKILLFORGE_PREVIEW": "true" }
+  },
+  "observability": { "enabled": false }
+}
