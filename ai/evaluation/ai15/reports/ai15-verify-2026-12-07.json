@@ -1,0 +1,147 @@
+{
+  "created": "2026-12-07T23:40:59Z",
+  "live": true,
+  "model": "openrouter/anthropic/claude-sonnet-5.5",
+  "prompt": "evaluation/ai15_refine v2",
+  "prompt_sha256": "779c8d65bd21b86ddd0999b803a941e5fdc0207e0efc7b37890dcaea6ddc7dec",
+  "backend_commit": "6401120d69c8db2b4be704b0cd03ca7119d8aaba",
+  "platform": "claude_code",
+  "source": {
+    "entry": "E15:architect-seed-2026-11-29",
+    "run": "20261129T230704Z",
+    "predictions_sha256": "b5427d28007827d8c55479410a77dcc34da5f6c29fb45ffbb4f615936a78aad3",
+    "specs": {
+      "review-nda": "80d0a28fbe127d3842d6b4a1ce1db1d22158d9836d678837fde0cb834527402b",
+      "ai-engineer": "defffe7e465a6cf3c48d9c7fbc88b01b64a3af4bc3c13f720a74a0e7dc2d3fb8",
+      "marketing-strategist": "610cbc1220070ee69e78df77cbf840337dfc28f2d277ae744eb8474d14a64f17"
+    }
+  },
+  "environment": {
+    "python": "3.11.9",
+    "pydantic": "2.14.3",
+    "jinja2": "3.1.6",
+    "pyyaml": "6.0.3"
+  },
+  "rule": "AI-15 PASSES if all 3 refined packages (review-nda, ai-engineer, marketing-strategist; Claude Code) pass: a package passes only if (a) BE-09's package validator passes on it (validate_package, platform claude_code, at the Backend commit named in the report), (b) it has no structural diff (the AI-15 package check, compare_packages, and the independent skeleton check both report nothing), and (c) at least one of its files was actually changed by the refiner (a file that fell back to the original does not count). It FAILS if any package fails (a), (b) or (c), or the refiner gives no refined package for any reason other than a provider error, a timeout or the budget (a rejected package, an invalid or empty model reply). A package left without a refined output by a provider error, a timeout or the budget, with no measured failure elsewhere, leaves the verdict NOT DECIDED (a new run is needed). Reported, not gated: how many Markdown files were refined or fell back to the original, and the cost.",
+  "estimate": {
+    "model": "openrouter/anthropic/claude-sonnet-5.5",
+    "calls": 16,
+    "calls_high": 32,
+    "prompt_chars": 69617,
+    "file_chars": 50154,
+    "input_tokens": 28639,
+    "output_tokens": 34932,
+    "expected_usd": 0.4066,
+    "high_usd": 0.8831,
+    "worst_usd": 1.7661,
+    "input_chars_per_token": 2.431,
+    "input_calibration": "E12:analyzer-dev-2026-11-24",
+    "output_chars_per_token": 1.436,
+    "output_calibration": "E15:architect-seed-2026-11-29, writers/references calls (Sonnet 5.5)",
+    "packages": {
+      "review-nda": {
+        "md_files": 5,
+        "prompt_chars": 22392,
+        "file_chars": 16325
+      },
+      "ai-engineer": {
+        "md_files": 6,
+        "prompt_chars": 24409,
+        "file_chars": 17121
+      },
+      "marketing-strategist": {
+        "md_files": 5,
+        "prompt_chars": 22816,
+        "file_chars": 16708
+      }
+    }
+  },
+  "budget_usd": 0.5,
+  "packages": {
+    "review-nda": {
+      "id": "seed:seed:review-nda/req-1",
+      "md_files": 5,
+      "refined": true,
+      "refined_files": 5,
+      "fallback_files": 0,
+      "changed_files": 4,
+      "baseline_valid": true,
+      "package_valid": true,
+      "structure_ok": true,
+      "skeleton_ok": true,
+      "error": null,
+      "result": "passed"
+    },
+    "ai-engineer": {
+      "id": "seed:seed:ai-engineer/req-1",
+      "md_files": 6,
+      "refined": true,
+      "refined_files": 6,
+      "fallback_files": 0,
+      "changed_files": 5,
+      "baseline_valid": true,
+      "package_valid": true,
+      "structure_ok": true,
+      "skeleton_ok": true,
+      "error": null,
+      "result": "passed"
+    },
+    "marketing-strategist": {
+      "id": "seed:seed:marketing-strategist/req-1",
+      "md_files": 5,
+      "refined": true,
+      "refined_files": 5,
+      "fallback_files": 0,
+      "changed_files": 3,
+      "baseline_valid": true,
+      "package_valid": true,
+      "structure_ok": true,
+      "skeleton_ok": true,
+      "error": null,
+      "result": "passed"
+    }
+  },
+  "metrics": {
+    "packages": 3,
+    "passed": 3,
+    "failed": 0,
+    "md_files": 16,
+    "refined_files": 16,
+    "fallback_files": 0,
+    "changed_files": 12,
+    "errors": {}
+  },
+  "verdict": "PASSED",
+  "details": {
+    "review-nda": {
+      "refiner_exit": 0,
+      "fallback_files": [],
+      "validator": null,
+      "structure": [],
+      "skeleton": []
+    },
+    "ai-engineer": {
+      "refiner_exit": 0,
+      "fallback_files": [],
+      "validator": null,
+      "structure": [],
+      "skeleton": []
+    },
+    "marketing-strategist": {
+      "refiner_exit": 0,
+      "fallback_files": [],
+      "validator": null,
+      "structure": [],
+      "skeleton": []
+    }
+  },
+  "usage": {
+    "calls": 16,
+    "errors": 0,
+    "input_tokens": 26172,
+    "output_tokens": 18389,
+    "cost_usd": 0.2362
+  },
+  "stopped": null,
+  "run": "20261207T234059Z"
+}

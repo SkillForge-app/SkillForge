@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "ruff>=0.5", "jsonschema>=4.26.0"]
 # There is deliberately NO extra for AI's package (`skillforge` in ../ai) and no [tool.uv.sources]: a name like that on PyPI is not ours
 # (dependency confusion). The adapter imports it lazily. How to install it from the path: docs/ai-install.md.
 [tool.setuptools.packages.find]

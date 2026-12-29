@@ -58,6 +58,29 @@ tried; the schedule should not start one while another still runs.
 Tried on a temporary database with an in-memory object store (`tests/test_daily_entrypoint.py`). **Not tried:** a real S3 or
 SeaweedFS store, the database roles of production, a large database.
 
+## Run a crawl (`python -m skillforge_data.crawler`, 12 December 2026)
+
+One crawl, once. From `data/`, or in the scraping stack (OPS-09, `compose.scraping.yaml`, on the `DevOps` branch):
+
+```
+python -m skillforge_data.crawler --urls urls.txt --domain legal/contracts --pipeline-version <version> [--skill-domain legal/contracts]
+docker compose -f compose.yaml -f compose.scraping.yaml run --rm crawler python -m skillforge_data.crawler --urls /data/urls.txt --domain legal/contracts --pipeline-version <version>
+```
+
+- `--urls`: one URL per line, `URL<TAB>label` for a licence label of AI's `crawl_list()`; blank lines and `#` lines are skipped. `--domain` (repeat for more)
+  and `--pipeline-version` are required: they are what `Crawler.run()` takes. Nothing else is configurable: the fetch settings are `FetchConfig()`'s.
+- **Environment:** `DATABASE_URL` (the `crawler` service builds it from its secret), **`SKILLFORGE_DENY_LIST`** (the file of removed URLs: **without a readable
+  one the crawl stops**, see `remove-url.md`; `compose.scraping.yaml` sets it to `/var/lib/skillforge/deny/deny-list.txt` and mounts that volume read-only), and
+  `HTTP_PROXY`/`HTTPS_PROXY`, which httpx reads (the compose file sets them). The container's root is read-only and `compose.scraping.yaml` mounts **no folder for the URL
+  file** (`--urls`): give it by a `docker compose run -v` mount, or on the standard input (`--urls /dev/stdin` with `run -T`; not tried). **Open (DevOps):** a mount for it.
+- **What it does:** fetches every URL (robots.txt, rate limit, the removed URLs, the proxy) and writes the run to `crawl_runs` and the sources to `sources`.
+  **It hands no page to the pipeline**: nothing is extracted, embedded or stored beyond that, because it has no `on_page` (and the image has no AI code to run one).
+- **Output:** one JSON line per step (`event: crawl.step`): `read_urls`, `normalise`, `connect` (when `DATABASE_URL` is used), `crawl`. **Exit code 0** when the
+  run ended `succeeded` or `partial`; **1** when a step failed or every page failed.
+- **In the scraping image** `core.knowledge` has `normalise_url` and nothing else (OPS-09, #131: `devops/scraping/crawler/ai/knowledge__init__.py`). The command, the re-fetch job and `takedown` need only that: `data/tests/test_crawler_image_core.py` runs the three with a `core.knowledge` that has only `normalise_url` and records anything else asked.
+- `proxy_denied` (`FetchResult.cause`): the egress proxy refused the request. Not a network error and not a 403 of the site. It is never tried again.
+- **Not tried:** a run in the real image, with the real proxy and database (the fetcher was tried against `egress_proxy.py` on localhost).
+
 ## Priority and owner
 
 | Severity in the code | Priority | Log level |
@@ -218,3 +241,41 @@ AI's alerts link their runbook as a repository path with the alert name in lower
 3. How should DE's checks reach Alertmanager (metrics, a webhook, a scheduled job), and where do the rules live?
    `check_runbooks.py` reads only `ai/ops/alerts.yaml` and `devops/monitoring/rules/`, so it would not check this file
    until DE has rules there.
+
+## Demo data for knowledge_chunks (integration only, **not for production**)
+
+Twenty short chunks about non-disclosure agreements, domain `legal/contracts`, on the made-up host `demo.skillforge.invalid`. The text was
+written for this demo; it is not legal advice. Licence recorded: `CC0-1.0`.
+
+Integration day (9 December): the seed is loaded by hand by Mohanad after the stack is up (python -m skillforge_data.seed_demo --apply). Zaid will add it as an optional step (--seed-demo) to devops/compose/integration-day.sh after it is tried. Demo only: never in production; docker compose down -v removes it.
+
+From `data/` (`pip install -e .` once), with `DATABASE_URL` set to the database to fill:
+
+```
+python -m skillforge_data.seed_demo                     # dry run: writes nothing
+python -m skillforge_data.seed_demo --apply             # load; running it again changes nothing
+python -m skillforge_data.seed_demo --remove            # dry run of the removal
+python -m skillforge_data.seed_demo --remove --apply    # remove the demo rows, and only them
+```
+
+Exit code: 0 done, 1 no connection or no `DATABASE_URL`, 2 refused (nothing written).
+
+- **No model and no internet are needed to load it:** the chunks and vectors are in `seed/legal_contracts_demo.json`. Searching with a new
+  question still needs AI's embedding model, to embed the question.
+- **An old Postgres volume must be recreated first.** The schema, the views and the role `skillforge_ai_reader` are installed only on an empty
+  volume. From the repository root: `docker compose down -v`, then `docker compose up -d`. **This wipes all local data**, not only Data Engineering's.
+- **The fixture belongs to one embedding version** (and one chunk config). The loader refuses when the pinned version is another, or when the
+  database's `active_config` shows another version or config: those rows would be stored and never seen. After AI changes the model or the
+  extraction, build it again: `python seed/build_fixture.py` (needs AI's package and the model, `ai-install.md`).
+- **Do not mix it with crawled pages.** On an empty database the demo's config becomes the active one, so pages crawled afterwards are stored but
+  **not shown**. A re-crawl or the re-fetch job would also try to fetch the demo URLs, which do not exist. Remove the demo first.
+- **How AI's retriever reads it** (tried locally once, as `skillforge_ai_reader`): `SKILLFORGE_VECTOR_STORE=pgvector`,
+  `SKILLFORGE_PGVECTOR_DSN=<the reader's connection string>`, `SKILLFORGE_PGVECTOR_TABLE=knowledge.knowledge_chunks`.
+- **Not tried:** a Codespace, and a database that other services are using at the same time.
+
+## The list of removed URLs (needed by every crawl and re-fetch)
+
+`SKILLFORGE_DENY_LIST` is the path of the file `remove-url` writes (`remove-url.md`). A crawl or a re-fetch **stops with `DenyListError` when it is not set or
+the file cannot be read**. Before the first crawl, where nothing was removed yet, create an empty file. **The file must be the same on every machine that
+crawls, and be backed up: where it lives is open (DevOps).**
+

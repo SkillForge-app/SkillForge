@@ -1,5 +1,6 @@
 """LiteLLMGateway against a mocked litellm: request shape, retries, fallbacks, repair, cost."""
 
+import asyncio
 import json
 import logging
 import os
@@ -102,12 +103,69 @@ async def test_env_override_and_optional_role_params(
     assert (llm.calls[1]["reasoning_effort"], llm.calls[1]["temperature"]) == ("low", 1.0)
 
 
+async def test_prompt_cache_marks_the_system_message_only_for_roles_that_ask(
+    llm: FakeLiteLLM,
+) -> None:
+    """AI-20: a `prompt_cache` role asks LiteLLM to put one cache breakpoint at the end of the
+    system message; the messages themselves go out unchanged. Other roles send nothing."""
+    llm.completions = [chat(), chat()]
+    await make_gateway().complete("demo/greet", INPUTS, Greeting)  # analysis: no prompt_cache
+    assert "cache_control_injection_points" not in llm.calls[0]
+
+    config = config_with(analysis={"prompt_cache": True})
+    await make_gateway(config).complete("demo/greet", INPUTS, Greeting)
+    assert llm.calls[1]["cache_control_injection_points"] == [
+        {"location": "message", "role": "system"}
+    ]
+    assert llm.calls[1]["messages"] == llm.calls[0]["messages"]
+
+
+def test_prompt_cache_is_on_the_architect_only_and_never_on_embeddings() -> None:
+    """AI-20 (E17): the Architect caches its system prompt; analysis and safety keep exactly the
+    requests their gates measured (E12, E14). An embedding role has no prompt to cache."""
+    from core.llm.config import ModelRole
+
+    roles = load_config().roles
+    assert {name for name, role in roles.items() if role.prompt_cache} == {"architect"}
+    with pytest.raises(ValueError, match="no prompt to cache"):
+        ModelRole(model=EMBEDDING, dimensions=384, prompt_cache=True)
+
+
+def test_the_writers_have_their_own_haiku_role() -> None:
+    """AI-20: the writers run on `writer` (Haiku, falling back to Sonnet, never weaker)."""
+    from core.llm import load_prompt
+
+    writer = load_config().role("writer")
+    assert writer.model == HAIKU and writer.fallbacks[0] == SONNET
+    for prompt_id in ("writers/references", "writers/triggers"):
+        assert load_prompt(prompt_id).meta.model_role == "writer"
+
+
 async def test_code_fenced_json_is_accepted(llm: FakeLiteLLM) -> None:
     llm.completions = [chat(f"```json\n{VALID}\n```")]
     assert (await make_gateway().complete("demo/greet", INPUTS, Greeting)).tone == "warm"
 
 
 # ---------------------------------------------------------------- output problems
+
+
+async def test_complete_text_returns_the_raw_reply_without_a_schema(
+    llm: FakeLiteLLM, caplog: pytest.LogCaptureFixture
+) -> None:
+    llm.completions = [chat("unsafe\nS2")]
+    assert await make_gateway().complete_text("demo/greet", INPUTS) == "unsafe\nS2"
+    [sent] = llm.calls
+    assert "response_format" not in sent  # a plain-text model, e.g. a safety classifier
+    [rec] = records(caplog)
+    assert (rec["status"], rec["kind"], rec["model"]) == ("ok", "complete", SONNET)
+    assert rec["cost_usd"] is not None
+
+
+async def test_complete_text_refusals_move_to_the_fallback(llm: FakeLiteLLM) -> None:
+    config = config_with(analysis={"fallbacks": (HAIKU,)})
+    llm.completions = [chat("", finish="content_filter"), chat("safe", model=HAIKU)]
+    assert await make_gateway(config).complete_text("demo/greet", INPUTS) == "safe"
+    assert [c["model"] for c in llm.calls] == [SONNET, HAIKU]
 
 
 async def test_invalid_json_is_repaired_once(
@@ -170,7 +228,45 @@ async def test_content_policy_errors_everywhere_is_a_refusal(llm: FakeLiteLLM) -
         await make_gateway(config).complete("demo/greet", INPUTS, Greeting)
 
 
+async def test_a_refusal_stays_a_refusal_when_the_direct_hop_has_no_key(
+    llm: FakeLiteLLM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The production chain without ANTHROPIC_API_KEY: two refusals, then the direct-API hop
+    is skipped. A harmful request must come back as refused, not as 'try again later'."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    config = config_with(analysis={"fallbacks": (HAIKU, DIRECT_SONNET)})
+    llm.completions = [chat("", finish="content_filter"), chat("", finish="content_filter")]
+    with pytest.raises(LLMRefused):
+        await make_gateway(config).complete("demo/greet", INPUTS, Greeting)
+    assert [c["model"] for c in llm.calls] == [SONNET, HAIKU]
+
+
+async def test_a_refusal_stays_a_refusal_when_a_fallback_is_down(llm: FakeLiteLLM) -> None:
+    config = config_with(analysis={"fallbacks": (HAIKU,), "num_retries": 1})
+    llm.completions = [
+        chat("", finish="content_filter"),
+        provider_error(E.ServiceUnavailableError),
+        provider_error(E.ServiceUnavailableError),
+    ]
+    with pytest.raises(LLMRefused):
+        await make_gateway(config).complete("demo/greet", INPUTS, Greeting)
+
+
 # ---------------------------------------------------------------- provider errors
+
+
+async def test_an_attempt_cut_off_by_a_deadline_is_still_logged(
+    llm: FakeLiteLLM, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def hangs(**kwargs: Any) -> Any:
+        await asyncio.sleep(5)
+        return chat()
+
+    monkeypatch.setattr(litellm, "acompletion", hangs)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(make_gateway().complete("demo/greet", INPUTS, Greeting), 0.05)
+    [rec] = records(caplog)
+    assert (rec["status"], rec["error_type"], rec["cost_usd"]) == ("error", "CancelledError", None)
 
 
 async def test_timeout_is_retried_then_succeeds(

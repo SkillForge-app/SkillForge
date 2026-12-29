@@ -7,8 +7,9 @@
 #   bash devops/aws/secrets.sh --set NAME       type or paste one value at a hidden prompt (create or replace)
 #   bash devops/aws/secrets.sh --list           names and last-changed dates of every staging parameter
 #
-# Generated (production.env.example leaves them empty): POSTGRES_PASSWORD, JWT_SECRET_KEY, AI_READER_PASSWORD,
-# S3_ACCESS_KEY, S3_SECRET_KEY, S3_LEDGER_ACCESS_KEY, S3_LEDGER_SECRET_KEY.
+# Generated (production.env.example leaves them empty): POSTGRES_PASSWORD, JWT_SECRET_KEY, SESSION_SECRET_KEY,
+# AI_READER_PASSWORD, S3_ACCESS_KEY, S3_SECRET_KEY, S3_LEDGER_ACCESS_KEY, S3_LEDGER_SECRET_KEY. Each one is
+# generated on its own, so JWT_SECRET_KEY and SESSION_SECRET_KEY differ, as Backend requires.
 # Typed with --set: TUNNEL_TOKEN (Cloudflare's tunnel token; it is cloudflared's, not production.env's) and, only
 # when SKILLFORGE_PIPELINE=real, OPENROUTER_API_KEY.
 #
@@ -20,7 +21,8 @@ set -euo pipefail
 REGION=eu-north-1
 ENV_PATH=/skillforge/staging/env
 TUNNEL_PARAM=/skillforge/staging/cloudflared/TUNNEL_TOKEN
-GENERATED=(POSTGRES_PASSWORD JWT_SECRET_KEY AI_READER_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY S3_LEDGER_ACCESS_KEY S3_LEDGER_SECRET_KEY)
+GENERATED=(POSTGRES_PASSWORD JWT_SECRET_KEY SESSION_SECRET_KEY AI_READER_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY
+  S3_LEDGER_ACCESS_KEY S3_LEDGER_SECRET_KEY)
 
 say() { printf 'secrets: %s\n' "$*"; }
 die() { printf 'secrets: ERROR: %s\n' "$*" >&2; exit 1; }
