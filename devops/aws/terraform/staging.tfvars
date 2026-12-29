@@ -19,8 +19,17 @@ ingress_mode = "sslip"
 
 # production.env's other settings (devops/deploy/production.env.example). NOT here: the LLM mode
 # (SKILLFORGE_PIPELINE, SKILLFORGE_LLM_BACKEND). Terraform creates both as fake (ssm.tf) and leaves them alone after
-# that; devops/aws/llm-mode.sh switches staging between fake and real (README.md, "LLM mode").
+# that; devops/aws/llm-mode.sh switches staging between fake and real (README.md, "LLM mode"). KEEP fake while
+# staging is public (sslip mode: anyone can sign up, and every new account gets its own spending allowance): real
+# model calls only with sign-up restricted, or in tunnel mode behind Cloudflare Access (README.md, "Real LLM calls
+# on a public staging").
+#
+# APP_ENV is Backend's environment: production, not staging, so staging runs Backend's exact production checks
+# (an https PUBLIC_BASE_URL and S3_PUBLIC_ENDPOINT, both from the ingress; two independent login secrets from
+# secrets.sh). All staging mode would add is PREVIEW_ALLOWED_ORIGIN_REGEX (OPS-08's preview origins): switch to
+# "staging" when previews are turned on. SKILLFORGE_ENV is AI's profile and stays production.
 settings = {
+  APP_ENV                 = "production"
   SKILLFORGE_ENV          = "production"
   PACKAGE_STORAGE_ENABLED = "true"
   WEB_PORT                = "3000"

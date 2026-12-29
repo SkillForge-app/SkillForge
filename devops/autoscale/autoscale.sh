@@ -79,16 +79,33 @@ status() {
     | tail -8 || true
 }
 
+# A new account for each load test, signed in through devops/demo/seed.py token in the api container (as
+# devops/compose/integration-check.sh does): Backend keeps projects to their owner, so loadgen.py sends the token
+# on every API call. The password reaches seed.py through the environment (-e NAME), the token reaches loadgen.py
+# on its stdin: neither is on a command line or in a container's environment.
+load_token() {
+  (
+    SEED_DEMO_EMAIL="ops20-load-$(date +%s)-$$@example.com"
+    SEED_DEMO_PASSWORD="ops20-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+    export SEED_DEMO_EMAIL SEED_DEMO_PASSWORD
+    dc exec -T -e SEED_DEMO_EMAIL -e SEED_DEMO_PASSWORD api python - token < devops/demo/seed.py | tr -d '\r'
+  )
+}
+
 load() {
   local scenario="$1" name="$2"
   local out="devops/autoscale/evidence/${name}"
   rm -rf "${out}"
   mkdir -p "${out}"
   chmod 0777 "${out}" # the load test runs as uid 10001 and writes here
+  local token
+  token="$(load_token)" || die "could not sign in (devops/demo/seed.py token in the api container)"
+  [ -n "${token}" ] || die "devops/demo/seed.py token printed no token"
   say "load test '${scenario}' -> ${out}/ (several minutes; progress below)"
   local rc=0
-  LOAD_OUT_DIR="./${out}" LOAD_SCENARIO="${scenario}" \
-    dc --profile autoscale-load run --rm --no-deps autoscale-load || rc=$?
+  printf '%s\n' "${token}" | LOAD_OUT_DIR="./${out}" LOAD_SCENARIO="${scenario}" \
+    dc --profile autoscale-load run --rm --no-deps -T autoscale-load || rc=$?
+  unset token
   dc logs --no-log-prefix --since 60m autoscaler > "${out}/autoscaler.log" 2>&1 || true
   [ -f "${out}/summary.json" ] || die "the load test wrote no summary (exit ${rc})"
   say "summary: ${out}/summary.json, graph: ${out}/autoscale.svg, decisions: ${out}/autoscaler.log"

@@ -1,5 +1,6 @@
 # Checks the AWS staging code (OPS-04, devops/aws/README.md) when it changes. No AWS credentials and no AWS call:
-# terraform fmt, validate (backend off) and test (mock provider), shellcheck, and the Python helper's syntax.
+# terraform fmt, validate (backend off) and test (mock provider), shellcheck, the Python helper's syntax, and
+# deploy-staging's tag checkout against a real release tag (reads this repository on GitHub only).
 name: aws
 
 on:
@@ -52,3 +53,24 @@ jobs:
         run: shellcheck devops/aws/*.sh devops/aws/terraform/files/*.sh
       - name: The host helper compiles
         run: python3 -m py_compile devops/aws/terraform/files/skillforge-aws.py
+      # deploy-staging's own "Check out the release tag" script (taken from the workflow, not a copy), then the
+      # sources step build-images.sh runs in that checkout, on a real tag whose backend/ and frontend/ come from its
+      # sources.env. The first real deploy (v0.1.0-rc.2, run 52547411250) failed here: the checkout had no origin
+      # remote, and fetch-sources.sh fetches the pins from origin (#191). v* tags are immutable, so this tag stays.
+      - name: deploy-staging's tag checkout can fetch the pinned sources
+        env:
+          ACTION: v0.1.0-rc.2
+        run: |
+          yq -e '.jobs.staging.steps[] | select(.name == "Check out the release tag") | .run' \
+            .github/workflows/deploy-staging.yml > "${RUNNER_TEMP}/checkout.sh"
+          TAG_OBJECT="$(git ls-remote "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "refs/tags/${ACTION}" | cut -f1)"
+          export TAG_OBJECT
+          cd "${RUNNER_TEMP}"
+          bash -e checkout.sh
+          cd release
+          out="$(bash devops/release/sources.sh)"
+          mapfile -t refs <<< "${out}"
+          env "${refs[@]}" bash devops/demo/fetch-sources.sh
+          test -f .demo/src/backend/app/main.py
+          test -f .demo/src/frontend/package.json
+          echo "deploy-staging's checkout of ${ACTION} fetched backend/ and frontend/ from its pins"

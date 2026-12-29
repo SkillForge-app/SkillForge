@@ -38,6 +38,7 @@ with one file each in [alerts/](alerts/).
 | `AIAlertPipelineTest` | test | ai | [AI runbook](../../ai/docs/ai/runbook.md#aialertpipelinetest) |
 | `ServiceDown` | page | ops | [alerts/servicedown.md](alerts/servicedown.md) |
 | `QueueBacklog` | ticket | ops | [alerts/queuebacklog.md](alerts/queuebacklog.md) |
+| `APIErrorRateHigh` | page | ops | [alerts/apierrorratehigh.md](alerts/apierrorratehigh.md) |
 | `AIMetricsExporterDown` | ticket | ops | [alerts/aimetricsexporterdown.md](alerts/aimetricsexporterdown.md) |
 | `OpsScrapeTargetDown` | ticket | ops | [alerts/opsscrapetargetdown.md](alerts/opsscrapetargetdown.md) |
 | `OpsDemoKeySpendHigh` | ticket | ops | [alerts/opsdemokeyspendhigh.md](alerts/opsdemokeyspendhigh.md) |

@@ -159,6 +159,9 @@ browser ──https──> <codespace>-3000 (web, Next.js) ──rewrite /api/:p
 - **The API stays Private.** Port 8000 is never made Public; only 3000 is, on demo day.
 - Every API route is under `/api/v1/` (plus `/health`, and `/docs` in dev), so `/api/:path*` covers all of them
   and keeps the path unchanged.
+- **`/metrics` and `/ready` are outside `/api/`** (Backend's BE-18 metrics and its readiness check), so the rewrite
+  never forwards them: a browser on port 3000 gets the web app's 404, never the API's request counts. Only
+  Prometheus reads `/metrics`, inside the compose network.
 
 ## What each department adds
 

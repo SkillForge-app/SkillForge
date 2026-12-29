@@ -2,9 +2,13 @@
 
 # Non-secret production.env lines, as String parameters. Standard tier: free.
 resource "aws_ssm_parameter" "setting" {
-  # S3_PUBLIC_ENDPOINT follows the ingress: the API signs download links for the files host. It reaches the stack at
-  # the next deploy (production.env is written at each one).
-  for_each = merge(var.settings, { S3_PUBLIC_ENDPOINT = "https://${local.files_host}" })
+  # S3_PUBLIC_ENDPOINT and PUBLIC_BASE_URL follow the ingress: the API signs download links for the files host, and
+  # Backend checks browser origins and builds OAuth callbacks from the web host (the web_url output). They reach the
+  # stack at the next deploy (production.env is written at each one).
+  for_each = merge(var.settings, {
+    S3_PUBLIC_ENDPOINT = "https://${local.files_host}"
+    PUBLIC_BASE_URL    = "https://${local.web_host}"
+  })
 
   name        = "${local.env_path}/${each.key}"
   type        = "String"

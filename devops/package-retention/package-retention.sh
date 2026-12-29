@@ -103,14 +103,16 @@ cmd_up() {
   wait_for package-retention-backend-grant exited0 180
   compose logs --no-color --no-log-prefix package-retention-backend-grant >&2 || true
   wait_for package-retention-s3-init exited0 180
+  wait_for package-retention-backend-settings exited0 180
+  compose logs --no-color --no-log-prefix package-retention-backend-settings >&2 || true
   wait_for package-retention-schedule healthy 180
-  log "up: the role, Backend's grant and the S3 identity are set up; package-retention-schedule is healthy (deletes only with PACKAGE_RETENTION_APPLY=true)"
+  log "up: the role, Backend's grant, Backend's TTL and the S3 identity are set up; package-retention-schedule is healthy (deletes only with PACKAGE_RETENTION_APPLY=true, PACKAGE_RETENTION_DELETE_APPROVED set and a grace of at least Backend's TTL + 300 s)"
 }
 
 cmd_down() {
   compose --profile package-retention --profile package-retention-run rm -s -f \
     package-retention package-retention-schedule package-retention-db-init package-retention-backend-grant \
-    package-retention-s3-init
+    package-retention-s3-init package-retention-backend-settings
   log "down: the retention services are removed (postgres and objectstore stay; 'docker compose down' removes them)"
 }
 

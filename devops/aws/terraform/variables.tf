@@ -162,10 +162,16 @@ variable "settings" {
 
   validation {
     condition = length(setintersection(keys(var.settings), [
-      "POSTGRES_PASSWORD", "JWT_SECRET_KEY", "AI_READER_PASSWORD", "S3_ACCESS_KEY", "S3_SECRET_KEY",
-      "S3_LEDGER_ACCESS_KEY", "S3_LEDGER_SECRET_KEY", "OPENROUTER_API_KEY", "S3_PUBLIC_ENDPOINT",
+      "POSTGRES_PASSWORD", "JWT_SECRET_KEY", "SESSION_SECRET_KEY", "AI_READER_PASSWORD", "S3_ACCESS_KEY",
+      "S3_SECRET_KEY", "S3_LEDGER_ACCESS_KEY", "S3_LEDGER_SECRET_KEY", "OPENROUTER_API_KEY", "S3_PUBLIC_ENDPOINT",
+      "PUBLIC_BASE_URL",
     ])) == 0
-    error_message = "A secret is never a Terraform setting (it would be in git and in the state): use secrets.sh. S3_PUBLIC_ENDPOINT comes from the ingress (locals.tf)."
+    error_message = "A secret is never a Terraform setting (it would be in git and in the state): use secrets.sh. S3_PUBLIC_ENDPOINT and PUBLIC_BASE_URL come from the ingress (locals.tf)."
+  }
+
+  validation {
+    condition     = contains(["staging", "production"], lookup(var.settings, "APP_ENV", ""))
+    error_message = "settings needs APP_ENV = production or staging: without it Backend runs as development and skips its deployment checks (devops/deploy/production.env.example)."
   }
 
   validation {

@@ -42,7 +42,7 @@ Browsers reach staging one of two ways, chosen by one Terraform variable, `ingre
 | [terraform/files/skillforge-aws.py](terraform/files/skillforge-aws.py) | The host's three AWS calls (parameters, ECR password), on Ubuntu's boto3 |
 | [terraform/files/skillforge-backup.sh](terraform/files/skillforge-backup.sh) | On the host: the daily backup to S3, and the restore's helper ([Backups](#backups)) |
 | [build-images.sh](build-images.sh) | Builds a tag's images the way deploy.sh would, and pushes them to ECR (in the workflow) |
-| [../../.github/workflows/deploy-staging.yml](../../.github/workflows/deploy-staging.yml) | Deploy, roll back or check staging, by hand, from main. **Off** until `AWS_STAGING_ROLE_ARN` exists |
+| [../../.github/workflows/deploy-staging.yml](../../.github/workflows/deploy-staging.yml) | Deploy, roll back or check staging, by hand, from main. **Off** until `AWS_STAGING_ROLE_ARN` exists. A tag is deployed only after main's `devops/release/verify_tag.py` trusts it (annotated, on main, signature if signed, created by an org owner; needs the repository secret `RULESET_READ_TOKEN`: [../release.md](../release.md#tag-trust)) |
 | [../../.github/workflows/aws.yml](../../.github/workflows/aws.yml) | PR check: terraform fmt, validate and test (security group descriptions, mock provider), shellcheck. No AWS credentials |
 
 ## Sizing and cost
@@ -199,7 +199,8 @@ is nothing to register. `terraform output web_url files_url` prints both URLs.
   object store must see the path unchanged: a `/files` prefix that Caddy strips would break every link. On
   `files-<a-b-c-d>.sslip.io` Caddy passes only `GET` and `HEAD` under `/skillforge-packages/` to the object store and
   answers 404 to everything else, so its other buckets and its API are not reachable even with a valid key.
-  Terraform sets `S3_PUBLIC_ENDPOINT` from the mode (you don't set it).
+  Terraform sets `S3_PUBLIC_ENDPOINT` from the mode, and Backend's `PUBLIC_BASE_URL` (`https://<web host>`, the
+  `web_url` output) with it (you set neither).
 - **How the host follows the mode.** Terraform writes `MODE`, `WEB_HOST` and `FILES_HOST` under
   `/skillforge/staging/ingress/`. A timer on the host runs
   [skillforge-ingress.sh](terraform/files/skillforge-ingress.sh) every minute: in `sslip` mode it writes the
@@ -251,12 +252,14 @@ A variable change and the tunnel token; no new instance.
    `tunnel_web_hostname` and `tunnel_files_hostname` to the two public hostnames (the plan refuses tunnel mode
    without them). Commit that.
 4. `terraform plan` (with the exports from step 6): it **removes the 443 ingress rule** (80 was never open), adds the
-   two 7844 egress rules, and changes `MODE`, `WEB_HOST`, `FILES_HOST` and `S3_PUBLIC_ENDPOINT`. Nothing is
+   two 7844 egress rules, and changes `MODE`, `WEB_HOST`, `FILES_HOST`, `S3_PUBLIC_ENDPOINT` and `PUBLIC_BASE_URL`.
+   Nothing is
    replaced. `terraform apply` it.
 5. Within a minute the host stops Caddy and starts cloudflared (`journalctl -u skillforge-ingress -n 20`). The
    tunnel shows HEALTHY in Cloudflare.
 6. **Redeploy the running tag** (Actions → deploy-staging, action = the tag that runs now; `status` shows it), so
-   `production.env` gets the new `S3_PUBLIC_ENDPOINT`. Until then, download links still name the sslip.io host,
+   `production.env` gets the new `S3_PUBLIC_ENDPOINT` and `PUBLIC_BASE_URL`. Until then, download links still name
+   the sslip.io host,
    which no longer answers.
 
 Back to sslip: the same in reverse (`ingress_mode = "sslip"`, apply, redeploy the running tag). The token can stay in
@@ -400,7 +403,7 @@ Actions → Variables → New repository variable**.
 
 ```bash
 cd ~/SkillForge
-bash devops/aws/secrets.sh                      # the 7 generated secrets
+bash devops/aws/secrets.sh                      # the 8 generated secrets (existing ones are kept)
 bash devops/aws/secrets.sh --set TUNNEL_TOKEN   # tunnel mode only: paste the token from step 5 (hidden)
 bash devops/aws/secrets.sh --list               # names and dates only
 
@@ -426,9 +429,9 @@ terraform apply /tmp/skillforge.tfplan
 terraform output web_url files_url     # the site's two URLs
 ```
 
-Read the plan before applying: 48 resources in either mode, all named `skillforge-staging*` or
+Read the plan before applying: 50 resources in either mode, all named `skillforge-staging*` or
 `skillforge-*`, plus the account setting "EBS encryption by default". The security group has one ingress rule,
-TCP 443 from anywhere, in sslip mode, and none in tunnel mode. Seven of the 48 are the backup bucket and its
+TCP 443 from anywhere, in sslip mode, and none in tunnel mode. Seven of the 50 are the backup bucket and its
 settings ([Backups](#backups)).
 
 ### 7. Check the host
@@ -456,7 +459,10 @@ deploy: Caddy is up, the web container isn't yet). The certificate takes up to a
 2. A **release tag** made after OPS-07 reached main (deploy.sh refuses older tags; `v0.1.0-rc.1` is older). See
    [release.md](../release.md).
 3. **Actions → deploy-staging → Run workflow**, branch **main**, action = the tag. It builds and pushes the images,
-   then runs the deploy on the host and shows deploy.sh's output.
+   then runs the deploy on the host. The run's log (public, like the repository) shows only the exit code, the
+   release tag and its commit, what runs now, and the SSM command id: deploy.sh's own output, which can hold the
+   containers' last log lines, stays in AWS (Systems Manager → Run Command → Command history → the command id →
+   Output) and on the host (`~skillforge/skillforge/logs/`).
 4. Once, after the first deploy (deploy.sh's README, "Host setup", step 5), in a Session Manager shell. The password
    is the `AI_READER_PASSWORD` parameter: open it in the console (Systems Manager → Parameter Store → Show
    decrypted value) and type it at the prompt:
@@ -465,8 +471,13 @@ deploy: Caddy is up, the web container isn't yet). The certificate takes up to a
    sudo -iu skillforge
    docker exec -it skillforge-postgres-1 psql -U skillforge -d skillforge -c '\password skillforge_ai_reader'
    ```
-5. Check: open the `web_url` output, sign up, run a design and a compile, and **download the package**. That
-   download is the check that `S3_PUBLIC_ENDPOINT` and the files host work (through Caddy, or through the tunnel).
+5. Check it through the API: run the API checks in the release's smoke checklist (for v0.1.0-rc.2:
+   [docs/devops/staging-release-v0.1.0-rc.2.md](../../docs/devops/staging-release-v0.1.0-rc.2.md), "The product,
+   through the API"). On the host, run `smoke.sh` and `integration-check.sh`: 401 without a login, 404 for another
+   account's project, a design and a compile run, and **the package download** with its sha256. That download is
+   the check that `S3_PUBLIC_ENDPOINT` and the files host work (through Caddy, or through the tunnel). The browser
+   check (sign up, design, compile and download in the web app) comes in rc.3, after the Frontend wiring
+   (FE-05/06/07/08/10). The pinned Frontend `4259274` doesn't call the API from those pages yet.
 
 ## Running it
 

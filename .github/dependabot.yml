@@ -125,3 +125,24 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+
+  # devops/previews/ (OPS-08): the pinned OpenNext and wrangler for Frontend PR previews. A bump of
+  # @opennextjs/cloudflare can raise its minimum next version: the PR's build job shows it
+  # (devops/previews/README.md, "Next.js version").
+  - package-ecosystem: npm
+    directory: /devops/previews
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Cairo
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 2
+    groups:
+      previews:
+        patterns: ["*"]
+    labels: [dependencies, devops]
+    commit-message:
+      prefix: chore
+      include: scope
