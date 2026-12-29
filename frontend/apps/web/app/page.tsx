@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   FilePlus2,
   FolderOpen,
+  LogOut,
   Menu,
   Moon,
   PanelLeftClose,
@@ -20,6 +21,10 @@ import {
   WandSparkles,
   X,
 } from "lucide-react";
+import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
+import { authApi } from "@/lib/api/auth";
+
+const currentUserApi = authApi(createApiClient());
 
 type Message = { role: "user" | "assistant"; text: string };
 type Theme = "light" | "dark";
@@ -61,6 +66,8 @@ const recent = [
 ];
 
 export default function Home() {
+  const [displayName, setDisplayName] = useState("");
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -69,6 +76,33 @@ export default function Home() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const mobileMenuRef = useRef<HTMLButtonElement>(null);
+
+  function handleLogout() {
+    clearAccessToken();
+    setIsAuthenticated(false);
+    setDisplayName("");
+    window.location.assign("/auth/sign-in");
+  }
+
+  useEffect(() => {
+    if (!getAccessToken()) return;
+    const controller = new AbortController();
+    void currentUserApi
+      .me(controller.signal)
+      .then(({ data, error, response }) => {
+        if (controller.signal.aborted) return;
+        if (response.status === 401) {
+          clearAccessToken();
+          setIsAuthenticated(false);
+          return;
+        }
+        if (!response.ok || error) return;
+        setIsAuthenticated(true);
+        if (data?.full_name) setDisplayName(data.full_name);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -243,13 +277,31 @@ export default function Home() {
         </div>
 
         <div className="sidebar-bottom">
-          <Link className="profile-button" href="/auth/sign-in">
-            <span className="avatar">د</span>
-            <span className="profile-copy">
-              <strong>تسجيل الدخول</strong>
-              <small>حسابك الشخصي</small>
-            </span>
-          </Link>
+          {isAuthenticated ? (
+            <div className="sidebar-authenticated-profile">
+              <Link className="profile-button" href="/my/skills">
+                <span className="avatar">{displayName?.[0] ?? "ع"}</span>
+                <span className="profile-copy">
+                  <strong>{displayName || "حسابك"}</strong>
+                  <small>مهاراتي</small>
+                </span>
+              </Link>
+              <button className="profile-button" type="button" onClick={handleLogout}>
+                <LogOut size={17} />
+                <span className="profile-copy">
+                  <strong>تسجيل الخروج</strong>
+                </span>
+              </button>
+            </div>
+          ) : (
+            <Link className="profile-button" href="/auth/sign-in">
+              <span className="avatar">د</span>
+              <span className="profile-copy">
+                <strong>تسجيل الدخول</strong>
+                <small>حسابك الشخصي</small>
+              </span>
+            </Link>
+          )}
         </div>
       </div>
 
@@ -297,7 +349,7 @@ export default function Home() {
                 <Sparkles size={23} strokeWidth={1.5} />
               </div>
               <h1>
-                أهلًا محمد،
+                أهلًا {displayName || "بك"}،
                 <br />
                 <span>ما الذي تريد أن تصنعه؟</span>
               </h1>

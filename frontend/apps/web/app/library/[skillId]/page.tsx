@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import type { Metadata } from "next";
 import SkillDetailPage from "./skill-detail-page";
 
 const previewSkills = [
@@ -86,6 +87,33 @@ const previewSkills = [
 
 export function generateStaticParams() {
   return previewSkills.map(({ id }) => ({ skillId: id }));
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ skillId: string }>;
+}): Promise<Metadata> {
+  const { skillId } = await params;
+  const skill = previewSkills.find((item) => item.id === skillId);
+
+  if (!skill) {
+    return { title: "مهارة غير موجودة" };
+  }
+
+  return {
+    title: skill.title,
+    description: skill.summary,
+    alternates: {
+      canonical: `/library/${skill.id}`,
+    },
+    openGraph: {
+      type: "website",
+      locale: "ar_EG",
+      title: skill.title,
+      description: skill.summary,
+    },
+  };
 }
 
 export default async function Page({ params }: { params: Promise<{ skillId: string }> }) {

@@ -24,10 +24,10 @@
 
 ## Confirmations required before publication
 
-| Owner | Still needed |
-| --- | --- |
-| Backend | Retention duration and deletion behavior for `design_runs.request_text`; account cookies/data and deletion; event actor-key linkage/deletion; project deletion scope. |
-| Data Engineering | Final DE-12 contract, analytics retention/deletion, and an actually scheduled cleanup job before stating deletion dates as guarantees. |
-| Product / Backend | Owner, scope, contact channel, and response time for requests to remove a public page. |
+| Owner             | Still needed                                                                                                                                                          |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backend           | Retention duration and deletion behavior for `design_runs.request_text`; account cookies/data and deletion; event actor-key linkage/deletion; project deletion scope. |
+| Data Engineering  | Final DE-12 contract, analytics retention/deletion, and an actually scheduled cleanup job before stating deletion dates as guarantees.                                |
+| Product / Backend | Owner, scope, contact channel, and response time for requests to remove a public page.                                                                                |
 
 These are review items, not promises to users. Keep the privacy page marked as a draft until the relevant teams confirm both wording and implementation.

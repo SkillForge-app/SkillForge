@@ -1,114 +1,89 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { ArrowRight, Check, ChevronLeft, CircleHelp, Sparkles } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { ArrowRight, ChevronLeft, CircleHelp, LoaderCircle, Sparkles } from "lucide-react";
+import { clearAccessToken, createApiClient } from "@/lib/api/client";
+import { designRunsApi, type DesignRun } from "@/lib/api/design-runs";
 
-type SingleQuestion = {
-  id: string;
-  kind: "single";
-  title: string;
-  detail: string;
-  options: string[];
+const api = designRunsApi(createApiClient());
+type Question = DesignRun["questions"][number];
+type AnswerValue = string | null;
+
+const aboutLabels: Record<Question["about"], string> = {
+  audience: "الجمهور",
+  outputs: "المخرجات",
+  platforms: "المنصات",
+  scope: "النطاق",
+  tone: "النبرة",
+  constraints: "القيود",
+  domain: "المجال",
 };
-
-type MultipleQuestion = {
-  id: string;
-  kind: "multiple";
-  title: string;
-  detail: string;
-  options: string[];
-};
-
-type TextQuestion = {
-  id: string;
-  kind: "text";
-  title: string;
-  detail: string;
-  placeholder: string;
-};
-
-type PreviewQuestion = SingleQuestion | MultipleQuestion | TextQuestion;
-type Answer = string | string[];
-
-// UI preview data only. AI-05 defines the response contract and real question types.
-const previewQuestions: PreviewQuestion[] = [
-  {
-    id: "preferred-output",
-    kind: "single",
-    title: "شكل المساعدة اللي تفضّله إيه؟",
-    detail: "اختار أكتر شكل مناسب لطريقة شغلك.",
-    options: ["شرح مختصر وواضح", "خطوات مرتبة واحدة واحدة", "حل جاهز أقدر أبدأ منه"],
-  },
-  {
-    id: "working-context",
-    kind: "multiple",
-    title: "هتستخدم المهارة فين غالبًا؟",
-    detail: "ممكن تختار أكتر من اختيار.",
-    options: ["داخل محرر الكود", "في سطر الأوامر", "أثناء مراجعة التغييرات"],
-  },
-  {
-    id: "guardrails",
-    kind: "text",
-    title: "في قواعد لازم المهارة تلتزم بيها؟",
-    detail: "اكتب أي تفضيلات أو حدود مهمة، أو تخطَّ السؤال لو مش متأكد.",
-    placeholder: "مثال: ما تغيّرش ملفات قبل ما تشرحلي السبب...",
-  },
-];
 
 export default function QuestionsWizard({ requestId }: { requestId: string }) {
-  const [step, setStep] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, Answer>>({});
-  const [skipped, setSkipped] = useState<string[]>([]);
-  const [attempted, setAttempted] = useState(false);
-  const [submittedPreview, setSubmittedPreview] = useState(false);
+  const router = useRouter();
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [answers, setAnswers] = useState<Record<string, AnswerValue>>({});
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
-  const question = previewQuestions[step];
-  const currentAnswer = answers[question.id];
-  const hasAnswer = Array.isArray(currentAnswer)
-    ? currentAnswer.length > 0
-    : typeof currentAnswer === "string" && currentAnswer.trim().length > 0;
-  const isLastStep = step === previewQuestions.length - 1;
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadQuestions() {
+      try {
+        const result = await api.get(requestId, { signal: controller.signal });
+        if (!result.response.ok || result.error || !result.data) {
+          if (result.response.status === 401) {
+            clearAccessToken();
+            router.replace("/auth/sign-in");
+            return;
+          }
+          throw new Error("ماقدرناش نحمّل أسئلة الطلب.");
+        }
 
-  function saveAnswer(value: Answer) {
-    setAnswers((current) => ({ ...current, [question.id]: value }));
-    setSkipped((current) => current.filter((id) => id !== question.id));
-    setAttempted(false);
-    setSubmittedPreview(false);
-  }
-
-  function moveToNext(skip: boolean) {
-    if (!skip && !hasAnswer) {
-      setAttempted(true);
-      return;
+        if (result.data.status !== "needs_input" || result.data.questions.length === 0) {
+          router.replace(`/skills/jobs/${encodeURIComponent(requestId)}`);
+          return;
+        }
+        setQuestions(result.data.questions);
+      } catch (loadError) {
+        if (loadError instanceof DOMException && loadError.name === "AbortError") return;
+        setError(loadError instanceof Error ? loadError.message : "ماقدرناش نحمّل أسئلة الطلب.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
     }
+    void loadQuestions();
+    return () => controller.abort();
+  }, [requestId, router]);
 
-    if (skip) {
-      setSkipped((current) =>
-        current.includes(question.id) ? current : [...current, question.id],
-      );
+  async function submitAnswers() {
+    if (submitting || questions.length === 0) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const result = await api.answer(requestId, {
+        answers: questions.map((question) => ({
+          question_id: question.id,
+          text: answers[question.id]?.trim() || null,
+        })),
+      });
+      if (!result.response.ok || result.error || !result.data) {
+        if (result.response.status === 401) {
+          clearAccessToken();
+          router.replace("/auth/sign-in");
+          return;
+        }
+        throw new Error("ماقدرناش نبعت الإجابات. راجعها وحاول تاني.");
+      }
+      router.replace(`/skills/jobs/${encodeURIComponent(requestId)}`);
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "ماقدرناش نبعت الإجابات.");
+    } finally {
+      setSubmitting(false);
     }
-    setAttempted(false);
-
-    if (isLastStep) {
-      setSubmittedPreview(true);
-      return;
-    }
-
-    setStep((current) => current + 1);
-  }
-
-  function moveBack() {
-    setAttempted(false);
-    setSubmittedPreview(false);
-    setStep((current) => Math.max(0, current - 1));
-  }
-
-  function toggleMultipleOption(option: string) {
-    const current = Array.isArray(currentAnswer) ? currentAnswer : [];
-    saveAnswer(
-      current.includes(option) ? current.filter((item) => item !== option) : [...current, option],
-    );
   }
 
   return (
@@ -122,141 +97,96 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
-        <Link className="questions-exit" href="/skills/new">
+        <Link className="questions-exit" href={`/skills/jobs/${encodeURIComponent(requestId)}`}>
           <ArrowRight size={17} />
-          <span>الرجوع لوصف المهارة</span>
+          <span>العودة لحالة الطلب</span>
         </Link>
       </header>
 
       <section className="questions-main" aria-labelledby="questions-title">
         <div className="questions-preview-label">
           <CircleHelp size={15} />
-          معاينة واجهة الأسئلة
+          أسئلة توضيح الطلب
         </div>
-        <p className="questions-step-count">
-          السؤال {new Intl.NumberFormat("ar-EG").format(step + 1)} من{" "}
-          {new Intl.NumberFormat("ar-EG").format(previewQuestions.length)}
-        </p>
-        <div
-          className="questions-progress-track"
-          role="progressbar"
-          aria-label="التقدم في أسئلة التوضيح"
-          aria-valuemin={1}
-          aria-valuemax={previewQuestions.length}
-          aria-valuenow={step + 1}
-        >
-          <span style={{ width: `${((step + 1) / previewQuestions.length) * 100}%` }} />
-        </div>
-
-        <div className="questions-heading">
-          <h1 id="questions-title">خلينا نوضح شوية تفاصيل</h1>
-          <p>إجاباتك تساعد في تشكيل المهارة. تقدر ترجع للسؤال السابق أو تتخطى أي سؤال.</p>
-        </div>
-
-        <article className="question-card" aria-live="polite">
-          <span className="question-card-number">
-            {new Intl.NumberFormat("ar-EG").format(step + 1)}
-          </span>
-          <div className="question-card-copy">
-            <h2>{question.title}</h2>
-            <p>{question.detail}</p>
+        {loading ? (
+          <div className="questions-loading" role="status" aria-live="polite">
+            <LoaderCircle size={18} className="job-progress-spinner" /> بنحمّل الأسئلة من الطلب…
           </div>
-          {skipped.includes(question.id) && (
-            <p className="question-skipped-note" role="status">
-              تم تخطي هذا السؤال؛ تقدر تجاوبه دلوقتي أو تكمل.
-            </p>
-          )}
-
-          {question.kind === "single" && (
-            <div className="question-options" role="group" aria-label={question.title}>
-              {question.options.map((option) => {
-                const selected = currentAnswer === option;
-                return (
-                  <button
-                    className={`question-option ${selected ? "question-option-selected" : ""}`}
-                    key={option}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => saveAnswer(option)}
-                  >
-                    <span>{option}</span>
-                    <span className="question-option-check" aria-hidden="true">
-                      {selected && <Check size={14} />}
-                    </span>
-                  </button>
-                );
-              })}
+        ) : questions.length > 0 ? (
+          <>
+            <p className="questions-step-count">عدد الأسئلة: {questions.length}</p>
+            <div className="questions-heading">
+              <h1 id="questions-title">خلّينا نوضح شوية تفاصيل</h1>
+              <p>الأسئلة دي جاية من طلبك. جاوب اللي تقدر عليه، وسيب السؤال فاضي لو عايز تتخطاه.</p>
             </div>
-          )}
-
-          {question.kind === "multiple" && (
-            <div className="question-options" role="group" aria-label={question.title}>
-              {question.options.map((option) => {
-                const selected = Array.isArray(currentAnswer) && currentAnswer.includes(option);
-                return (
-                  <button
-                    className={`question-option ${selected ? "question-option-selected" : ""}`}
-                    key={option}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => toggleMultipleOption(option)}
-                  >
-                    <span>{option}</span>
-                    <span className="question-option-check" aria-hidden="true">
-                      {selected && <Check size={14} />}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="questions-api-list">
+              {questions.map((question, index) => (
+                <article className="question-card" key={question.id}>
+                  <span className="question-card-number">{index + 1}</span>
+                  <div className="question-card-copy">
+                    <h2>{question.text}</h2>
+                    <p>{aboutLabels[question.about]}</p>
+                  </div>
+                  <label className="sr-only" htmlFor={`answer-${question.id}`}>
+                    إجابتك
+                  </label>
+                  <textarea
+                    id={`answer-${question.id}`}
+                    className="question-textarea"
+                    value={answers[question.id] ?? ""}
+                    onChange={(event) =>
+                      setAnswers((current) => ({
+                        ...current,
+                        [question.id]: event.target.value,
+                      }))
+                    }
+                    placeholder="اكتب إجابتك أو اتركه فارغًا للتخطي"
+                    maxLength={500}
+                    rows={3}
+                  />
+                </article>
+              ))}
             </div>
-          )}
-
-          {question.kind === "text" && (
-            <textarea
-              className="question-textarea"
-              value={typeof currentAnswer === "string" ? currentAnswer : ""}
-              onChange={(event) => saveAnswer(event.target.value)}
-              placeholder={question.placeholder}
-              rows={4}
-              aria-label={question.title}
-            />
-          )}
-
-          {attempted && !hasAnswer && (
-            <p className="question-validation" role="alert">
-              جاوب على السؤال أو اختار «تخطي السؤال».
+            {error && (
+              <p className="question-validation" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="questions-actions">
+              <Link
+                className="questions-back"
+                href={`/skills/jobs/${encodeURIComponent(requestId)}`}
+              >
+                <ArrowRight size={16} /> حالة الطلب
+              </Link>
+              <button
+                className="questions-continue"
+                type="button"
+                onClick={submitAnswers}
+                disabled={submitting}
+              >
+                <span>{submitting ? "بنبعت الإجابات…" : "إرسال الإجابات"}</span>
+                {submitting ? (
+                  <LoaderCircle size={17} className="job-progress-spinner" />
+                ) : (
+                  <ChevronLeft size={17} />
+                )}
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="questions-heading">
+            <h1 id="questions-title">مش قادرين نعرض الأسئلة</h1>
+            <p role={error ? "alert" : undefined}>
+              {error || "الطلب مفيهوش أسئلة محتاجة إجابة دلوقتي."}
             </p>
-          )}
-        </article>
-
-        <div className="questions-actions">
-          {step === 0 ? (
-            <Link className="questions-back" href="/skills/new">
-              <ArrowRight size={16} />
-              تعديل الوصف
+            <Link
+              className="questions-continue"
+              href={`/skills/jobs/${encodeURIComponent(requestId)}`}
+            >
+              الرجوع للتقدم
             </Link>
-          ) : (
-            <button className="questions-back" type="button" onClick={moveBack}>
-              <ArrowRight size={16} />
-              السابق
-            </button>
-          )}
-
-          <div className="questions-next-actions">
-            <button className="questions-skip" type="button" onClick={() => moveToNext(true)}>
-              تخطي السؤال
-            </button>
-            <button className="questions-continue" type="button" onClick={() => moveToNext(false)}>
-              <span>{isLastStep ? "إرسال الإجابات" : "حفظ ومتابعة"}</span>
-              <ChevronLeft size={17} />
-            </button>
           </div>
-        </div>
-
-        {submittedPreview && (
-          <p className="questions-preview-note" role="status">
-            دي معاينة محلية. حفظ الإجابات في الطلب هيشتغل لما يتوصل BE-05.
-          </p>
         )}
         <p className="questions-request-id">
           معرّف الطلب: <span dir="ltr">{requestId}</span>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 export default function Error({
+  error,
   reset,
 }: {
   error: Error & { digest?: string };
@@ -19,6 +20,11 @@ export default function Error({
         <p className="route-state-description">
           جرّب تاني. لو المشكلة مستمرة، ارجع للرئيسية وحاول تفتح الصفحة من جديد.
         </p>
+        {error.digest && (
+          <p className="route-state-reference">
+            رمز الخطأ: <code>{error.digest}</code>
+          </p>
+        )}
         <div className="route-state-actions">
           <button type="button" onClick={reset}>
             حاول مرة تانية

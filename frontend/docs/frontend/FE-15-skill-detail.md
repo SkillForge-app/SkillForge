@@ -1,6 +1,6 @@
 # FE-15 — Skill detail
 
-**Status:** Detail route and tab navigation implemented with clearly labeled preview data; registry integration pending  
+**Status:** Detail route and tab navigation implemented with clearly labeled preview data; registry/version contracts available, source-field confirmation and integration pending
 **Route:** `/library/[skillId]`
 
 ## Frontend work completed
@@ -13,4 +13,4 @@
 
 ## Contract boundary
 
-The adopted Backend OpenAPI currently contains Projects and Repositories APIs only. It does not define a skill registry/detail endpoint, version history, source records, file listing, ratings, or download actions. The visible records are local previews and are not presented as live registry results. Replace the preview data and enable actions after Backend publishes those contracts.
+Backend confirms Registry, Versions, and Ratings contracts are available. Updates and publishing are restricted to the owner or an Admin; takedown is Admin-only. Replace preview data and apply these permissions when wiring actions. Backend is still reviewing the exact source fields needed by this page; do not infer them from the current source-count fixture.

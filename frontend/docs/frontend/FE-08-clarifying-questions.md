@@ -1,7 +1,7 @@
 # FE-08 — Clarifying questions
 
-**Status:** UI preview implemented; AI-05 question contract and BE-05 answer persistence pending  
-**Route:** `/skills/requests/[requestId]/questions`
+**Status:** AI-05 question contract confirmed; Design Run answer persistence/resume contract confirmed. UI still needs integration
+**Route:** Questions continue within the Design Run at `/skills/jobs/[jobId]`
 
 ## Frontend work completed
 
@@ -12,8 +12,8 @@
 
 ## Contract boundary
 
-The question examples and their discriminated UI types in `questions-wizard.tsx` are local preview fixtures. They are not an AI-05 response schema. The UI can present the three sample input styles, but it must be adapted to the actual AI question schema once agreed with the AI team. No assumptions are made about question IDs, answer payloads, validation rules, or whether skipping is allowed for every question.
+AI-05 is final: question IDs are `q1` through `q5`; each question has text from 1 to 200 characters in the request language and an `about` enum; one round contains 3 to 5 questions. An answer is 1 to 500 characters. Every question can be skipped with `text: null` or by omitting it; an empty answers array skips all questions. The AI examples are under `frontend-contract/examples/` on the AI branch.
 
-BE-05 must define how answers and skipped questions are submitted and resumed. Until that operation is available, the final action only shows a local preview notice and does not send or persist data.
+Backend confirms the frontend flow uses Design Runs, not Skill Requests: create/select a Project first; questions and answers are saved and restored on the same Design Run; submit skips as `text: null`; and continue the same `run_id` rather than creating a new request.
 
-FE-08 is complete when actual AI-05 question responses render through the agreed schema and answers/skips persist and resume through BE-05.
+The current UI still uses local preview fixtures and does not yet submit or restore answers. FE-08 is complete when real Design Run questions render and answers/skips persist and resume through the same run.

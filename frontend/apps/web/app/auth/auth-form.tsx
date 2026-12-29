@@ -1,20 +1,82 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { GitBranch, LockKeyhole, Mail, Sparkles } from "lucide-react";
+import { createApiClient, saveAccessToken } from "@/lib/api/client";
+import { authApi } from "@/lib/api/auth";
 
 type AuthMode = "sign-in" | "sign-up";
+const api = authApi(createApiClient());
+
+function errorMessage(error: unknown) {
+  if (error && typeof error === "object" && "detail" in error) {
+    const detail = (error as { detail?: unknown }).detail;
+    if (typeof detail === "string") {
+      const normalized = detail.toLowerCase();
+      if (
+        normalized.includes("invalid credentials") ||
+        normalized.includes("incorrect password") ||
+        normalized.includes("invalid email or password") ||
+        normalized === "unauthorized"
+      ) {
+        return "البريد الإلكتروني أو كلمة المرور غير صحيحة.";
+      }
+      return detail;
+    }
+    if (Array.isArray(detail)) {
+      const messages = detail.flatMap((item) =>
+        item && typeof item === "object" && "msg" in item && typeof item.msg === "string"
+          ? [item.msg]
+          : [],
+      );
+      if (messages.length) return messages.join(". ");
+    }
+  }
+  return "تعذر إكمال العملية. راجع البيانات وحاول مرة أخرى.";
+}
 
 export default function AuthForm({ mode }: { mode: AuthMode }) {
+  const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [notice, setNotice] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const isSignUp = mode === "sign-up";
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setNotice("التحقق من الحقول اكتمل. إرسال بيانات الحساب هيتفعّل بعد ربط خدمة BE-04.");
+    if (submitting) return;
+
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email") ?? "").trim();
+    const password = String(form.get("password") ?? "");
+    setSubmitting(true);
+    setNotice("");
+
+    try {
+      const result = isSignUp
+        ? await api.register({
+            email,
+            password,
+            full_name: String(form.get("full_name") ?? "").trim(),
+          })
+        : await api.login({ email, password });
+
+      if (result.error || !result.data || !result.response.ok) {
+        setNotice(errorMessage(result.error));
+        return;
+      }
+
+      saveAccessToken(result.data.token.access_token);
+      router.replace("/skills/new");
+      router.refresh();
+    } catch {
+      setNotice("تعذر الاتصال بالخدمة. تحقق من الاتصال وحاول مرة أخرى.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -68,6 +130,24 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
           </div>
 
           <form className="auth-form" onSubmit={handleSubmit}>
+            {isSignUp && (
+              <>
+                <label className="auth-label" htmlFor="auth-full-name">
+                  الاسم الكامل
+                </label>
+                <span className="auth-input-wrap">
+                  <input
+                    id="auth-full-name"
+                    name="full_name"
+                    type="text"
+                    autoComplete="name"
+                    minLength={2}
+                    maxLength={100}
+                    required
+                  />
+                </span>
+              </>
+            )}
             <label className="auth-label" htmlFor="auth-email">
               البريد الإلكتروني
             </label>
@@ -97,6 +177,8 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
                 type={showPassword ? "text" : "password"}
                 autoComplete={isSignUp ? "new-password" : "current-password"}
                 placeholder="••••••••"
+                minLength={isSignUp ? 12 : 1}
+                maxLength={128}
                 required
               />
               <button
@@ -110,8 +192,8 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
               </button>
             </span>
 
-            <button className="auth-submit" type="submit">
-              {isSignUp ? "إنشاء حساب" : "تسجيل الدخول"}
+            <button className="auth-submit" type="submit" disabled={submitting}>
+              {submitting ? "جارٍ الإرسال…" : isSignUp ? "إنشاء حساب" : "تسجيل الدخول"}
             </button>
           </form>
 

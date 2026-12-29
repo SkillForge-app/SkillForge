@@ -1,6 +1,6 @@
 # FE-07 — Account screens
 
-**Status:** Sign-in and sign-up UI implemented; BE-04 authentication/session integration pending  
+**Status:** Sign-in and sign-up UI implemented; BE-04 confirms JWT auth operations. Browser session integration and OAuth redirect details remain pending
 **Routes:** `/auth/sign-in`, `/auth/sign-up`
 
 ## Frontend work completed
@@ -13,10 +13,15 @@
 
 ## API boundary
 
-The current OpenAPI file has no authentication operations, security scheme, or session contract.
-This work does not submit credentials, create cookies/tokens, or claim an authenticated state.
-BE-04 must provide the auth/session and OAuth callback contracts before wiring sign-in, sign-up,
-sign-out, protected-route redirects, and safe return paths.
+Backend confirms Register, Login, OAuth, and Me operations are available and use JWT authentication.
+The proposed browser integration is an HttpOnly Cookie session: logout invalidates the session,
+expired sessions return 401, and protected pages redirect to sign-in. The UI is not wired to this
+flow yet. Frontend confirms using the existing same-origin `/api` rewrite for browser requests.
+
+The OpenAPI snapshot lists `/api/v1/auth/{provider}/login` and
+`/api/v1/auth/{provider}/callback`, but does not specify whether login redirects the browser, how
+the callback sets the HttpOnly cookie, or the safe post-login return-path behavior. Backend must
+confirm those details before OAuth integration.
 
 FE-07 is complete when those flows use BE-04 and protected pages redirect correctly when the user
 is signed out.

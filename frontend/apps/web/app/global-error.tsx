@@ -1,6 +1,7 @@
 "use client";
 
 export default function GlobalError({
+  error,
   reset,
 }: {
   error: Error & { digest?: string };
@@ -52,6 +53,11 @@ export default function GlobalError({
             <p style={{ margin: "0 0 22px", color: "#77756c", lineHeight: 1.8 }}>
               حاول تحميل التطبيق مرة تانية. لو المشكلة مستمرة، ارجع بعد شوية.
             </p>
+            {error.digest && (
+              <p style={{ margin: "-10px 0 18px", color: "#68675f", fontSize: 12 }}>
+                رمز الخطأ: <code>{error.digest}</code>
+              </p>
+            )}
             <button
               type="button"
               onClick={reset}

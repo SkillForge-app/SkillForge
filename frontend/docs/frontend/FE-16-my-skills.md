@@ -1,6 +1,6 @@
 # FE-16 — My skills
 
-**Status:** Searchable, filterable responsive preview page implemented; account and list APIs pending  
+**Status:** Searchable, filterable responsive preview page implemented; Registry contract available, authenticated integration pending
 **Route:** `/my/skills`
 
 ## Frontend work completed
@@ -13,4 +13,4 @@
 
 ## Contract boundary
 
-The adopted Backend OpenAPI currently contains Projects and Repositories APIs only. The private skill list, status vocabulary, authentication/ownership behavior, and rating endpoint are not defined there. Replace local preview records and filters with the agreed API response when Backend publishes those contracts.
+Backend confirms Registry, Search, Versions, and Ratings contracts are available. Updates and publishing are restricted to the owner or an Admin; takedown is Admin-only. Replace preview records and filters with the authenticated API response, and apply the ownership rules. Feedback-to-analytics event behavior remains pending DE-12 approval.

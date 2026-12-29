@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import {
   ArrowRight,
@@ -13,6 +14,14 @@ import {
   UserRound,
   Workflow,
 } from "lucide-react";
+import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
+import { designRunsApi } from "@/lib/api/design-runs";
+import { projectsApi } from "@/lib/api/projects";
+
+const client = createApiClient();
+const projectApi = projectsApi(client);
+const designRunApi = designRunsApi(client);
+const designTargetsKey = (runId: string) => `skillforge_design_targets:${runId}`;
 
 type SkillKind = "role" | "task" | "workflow";
 type Platform = "claude_code" | "codex";
@@ -29,11 +38,24 @@ const platforms: { id: Platform; title: string; detail: string }[] = [
 ];
 
 export default function NewSkillPage() {
+  const router = useRouter();
   const [description, setDescription] = useState("");
   const [kind, setKind] = useState<SkillKind | null>(null);
   const [selectedPlatforms, setSelectedPlatforms] = useState<Platform[]>([]);
   const [attempted, setAttempted] = useState(false);
   const [ready, setReady] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+
+  useEffect(() => {
+    if (!getAccessToken()) {
+      router.replace("/auth/sign-in");
+      return;
+    }
+    const request = new URLSearchParams(window.location.search).get("request");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads ?request= once, after hydration
+    if (request) setDescription(request);
+  }, [router]);
 
   const hasDescription = description.trim().length > 0;
   const hasPlatform = selectedPlatforms.length > 0;
@@ -41,6 +63,7 @@ export default function NewSkillPage() {
 
   function togglePlatform(platform: Platform) {
     setReady(false);
+    setSubmitError("");
     setSelectedPlatforms((current) =>
       current.includes(platform)
         ? current.filter((item) => item !== platform)
@@ -48,15 +71,82 @@ export default function NewSkillPage() {
     );
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setAttempted(true);
     setReady(false);
+    setSubmitError("");
 
-    if (!isValid) return;
+    if (!getAccessToken()) {
+      clearAccessToken();
+      router.replace("/auth/sign-in");
+      return;
+    }
+    if (!isValid || submitting) return;
 
-    // BE-05 will connect this UI state to its generated request operation.
-    setReady(true);
+    setSubmitting(true);
+    const selectedKind = skillKinds.find((item) => item.id === kind)?.title ?? "مهارة";
+    const cleanDescription = description.trim();
+    const request = `نوع المهارة: ${selectedKind}\n\n${cleanDescription}`;
+    const projectName =
+      `${selectedKind} — ${cleanDescription.replace(/\s+/g, " ").slice(0, 170)}`.slice(0, 255);
+
+    try {
+      const projectResult = await projectApi.create({
+        name: projectName,
+        description: cleanDescription,
+      });
+      if (projectResult.response.status === 401) {
+        clearAccessToken();
+        router.replace("/auth/sign-in");
+        return;
+      }
+      if (projectResult.error || !projectResult.response.ok || !projectResult.data?.id) {
+        throw new Error(
+          projectResult.response.status === 401
+            ? "انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى."
+            : "ماقدرناش ننشئ المشروع. راجع اتصالك وحاول تاني.",
+        );
+      }
+
+      const designRunResult = await designRunApi.create({
+        project_id: projectResult.data.id,
+        request,
+        targets: selectedPlatforms.map((platform) =>
+          platform === "claude_code" ? "claude" : platform,
+        ),
+      });
+      if (designRunResult.response.status === 401) {
+        clearAccessToken();
+        router.replace("/auth/sign-in");
+        return;
+      }
+      if (designRunResult.error || !designRunResult.response.ok || !designRunResult.data?.id) {
+        throw new Error(
+          designRunResult.response.status === 401
+            ? "انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى."
+            : "المشروع اتعمل، لكن ماقدرناش نبدأ إنشاء المهارة. حاول تاني.",
+        );
+      }
+
+      try {
+        window.sessionStorage.setItem(
+          designTargetsKey(designRunResult.data.id),
+          JSON.stringify(selectedPlatforms),
+        );
+      } catch {
+        setSubmitError(
+          "الطلب بدأ، لكن المتصفح مش قادر يحفظ المنصات المختارة. افتح التقدم للمتابعة.",
+        );
+      }
+      router.push(`/skills/jobs/${encodeURIComponent(designRunResult.data.id)}`);
+    } catch (error) {
+      setSubmitError(
+        error instanceof Error ? error.message : "حصلت مشكلة وإحنا بنبدأ الطلب. حاول تاني.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -103,7 +193,9 @@ export default function NewSkillPage() {
               onChange={(event) => {
                 setDescription(event.target.value);
                 setReady(false);
+                setSubmitError("");
               }}
+              maxLength={3900}
               placeholder="مثال: عايز مساعد يراجع كود React، يكتشف المشاكل، ويشرحلي اقتراحات الإصلاح خطوة بخطوة."
               rows={5}
               aria-invalid={attempted && !hasDescription}
@@ -132,6 +224,7 @@ export default function NewSkillPage() {
                   onClick={() => {
                     setKind(id);
                     setReady(false);
+                    setSubmitError("");
                   }}
                 >
                   <span className="skill-choice-icon">
@@ -194,11 +287,16 @@ export default function NewSkillPage() {
               <BookOpenCheck size={16} />
               هتراجع المهارة قبل ما تستخدمها.
             </p>
-            <button className="skill-create-submit" type="submit">
+            <button className="skill-create-submit" type="submit" disabled={submitting}>
               <span>متابعة</span>
               <ArrowRight size={17} />
             </button>
           </div>
+          {submitError && (
+            <p className="skill-create-field-error" role="alert">
+              {submitError}
+            </p>
+          )}
           {ready && (
             <p className="skill-create-api-note" role="status">
               البيانات مكتملة. هيتوصل الإرسال بالخدمة لما يجهز مسار إنشاء المهارة.

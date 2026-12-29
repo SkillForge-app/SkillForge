@@ -1,36 +1,54 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 const cookieChoiceKey = "skillforge-cookie-choice";
-const cookieSettingsEvent = "skillforge:open-cookie-settings";
+const listeners = new Set<() => void>();
+let settingsOpen = false;
+let fallbackChoice: "accepted" | "rejected" | null = null;
+
+function notify() {
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  window.addEventListener("storage", notify);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", notify);
+  };
+}
+
+function getVisibleSnapshot() {
+  if (settingsOpen) return true;
+
+  try {
+    return window.localStorage.getItem(cookieChoiceKey) === null;
+  } catch {
+    return fallbackChoice === null;
+  }
+}
+
+function openCookieSettings() {
+  settingsOpen = true;
+  notify();
+}
+
+function chooseCookiePreference(choice: "accepted" | "rejected") {
+  settingsOpen = false;
+  fallbackChoice = choice;
+  try {
+    window.localStorage.setItem(cookieChoiceKey, choice);
+  } catch {
+    // Keep the choice for this page session when browser storage is disabled.
+  }
+  notify();
+}
 
 export default function CookieConsent() {
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const openSettings = () => setVisible(true);
-    window.addEventListener(cookieSettingsEvent, openSettings);
-
-    try {
-      setVisible(window.localStorage.getItem(cookieChoiceKey) === null);
-    } catch {
-      // Keep consent controls available if browser storage is disabled.
-      setVisible(true);
-    }
-
-    return () => window.removeEventListener(cookieSettingsEvent, openSettings);
-  }, []);
-
-  function choose(choice: "accepted" | "rejected") {
-    try {
-      window.localStorage.setItem(cookieChoiceKey, choice);
-    } catch {
-      // The choice still applies for this page session when it cannot persist.
-    }
-    setVisible(false);
-  }
+  const visible = useSyncExternalStore(subscribe, getVisibleSnapshot, () => false);
 
   if (!visible) return null;
 
@@ -42,10 +60,14 @@ export default function CookieConsent() {
         <Link href="/privacy">اقرأ سياسة الخصوصية</Link>
       </p>
       <div className="cookie-consent-actions">
-        <button type="button" onClick={() => choose("rejected")}>
+        <button type="button" onClick={() => chooseCookiePreference("rejected")}>
           رفض الاختيارية
         </button>
-        <button type="button" className="cookie-consent-primary" onClick={() => choose("accepted")}>
+        <button
+          type="button"
+          className="cookie-consent-primary"
+          onClick={() => chooseCookiePreference("accepted")}
+        >
           موافقة
         </button>
       </div>
@@ -55,11 +77,7 @@ export default function CookieConsent() {
 
 export function CookiePreferencesButton() {
   return (
-    <button
-      className="cookie-preferences-button"
-      type="button"
-      onClick={() => window.dispatchEvent(new Event(cookieSettingsEvent))}
-    >
+    <button className="cookie-preferences-button" type="button" onClick={openCookieSettings}>
       مراجعة تفضيلات ملفات الارتباط
     </button>
   );

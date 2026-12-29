@@ -1,6 +1,6 @@
 # FE-09 — Gap-check result
 
-**Status:** UI preview implemented; AI-08 matching and BE-11 endpoint contract pending  
+**Status:** UI preview implemented; Backend/AI agree on the proposed decision flow. Matching/action API contract is not present in the current Frontend OpenAPI snapshot
 **Route:** `/skills/requests/[requestId]/match`
 
 ## Frontend work completed
@@ -13,6 +13,8 @@
 
 ## Contract boundary
 
-All match data and the state picker are local UI fixtures. The proposed route is from the frontend flow map, not a confirmed API path. AI-08 and BE-11 still need to define the match operation, candidate fields, thresholds (if a score is shown), result states, errors, and the behavior and payloads for use/customize/generate. No API call is made by this screen.
+Backend and AI have agreed on an `awaiting_decision` state with the choices Use Existing, Customize, and Generate. The current UI preview already represents these choices, but all match data and state changes remain local fixtures. The checked-in OpenAPI contract does not define `awaiting_decision`, the match candidate response, or request/response behavior for these actions; no API call is made by this screen.
+
+Before wiring the flow, add/confirm the OpenAPI status and match-result schemas, plus each action's endpoint/payload and the identifiers returned for continuing with an existing skill, customizing it, or starting a new Design Run. Do not display a similarity score unless the contract supplies one.
 
 FE-09 is complete when the real matching response renders these states and the selected user action starts the agreed flow.

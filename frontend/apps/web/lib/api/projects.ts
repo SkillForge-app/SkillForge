@@ -3,8 +3,12 @@ import type { paths } from "./schema";
 
 type ProjectCreateInput =
   paths["/api/v1/projects"]["post"]["requestBody"]["content"]["application/json"];
-type ProjectUpdateInput =
+type ProjectUpdateContractInput =
   paths["/api/v1/projects/{project_id}"]["patch"]["requestBody"]["content"]["application/json"];
+// Backend confirms `name: null` is rejected even though this OpenAPI snapshot marks it nullable.
+type ProjectUpdateInput = Omit<ProjectUpdateContractInput, "name"> & {
+  name?: Exclude<ProjectUpdateContractInput["name"], null>;
+};
 
 export const projectsApi = (client: ApiClient) => ({
   list: () => client.GET("/api/v1/projects"),

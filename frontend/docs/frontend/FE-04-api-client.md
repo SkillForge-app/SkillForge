@@ -4,7 +4,7 @@
 
 **Contract:** [`openapi/openapi.json`](../../openapi/openapi.json), OpenAPI 3.1.0, AgentForge Backend 0.1.0
 
-**Source:** [Backend contract branch](https://github.com/SkillForge-app/SkillForge/blob/be-03-openapi-contract/backend/contracts/openapi.v1.json), commit `284dbd4d39183a184061b1737192500155e7583d`
+**Source:** [Backend contract in PR #111](https://github.com/SkillForge-app/SkillForge/blob/46807825a370af545b1f6455ec37cda6901e4a1d/backend/contracts/openapi.v1.json), commit `46807825a370af545b1f6455ec37cda6901e4a1d`
 
 ## What FE-04 adds
 
@@ -12,6 +12,7 @@
 - `openapi-fetch` creates a typed HTTP client from the generated paths and operations.
 - `projectsApi` and `repositoriesApi` expose typed calls for project and repository operations.
 - `designRunsApi` exposes create, read, and answer operations for Design Runs.
+- `evaluationsApi` and `optimizationsApi` expose typed create, list, and read operations.
 - Generated paths also include SkillSpec versions and diff, Compilation Runs and ZIP download,
   Benchmark tasks/runs, and scorecards.
 - `npm run api:generate` regenerates the types after an OpenAPI change.

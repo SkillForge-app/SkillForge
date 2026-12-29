@@ -1,8 +1,11 @@
+"use client";
+
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
-  ArrowUpLeft,
   Boxes,
   Check,
   Download,
@@ -10,20 +13,221 @@ import {
   LoaderCircle,
   Sparkles,
 } from "lucide-react";
+import { clearAccessToken, createApiClient } from "@/lib/api/client";
+import { designRunsApi } from "@/lib/api/design-runs";
+import { downloadRunZip, runsApi } from "@/lib/api/runs";
+import type { components } from "@/lib/api/schema";
 
-type ResultState = "pending" | "failed" | "ready";
-
-type SkillResultViewProps = {
-  jobId: string;
-  state: ResultState;
+type TargetPlatform = components["schemas"]["RunCreate"]["target_platform"];
+type CompilationStatus = components["schemas"]["RunResponse"]["status"];
+type PackageState = {
+  target: TargetPlatform;
+  runId: string | null;
+  status: CompilationStatus | "starting";
 };
 
-const packages = [
-  { id: "claude", title: "Claude Code", icon: Sparkles },
-  { id: "codex", title: "Codex", icon: Boxes },
-];
+const targetsKey = (designRunId: string) => `skillforge_design_targets:${designRunId}`;
+const compilationRunsKey = (designRunId: string) => `skillforge_compilation_runs:${designRunId}`;
+const targetInfo: Record<TargetPlatform, { title: string; icon: typeof Sparkles }> = {
+  claude_code: { title: "Claude Code", icon: Sparkles },
+  codex: { title: "Codex", icon: Boxes },
+  chatgpt: { title: "ChatGPT", icon: Sparkles },
+  generic: { title: "Generic", icon: FileCode2 },
+};
 
-export default function SkillResultView({ jobId, state }: SkillResultViewProps) {
+const client = createApiClient();
+const designRuns = designRunsApi(client);
+const compilationRuns = runsApi(client);
+
+function readTargets(designRunId: string): TargetPlatform[] {
+  try {
+    const saved: unknown = JSON.parse(
+      window.sessionStorage.getItem(targetsKey(designRunId)) ?? "null",
+    );
+    if (Array.isArray(saved)) {
+      const valid = saved.filter(
+        (target): target is TargetPlatform =>
+          typeof target === "string" && Object.hasOwn(targetInfo, target),
+      );
+      if (valid.length) return [...new Set(valid)];
+    }
+  } catch {
+    // Fall back to the Backend's default target when session storage is unavailable.
+  }
+  return ["claude_code"];
+}
+
+function readCachedRunIds(designRunId: string): Partial<Record<TargetPlatform, string>> {
+  try {
+    const value: unknown = JSON.parse(
+      window.sessionStorage.getItem(compilationRunsKey(designRunId)) ?? "{}",
+    );
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(
+      Object.entries(value).filter(
+        ([target, runId]) => Object.hasOwn(targetInfo, target) && typeof runId === "string",
+      ),
+    ) as Partial<Record<TargetPlatform, string>>;
+  } catch {
+    return {};
+  }
+}
+
+function saveCachedRunIds(designRunId: string, runIds: Partial<Record<TargetPlatform, string>>) {
+  try {
+    window.sessionStorage.setItem(compilationRunsKey(designRunId), JSON.stringify(runIds));
+  } catch {
+    // The current screen can still finish even if the browser cannot persist this cache.
+  }
+}
+
+function delay(milliseconds: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      window.clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, milliseconds);
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
+export default function SkillResultView({ jobId }: { jobId: string }) {
+  const router = useRouter();
+  const [packages, setPackages] = useState<PackageState[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [downloading, setDownloading] = useState<TargetPlatform | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    async function loadPackages() {
+      try {
+        const designResult = await designRuns.get(jobId, { signal: controller.signal });
+        if (!designResult.response.ok || designResult.error || !designResult.data) {
+          if (designResult.response.status === 401) {
+            clearAccessToken();
+            router.replace("/auth/sign-in");
+            return;
+          }
+          throw new Error("ماقدرناش نحمّل نتيجة إنشاء المهارة.");
+        }
+
+        const designRun = designResult.data;
+        if (designRun.status === "needs_input") {
+          router.replace(`/skills/requests/${encodeURIComponent(jobId)}/questions`);
+          return;
+        }
+        if (designRun.status !== "completed" || !designRun.spec_version_id) {
+          throw new Error("الطلب لسه ما اكتملش أو مفيش نسخة جاهزة للبناء.");
+        }
+
+        const targets = readTargets(jobId);
+        const runIds = readCachedRunIds(jobId);
+        setPackages(
+          targets.map((target) => ({ target, runId: runIds[target] ?? null, status: "starting" })),
+        );
+
+        for (const target of targets) {
+          if (runIds[target]) continue;
+          const created = await compilationRuns.create(
+            {
+              project_id: designRun.project_id,
+              spec_version_id: designRun.spec_version_id,
+              target_platform: target,
+            },
+            controller.signal,
+          );
+          if (!created.response.ok || created.error || !created.data?.id) {
+            if (created.response.status === 401) {
+              clearAccessToken();
+              router.replace("/auth/sign-in");
+              return;
+            }
+            throw new Error(`ماقدرناش نجهّز حزمة ${targetInfo[target].title}.`);
+          }
+          runIds[target] = created.data.id;
+          saveCachedRunIds(jobId, runIds);
+          if (active) {
+            setPackages((current) =>
+              current.map((item) =>
+                item.target === target
+                  ? { ...item, runId: created.data.id, status: created.data.status }
+                  : item,
+              ),
+            );
+          }
+        }
+
+        const entries = targets
+          .map((target) => ({ target, runId: runIds[target] }))
+          .filter((entry): entry is { target: TargetPlatform; runId: string } =>
+            Boolean(entry.runId),
+          );
+        for (let attempt = 0; attempt < 80 && active; attempt += 1) {
+          const statuses = await Promise.all(
+            entries.map(async ({ target, runId }) => {
+              const result = await compilationRuns.get(runId, controller.signal);
+              if (!result.response.ok || result.error || !result.data) {
+                if (result.response.status === 401) {
+                  clearAccessToken();
+                  router.replace("/auth/sign-in");
+                  throw new Error("انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى.");
+                }
+                throw new Error(`ماقدرناش نتحقق من حزمة ${targetInfo[target].title}.`);
+              }
+              return { target, runId, status: result.data.status };
+            }),
+          );
+          if (!active) return;
+          setPackages(statuses);
+          if (statuses.every((item) => item.status === "completed" || item.status === "failed"))
+            return;
+          await delay(1500, controller.signal);
+        }
+        if (active) setError("تجهيز الملفات بياخد وقت أطول من المعتاد. ارجع للصفحة بعد شوية.");
+      } catch (loadError) {
+        if (!active || (loadError instanceof DOMException && loadError.name === "AbortError"))
+          return;
+        setError(loadError instanceof Error ? loadError.message : "حصلت مشكلة وإحنا بنجهّز الحزم.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void loadPackages();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [jobId, router]);
+
+  async function handleDownload(target: TargetPlatform, runId: string) {
+    if (downloading) return;
+    setDownloading(target);
+    setError("");
+    try {
+      await downloadRunZip(runId);
+    } catch (downloadError) {
+      const message =
+        downloadError instanceof Error ? downloadError.message : "ماقدرناش ننزّل الحزمة.";
+      if (message.includes("(401)")) {
+        clearAccessToken();
+        router.replace("/auth/sign-in");
+      } else {
+        setError(message);
+      }
+    } finally {
+      setDownloading(null);
+    }
+  }
+
+  const allFailed = packages.length > 0 && packages.every((item) => item.status === "failed");
+  const showFailed = allFailed || (Boolean(error) && !loading);
+
   return (
     <main className="skill-result-page" dir="rtl">
       <header className="skill-result-topbar">
@@ -35,132 +239,101 @@ export default function SkillResultView({ jobId, state }: SkillResultViewProps) 
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
-        <Link className="skill-result-back" href="/">
+        <Link className="skill-result-back" href={`/skills/jobs/${encodeURIComponent(jobId)}`}>
           <ArrowRight size={17} />
-          <span>العودة للرئيسية</span>
+          <span>العودة للتقدم</span>
         </Link>
       </header>
 
-      <section className="skill-result-main" aria-live="polite">
-        {state === "pending" && (
-          <div className="skill-result-state">
-            <div className="skill-result-status-icon skill-result-status-pending">
-              <LoaderCircle size={23} />
-            </div>
-            <span className="skill-result-eyebrow">طلب إنشاء المهارة</span>
-            <h1>طلبك قيد التجهيز</h1>
-            <p className="skill-result-description">
-              هتظهر هنا الحزم وروابط التنزيل لما تكون جاهزة.
-            </p>
-            <div className="skill-result-job-card">
-              <span className="skill-result-job-icon">
-                <FileCode2 size={18} />
-              </span>
-              <span>
-                <strong>جارٍ تجهيز الحزمة</strong>
-                <small dir="ltr">{jobId}</small>
-              </span>
-            </div>
-            <div className="skill-result-placeholder-packages" aria-hidden="true">
-              {packages.map(({ id, title, icon: Icon }) => (
-                <div className="skill-result-package-card skill-result-package-pending" key={id}>
-                  <span className="skill-result-package-icon">
-                    <Icon size={18} />
-                  </span>
-                  <span className="skill-result-package-copy">
-                    <strong>{title}</strong>
-                    <small>بانتظار تجهيز الملفات</small>
-                  </span>
-                  <span className="skill-result-download-disabled">
-                    <Download size={16} />
-                  </span>
-                </div>
-              ))}
-            </div>
-            <Link className="skill-result-text-link" href="/">
-              <ArrowUpLeft size={16} />
-              متابعة لاحقًا
-            </Link>
-          </div>
-        )}
-
-        {state === "failed" && (
-          <div className="skill-result-state">
-            <div className="skill-result-status-icon skill-result-status-failed">
+      <section className="skill-result-main" aria-live="polite" aria-busy={loading}>
+        <div className="skill-result-state">
+          <div
+            className={`skill-result-status-icon ${showFailed ? "skill-result-status-failed" : loading ? "skill-result-status-pending" : "skill-result-status-ready"}`}
+          >
+            {showFailed ? (
               <AlertCircle size={23} />
-            </div>
-            <span className="skill-result-eyebrow">طلب إنشاء المهارة</span>
-            <h1>ما قدرناش نجهز الحزمة</h1>
-            <p className="skill-result-description">
-              حصلت مشكلة أثناء تجهيز الملفات. تقدر تبدأ طلبًا جديدًا أو ترجع للرئيسية.
-            </p>
-            <div className="skill-result-job-card skill-result-job-error">
-              <span className="skill-result-package-icon">
-                <AlertCircle size={18} />
-              </span>
-              <span>
-                <strong>تعذر تجهيز الملفات</strong>
-                <small dir="ltr">{jobId}</small>
-              </span>
-            </div>
-            <div className="skill-result-actions">
-              <Link className="skill-result-primary-action" href="/skills/new">
-                إنشاء طلب جديد
-              </Link>
-              <Link className="skill-result-secondary-action" href="/">
-                الرئيسية
-              </Link>
-            </div>
-          </div>
-        )}
-
-        {state === "ready" && (
-          <div className="skill-result-state skill-result-state-ready">
-            <div className="skill-result-status-icon skill-result-status-ready">
+            ) : loading ? (
+              <LoaderCircle size={23} />
+            ) : (
               <Check size={23} />
-            </div>
-            <span className="skill-result-eyebrow">معاينة حالة الاكتمال</span>
-            <h1>الحزمة جاهزة</h1>
-            <p className="skill-result-description">
-              لما يرجع الـAPI روابط الحزم، هتقدر تنزّل النسخة المناسبة لمنصتك من هنا.
-            </p>
+            )}
+          </div>
+          <span className="skill-result-eyebrow">طلب إنشاء المهارة</span>
+          <h1>
+            {showFailed ? "ماقدرناش نجهّز الحزم" : loading ? "بنجهّز حزم المهارة" : "الحزم جاهزة"}
+          </h1>
+          <p className="skill-result-description">
+            {loading
+              ? "بنحوّل نسخة المهارة إلى ملفات قابلة للتنزيل. تقدر تسيب الصفحة وترجع لها."
+              : showFailed
+                ? "حصلت مشكلة أثناء البناء. جرّب تاني بعد ما تراجع حالة الطلب."
+                : "نزّل ملف ZIP للمنصة اللي اخترتها وقت إنشاء الطلب."}
+          </p>
+          <div className="skill-result-job-card">
+            <span className="skill-result-job-icon">
+              <FileCode2 size={18} />
+            </span>
+            <span>
+              <strong>معرّف الطلب</strong>
+              <small dir="ltr">{jobId}</small>
+            </span>
+          </div>
 
-            <div className="skill-result-package-list">
-              {packages.map(({ id, title, icon: Icon }) => (
-                <article className="skill-result-package-card" key={id}>
+          <div className="skill-result-package-list">
+            {packages.map(({ target, runId, status }) => {
+              const { title, icon: Icon } = targetInfo[target];
+              const ready = status === "completed" && Boolean(runId);
+              return (
+                <article className="skill-result-package-card" key={target}>
                   <span className="skill-result-package-icon">
                     <Icon size={19} />
                   </span>
                   <span className="skill-result-package-copy">
                     <strong>{title}</strong>
-                    <small>حزمة المهارة</small>
+                    <small>
+                      {status === "completed"
+                        ? "جاهزة للتنزيل"
+                        : status === "failed"
+                          ? "تعذر تجهيزها"
+                          : "جاري تجهيز الملفات"}
+                    </small>
                   </span>
                   <button
-                    className="skill-result-download-disabled"
+                    className={
+                      ready ? "skill-result-primary-action" : "skill-result-download-disabled"
+                    }
                     type="button"
-                    disabled
-                    aria-label={`تنزيل حزمة ${title} — يتطلب ربط API`}
+                    disabled={!ready || downloading !== null}
+                    onClick={() => runId && void handleDownload(target, runId)}
+                    aria-label={`تنزيل حزمة ${title} بصيغة ZIP`}
                   >
-                    <Download size={16} />
-                    <span>تنزيل ZIP</span>
+                    {downloading === target ? (
+                      <LoaderCircle size={16} className="job-progress-spinner" />
+                    ) : (
+                      <Download size={16} />
+                    )}
+                    <span>{downloading === target ? "جاري التنزيل…" : "تنزيل ZIP"}</span>
                   </button>
                 </article>
-              ))}
-            </div>
-
-            <p className="skill-result-preview-note" role="note">
-              دي معاينة للواجهة؛ زر التنزيل هيتفعّل لما يتوفر رابط الحزمة الفعلي.
-            </p>
-            <div className="skill-result-actions">
-              <button className="skill-result-secondary-action" type="button" disabled>
-                معاينة الملفات
-              </button>
-              <button className="skill-result-secondary-action" type="button" disabled>
-                تعليمات التثبيت
-              </button>
-            </div>
+              );
+            })}
           </div>
-        )}
+          {error && (
+            <p className="skill-result-preview-note" role="alert">
+              {error}
+            </p>
+          )}
+          {loading && packages.length === 0 && (
+            <p className="skill-result-preview-note" role="status">
+              جاري قراءة نتيجة الطلب…
+            </p>
+          )}
+          <div className="skill-result-actions">
+            <Link className="skill-result-secondary-action" href="/skills/new">
+              إنشاء طلب جديد
+            </Link>
+          </div>
+        </div>
       </section>
     </main>
   );
