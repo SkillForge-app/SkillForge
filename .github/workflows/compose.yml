@@ -197,6 +197,9 @@ jobs:
     name: api
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Set and empty: the api's compose secret needs the variable to exist (no key in CI, fake mode).
+      OPENROUTER_API_KEY: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -294,6 +297,14 @@ jobs:
           uid="$(docker compose --profile api exec -T api id -u)"
           echo "uid ${uid}"
           [ "${uid}" != 0 ]
+          # Fake mode (an empty OPENROUTER_API_KEY): no secret file, and no key in the API process.
+          if docker compose --profile api exec -T api test -e /run/secrets/openrouter_api_key; then
+            echo "::error::the api has a key file in fake mode"
+            exit 1
+          fi
+          n="$(docker compose --profile api exec -T api sh -c 'n=0; for e in /proc/[0-9]*/environ; do grep -qz "^OPENROUTER_API_KEY=" "$e" 2> /dev/null && n=$((n + 1)); done; echo "$n"')"
+          [ "${n}" = 0 ] || { echo "::error::an api process has OPENROUTER_API_KEY in fake mode"; exit 1; }
+          echo "api: no OpenRouter key in fake mode"
           if [ -f data/db/schema-draft.sql ]; then
             [ "$(sql "SELECT to_regclass('knowledge.knowledge_chunks') IS NOT NULL")" = t ]
             echo "DE's knowledge schema is intact"
@@ -397,21 +408,33 @@ jobs:
           else
             echo "::notice::no ai/evaluation/harness/ in this ai/ (AI-16 is on the AI branch): benchmark worker tests skipped; run with ai-ref: AI"
           fi
-      - name: A key reaches the worker as a compose secret only (a dummy, still fake mode)
+      - name: A key reaches the worker and the api as a compose secret only (a dummy, still fake mode)
         # Fake mode never sends it anywhere. Compose refuses an environment secret in a read-only
-        # container; this step catches that before live mode would.
+        # container; this step catches that before live mode would. The api needs the key too: in real
+        # mode it analyses and screens each request itself (rc.3's staging: 503, MissingApiKey).
+        # compile-worker makes no model calls and must not get it.
         env:
           OPENROUTER_API_KEY: ci-dummy-not-a-key
         run: |
-          ${DC} up --detach --force-recreate --no-deps --wait --wait-timeout 120 worker
-          bytes="$(${DC} exec -T worker sh -c 'wc -c < /run/secrets/openrouter_api_key')"
-          [ "${bytes}" = "${#OPENROUTER_API_KEY}" ] || { echo "::error::the secret file has ${bytes} bytes"; exit 1; }
-          if docker inspect "$(${DC} ps -q worker)" | grep -qF "${OPENROUTER_API_KEY}"; then
-            echo "::error::the key is visible in docker inspect"
+          ${DC} up --detach --force-recreate --no-deps --wait --wait-timeout 120 worker api compile-worker
+          for svc in worker api; do
+            bytes="$(${DC} exec -T "${svc}" sh -c 'wc -c < /run/secrets/openrouter_api_key')"
+            [ "${bytes}" = "${#OPENROUTER_API_KEY}" ] || { echo "::error::${svc}: the secret file has ${bytes} bytes"; exit 1; }
+            # The entrypoint exported it to the service's process (under docker-init for the worker): a
+            # count of processes that have it, never the value. `exec` sessions don't get it.
+            n="$(${DC} exec -T "${svc}" sh -c 'n=0; for e in /proc/[0-9]*/environ; do grep -qz "^OPENROUTER_API_KEY=." "$e" 2> /dev/null && n=$((n + 1)); done; echo "$n"')"
+            [ "${n}" -ge 1 ] || { echo "::error::${svc}: no process has OPENROUTER_API_KEY"; exit 1; }
+            if docker inspect "$(${DC} ps -q "${svc}")" | grep -qF "${OPENROUTER_API_KEY}"; then
+              echo "::error::${svc}: the key is visible in docker inspect"
+              exit 1
+            fi
+          done
+          if ${DC} exec -T compile-worker test -e /run/secrets/openrouter_api_key; then
+            echo "::error::compile-worker has the key file; it makes no model calls"
             exit 1
           fi
           ${DC} logs --no-log-prefix worker | grep -q 'worker: LLM mode FAKE'
-          echo "worker: secret file present, not in docker inspect, LLM mode still FAKE"
+          echo "worker and api: secret file present, exported to the main process, not in docker inspect; compile-worker: none; LLM mode still FAKE"
       - name: In a codespace, download links signed for the forwarded port still verify
         # demo.sh signs the links for https://<codespace>-9000.app.github.dev when CODESPACE_NAME is
         # set. GitHub's forwarder can't run here, so the check sends the request straight to the
