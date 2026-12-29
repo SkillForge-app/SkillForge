@@ -15,7 +15,7 @@ variables {
   acme_email    = "ci@example.org"
   budget_emails = ["ci@example.org"]
   budget_start  = "2026-12-01_00:00"
-  settings      = { SKILLFORGE_ENV = "production" }
+  settings      = { APP_ENV = "production", SKILLFORGE_ENV = "production" }
 }
 
 run "llm_mode_starts_fake_and_is_not_a_setting" {
@@ -39,7 +39,7 @@ run "llm_mode_in_settings_is_refused" {
   command = plan
 
   variables {
-    settings = { SKILLFORGE_ENV = "production", SKILLFORGE_LLM_BACKEND = "litellm" }
+    settings = { APP_ENV = "production", SKILLFORGE_ENV = "production", SKILLFORGE_LLM_BACKEND = "litellm" }
   }
 
   expect_failures = [var.settings]
