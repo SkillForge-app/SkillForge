@@ -25,6 +25,8 @@ x-backend-env: &backend-env
   # Compile output (written by the compile worker, served by the API) and benchmark reports (written
   # by the RQ worker): the `artifacts` volume. The image's default, /app/artifacts, is not writable.
   ARTIFACTS_DIR: /artifacts
+  # AI's environment profile (ai/core/ops/environments.yaml: dev, staging, production). Backend does not read
+  # it: Backend's own is APP_ENV, which only the api gets (below).
   SKILLFORGE_ENV: ${SKILLFORGE_ENV:-dev}
   # fake (the default here): AI's FakePipeline, the canned examples in ai/examples/, no model calls.
   # real: RealPipeline, which needs the OpenRouter key (only the worker gets it, as a secret).
@@ -144,6 +146,19 @@ services:
       SKILLFORGE_LLM_BACKEND: ${SKILLFORGE_LLM_BACKEND:-fake}
       # Signs the login tokens (Backend refuses one under 32 bytes). Local placeholder in .env.example.
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
+      # Backend's environment (backend/app/core/config.py, production_config.py): development (the default, as
+      # before), test, staging or production. staging and production make Backend refuse to start unless the
+      # deployment is complete: PUBLIC_BASE_URL an https origin, JWT_SECRET_KEY and SESSION_SECRET_KEY each at
+      # least 32 bytes and different, DEBUG false, a postgresql+psycopg DATABASE_URL, a redis URL, OAuth ids and
+      # secrets in pairs; production also needs an https S3_PUBLIC_ENDPOINT and no PREVIEW_ALLOWED_ORIGIN_REGEX.
+      # deploy.sh hosts set it in production.env (devops/deploy/production.env.example). The api only: the
+      # workers would need both login secrets to pass the same check, and they don't hold them (devops/secrets.md).
+      APP_ENV: ${APP_ENV:-development}
+      # The origin browsers open the web app at (OAuth callbacks, the browser login's Origin check). Empty
+      # outside a deployment.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      # Signs the OAuth login session (at least 32 bytes, not JWT_SECRET_KEY's value).
+      SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:-}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:

@@ -3,7 +3,7 @@
 The one call Track B uses to get cited knowledge. It lives in `ai/core/knowledge/`.
 - **Frozen:** 20 Nov 2026 (Week 4). The real retriever (AI-11) is now the default, behind the same call: nothing below changed.
 - **Changes:** need a pull request that both the Track A and Track B leads approve.
-- **Testing:** select `FakeRetriever` (24 fixture passages) with `SKILLFORGE_RETRIEVER=fake`; the test suite does this for every test.
+- **Testing:** select `FakeRetriever` (71 fixture passages, all 10 seed domains) with `SKILLFORGE_RETRIEVER=fake`; the test suite does this for every test.
 
 ```python
 from core.knowledge import retrieve, to_source
@@ -23,19 +23,24 @@ sources = [to_source(p, f"src-{i}") for i, p in enumerate(passages, 1)]  # Skill
 | Field | Type | Meaning |
 |---|---|---|
 | `chunk_id` | str | A stable id for the chunk, e.g. `mkt-ftc-endorsements-01`. The same chunk always has the same id |
-| `text` | str, at most 2000 chars | A short summary of what the source says there. Cite it; never paste long copied text into a skill (spec §5) |
+| `text` | str, at most 2000 chars | The source's own words: one extracted chunk of the page (review F15; it used to say "a short summary", which real passages never were). Cite it; a skill must summarise it, never paste long parts of it (spec §5) |
 | `source_url` | URL (http or https) | The page the chunk comes from |
 | `title` | str, at most 200 chars | The page's own title |
 | `retrieved` | date | The date the page was retrieved. SkillSpec `sources[].retrieved` requires it |
 
 The model is strict and frozen, and unknown fields are rejected. The list order is the ranking; there is no score field.
 
+**Passages reach the Architect (AI-12):** its `research` step retrieves them, and with passages it uses `architect/generate-cited` v1 and `architect/repair-cited` v1. Those prompts say to summarise passages in the model's own words and cite them, never copying their sentences, and `copied_text` makes 12 or more words shared with a passage an error. Measured live in E15, on the fixture passages. Without passages the Architect keeps `architect/generate` v3, which leaves `knowledge.references` and `sources` empty ([skill-architect.md](skill-architect.md)).
+
 ## Rules (every backend behaves the same)
 - **`domain`:** a SkillSpec domain (`technology/ai`) or just its area (`technology`).
-  - A passage matches when the domains are equal, or one is a path prefix of the other. So `marketing/strategy` gets `marketing` passages, and `technology` gets `technology/ai` passages.
+  - A passage matches when the domains are equal, or one is a path prefix of the other. So `marketing/strategy` gets `marketing` passages, and `technology` gets the passages of every `technology/...` domain.
+  - **Known gap (follow-up, found by AI-20's E17 runs):** two sibling subdomains never match. End to end, the Request Analyzer can name a subdomain that no passage is tagged with (E17: `medical/discharge-instructions` against passages tagged `medical/patient-education`), and that skill is then designed without sources: 7 of the 10 seed skills in E17's end-to-end run. This holds for the real retriever too, which uses the same rule. Not fixed in AI-20.
   - In the real index a chunk can serve several domains; it matches when any of them does. It is still returned once.
   - No matching passage returns `[]`. That is not an error, so the Architect can carry on without sources.
-  - **The real backend only:** an *empty* index raises `ConfigError` ("the knowledge index is empty; run ingest"), and so does an index built with a different embedding model. Neither is a "no match": both are a setup problem, so they fail loudly.
+  - **The real backend only:** an *empty* index raises `ConfigError` ("the knowledge index is empty; …": in production DE's pipeline fills it; locally, run ingest), and so does an index built with a different embedding model. Neither is a "no match": both are a setup problem, so they fail loudly.
+    - **The check is cached for 60 s** (`INFO_TTL_S`): on pgvector it's a count over the whole view, too heavy for every query. Only a passed check is trusted; a failing one runs again on the next query. So an index that is emptied *after* a passed check is noticed within 60 s, and until then a query returns `[]`.
+    - The store's blocking calls (`info`, `search`) run in a worker thread, so a query doesn't hold up the event loop.
 - **`k`:** 1 to 20; the default is 5. You get at most `k` passages.
 - **Errors:** a blank query, an unknown area (or a badly formed domain), or `k` outside 1 to 20 raises `RetrievalInputError`. It is a subclass of `core.llm.LLMInputError` and `ValueError`.
 
@@ -45,7 +50,11 @@ The model is strict and frozen, and unknown fields are rejected. The list order 
 - `tests/knowledge/test_retrieval.py` builds a SkillSpec from retrieved passages, and that SkillSpec passes `validate_spec`.
 
 ## The fake
-- **Data:** `tests/fixtures/knowledge/passages.yaml`, 12 passages for `marketing` and 12 for `technology/ai`, from 13 sources we checked by hand. The marketing sources are the FTC, CAN-SPAM, the UK CAP Code, and Google Search Central. The technology/ai sources are the RAG paper, Claude docs, the NIST AI RMF, Lost in the Middle, OWASP LLM01 and Sentence-BERT.
+- **Data:** `tests/fixtures/knowledge/passages.yaml` (version 1.1.0): the 10 seed-benchmark domains.
+  - **1.0.0 (checked by hand):** 12 passages for `marketing` and 12 for `technology/ai`, from 13 sources. The marketing sources are the FTC, CAN-SPAM, the UK CAP Code, and Google Search Central. The technology/ai sources are the RAG paper, Claude docs, the NIST AI RMF, Lost in the Middle, OWASP LLM01 and Sentence-BERT.
+  - **1.1.0 (for AI-12):** 47 passages for the other 8 seed domains, 5 or 6 each, from AI-09's reviewed top sources. They were **summarised by Claude Code from the live pages on 2026-11-19**, not written by a person. **Human spot-check:** Ziad Abdullah checked 5 of them on 2026-11-19, picked at random from 5 domains. All 5 are faithful to the page, in our own words, with the right title and URL. The ids are in the fixture's header. The file's header and each domain's comment record the sources used and why others were skipped.
+  - **The rules for every passage:** a summary in our own words, never copied text, of 120–700 characters, with the page's own title (a PDF's own heading) and its URL in `VERIFIED_SOURCES` (`tests/knowledge/test_retrieval.py`).
+  - **The Skill Architect's AI-12 measurement uses these passages** until DE's store holds the seed domains (`docs/ai/skill-architect.md`).
 - **Ranking:** word overlap with the title and text; ties are broken by `chunk_id`. The results are deterministic, so tests can assert exact ids.
 - **Filling k:** passages in the domain that share no words with the query still come after the matching ones, so `k` results come back when the domain has that many, as with vector search.
 - **Recorded calls:** `FakeRetriever().calls` records every call.
@@ -114,6 +123,7 @@ Page(html, url, retrieved, ["marketing/strategy", "legal/contracts"])   # a page
   - **Read-only by default:** `search` and `info` work on a read-only view, every transaction is `READ ONLY`, and `replace_source` / `create_schema` raise `ConfigError`.
   - **Writing is opt-in:** `PgVectorStore(dsn, writable=True)` or `SKILLFORGE_PGVECTOR_WRITABLE=1`, for tests and local databases only.
   - **Every search turns on iterative scan** in its own transaction, then re-sorts the rows. See [Search settings](#search-settings-de-02-benchmark).
+  - **A row it can't use is skipped, not fatal:** a row that isn't a valid `ChunkRecord` (for example a domain outside the SkillSpec rule, such as `marketing/social_media`) is left out of the results and logged on `skillforge.knowledge` (`knowledge.row_skipped`, with the `chunk_id` and the field names only).
 
 ### Search settings (DE-02 benchmark)
 Every `PgVectorStore.search` runs, in one transaction (a `READ ONLY` transaction allows both):
@@ -221,6 +231,8 @@ GRANT SELECT ON knowledge.knowledge_chunks TO skillforge_ai_reader;
 - **`embedding_version`:** store the pinned model files with each vector (see below), so a model change is visible. AI only reads `embedding_model`.
 - **Never run `pg_schema()` against DE's database:** it creates tables and indexes, and AI's user can't. `create_schema` refuses unless the store is writable.
 - **Tests:** the opt-in `pytest -m pgvector` (with `SKILLFORGE_PGVECTOR_DSN` for a database where the user may create tables) writes a base table, creates the view, and reads it through a read-only `PgVectorStore`. A second test checks that a rare domain far from the query still returns `k` rows; it first checks that the same query without iterative scan returns fewer.
+  - **Against DE's real schema** (review F22): with `SKILLFORGE_PGVECTOR_READER_DSN` too (the `skillforge_ai_reader` role), a third test writes rows into DE's own tables, then reads them through `knowledge_chunks` as the reader. It checks `info`, the domain filter on `text[]`, the HNSW settings, `content_hash char(64)`, a skipped row with a domain AI rejects, and that the role can't read or write DE's tables. Run it only on a throwaway database with `data/db/schema-draft.sql`, `knowledge_views.sql` and `roles-local.sql` loaded: it refuses a database whose `active_config` already has a row, and removes its rows afterwards.
+  - **In CI:** the `pgvector` job in `.github/workflows/ai.yml` does exactly that, with the pinned pgvector 0.8.6 image. It runs when `ai/` or `data/db/` changes. For now it is `continue-on-error` and not part of `ci-ok`, until it has been green for a week.
 
 ### The pinned embedding model (for `embedding_version`)
 From `core/llm/models.yaml`, role `embedding`:

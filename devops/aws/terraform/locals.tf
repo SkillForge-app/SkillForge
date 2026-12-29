@@ -20,7 +20,7 @@ locals {
 
   # The secrets secrets.sh makes, which production.env.example leaves empty. Listed for the outputs and the check.
   secret_names = [
-    "POSTGRES_PASSWORD", "JWT_SECRET_KEY", "AI_READER_PASSWORD",
+    "POSTGRES_PASSWORD", "JWT_SECRET_KEY", "SESSION_SECRET_KEY", "AI_READER_PASSWORD",
     "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_LEDGER_ACCESS_KEY", "S3_LEDGER_SECRET_KEY",
   ]
 

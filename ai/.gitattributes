@@ -1,3 +1,6 @@
 # Released benchmark datasets are verified byte-for-byte against the sha256 hashes in their
 # manifest.json. Never convert their line endings (core.autocrlf would break every hash).
 evaluation/benchmarks/*/releases/** -text
+# AI-17 trigger profiles: the evaluator records the file's byte hash, so keep the bytes as
+# committed on every checkout (as the releases above).
+evaluation/trigger/profiles/*.json -text

@@ -3,8 +3,9 @@
 # with the same shape as SkillForge's (postgres; a one-shot `migrate` that must exit 0; an HTTP app with a health
 # check that waits for migrate; skillforge-* images built per version), and annotated tags v0.0.1 to v0.0.6. The
 # deploy script from THIS checkout deploys them into a scratch deploy folder, as it would on a host. Checks:
-#   - a missing production.env value, a bad tag, an unknown tag, a lightweight tag and a held lock are refused,
-#     with nothing changed;
+#   - a missing production.env value, an APP_ENV that is not exactly staging or production (in production.env, or
+#     in the shell, which compose lets win), a bad tag, an unknown tag, a lightweight tag and a held lock are
+#     refused, with nothing changed;
 #   - deploy, then upgrade: current and previous recorded, a pg_dump before the migrations, the data kept;
 #   - an unhealthy container, a failed migration and a failed HTTP check each roll back to the running tag,
 #     with exit 2, and the old version serves again;
@@ -251,6 +252,24 @@ deploy 1 v0.0.1
 expect_log "needs a value for: POSTGRES_PASSWORD"
 expect_state "" ""
 printf 'POSTGRES_PASSWORD=toy-%s\n' "${RANDOM}" > "${ENV_FILE}"
+
+# APP_ENV: exactly staging or production, or nothing is deployed.
+deploy 1 v0.0.1
+expect_log "APP_ENV must be exactly staging or production"
+for value in development Production "production " "'staging"; do
+  printf 'POSTGRES_PASSWORD=toy-%s\nAPP_ENV=%s\n' "${RANDOM}" "${value}" > "${ENV_FILE}"
+  deploy 1 v0.0.1
+  expect_log "APP_ENV must be exactly staging or production"
+done
+if grep -qF "'staging" "${LAST}"; then bad "the refusal printed APP_ENV's value"; else ok "the refusal does not print the value"; fi
+printf 'POSTGRES_PASSWORD=toy-%s\nAPP_ENV=production\n' "${RANDOM}" > "${ENV_FILE}"
+export APP_ENV=development # the shell wins over production.env in compose, so it is checked too
+deploy 1 v0.0.1
+expect_log "this shell's APP_ENV"
+unset APP_ENV
+expect_state "" ""
+# The last APP_ENV line counts, with the quotes compose removes: the deploys below run as production.
+printf "POSTGRES_PASSWORD=toy-%s\nAPP_ENV=development\nAPP_ENV='production'\n" "${RANDOM}" > "${ENV_FILE}"
 
 deploy 1 latest
 expect_log "is not vX.Y.Z"

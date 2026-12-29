@@ -174,7 +174,7 @@ commit releases pin (`devops/release/sources.env`), exported by `devops/demo/fet
 - **Migrations:** `migrate` runs `alembic -c backend/alembic.ini upgrade head` and exits. `api` and both
   workers start only after it exits with 0, and it runs on every `up`. A failed migration leaves them stopped:
   `docker compose --profile api logs migrate`.
-- **Open** `http://127.0.0.1:8000/health` (the docs are off outside dev: `SKILLFORGE_ENV`). Port: `API_PORT`.
+- **Open** `http://127.0.0.1:8000/health` (the Backend head serves `/docs` only with `DEBUG=true`). Port: `API_PORT`.
 - **Rebuild after a backend change** (`--build`): the image holds the code, not a live mount.
 - The API mounts the `artifacts` volume **read-only**: it serves the files the compile worker writes.
 - **Logs rotate** for `web`, `api`, `worker` and `compile-worker`: Docker's json-file driver, at most 3 files of

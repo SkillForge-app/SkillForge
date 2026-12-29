@@ -11,7 +11,10 @@ WARNING: never `pip install skillforge` (that name on PyPI is not our package). 
 Then run them with `pytest -m ai_real -rs`. When AI changes one of the things
 pinned here, a failure is the point: it tells DE before a re-extraction does.
 
-NOTE (16 Nov 2026): these tests were written from AI's source on main and have not been run yet: the package is not installed here.
+The extraction fingerprint is NOT pinned by value here. AI changes EXTRACTION_VERSION (and with it the fingerprint) whenever its
+extraction changes, so a copied value would fail on every such change although nothing is wrong. The expected value is computed
+from AI's own `core.knowledge.ExtractConfig().fingerprint()`, and the test checks that our adapter hands the same one to
+`chunk_config`. The chunking size and overlap (180, 40) are still pinned by value.
 """
 import pytest
 from fakes import fake_normalise_url
@@ -21,8 +24,6 @@ from skillforge_data.interfaces import ExtractedPage, PipelineError
 from skillforge_data.pipeline.config import PipelineConfig
 
 pytestmark = pytest.mark.ai_real
-
-DEFAULT_FINGERPRINT = "f33bf1b5f2bab420ecf719317d4e792bedd401f8957c9503cea0814553545483"   # docs/ai/extraction.md
 
 
 @pytest.fixture(scope="module")
@@ -38,18 +39,19 @@ def test_normalise_url_is_ai_s_documented_example(knowledge):
         adapter.normalise_url("ftp://example.org/x")
 
 
-def test_the_default_config_has_the_pinned_fingerprint_and_the_chunking_we_read(knowledge):
+def test_the_default_config_has_ais_fingerprint_and_the_chunking_we_read(knowledge):
+    expected = knowledge.ExtractConfig().fingerprint()   # AI's own default config, not our adapter
     config = adapter.default_extract_config()
-    assert config.fingerprint() == DEFAULT_FINGERPRINT
+    assert config.fingerprint() == expected
     assert (config.chunking.target_words, config.chunking.overlap_words) == (180, 40)
-    assert adapter.default_extract_config(("a" * 64,)).fingerprint() == DEFAULT_FINGERPRINT, "site_boilerplate is not in the fingerprint"
+    assert adapter.default_extract_config(("a" * 64,)).fingerprint() == expected, "site_boilerplate is not in the fingerprint"
 
 
 def test_the_pipeline_config_takes_size_and_overlap_from_ais_config(knowledge):
     config = PipelineConfig(pipeline_version="p1", embedding_version=adapter.EMBEDDING_VERSION,
                             extract_config=adapter.default_extract_config())
     assert config.chunk_config() == {"size": 180, "overlap": 40, "splitter": "sentence", "pipeline_version": "p1",
-                                     "extract_fingerprint": DEFAULT_FINGERPRINT}
+                                     "extract_fingerprint": knowledge.ExtractConfig().fingerprint()}
 
 
 def test_embedding_version_matches_models_yaml(knowledge):

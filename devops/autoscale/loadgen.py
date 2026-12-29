@@ -21,6 +21,11 @@ It writes, to OUT (a folder):
   jobs.csv         every job: queue, kind, enqueued/started (container clock), wait_s
   samples.csv      every 2 s: ready, running, oldest wait, replicas and desired replicas per service
   summary.json     p50/p95/max wait per queue, the target and whether it was met, scale-up and scale-down times
+
+Login: Backend keeps projects to their owner (BE-04), so every API call carries a token. autoscale.sh signs in
+the way devops/compose/integration-check.sh and devops/release/smoke.sh do (devops/demo/seed.py token in the
+api container, a new account each run) and hands the token over on stdin, the first line: never in the
+environment or on a command line.
 """
 from __future__ import annotations
 
@@ -51,6 +56,7 @@ SUSTAINED_START = 90.0
 QUIET_TIMEOUT = float(os.environ.get("LOAD_QUIET_TIMEOUT", "600"))
 SEED = int(os.environ.get("LOAD_SEED", "20"))
 SCENARIO = os.environ.get("LOAD_SCENARIO", "full")  # full | spike (the baseline: t=0 only)
+TOKEN = ""  # the access token, read from stdin in main (see the top)
 
 
 def say(msg: str) -> None:
@@ -63,7 +69,8 @@ def now_utc() -> datetime:
 
 def http(method: str, path: str, body: dict | None = None) -> dict:
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(API + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {TOKEN}"}
+    req = urllib.request.Request(API + path, data=data, method=method, headers=headers)
     with urllib.request.urlopen(req, timeout=20) as resp:
         return json.loads(resp.read() or b"{}")
 
@@ -387,5 +394,15 @@ def write_csv(path: Path, rows: list[dict]) -> None:
         w.writerows(rows)
 
 
+def read_token() -> str:
+    """The access token, the first line on stdin (autoscale.sh pipes it in)."""
+    token = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.readline().strip()
+    if not token:
+        raise SystemExit("loadgen: no access token on stdin: run it through devops/autoscale/autoscale.sh "
+                         "prove|baseline, which signs in first")
+    return token
+
+
 if __name__ == "__main__":
+    TOKEN = read_token()
     sys.exit(Load().run())
