@@ -1,4 +1,4 @@
-# FE-23 â€” Frontend error monitoring
+# FE-23 — Frontend error monitoring
 
 **Status:** Frontend monitoring approach agreed with DevOps; staging log verification remains.
 

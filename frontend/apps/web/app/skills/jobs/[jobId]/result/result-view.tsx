@@ -113,7 +113,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
             router.replace("/auth/sign-in");
             return;
           }
-          throw new Error("Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø­Ù…Ù‘Ù„ Ù†ØªÙŠØ¬Ø© Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©.");
+          throw new Error("ماقدرناش نحمّل نتيجة إنشاء المهارة.");
         }
 
         const designRun = designResult.data;
@@ -122,7 +122,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
           return;
         }
         if (designRun.status !== "completed" || !designRun.spec_version_id) {
-          throw new Error("Ø§Ù„Ø·Ù„Ø¨ Ù„Ø³Ù‡ Ù…Ø§ Ø§ÙƒØªÙ…Ù„Ø´ Ø£Ùˆ Ù…ÙÙŠØ´ Ù†Ø³Ø®Ø© Ø¬Ø§Ù‡Ø²Ø© Ù„Ù„Ø¨Ù†Ø§Ø¡.");
+          throw new Error("الطلب لسه ما اكتملش أو مفيش نسخة جاهزة للبناء.");
         }
 
         const targets = readTargets(jobId);
@@ -147,7 +147,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
               router.replace("/auth/sign-in");
               return;
             }
-            throw new Error(`Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø¬Ù‡Ù‘Ø² Ø­Ø²Ù…Ø© ${targetInfo[target].title}.`);
+            throw new Error(`ماقدرناش نجهّز حزمة ${targetInfo[target].title}.`);
           }
           runIds[target] = created.data.id;
           saveCachedRunIds(jobId, runIds);
@@ -175,9 +175,9 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                 if (result.response.status === 401) {
                   clearAccessToken();
                   router.replace("/auth/sign-in");
-                  throw new Error("Ø§Ù†ØªÙ‡Øª Ø¬Ù„Ø³Ø© ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„. Ø³Ø¬Ù‘Ù„ Ø§Ù„Ø¯Ø®ÙˆÙ„ ÙˆØ­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰.");
+                  throw new Error("انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى.");
                 }
-                throw new Error(`Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†ØªØ­Ù‚Ù‚ Ù…Ù† Ø­Ø²Ù…Ø© ${targetInfo[target].title}.`);
+                throw new Error(`ماقدرناش نتحقق من حزمة ${targetInfo[target].title}.`);
               }
               return { target, runId, status: result.data.status };
             }),
@@ -188,11 +188,11 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
             return;
           await delay(1500, controller.signal);
         }
-        if (active) setError("ØªØ¬Ù‡ÙŠØ² Ø§Ù„Ù…Ù„ÙØ§Øª Ø¨ÙŠØ§Ø®Ø¯ ÙˆÙ‚Øª Ø£Ø·ÙˆÙ„ Ù…Ù† Ø§Ù„Ù…Ø¹ØªØ§Ø¯. Ø§Ø±Ø¬Ø¹ Ù„Ù„ØµÙØ­Ø© Ø¨Ø¹Ø¯ Ø´ÙˆÙŠØ©.");
+        if (active) setError("تجهيز الملفات بياخد وقت أطول من المعتاد. ارجع للصفحة بعد شوية.");
       } catch (loadError) {
         if (!active || (loadError instanceof DOMException && loadError.name === "AbortError"))
           return;
-        setError(loadError instanceof Error ? loadError.message : "Ø­ØµÙ„Øª Ù…Ø´ÙƒÙ„Ø© ÙˆØ¥Ø­Ù†Ø§ Ø¨Ù†Ø¬Ù‡Ù‘Ø² Ø§Ù„Ø­Ø²Ù….");
+        setError(loadError instanceof Error ? loadError.message : "حصلت مشكلة وإحنا بنجهّز الحزم.");
       } finally {
         if (active) setLoading(false);
       }
@@ -213,7 +213,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
       await downloadRunZip(runId);
     } catch (downloadError) {
       const message =
-        downloadError instanceof Error ? downloadError.message : "Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ù†Ø²Ù‘Ù„ Ø§Ù„Ø­Ø²Ù…Ø©.";
+        downloadError instanceof Error ? downloadError.message : "ماقدرناش ننزّل الحزمة.";
       if (message.includes("(401)")) {
         clearAccessToken();
         router.replace("/auth/sign-in");
@@ -230,7 +230,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
   return (
     <main className="skill-result-page" dir="rtl">
       <header className="skill-result-topbar">
-        <Link className="skill-result-brand" href="/" aria-label="SkillForge â€” Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©">
+        <Link className="skill-result-brand" href="/" aria-label="SkillForge — الرئيسية">
           <span className="skill-result-brand-mark">
             <Sparkles size={18} strokeWidth={1.8} />
           </span>
@@ -240,7 +240,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
         </Link>
         <Link className="skill-result-back" href={`/skills/jobs/${encodeURIComponent(jobId)}`}>
           <ArrowRight size={17} />
-          <span>Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ù„ØªÙ‚Ø¯Ù…</span>
+          <span>العودة للتقدم</span>
         </Link>
       </header>
 
@@ -257,23 +257,23 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
               <Check size={23} />
             )}
           </div>
-          <span className="skill-result-eyebrow">Ø·Ù„Ø¨ Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©</span>
+          <span className="skill-result-eyebrow">طلب إنشاء المهارة</span>
           <h1>
-            {allFailed ? "Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø¬Ù‡Ù‘Ø² Ø§Ù„Ø­Ø²Ù…" : loading ? "Ø¨Ù†Ø¬Ù‡Ù‘Ø² Ø­Ø²Ù… Ø§Ù„Ù…Ù‡Ø§Ø±Ø©" : "Ø§Ù„Ø­Ø²Ù… Ø¬Ø§Ù‡Ø²Ø©"}
+            {allFailed ? "ماقدرناش نجهّز الحزم" : loading ? "بنجهّز حزم المهارة" : "الحزم جاهزة"}
           </h1>
           <p className="skill-result-description">
             {loading
-              ? "Ø¨Ù†Ø­ÙˆÙ‘Ù„ Ù†Ø³Ø®Ø© Ø§Ù„Ù…Ù‡Ø§Ø±Ø© Ø¥Ù„Ù‰ Ù…Ù„ÙØ§Øª Ù‚Ø§Ø¨Ù„Ø© Ù„Ù„ØªÙ†Ø²ÙŠÙ„. ØªÙ‚Ø¯Ø± ØªØ³ÙŠØ¨ Ø§Ù„ØµÙØ­Ø© ÙˆØªØ±Ø¬Ø¹ Ù„Ù‡Ø§."
+              ? "بنحوّل نسخة المهارة إلى ملفات قابلة للتنزيل. تقدر تسيب الصفحة وترجع لها."
               : allFailed
-                ? "Ø­ØµÙ„Øª Ù…Ø´ÙƒÙ„Ø© Ø£Ø«Ù†Ø§Ø¡ Ø§Ù„Ø¨Ù†Ø§Ø¡. Ø¬Ø±Ù‘Ø¨ ØªØ§Ù†ÙŠ Ø¨Ø¹Ø¯ Ù…Ø§ ØªØ±Ø§Ø¬Ø¹ Ø­Ø§Ù„Ø© Ø§Ù„Ø·Ù„Ø¨."
-                : "Ù†Ø²Ù‘Ù„ Ù…Ù„Ù ZIP Ù„Ù„Ù…Ù†ØµØ© Ø§Ù„Ù„ÙŠ Ø§Ø®ØªØ±ØªÙ‡Ø§ ÙˆÙ‚Øª Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ø·Ù„Ø¨."}
+                ? "حصلت مشكلة أثناء البناء. جرّب تاني بعد ما تراجع حالة الطلب."
+                : "نزّل ملف ZIP للمنصة اللي اخترتها وقت إنشاء الطلب."}
           </p>
           <div className="skill-result-job-card">
             <span className="skill-result-job-icon">
               <FileCode2 size={18} />
             </span>
             <span>
-              <strong>Ù…Ø¹Ø±Ù‘Ù Ø§Ù„Ø·Ù„Ø¨</strong>
+              <strong>معرّف الطلب</strong>
               <small dir="ltr">{jobId}</small>
             </span>
           </div>
@@ -291,10 +291,10 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                     <strong>{title}</strong>
                     <small>
                       {status === "completed"
-                        ? "Ø¬Ø§Ù‡Ø²Ø© Ù„Ù„ØªÙ†Ø²ÙŠÙ„"
+                        ? "جاهزة للتنزيل"
                         : status === "failed"
-                          ? "ØªØ¹Ø°Ø± ØªØ¬Ù‡ÙŠØ²Ù‡Ø§"
-                          : "Ø¬Ø§Ø±ÙŠ ØªØ¬Ù‡ÙŠØ² Ø§Ù„Ù…Ù„ÙØ§Øª"}
+                          ? "تعذر تجهيزها"
+                          : "جاري تجهيز الملفات"}
                     </small>
                   </span>
                   <button
@@ -304,14 +304,14 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                     type="button"
                     disabled={!ready || downloading !== null}
                     onClick={() => runId && void handleDownload(target, runId)}
-                    aria-label={`ØªÙ†Ø²ÙŠÙ„ Ø­Ø²Ù…Ø© ${title} Ø¨ØµÙŠØºØ© ZIP`}
+                    aria-label={`تنزيل حزمة ${title} بصيغة ZIP`}
                   >
                     {downloading === target ? (
                       <LoaderCircle size={16} className="job-progress-spinner" />
                     ) : (
                       <Download size={16} />
                     )}
-                    <span>{downloading === target ? "Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªÙ†Ø²ÙŠÙ„â€¦" : "ØªÙ†Ø²ÙŠÙ„ ZIP"}</span>
+                    <span>{downloading === target ? "جاري التنزيل…" : "تنزيل ZIP"}</span>
                   </button>
                 </article>
               );
@@ -324,12 +324,12 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
           )}
           {loading && packages.length === 0 && (
             <p className="skill-result-preview-note" role="status">
-              Ø¬Ø§Ø±ÙŠ Ù‚Ø±Ø§Ø¡Ø© Ù†ØªÙŠØ¬Ø© Ø§Ù„Ø·Ù„Ø¨â€¦
+              جاري قراءة نتيجة الطلب…
             </p>
           )}
           <div className="skill-result-actions">
             <Link className="skill-result-secondary-action" href="/skills/new">
-              Ø¥Ù†Ø´Ø§Ø¡ Ø·Ù„Ø¨ Ø¬Ø¯ÙŠØ¯
+              إنشاء طلب جديد
             </Link>
           </div>
         </div>

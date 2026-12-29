@@ -1,4 +1,4 @@
-# FE-14 â€” Skill library
+# FE-14 — Skill library
 
 **Status:** Search, local preview filters, and responsive skill cards implemented; BE-11 registry/search contracts are available, integration pending
 **Route:** `/library`

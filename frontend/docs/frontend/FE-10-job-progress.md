@@ -1,4 +1,4 @@
-# FE-10 â€” Generation progress
+# FE-10 — Generation progress
 
 **Status:** Design Runs flow confirmed by Backend; SSE client implemented; persisted questions/answers and live Codespaces verification remain.<br>
 **Route:** `/skills/jobs/[jobId]`

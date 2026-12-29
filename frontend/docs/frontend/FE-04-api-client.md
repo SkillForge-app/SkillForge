@@ -1,4 +1,4 @@
-# FE-04 â€” Generated API client
+# FE-04 — Generated API client
 
 **Status:** Generated API types now include Design Runs, SkillSpec versions, Compilation Runs, and Benchmark operations.
 

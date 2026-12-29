@@ -1,4 +1,4 @@
-# FE-08 â€” Clarifying questions
+# FE-08 — Clarifying questions
 
 **Status:** AI-05 question contract confirmed; Design Run answer persistence/resume contract confirmed. UI still needs integration
 **Route:** Questions continue within the Design Run at `/skills/jobs/[jobId]`

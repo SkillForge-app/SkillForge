@@ -1,4 +1,4 @@
-# FE-15 â€” Skill detail
+# FE-15 — Skill detail
 
 **Status:** Detail route and tab navigation implemented with clearly labeled preview data; registry/version contracts available, source-field confirmation and integration pending
 **Route:** `/library/[skillId]`

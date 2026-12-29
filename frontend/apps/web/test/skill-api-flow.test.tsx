@@ -40,7 +40,7 @@ describe("skill creation API flow", () => {
     render(<NewSkillPage />);
 
     fireEvent.change(document.querySelector(".skill-create-textarea")!, {
-      target: { value: "Ù…Ø³Ø§Ø¹Ø¯ ÙŠØ±Ø§Ø¬Ø¹ ÙƒÙˆØ¯ TypeScript ÙˆÙŠØ´Ø±Ø­ Ø§Ù„Ø£Ø®Ø·Ø§Ø¡" },
+      target: { value: "مساعد يراجع كود TypeScript ويشرح الأخطاء" },
     });
     fireEvent.click(document.querySelector(".skill-choice")!);
     fireEvent.click(document.querySelector(".platform-choice")!);
@@ -62,22 +62,22 @@ describe("skill creation API flow", () => {
       id: "run-questions",
       status: "needs_input",
       questions: [
-        { id: "q1", text: "Ù…ÙŠÙ† Ø§Ù„Ø¬Ù…Ù‡ÙˆØ± Ø§Ù„Ù…Ø³ØªÙ‡Ø¯ÙØŸ", about: "audience" },
-        { id: "q2", text: "Ø¥ÙŠÙ‡ Ø§Ù„Ù‚ÙŠÙˆØ¯ØŸ", about: "constraints" },
+        { id: "q1", text: "مين الجمهور المستهدف؟", about: "audience" },
+        { id: "q2", text: "إيه القيود؟", about: "constraints" },
       ],
     }, 200));
     answerDesignRun.mockResolvedValue(apiResult({ id: "run-questions", status: "running" }, 200));
     render(<QuestionsWizard requestId="run-questions" />);
 
-    expect(await screen.findByText("Ù…ÙŠÙ† Ø§Ù„Ø¬Ù…Ù‡ÙˆØ± Ø§Ù„Ù…Ø³ØªÙ‡Ø¯ÙØŸ")).toBeInTheDocument();
+    expect(await screen.findByText("مين الجمهور المستهدف؟")).toBeInTheDocument();
     fireEvent.change(document.getElementById("answer-q1")!, {
-      target: { value: "ÙØ±ÙŠÙ‚ ØªØ·ÙˆÙŠØ± ØµØºÙŠØ±" },
+      target: { value: "فريق تطوير صغير" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Ø¥Ø±Ø³Ø§Ù„ Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø§Øª/ }));
+    fireEvent.click(screen.getByRole("button", { name: /إرسال الإجابات/ }));
 
     await waitFor(() => expect(answerDesignRun).toHaveBeenCalledWith("run-questions", {
       answers: [
-        { question_id: "q1", text: "ÙØ±ÙŠÙ‚ ØªØ·ÙˆÙŠØ± ØµØºÙŠØ±" },
+        { question_id: "q1", text: "فريق تطوير صغير" },
         { question_id: "q2", text: null },
       ],
     }));
@@ -95,7 +95,7 @@ describe("skill creation API flow", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     render(<Home />);
-    expect(await screen.findByRole("heading", { name: /Ø£Ù‡Ù„Ù‹Ø§ Omar Khairy/ })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /أهلًا Omar Khairy/ })).toBeInTheDocument();
     expect(new Headers(fetchMock.mock.calls[0]?.[0] instanceof Request
       ? fetchMock.mock.calls[0][0].headers
       : {}).get("authorization")).toBe("Bearer profile-token");

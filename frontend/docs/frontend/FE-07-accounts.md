@@ -1,4 +1,4 @@
-# FE-07 â€” Account screens
+# FE-07 — Account screens
 
 **Status:** Sign-in and sign-up UI implemented; BE-04 confirms JWT auth operations. Browser session integration and OAuth redirect details remain pending
 **Routes:** `/auth/sign-in`, `/auth/sign-up`

@@ -44,7 +44,7 @@ describe("skill result compilation and download", () => {
   it("creates a compilation run for the real spec and downloads its ZIP", async () => {
     render(<SkillResultView jobId="design-1" />);
 
-    const download = await screen.findByRole("button", { name: "ØªÙ†Ø²ÙŠÙ„ Ø­Ø²Ù…Ø© Claude Code Ø¨ØµÙŠØºØ© ZIP" });
+    const download = await screen.findByRole("button", { name: "تنزيل حزمة Claude Code بصيغة ZIP" });
     await waitFor(() => expect(download).toBeEnabled());
     expect(createRun).toHaveBeenCalledWith({
       project_id: "project-1",

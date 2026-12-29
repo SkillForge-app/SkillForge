@@ -1,4 +1,4 @@
-# FE-22 â€” Legal pages and cookie consent
+# FE-22 — Legal pages and cookie consent
 
 **Status:** Legal pages and consent interaction are implemented. The privacy page remains an internal draft and is not approved for publication.
 
@@ -18,7 +18,7 @@
 - DE tables contain public web content. The five analytics events and anonymous `actor_key` are a design only; they are not implemented or tested. The event contract and retention/deletion policy are not approved. Do not describe them as an active collection practice or make a retention promise.
 - Raw HTML has a 30-day retention target from upload, with a lifecycle that can reach 35 days. Restoring a file may reset its age. Old document rows have a 90-day target. The cleanup command exists but has no scheduled job, so these are targets rather than guaranteed deletion dates.
 - DevOps confirmed Prometheus keeps operational metrics for 8 days or 1 GB, whichever comes first; the metrics contain operational numbers without user data. Telegram alerts contain the alert name, severity, summary, service/role, and runbook link, with no user data or request content. Telegram retains messages under its own policy.
-- Web logs are not centrally collected. Docker keeps them on the same machine with rotation at 10 MB Ã— 3 files per service. In Codespaces, logs are removed when the Codespace is deleted.
+- Web logs are not centrally collected. Docker keeps them on the same machine with rotation at 10 MB × 3 files per service. In Codespaces, logs are removed when the Codespace is deleted.
 - Public-page removal scope, requester, response time, and contact channel are still undecided. Do not promise a removal process or publish contact instructions yet.
 - Account cookies, account-data retention, and user deletion remain pending Backend confirmation. Do not promise account deletion before the agreed flow exists.
 

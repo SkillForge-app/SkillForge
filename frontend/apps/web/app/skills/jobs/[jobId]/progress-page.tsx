@@ -36,25 +36,25 @@ const knownStatuses = new Set<RunStatus>([
   "failed",
 ]);
 const statusLabels: Record<RunStatus, string> = {
-  queued: "ÙÙŠ Ø§Ù†ØªØ¸Ø§Ø± Ø¨Ø¯Ø¡ Ø§Ù„ØªÙ†ÙÙŠØ°",
-  running: "Ø¬Ø§Ø±ÙŠ Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©",
-  needs_input: "Ø§Ù„Ù…Ù‡Ù…Ø© Ù…Ø­ØªØ§Ø¬Ø© Ø¥Ø¬Ø§Ø¨Ø§ØªÙƒ",
-  completed: "Ø§ÙƒØªÙ…Ù„ Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©",
-  blocked: "ØªÙˆÙ‚ÙØª Ø§Ù„Ù…Ù‡Ù…Ø© ÙˆØªØ­ØªØ§Ø¬ Ù…Ø±Ø§Ø¬Ø¹Ø©",
-  retry_later: "Ø§Ù†ØªÙ‡Ù‰ Ø§Ù„ÙˆÙ‚Øª Ø§Ù„Ù…ØªØ§Ø­ Ù„Ù„Ù…Ù‡Ù…Ø©",
-  failed: "ØªØ¹Ø°Ø± Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©",
+  queued: "في انتظار بدء التنفيذ",
+  running: "جاري إنشاء المهارة",
+  needs_input: "المهمة محتاجة إجاباتك",
+  completed: "اكتمل إنشاء المهارة",
+  blocked: "توقفت المهمة وتحتاج مراجعة",
+  retry_later: "انتهى الوقت المتاح للمهمة",
+  failed: "تعذر إنشاء المهارة",
 };
 const stepLabels: Record<string, string> = {
-  analyze: "ÙÙ‡Ù… Ø§Ù„Ø·Ù„Ø¨",
-  clarify: "ØªÙˆØ¶ÙŠØ­ Ø§Ù„Ù…ØªØ·Ù„Ø¨Ø§Øª",
-  design: "ØªØµÙ…ÙŠÙ… Ø§Ù„Ù…Ù‡Ø§Ø±Ø©",
+  analyze: "فهم الطلب",
+  clarify: "توضيح المتطلبات",
+  design: "تصميم المهارة",
 };
 const stageLabels: Record<string, string> = {
-  started: "Ø¨Ø¯Ø£Øª Ø§Ù„Ù…Ø±Ø­Ù„Ø©",
-  attempt: "Ù…Ø­Ø§ÙˆÙ„Ø© ØªÙ†ÙÙŠØ°",
-  repairing: "Ù…Ø±Ø§Ø¬Ø¹Ø© ÙˆØªØ­Ø³ÙŠÙ†",
-  done: "Ø§ÙƒØªÙ…Ù„Øª Ø§Ù„Ù…Ø±Ø­Ù„Ø©",
-  failed: "ØªÙˆÙ‚ÙØª Ø§Ù„Ù…Ø±Ø­Ù„Ø©",
+  started: "بدأت المرحلة",
+  attempt: "محاولة تنفيذ",
+  repairing: "مراجعة وتحسين",
+  done: "اكتملت المرحلة",
+  failed: "توقفت المرحلة",
 };
 
 function isRunStatus(value: unknown): value is RunStatus {
@@ -109,7 +109,16 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
   const refresh = useCallback(
     async (signal?: AbortSignal): Promise<ProgressRun | null> => {
       try {
+        if (!getAccessToken()) {
+          router.replace("/auth/sign-in");
+          return null;
+        }
         const { data, error, response } = await api.get(jobId, { signal });
+        if (response.status === 401) {
+          clearAccessToken();
+          router.replace("/auth/sign-in");
+          return null;
+        }
         if (!response.ok || error) throw new Error(`Run status request failed: ${response.status}`);
         const nextRun = readRun(data);
         if (!nextRun) throw new Error("Run status response did not match the expected contract");
@@ -134,16 +143,20 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
         return null;
       }
     },
-    [jobId],
+    [jobId, router],
   );
 
   useEffect(() => {
+    if (!getAccessToken()) {
+      router.replace("/auth/sign-in");
+      return;
+    }
     const controller = new AbortController();
     // This effect starts an async status request; refresh updates state after the request settles.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh(controller.signal);
     return () => controller.abort();
-  }, [refresh, refreshKey]);
+  }, [refresh, refreshKey, router]);
 
   useEffect(() => {
     if (!streamEnabled) return;
@@ -209,7 +222,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
   return (
     <main className="job-progress-page" dir="rtl">
       <header className="job-progress-topbar">
-        <Link className="job-progress-brand" href="/" aria-label="SkillForge â€” Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©">
+        <Link className="job-progress-brand" href="/" aria-label="SkillForge — الرئيسية">
           <span className="job-progress-brand-mark">
             <Sparkles size={18} />
           </span>
@@ -219,7 +232,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
         </Link>
         <Link className="job-progress-exit" href="/skills/new">
           <ArrowRight size={17} />
-          <span>Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ø¥Ù†Ø´Ø§Ø¡ Ù…Ù‡Ø§Ø±Ø©</span>
+          <span>العودة لإنشاء مهارة</span>
         </Link>
       </header>
 
@@ -236,33 +249,33 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
           )}
           <span>
             {loadError
-              ? "ØªØ¹Ø°Ø± ØªØ­Ù…ÙŠÙ„ Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©"
+              ? "تعذر تحميل حالة المهمة"
               : status
                 ? statusLabels[status]
-                : "Ø¬Ø§Ø±ÙŠ ØªØ­Ù…ÙŠÙ„ Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©"}
+                : "جاري تحميل حالة المهمة"}
           </span>
         </div>
         <h1 id="job-progress-title">
           {loadError
-            ? "Ù…Ø´ Ù‚Ø§Ø¯Ø±ÙŠÙ† Ù†Ø¹Ø±Ø¶ Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©"
+            ? "مش قادرين نعرض حالة المهمة"
             : status
               ? statusLabels[status]
-              : "Ø¨Ù†Ø¬Ù‡Ø² Ù…Ù‡Ø§Ø±ØªÙƒ"}
+              : "بنجهز مهارتك"}
         </h1>
         <p className="job-progress-intro">
           {loadError
-            ? "ØªØ­Ù‚Ù‚ Ù…Ù† Ø§ØªØµØ§Ù„Ùƒ ÙˆØ­Ø§ÙˆÙ„ ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ø­Ø§Ù„Ø© Ù…Ø±Ø© Ø£Ø®Ø±Ù‰. Ù„Ù… Ù†ØºÙŠÙ‘Ø± Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø© Ø¹Ù„Ù‰ Ø§Ù„Ø®Ø§Ø¯Ù…."
+            ? "تحقق من اتصالك وحاول تحميل الحالة مرة أخرى. لم نغيّر حالة المهمة على الخادم."
             : status === "needs_input"
               ? run?.questions?.length
-                ? `Ø§Ù„Ù…Ù‡Ù…Ø© ØªÙ†ØªØ¸Ø± Ø¥Ø¬Ø§Ø¨Ø§ØªÙƒ. Ø¹Ø¯Ø¯ Ø§Ù„Ø£Ø³Ø¦Ù„Ø©: ${run.questions.length}.`
-                : "Ø§Ù„Ù…Ù‡Ù…Ø© ØªÙ†ØªØ¸Ø± Ø§Ø³ØªÙƒÙ…Ø§Ù„ Ø§Ù„Ù…Ø¹Ù„ÙˆÙ…Ø§ØªØŒ Ù„ÙƒÙ† Ù„Ù… ØªØµÙ„ Ø£Ø³Ø¦Ù„Ø© ØµØ§Ù„Ø­Ø© Ù„Ù„Ø¹Ø±Ø¶. Ø§Ø±Ø¬Ø¹ Ù„ØµÙØ­Ø© Ø§Ù„Ø·Ù„Ø¨ ÙˆØ±Ø§Ø¬Ø¹ Ø­Ø§Ù„ØªÙ‡."
+                ? `المهمة تنتظر إجاباتك. عدد الأسئلة: ${run.questions.length}.`
+                : "المهمة تنتظر استكمال المعلومات، لكن لم تصل أسئلة صالحة للعرض. ارجع لصفحة الطلب وراجع حالته."
               : status === "retry_later"
-                ? "Ø§Ù†ØªÙ‡Ù‰ Ø§Ù„ÙˆÙ‚Øª Ø§Ù„Ù…ØªØ§Ø­ Ù„Ù‡Ø°Ù‡ Ø§Ù„Ù…Ø­Ø§ÙˆÙ„Ø©. Ø§Ø¨Ø¯Ø£ Ø·Ù„Ø¨Ù‹Ø§ Ø¬Ø¯ÙŠØ¯Ù‹Ø§ Ø¨Ø¯Ù„ Ø¥Ø¹Ø§Ø¯Ø© Ø§Ø³ØªØ®Ø¯Ø§Ù… Ù…Ø¹Ø±Ù‘Ù Ø§Ù„Ù…Ù‡Ù…Ø© Ù†ÙØ³Ù‡."
+                ? "انتهى الوقت المتاح لهذه المحاولة. ابدأ طلبًا جديدًا بدل إعادة استخدام معرّف المهمة نفسه."
                 : isFailure
-                  ? "ØªÙˆÙ‚ÙØª Ø§Ù„Ù…Ù‡Ù…Ø©. ÙŠÙ…ÙƒÙ†Ùƒ Ø§Ù„Ø±Ø¬ÙˆØ¹ Ù„Ù„Ø·Ù„Ø¨ Ø£Ùˆ Ø¨Ø¯Ø¡ Ù…Ø­Ø§ÙˆÙ„Ø© Ø¬Ø¯ÙŠØ¯Ø©."
+                  ? "توقفت المهمة. يمكنك الرجوع للطلب أو بدء محاولة جديدة."
                   : isSuccess
-                    ? "Ø§ÙƒØªÙ…Ù„ Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ù…Ù‡Ø§Ø±Ø©ØŒ ÙˆØªÙ‚Ø¯Ø± ØªÙØªØ­ Ø§Ù„Ù†ØªÙŠØ¬Ø© Ù„Ù…Ø±Ø§Ø¬Ø¹ØªÙ‡Ø§."
-                    : "Ø¨Ù†Ø­Ø¯Ù‘Ø« Ø­Ø§Ù„Ø© Ø§Ù„ØªÙ†ÙÙŠØ° ØªÙ„Ù‚Ø§Ø¦ÙŠÙ‹Ø§. ØªÙ‚Ø¯Ø± ØªØ³ÙŠØ¨ Ø§Ù„ØµÙØ­Ø© ÙˆØªØ±Ø¬Ø¹ Ù„Ù‡Ø§ Ù„Ø§Ø­Ù‚Ù‹Ø§."}
+                    ? "اكتمل إنشاء المهارة، وتقدر تفتح النتيجة لمراجعتها."
+                    : "بنحدّث حالة التنفيذ تلقائيًا. تقدر تسيب الصفحة وترجع لها لاحقًا."}
         </p>
 
         {loadError ? (
@@ -274,25 +287,25 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
               setRefreshKey((key) => key + 1);
             }}
           >
-            <RefreshCw size={16} /> Ø¥Ø¹Ø§Ø¯Ø© ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ø­Ø§Ù„Ø©
+            <RefreshCw size={16} /> إعادة تحميل الحالة
           </button>
         ) : null}
 
         {!loadError && run && run.progress.length > 0 ? (
           <section className="job-stage-card" aria-labelledby="job-stages-title">
             <div className="job-stage-heading">
-              <h2 id="job-stages-title">Ù…Ø±Ø§Ø­Ù„ Ø§Ù„ØªÙ†ÙÙŠØ°</h2>
+              <h2 id="job-stages-title">مراحل التنفيذ</h2>
             </div>
             <ol className="job-stage-list">
               {run.progress.map((event, index) => {
                 const step =
                   typeof event.step === "string"
-                    ? (stepLabels[event.step] ?? "Ù…Ø±Ø­Ù„Ø© Ø§Ù„ØªÙ†ÙÙŠØ°")
-                    : "Ù…Ø±Ø­Ù„Ø© Ø§Ù„ØªÙ†ÙÙŠØ°";
+                    ? (stepLabels[event.step] ?? "مرحلة التنفيذ")
+                    : "مرحلة التنفيذ";
                 const stage =
                   typeof event.stage === "string"
-                    ? (stageLabels[event.stage] ?? "ØªØ­Ø¯ÙŠØ« Ø§Ù„Ø­Ø§Ù„Ø©")
-                    : "ØªØ­Ø¯ÙŠØ« Ø§Ù„Ø­Ø§Ù„Ø©";
+                    ? (stageLabels[event.stage] ?? "تحديث الحالة")
+                    : "تحديث الحالة";
                 return (
                   <li
                     className="job-stage job-stage-complete"
@@ -304,7 +317,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
                       <CircleCheck size={15} />
                     </span>
                     <span>
-                      {step} â€” {stage}
+                      {step} — {stage}
                       {typeof event.attempt === "number" ? ` (${event.attempt})` : ""}
                     </span>
                   </li>
@@ -319,7 +332,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
             className="job-primary-action job-result-link"
             href={`/skills/jobs/${encodeURIComponent(jobId)}/result`}
           >
-            <span>Ø¹Ø±Ø¶ Ø§Ù„Ù†ØªÙŠØ¬Ø©</span>
+            <span>عرض النتيجة</span>
             <ArrowRight size={16} />
           </Link>
         ) : null}
@@ -328,7 +341,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
             className="job-primary-action job-result-link"
             href={`/skills/requests/${encodeURIComponent(jobId)}/questions`}
           >
-            <span>Ø§Ø³ØªÙƒÙ…Ø§Ù„ Ø§Ù„Ø£Ø³Ø¦Ù„Ø©</span>
+            <span>استكمال الأسئلة</span>
             <ArrowRight size={16} />
           </Link>
         ) : null}
@@ -338,11 +351,11 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
               <CircleAlert size={21} />
             </span>
             <div>
-              <h2>ØªÙˆÙ‚ÙØª Ø§Ù„Ù…Ù‡Ù…Ø©</h2>
-              <p>{run?.user_message || "Ø§Ø±Ø¬Ø¹ Ù„ØµÙØ­Ø© Ø§Ù„Ø·Ù„Ø¨ Ù„Ù…Ø±Ø§Ø¬Ø¹ØªÙ‡ Ø£Ùˆ Ø§Ø¨Ø¯Ø£ Ø·Ù„Ø¨Ù‹Ø§ Ø¬Ø¯ÙŠØ¯Ù‹Ø§."}</p>
+              <h2>توقفت المهمة</h2>
+              <p>{run?.user_message || "ارجع لصفحة الطلب لمراجعته أو ابدأ طلبًا جديدًا."}</p>
               <div className="job-progress-actions">
                 <Link className="job-secondary-action" href="/skills/new">
-                  Ø¨Ø¯Ø¡ Ø·Ù„Ø¨ Ø¬Ø¯ÙŠØ¯
+                  بدء طلب جديد
                 </Link>
               </div>
             </div>
@@ -352,15 +365,15 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
         {isActive ? (
           <p className="job-preview-note" role="status">
             {streamState === "connected"
-              ? "Ø§Ù„ØªØ­Ø¯ÙŠØ«Ø§Øª Ø§Ù„Ù…Ø¨Ø§Ø´Ø±Ø© Ù…ØªØµÙ„Ø©."
+              ? "التحديثات المباشرة متصلة."
               : streamState === "reconnecting"
-                ? "Ø§Ù„Ø§ØªØµØ§Ù„ Ø§Ù†Ù‚Ø·Ø¹Ø› Ø¨Ù†Ø­Ø§ÙˆÙ„ Ù†Ø±Ø¬Ø¹ ØªÙ„Ù‚Ø§Ø¦ÙŠÙ‹Ø§."
-                : "Ø¬Ø§Ø±Ù Ø§Ù„Ø§ØªØµØ§Ù„ Ø¨Ø§Ù„ØªØ­Ø¯ÙŠØ«Ø§Øª Ø§Ù„Ù…Ø¨Ø§Ø´Ø±Ø©."}{" "}
-            Ø§Ù„Ø­Ø§Ù„Ø© Ø§Ù„Ù†Ù‡Ø§Ø¦ÙŠØ© Ø¨ØªØªØ­Ø¯Ø¯ Ù…Ù† Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ù‡Ù…Ø©.
+                ? "الاتصال انقطع؛ بنحاول نرجع تلقائيًا."
+                : "جارٍ الاتصال بالتحديثات المباشرة."}{" "}
+            الحالة النهائية بتتحدد من حالة المهمة.
           </p>
         ) : null}
         <p className="job-id-label">
-          Ù…Ø¹Ø±Ù‘Ù Ø§Ù„Ù…Ù‡Ù…Ø©: <span dir="ltr">{jobId}</span>
+          معرّف المهمة: <span dir="ltr">{jobId}</span>
         </p>
       </section>
     </main>

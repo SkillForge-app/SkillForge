@@ -1,4 +1,4 @@
-# FE-02 â€” User flows and API touchpoints
+# FE-02 — User flows and API touchpoints
 
 **Status:** Updated with Backend and AI feedback; awaiting Backend review of the attached flows/wireframes and agreement on the gap-check API
 **Scope:** SkillForge V1 user journeys, with V2/V3 destinations shown where the frontend task plan requires them.  
@@ -31,7 +31,7 @@ flowchart TD
     ER -. V3 .-> OH[Optimizer history]
 ```
 
-Backend confirmed a Project must be selected or created before starting a Design Run because the request requires `project_id`. AI confirmed the order: analyze, clarify only when the result is `needs_input`, then run gap check before generation. The gap-check call and its contract are not yet part of the current API/Pipeline contract, so the transition remains a product flow pending Backend and AI agreement. Whether â€œcustomizeâ€ reuses a request or starts a new one also remains open.
+Backend confirmed a Project must be selected or created before starting a Design Run because the request requires `project_id`. AI confirmed the order: analyze, clarify only when the result is `needs_input`, then run gap check before generation. The gap-check call and its contract are not yet part of the current API/Pipeline contract, so the transition remains a product flow pending Backend and AI agreement. Whether “customize” reuses a request or starts a new one also remains open.
 
 ## Account and interruption flows
 
@@ -75,7 +75,7 @@ These are frontend route suggestions to make the wireframes concrete; they are n
 
 ## API touchpoint inventory
 
-â€œSpecifiedâ€ means the path appears in the supplied Project Specification v2.0. Where the Frontend Task Plan names a dependency but the API document omits a path or payload, the contract stays open; the frontend must not invent one.
+“Specified” means the path appears in the supplied Project Specification v2.0. Where the Frontend Task Plan names a dependency but the API document omits a path or payload, the contract stays open; the frontend must not invent one.
 
 This inventory maps product requirements; it is not a claim that every listed route exists in the current Backend OpenAPI. The current contract provides Design Run create/answer/status, Projects and Repositories, SkillSpec validation/versioning, compilation runs and downloads, and benchmark operations. Gap check and several library/account/rating flows still need their API contracts.
 
@@ -88,7 +88,7 @@ This inventory maps product requirements; it is not a claim that every listed ro
 | Read or edit SkillSpec        | AI-01 supplies `schema.json`; BE-09 supplies compiler/validator.                          | Read/update endpoint, save semantics, validation response schema, and schema version.      |
 | Compile and preview           | `POST /skills/{id}/compile?platform=claude` is listed; BE-09 owns Claude/Codex compilers. | Codex query value, compile response, file-preview retrieval, raw/rendered source contract. |
 | Download package              | `GET /skills/{id}/download?platform=codex`; BE-10 builds ZIPs and expiring links.         | Response form (stream or redirect), expiry/error shape, checksum field.                    |
-| Search library                | `GET /skills?query=â€¦`; BE-11 owns registry search and versions.                           | Pagination, filters/categories, sort order, and response fields.                           |
+| Search library                | `GET /skills?query=…`; BE-11 owns registry search and versions.                           | Pagination, filters/categories, sort order, and response fields.                           |
 | Read skill detail and sources | BE-11 owns registry publish/version/search.                                               | Detail/version/source/file endpoint and source-citation schema.                            |
 | My skills and rating          | BE-12 owns ratings and feedback endpoints.                                                | User-skill list endpoint, rating scale, feedback schema, and permissions.                  |
 | Sign up/in/out                | BE-04 owns email and GitHub/Google authentication.                                        | OpenAPI paths, session model, callback/error responses.                                    |
@@ -107,19 +107,19 @@ This inventory maps product requirements; it is not a claim that every listed ro
 ### AI review
 
 1. Confirm the SkillSpec sections and which fields are user-editable in FE-11.
-2. Gap-check behavior: verdict is `exists`, `similar`, or `new`; matches are ordered by closeness and include name, title, description, type, domain, source, andâ€”when corpus-sourcedâ€”URL and license. Do not display cosine `score` as a percentage.
+2. Gap-check behavior: verdict is `exists`, `similar`, or `new`; matches are ordered by closeness and include name, title, description, type, domain, source, and—when corpus-sourced—URL and license. Do not display cosine `score` as a percentage.
 3. Clarifying questions contain `id`, `text`, and `about`. Progress events contain `step`, `stage`, `attempt`, and `message`; known stages are `started`, `attempt`, `repairing`, `done`, and `failed`. Issues contain `path`, `code`, `message`, and `severity`.
 4. Confirm evaluation metrics for V2 and the version/change data exposed for V3.
 
 ### Confirmed by AI; gap-check contract still open
 
-AI confirmed analyze â†’ clarify when `needs_input` â†’ gap check â†’ generation. If there are no questions, clarify is skipped. The gap check is currently separate from `AIPipeline`; adding `gap_check` requires an agreed API/Pipeline contract with Backend. For run completion, the frontend must use the Design Run's final status from `GET /api/v1/design-runs/{run_id}`, not infer completion from the last progress event. AI has not defined a separate JSON Schema for progress or issues yet; Backend is reviewing actual payloads before defining response models.
+AI confirmed analyze → clarify when `needs_input` → gap check → generation. If there are no questions, clarify is skipped. The gap check is currently separate from `AIPipeline`; adding `gap_check` requires an agreed API/Pipeline contract with Backend. For run completion, the frontend must use the Design Run's final status from `GET /api/v1/design-runs/{run_id}`, not infer completion from the last progress event. AI has not defined a separate JSON Schema for progress or issues yet; Backend is reviewing actual payloads before defining response models.
 
 ## Scope notes
 
 - Claude Code and Codex are the V1 platform choices. ChatGPT and generic Markdown are V2; other agents are later.
-- Billing and a paid marketplace are out of scope for V1. The current mockâ€™s upgrade prompt should not become a required V1 flow.
-- The current chat-like screen is a starting shell. The productâ€™s primary V1 journey is a skill request and package workflow, not an open-ended chat product.
+- Billing and a paid marketplace are out of scope for V1. The current mock’s upgrade prompt should not become a required V1 flow.
+- The current chat-like screen is a starting shell. The product’s primary V1 journey is a skill request and package workflow, not an open-ended chat product.
 - Source docs are versioned differently: the attached task plan is v2.1 and refers to Project Specification v2.1, while the attached project specification is v2.0. This draft follows the task IDs from the task plan and uses v2.0 for documented API paths; resolve version differences during review.
 
 ## Acceptance status

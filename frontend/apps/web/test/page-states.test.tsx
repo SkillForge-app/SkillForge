@@ -11,24 +11,24 @@ describe("FE-17 route states", () => {
     render(<LoadingState />);
 
     expect(screen.getByRole("main")).toHaveAttribute("aria-busy", "true");
-    expect(screen.getByText("Ø¬Ø§Ø±ÙŠ ØªØ­Ù…ÙŠÙ„ Ø§Ù„ØµÙØ­Ø©")).toBeInTheDocument();
+    expect(screen.getByText("جاري تحميل الصفحة")).toBeInTheDocument();
   });
 
   it("allows retrying a route error and exposes an alert", () => {
     const reset = vi.fn();
     render(<ErrorState error={new Error("private detail")} reset={reset} />);
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Ø§Ù„ØµÙØ­Ø© Ù…Ø§Ù‚Ø¯Ø±ØªØ´ ØªÙƒÙ…Ù„ Ø§Ù„ØªØ­Ù…ÙŠÙ„");
-    fireEvent.click(screen.getByRole("button", { name: "Ø­Ø§ÙˆÙ„ Ù…Ø±Ø© ØªØ§Ù†ÙŠØ©" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("الصفحة ماقدرتش تكمل التحميل");
+    fireEvent.click(screen.getByRole("button", { name: "حاول مرة تانية" }));
     expect(reset).toHaveBeenCalledOnce();
   });
 
   it("renders a recoverable not-found state", () => {
     render(<NotFoundState />);
 
-    expect(screen.getByRole("heading", { name: "Ø§Ù„ØµÙØ­Ø© Ù…Ø´ Ù…ÙˆØ¬ÙˆØ¯Ø©" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ù„Ø±Ø¦ÙŠØ³ÙŠØ©" })).toHaveAttribute("href", "/");
-    expect(screen.getByRole("link", { name: "Ø§Ø³ØªÙƒØ´Ù Ù…ÙƒØªØ¨Ø© Ø§Ù„Ù…Ù‡Ø§Ø±Ø§Øª" })).toHaveAttribute(
+    expect(screen.getByRole("heading", { name: "الصفحة مش موجودة" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "العودة للرئيسية" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "استكشف مكتبة المهارات" })).toHaveAttribute(
       "href",
       "/library",
     );
@@ -51,9 +51,9 @@ describe("FE-17 route states", () => {
     window.localStorage.clear();
     render(<CookieConsent />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Ù…ÙˆØ§ÙÙ‚Ø©" }));
+    fireEvent.click(await screen.findByRole("button", { name: "موافقة" }));
     expect(window.localStorage.getItem("skillforge-cookie-choice")).toBe("accepted");
-    expect(screen.queryByRole("region", { name: "Ø§Ø®ØªÙŠØ§Ø± Ù…Ù„ÙØ§Øª Ø§Ù„Ø§Ø±ØªØ¨Ø§Ø·" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "اختيار ملفات الارتباط" })).not.toBeInTheDocument();
   });
 });
 

@@ -14,7 +14,13 @@ const api = authApi(createApiClient());
 function errorMessage(error: unknown) {
   if (error && typeof error === "object" && "detail" in error) {
     const detail = (error as { detail?: unknown }).detail;
-    if (typeof detail === "string") return detail;
+    if (typeof detail === "string") {
+      const normalized = detail.toLowerCase();
+      if (normalized.includes("invalid credentials") || normalized.includes("incorrect password") || normalized.includes("invalid email or password") || normalized === "unauthorized") {
+        return "البريد الإلكتروني أو كلمة المرور غير صحيحة.";
+      }
+      return detail;
+    }
     if (Array.isArray(detail)) {
       const messages = detail.flatMap((item) =>
         item && typeof item === "object" && "msg" in item && typeof item.msg === "string"
@@ -24,7 +30,7 @@ function errorMessage(error: unknown) {
       if (messages.length) return messages.join(". ");
     }
   }
-  return "ØªØ¹Ø°Ø± Ø¥ÙƒÙ…Ø§Ù„ Ø§Ù„Ø¹Ù…Ù„ÙŠØ©. Ø±Ø§Ø¬Ø¹ Ø§Ù„Ø¨ÙŠØ§Ù†Ø§Øª ÙˆØ­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰.";
+  return "تعذر إكمال العملية. راجع البيانات وحاول مرة أخرى.";
 }
 
 export default function AuthForm({ mode }: { mode: AuthMode }) {
@@ -62,7 +68,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
       router.replace("/skills/new");
       router.refresh();
     } catch {
-      setNotice("ØªØ¹Ø°Ø± Ø§Ù„Ø§ØªØµØ§Ù„ Ø¨Ø§Ù„Ø®Ø¯Ù…Ø©. ØªØ­Ù‚Ù‚ Ù…Ù† Ø§Ù„Ø§ØªØµØ§Ù„ ÙˆØ­Ø§ÙˆÙ„ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰.");
+      setNotice("تعذر الاتصال بالخدمة. تحقق من الاتصال وحاول مرة أخرى.");
     } finally {
       setSubmitting(false);
     }
@@ -71,7 +77,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
   return (
     <div className="auth-page" dir="rtl">
       <header className="auth-topbar">
-        <Link className="auth-brand" href="/" aria-label="SkillForge â€” Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©">
+        <Link className="auth-brand" href="/" aria-label="SkillForge — الرئيسية">
           <span className="auth-brand-mark">
             <Sparkles size={18} strokeWidth={1.8} />
           </span>
@@ -80,7 +86,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
           </span>
         </Link>
         <Link className="auth-home-link" href="/">
-          Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ù„Ø±Ø¦ÙŠØ³ÙŠØ©
+          العودة للرئيسية
         </Link>
       </header>
 
@@ -89,40 +95,40 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
           <div className="auth-mobile-symbol" aria-hidden="true">
             <Sparkles size={20} />
           </div>
-          <span className="auth-eyebrow">Ù…Ø³Ø§Ø­Ø© Ø¹Ù…Ù„Ùƒ ÙÙŠ SkillForge</span>
-          <h1 id="auth-title">{isSignUp ? "Ø£Ù†Ø´Ø¦ Ø­Ø³Ø§Ø¨Ùƒ" : "Ø£Ù‡Ù„Ù‹Ø§ Ø¨Ø¹ÙˆØ¯ØªÙƒ"}</h1>
+          <span className="auth-eyebrow">مساحة عملك في SkillForge</span>
+          <h1 id="auth-title">{isSignUp ? "أنشئ حسابك" : "أهلًا بعودتك"}</h1>
           <p className="auth-intro">
             {isSignUp
-              ? "Ø£Ù†Ø´Ø¦ Ø­Ø³Ø§Ø¨Ù‹Ø§ Ø¹Ø´Ø§Ù† ØªØ­ÙØ¸ Ù…Ù‡Ø§Ø±Ø§ØªÙƒ ÙˆØªØªØ§Ø¨Ø¹ Ø´ØºÙ„Ùƒ."
-              : "Ø³Ø¬Ù‘Ù„ Ø¯Ø®ÙˆÙ„Ùƒ Ø¹Ø´Ø§Ù† ØªÙƒÙ…Ù„ Ø¨Ù†Ø§Ø¡ Ù…Ù‡Ø§Ø±Ø§ØªÙƒ."}
+              ? "أنشئ حسابًا عشان تحفظ مهاراتك وتتابع شغلك."
+              : "سجّل دخولك عشان تكمل بناء مهاراتك."}
           </p>
 
-          <div className="auth-oauth-list" aria-label="Ø®ÙŠØ§Ø±Ø§Øª ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„ Ø§Ù„Ø§Ø¬ØªÙ…Ø§Ø¹ÙŠ">
+          <div className="auth-oauth-list" aria-label="خيارات تسجيل الدخول الاجتماعي">
             <button className="auth-oauth-button" type="button" disabled>
               <GitBranch size={18} />
-              <span>{isSignUp ? "Ø§Ù„Ù…ØªØ§Ø¨Ø¹Ø©" : "ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„"} Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… GitHub</span>
+              <span>{isSignUp ? "المتابعة" : "تسجيل الدخول"} باستخدام GitHub</span>
             </button>
             <button className="auth-oauth-button" type="button" disabled>
               <span className="auth-google-mark" aria-hidden="true">
                 G
               </span>
-              <span>{isSignUp ? "Ø§Ù„Ù…ØªØ§Ø¨Ø¹Ø©" : "ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„"} Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… Google</span>
+              <span>{isSignUp ? "المتابعة" : "تسجيل الدخول"} باستخدام Google</span>
             </button>
           </div>
 
           <p className="auth-provider-note">
-            ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„ Ø¹Ø¨Ø± GitHub ÙˆGoogle Ù‡ÙŠØªÙØ¹Ù‘Ù„ Ø¨Ø¹Ø¯ Ø±Ø¨Ø· Ø®Ø¯Ù…Ø© Ø§Ù„Ø­Ø³Ø§Ø¨Ø§Øª.
+            تسجيل الدخول عبر GitHub وGoogle هيتفعّل بعد ربط خدمة الحسابات.
           </p>
 
           <div className="auth-divider">
-            <span>Ø£Ùˆ Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… Ø§Ù„Ø¨Ø±ÙŠØ¯ Ø§Ù„Ø¥Ù„ÙƒØªØ±ÙˆÙ†ÙŠ</span>
+            <span>أو باستخدام البريد الإلكتروني</span>
           </div>
 
           <form className="auth-form" onSubmit={handleSubmit}>
             {isSignUp && (
               <>
                 <label className="auth-label" htmlFor="auth-full-name">
-                  Ø§Ù„Ø§Ø³Ù… Ø§Ù„ÙƒØ§Ù…Ù„
+                  الاسم الكامل
                 </label>
                 <span className="auth-input-wrap">
                   <input
@@ -138,7 +144,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
               </>
             )}
             <label className="auth-label" htmlFor="auth-email">
-              Ø§Ù„Ø¨Ø±ÙŠØ¯ Ø§Ù„Ø¥Ù„ÙƒØªØ±ÙˆÙ†ÙŠ
+              البريد الإلكتروني
             </label>
             <span className="auth-input-wrap">
               <Mail size={17} aria-hidden="true" />
@@ -154,9 +160,9 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
 
             <div className="auth-password-heading">
               <label className="auth-label" htmlFor="auth-password">
-                ÙƒÙ„Ù…Ø© Ø§Ù„Ù…Ø±ÙˆØ±
+                كلمة المرور
               </label>
-              {isSignUp && <span>Ø§Ø³ØªØ®Ø¯Ù… ÙƒÙ„Ù…Ø© Ù…Ø±ÙˆØ± ÙŠØ³Ù‡Ù„ Ø¹Ù„ÙŠÙƒ ØªØ°ÙƒØ±Ù‡Ø§</span>}
+              {isSignUp && <span>استخدم كلمة مرور يسهل عليك تذكرها</span>}
             </div>
             <span className="auth-input-wrap">
               <LockKeyhole size={17} aria-hidden="true" />
@@ -165,7 +171,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
                 name="password"
                 type={showPassword ? "text" : "password"}
                 autoComplete={isSignUp ? "new-password" : "current-password"}
-                placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
+                placeholder="••••••••"
                 minLength={isSignUp ? 12 : 1}
                 maxLength={128}
                 required
@@ -173,16 +179,16 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
               <button
                 className="auth-password-toggle"
                 type="button"
-                aria-label={showPassword ? "Ø¥Ø®ÙØ§Ø¡ ÙƒÙ„Ù…Ø© Ø§Ù„Ù…Ø±ÙˆØ±" : "Ø¥Ø¸Ù‡Ø§Ø± ÙƒÙ„Ù…Ø© Ø§Ù„Ù…Ø±ÙˆØ±"}
+                aria-label={showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword((value) => !value)}
               >
-                {showPassword ? "Ø¥Ø®ÙØ§Ø¡" : "Ø¥Ø¸Ù‡Ø§Ø±"}
+                {showPassword ? "إخفاء" : "إظهار"}
               </button>
             </span>
 
             <button className="auth-submit" type="submit" disabled={submitting}>
-              {submitting ? "Ø¬Ø§Ø±Ù Ø§Ù„Ø¥Ø±Ø³Ø§Ù„â€¦" : isSignUp ? "Ø¥Ù†Ø´Ø§Ø¡ Ø­Ø³Ø§Ø¨" : "ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„"}
+              {submitting ? "جارٍ الإرسال…" : isSignUp ? "إنشاء حساب" : "تسجيل الدخول"}
             </button>
           </form>
 
@@ -193,12 +199,12 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
           )}
 
           <p className="auth-switch">
-            {isSignUp ? "Ø¹Ù†Ø¯Ùƒ Ø­Ø³Ø§Ø¨ Ø¨Ø§Ù„ÙØ¹Ù„ØŸ" : "Ù„Ø³Ù‡ Ù…Ø§Ø¹Ù†Ø¯ÙƒØ´ Ø­Ø³Ø§Ø¨ØŸ"}{" "}
+            {isSignUp ? "عندك حساب بالفعل؟" : "لسه ماعندكش حساب؟"}{" "}
             <Link href={isSignUp ? "/auth/sign-in" : "/auth/sign-up"}>
-              {isSignUp ? "Ø³Ø¬Ù‘Ù„ Ø¯Ø®ÙˆÙ„Ùƒ" : "Ø£Ù†Ø´Ø¦ Ø­Ø³Ø§Ø¨Ù‹Ø§"}
+              {isSignUp ? "سجّل دخولك" : "أنشئ حسابًا"}
             </Link>
           </p>
-          <p className="auth-terms">Ø¨Ø§Ù„Ù…ØªØ§Ø¨Ø¹Ø©ØŒ Ø£Ù†Øª ØªÙˆØ§ÙÙ‚ Ø¹Ù„Ù‰ Ø´Ø±ÙˆØ· Ø§Ù„Ø§Ø³ØªØ®Ø¯Ø§Ù… ÙˆØ³ÙŠØ§Ø³Ø© Ø§Ù„Ø®ØµÙˆØµÙŠØ©.</p>
+          <p className="auth-terms">بالمتابعة، أنت توافق على شروط الاستخدام وسياسة الخصوصية.</p>
         </section>
 
         <aside className="auth-aside">
@@ -206,16 +212,16 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
             <Sparkles size={24} strokeWidth={1.7} />
           </div>
           <p className="auth-aside-kicker">SkillForge</p>
-          <h2>Ø®Ø¨Ø±ØªÙƒ ØªØªØ­ÙˆÙ„ Ù„Ù…Ù‡Ø§Ø±Ø§Øª ØªØ³Ø§Ø¹Ø¯Ùƒ ÙƒÙ„ ÙŠÙˆÙ….</h2>
-          <p>Ø§Ø¨Ù†Ù Ù…Ù‡Ø§Ø±Ø§Øª Ù‚Ø§Ø¨Ù„Ø© Ù„Ø¥Ø¹Ø§Ø¯Ø© Ø§Ù„Ø§Ø³ØªØ®Ø¯Ø§Ù…ØŒ ÙˆØ±Ø§Ø¬Ø¹Ù‡Ø§ Ù‚Ø¨Ù„ Ù…Ø§ ØªØ³ØªØ®Ø¯Ù…Ù‡Ø§ Ù…Ø¹ Ø£Ø¯ÙˆØ§ØªÙƒ Ø§Ù„Ù…ÙØ¶Ù„Ø©.</p>
+          <h2>خبرتك تتحول لمهارات تساعدك كل يوم.</h2>
+          <p>ابنِ مهارات قابلة لإعادة الاستخدام، وراجعها قبل ما تستخدمها مع أدواتك المفضلة.</p>
           <div className="auth-aside-rule" />
-          <span>Ù…Ø³Ø§Ø­Ø© ÙˆØ§Ø­Ø¯Ø© Ù„Ù…Ù‡Ø§Ø±Ø§Øª Claude Code ÙˆCodex.</span>
+          <span>مساحة واحدة لمهارات Claude Code وCodex.</span>
         </aside>
       </main>
 
       <footer className="auth-footer">
         <span>SkillForge</span>
-        <span>Ù…Ù‡Ø§Ø±Ø§Øª ÙˆØ§Ø¶Ø­Ø©. Ø§Ø³ØªØ®Ø¯Ø§Ù… Ø£Ø³Ù‡Ù„.</span>
+        <span>مهارات واضحة. استخدام أسهل.</span>
       </footer>
     </div>
   );

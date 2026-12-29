@@ -48,10 +48,10 @@ describe("FE-07 authentication", () => {
 
   it("logs in, stores the bearer token, and sends it with later API calls", async () => {
     render(<AuthForm mode="sign-in" />);
-    fireEvent.change(screen.getByLabelText("Ø§Ù„Ø¨Ø±ÙŠØ¯ Ø§Ù„Ø¥Ù„ÙƒØªØ±ÙˆÙ†ÙŠ"), {
+    fireEvent.change(screen.getByLabelText("البريد الإلكتروني"), {
       target: { value: user.email },
     });
-    fireEvent.change(screen.getByLabelText("ÙƒÙ„Ù…Ø© Ø§Ù„Ù…Ø±ÙˆØ±"), {
+    fireEvent.change(screen.getByLabelText("كلمة المرور"), {
       target: { value: "correct horse battery staple" },
     });
     fireEvent.submit(document.querySelector("form")!);
@@ -69,13 +69,13 @@ describe("FE-07 authentication", () => {
 
   it("registers with the required full name and minimum password length", async () => {
     render(<AuthForm mode="sign-up" />);
-    fireEvent.change(screen.getByLabelText("Ø§Ù„Ø§Ø³Ù… Ø§Ù„ÙƒØ§Ù…Ù„"), {
+    fireEvent.change(screen.getByLabelText("الاسم الكامل"), {
       target: { value: user.full_name },
     });
-    fireEvent.change(screen.getByLabelText("Ø§Ù„Ø¨Ø±ÙŠØ¯ Ø§Ù„Ø¥Ù„ÙƒØªØ±ÙˆÙ†ÙŠ"), {
+    fireEvent.change(screen.getByLabelText("البريد الإلكتروني"), {
       target: { value: user.email },
     });
-    fireEvent.change(screen.getByLabelText("ÙƒÙ„Ù…Ø© Ø§Ù„Ù…Ø±ÙˆØ±"), {
+    fireEvent.change(screen.getByLabelText("كلمة المرور"), {
       target: { value: "correct horse battery staple" },
     });
     fireEvent.submit(document.querySelector("form")!);

@@ -1,4 +1,4 @@
-# FE-16 â€” My skills
+# FE-16 — My skills
 
 **Status:** Searchable, filterable responsive preview page implemented; Registry contract available, authenticated integration pending
 **Route:** `/my/skills`

@@ -12,13 +12,13 @@ type Question = DesignRun["questions"][number];
 type AnswerValue = string | null;
 
 const aboutLabels: Record<Question["about"], string> = {
-  audience: "Ø§Ù„Ø¬Ù…Ù‡ÙˆØ±",
-  outputs: "Ø§Ù„Ù…Ø®Ø±Ø¬Ø§Øª",
-  platforms: "Ø§Ù„Ù…Ù†ØµØ§Øª",
-  scope: "Ø§Ù„Ù†Ø·Ø§Ù‚",
-  tone: "Ø§Ù„Ù†Ø¨Ø±Ø©",
-  constraints: "Ø§Ù„Ù‚ÙŠÙˆØ¯",
-  domain: "Ø§Ù„Ù…Ø¬Ø§Ù„",
+  audience: "الجمهور",
+  outputs: "المخرجات",
+  platforms: "المنصات",
+  scope: "النطاق",
+  tone: "النبرة",
+  constraints: "القيود",
+  domain: "المجال",
 };
 
 export default function QuestionsWizard({ requestId }: { requestId: string }) {
@@ -40,7 +40,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
             router.replace("/auth/sign-in");
             return;
           }
-          throw new Error("Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø­Ù…Ù‘Ù„ Ø£Ø³Ø¦Ù„Ø© Ø§Ù„Ø·Ù„Ø¨.");
+          throw new Error("ماقدرناش نحمّل أسئلة الطلب.");
         }
 
         if (result.data.status !== "needs_input" || result.data.questions.length === 0) {
@@ -50,7 +50,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
         setQuestions(result.data.questions);
       } catch (loadError) {
         if (loadError instanceof DOMException && loadError.name === "AbortError") return;
-        setError(loadError instanceof Error ? loadError.message : "Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø­Ù…Ù‘Ù„ Ø£Ø³Ø¦Ù„Ø© Ø§Ù„Ø·Ù„Ø¨.");
+        setError(loadError instanceof Error ? loadError.message : "ماقدرناش نحمّل أسئلة الطلب.");
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -76,11 +76,11 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
           router.replace("/auth/sign-in");
           return;
         }
-        throw new Error("Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø¨Ø¹Øª Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø§Øª. Ø±Ø§Ø¬Ø¹Ù‡Ø§ ÙˆØ­Ø§ÙˆÙ„ ØªØ§Ù†ÙŠ.");
+        throw new Error("ماقدرناش نبعت الإجابات. راجعها وحاول تاني.");
       }
       router.replace(`/skills/jobs/${encodeURIComponent(requestId)}`);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Ù…Ø§Ù‚Ø¯Ø±Ù†Ø§Ø´ Ù†Ø¨Ø¹Øª Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø§Øª.");
+      setError(submitError instanceof Error ? submitError.message : "ماقدرناش نبعت الإجابات.");
     } finally {
       setSubmitting(false);
     }
@@ -89,7 +89,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
   return (
     <main className="questions-page" dir="rtl">
       <header className="questions-topbar">
-        <Link className="questions-brand" href="/" aria-label="SkillForge â€” Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©">
+        <Link className="questions-brand" href="/" aria-label="SkillForge — الرئيسية">
           <span className="questions-brand-mark">
             <Sparkles size={18} strokeWidth={1.8} />
           </span>
@@ -99,25 +99,25 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
         </Link>
         <Link className="questions-exit" href={`/skills/jobs/${encodeURIComponent(requestId)}`}>
           <ArrowRight size={17} />
-          <span>Ø§Ù„Ø¹ÙˆØ¯Ø© Ù„Ø­Ø§Ù„Ø© Ø§Ù„Ø·Ù„Ø¨</span>
+          <span>العودة لحالة الطلب</span>
         </Link>
       </header>
 
       <section className="questions-main" aria-labelledby="questions-title">
         <div className="questions-preview-label">
           <CircleHelp size={15} />
-          Ø£Ø³Ø¦Ù„Ø© ØªÙˆØ¶ÙŠØ­ Ø§Ù„Ø·Ù„Ø¨
+          أسئلة توضيح الطلب
         </div>
         {loading ? (
           <div className="questions-loading" role="status" aria-live="polite">
-            <LoaderCircle size={18} className="job-progress-spinner" /> Ø¨Ù†Ø­Ù…Ù‘Ù„ Ø§Ù„Ø£Ø³Ø¦Ù„Ø© Ù…Ù† Ø§Ù„Ø·Ù„Ø¨â€¦
+            <LoaderCircle size={18} className="job-progress-spinner" /> بنحمّل الأسئلة من الطلب…
           </div>
         ) : questions.length > 0 ? (
           <>
-            <p className="questions-step-count">Ø¹Ø¯Ø¯ Ø§Ù„Ø£Ø³Ø¦Ù„Ø©: {questions.length}</p>
+            <p className="questions-step-count">عدد الأسئلة: {questions.length}</p>
             <div className="questions-heading">
-              <h1 id="questions-title">Ø®Ù„Ù‘ÙŠÙ†Ø§ Ù†ÙˆØ¶Ø­ Ø´ÙˆÙŠØ© ØªÙØ§ØµÙŠÙ„</h1>
-              <p>Ø§Ù„Ø£Ø³Ø¦Ù„Ø© Ø¯ÙŠ Ø¬Ø§ÙŠØ© Ù…Ù† Ø·Ù„Ø¨Ùƒ. Ø¬Ø§ÙˆØ¨ Ø§Ù„Ù„ÙŠ ØªÙ‚Ø¯Ø± Ø¹Ù„ÙŠÙ‡ØŒ ÙˆØ³ÙŠØ¨ Ø§Ù„Ø³Ø¤Ø§Ù„ ÙØ§Ø¶ÙŠ Ù„Ùˆ Ø¹Ø§ÙŠØ² ØªØªØ®Ø·Ø§Ù‡.</p>
+              <h1 id="questions-title">خلّينا نوضح شوية تفاصيل</h1>
+              <p>الأسئلة دي جاية من طلبك. جاوب اللي تقدر عليه، وسيب السؤال فاضي لو عايز تتخطاه.</p>
             </div>
             <div className="questions-api-list">
               {questions.map((question, index) => (
@@ -128,7 +128,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                     <p>{aboutLabels[question.about]}</p>
                   </div>
                   <label className="sr-only" htmlFor={`answer-${question.id}`}>
-                    Ø¥Ø¬Ø§Ø¨ØªÙƒ
+                    إجابتك
                   </label>
                   <textarea
                     id={`answer-${question.id}`}
@@ -140,7 +140,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                         [question.id]: event.target.value,
                       }))
                     }
-                    placeholder="Ø§ÙƒØªØ¨ Ø¥Ø¬Ø§Ø¨ØªÙƒ Ø£Ùˆ Ø§ØªØ±ÙƒÙ‡ ÙØ§Ø±ØºÙ‹Ø§ Ù„Ù„ØªØ®Ø·ÙŠ"
+                    placeholder="اكتب إجابتك أو اتركه فارغًا للتخطي"
                     maxLength={500}
                     rows={3}
                   />
@@ -157,7 +157,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                 className="questions-back"
                 href={`/skills/jobs/${encodeURIComponent(requestId)}`}
               >
-                <ArrowRight size={16} /> Ø­Ø§Ù„Ø© Ø§Ù„Ø·Ù„Ø¨
+                <ArrowRight size={16} /> حالة الطلب
               </Link>
               <button
                 className="questions-continue"
@@ -165,7 +165,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                 onClick={submitAnswers}
                 disabled={submitting}
               >
-                <span>{submitting ? "Ø¨Ù†Ø¨Ø¹Øª Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø§Øªâ€¦" : "Ø¥Ø±Ø³Ø§Ù„ Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø§Øª"}</span>
+                <span>{submitting ? "بنبعت الإجابات…" : "إرسال الإجابات"}</span>
                 {submitting ? (
                   <LoaderCircle size={17} className="job-progress-spinner" />
                 ) : (
@@ -176,20 +176,20 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
           </>
         ) : (
           <div className="questions-heading">
-            <h1 id="questions-title">Ù…Ø´ Ù‚Ø§Ø¯Ø±ÙŠÙ† Ù†Ø¹Ø±Ø¶ Ø§Ù„Ø£Ø³Ø¦Ù„Ø©</h1>
+            <h1 id="questions-title">مش قادرين نعرض الأسئلة</h1>
             <p role={error ? "alert" : undefined}>
-              {error || "Ø§Ù„Ø·Ù„Ø¨ Ù…ÙÙŠÙ‡ÙˆØ´ Ø£Ø³Ø¦Ù„Ø© Ù…Ø­ØªØ§Ø¬Ø© Ø¥Ø¬Ø§Ø¨Ø© Ø¯Ù„ÙˆÙ‚ØªÙŠ."}
+              {error || "الطلب مفيهوش أسئلة محتاجة إجابة دلوقتي."}
             </p>
             <Link
               className="questions-continue"
               href={`/skills/jobs/${encodeURIComponent(requestId)}`}
             >
-              Ø§Ù„Ø±Ø¬ÙˆØ¹ Ù„Ù„ØªÙ‚Ø¯Ù…
+              الرجوع للتقدم
             </Link>
           </div>
         )}
         <p className="questions-request-id">
-          Ù…Ø¹Ø±Ù‘Ù Ø§Ù„Ø·Ù„Ø¨: <span dir="ltr">{requestId}</span>
+          معرّف الطلب: <span dir="ltr">{requestId}</span>
         </p>
       </section>
     </main>

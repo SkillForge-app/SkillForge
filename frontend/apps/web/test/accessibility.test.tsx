@@ -24,25 +24,25 @@ const skillSchema: JsonSchema = {
   type: "object",
   required: ["name", "platform"],
   properties: {
-    name: { type: "string", title: "Ø§Ø³Ù… Ø§Ù„Ù…Ù‡Ø§Ø±Ø©" },
-    platform: { type: "string", title: "Ø§Ù„Ù…Ù†ØµØ©", enum: ["Claude Code", "Codex"] },
-    version: { const: "1.0", title: "Ø§Ù„Ø¥ØµØ¯Ø§Ø±" },
+    name: { type: "string", title: "اسم المهارة" },
+    platform: { type: "string", title: "المنصة", enum: ["Claude Code", "Codex"] },
+    version: { const: "1.0", title: "الإصدار" },
   },
 };
 
 const skillValue = { name: "", platform: "", version: "1.0" };
 const sampleSkill = {
   id: "demo",
-  title: "Ù…Ù‡Ø§Ø±Ø© ØªØ¬Ø±ÙŠØ¨ÙŠØ©",
-  category: "ØªØ·ÙˆÙŠØ±",
-  summary: "ÙˆØµÙ Ù…Ø®ØªØµØ± Ù„Ù„Ù…Ù‡Ø§Ø±Ø©.",
+  title: "مهارة تجريبية",
+  category: "تطوير",
+  summary: "وصف مختصر للمهارة.",
   platforms: ["Codex"],
   version: "1.0",
   sources: 1,
   updatedAt: "2026-01-01",
 };
 const validationIssues: SchemaValidationIssue[] = [
-  { path: "/name", code: "required", message: "Ø£Ø¯Ø®Ù„ Ø§Ø³Ù… Ø§Ù„Ù…Ù‡Ø§Ø±Ø©", severity: "error" },
+  { path: "/name", code: "required", message: "أدخل اسم المهارة", severity: "error" },
 ];
 
 function contrastRatio(foreground: string, background: string) {
@@ -86,19 +86,19 @@ describe("FE-18 accessibility", () => {
 
     await user.tab();
     expect(document.activeElement).toBe(
-      screen.getByRole("link", { name: "Ø§Ù†ØªÙ‚Ù„ Ø¥Ù„Ù‰ Ø§Ù„Ù…Ø­ØªÙˆÙ‰ Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠ" }),
+      screen.getByRole("link", { name: "انتقل إلى المحتوى الرئيسي" }),
     );
 
-    const menuButton = screen.getByRole("button", { name: "ÙØªØ­ Ø§Ù„Ù‚Ø§Ø¦Ù…Ø©" });
+    const menuButton = screen.getByRole("button", { name: "فتح القائمة" });
     await user.click(menuButton);
-    expect(screen.getByRole("dialog", { name: "Ø§Ù„Ù‚Ø§Ø¦Ù…Ø© Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©" })).toHaveAttribute(
+    expect(screen.getByRole("dialog", { name: "القائمة الرئيسية" })).toHaveAttribute(
       "aria-modal",
       "true",
     );
     await expectNoAxeViolations(container);
 
-    const firstItem = screen.getByRole("link", { name: "SkillForge â€” Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©" });
-    const lastItem = screen.getByRole("link", { name: /ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„/ });
+    const firstItem = screen.getByRole("link", { name: "SkillForge — الرئيسية" });
+    const lastItem = screen.getByRole("link", { name: /تسجيل الدخول/ });
     await waitFor(() => expect(document.activeElement).toBe(firstItem));
 
     await user.keyboard("{Shift>}{Tab}{/Shift}");
@@ -115,25 +115,25 @@ describe("FE-18 accessibility", () => {
     const user = userEvent.setup();
     const { unmount } = render(<AuthForm mode="sign-in" />);
 
-    expect(screen.getByRole("textbox", { name: "Ø§Ù„Ø¨Ø±ÙŠØ¯ Ø§Ù„Ø¥Ù„ÙƒØªØ±ÙˆÙ†ÙŠ" })).toBeInTheDocument();
-    expect(screen.getByLabelText("ÙƒÙ„Ù…Ø© Ø§Ù„Ù…Ø±ÙˆØ±")).toHaveAttribute("type", "password");
-    const toggle = screen.getByRole("button", { name: "Ø¥Ø¸Ù‡Ø§Ø± ÙƒÙ„Ù…Ø© Ø§Ù„Ù…Ø±ÙˆØ±" });
+    expect(screen.getByRole("textbox", { name: "البريد الإلكتروني" })).toBeInTheDocument();
+    expect(screen.getByLabelText("كلمة المرور")).toHaveAttribute("type", "password");
+    const toggle = screen.getByRole("button", { name: "إظهار كلمة المرور" });
     toggle.focus();
     await user.keyboard("{Enter}");
-    expect(screen.getByLabelText("ÙƒÙ„Ù…Ø© Ø§Ù„Ù…Ø±ÙˆØ±")).toHaveAttribute("type", "text");
-    expect(screen.getByRole("button", { name: "Ø¥Ø®ÙØ§Ø¡ ÙƒÙ„Ù…Ø© Ø§Ù„Ù…Ø±ÙˆØ±" })).toHaveAttribute(
+    expect(screen.getByLabelText("كلمة المرور")).toHaveAttribute("type", "text");
+    expect(screen.getByRole("button", { name: "إخفاء كلمة المرور" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
     unmount();
 
     render(<NewSkillPage />);
-    expect(screen.getByRole("textbox", { name: /Ø§Ø­ÙƒÙŠ Ù„Ù†Ø§ Ø¹Ù† Ø§Ù„Ø¯ÙˆØ± Ø£Ùˆ Ø§Ù„Ù…Ù‡Ù…Ø©/ })).toHaveAttribute(
+    expect(screen.getByRole("textbox", { name: /احكي لنا عن الدور أو المهمة/ })).toHaveAttribute(
       "aria-describedby",
       "skill-description-hint",
     );
-    await user.click(screen.getByRole("button", { name: /Ù…ØªØ§Ø¨Ø¹Ø©/ }));
-    expect(screen.getByText("Ø§ÙƒØªØ¨ ÙˆØµÙÙ‹Ø§ Ø¨Ø³ÙŠØ·Ù‹Ø§ Ù„Ù„Ù…Ù‡Ø§Ø±Ø© Ø¹Ø´Ø§Ù† Ù†ÙƒÙ…Ù„.")).toHaveAttribute(
+    await user.click(screen.getByRole("button", { name: /متابعة/ }));
+    expect(screen.getByText("اكتب وصفًا بسيطًا للمهارة عشان نكمل.")).toHaveAttribute(
       "role",
       "alert",
     );
@@ -149,35 +149,35 @@ describe("FE-18 accessibility", () => {
       />,
     );
 
-    expect(screen.getByRole("group", { name: "Ù…ÙˆØ§ØµÙØ§Øª Ø§Ù„Ù…Ù‡Ø§Ø±Ø©" })).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Ø§Ø³Ù… Ø§Ù„Ù…Ù‡Ø§Ø±Ø©" })).toHaveAttribute(
+    expect(screen.getByRole("group", { name: "مواصفات المهارة" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "اسم المهارة" })).toHaveAttribute(
       "aria-invalid",
       "true",
     );
-    expect(screen.getByRole("textbox", { name: "Ø§Ø³Ù… Ø§Ù„Ù…Ù‡Ø§Ø±Ø©" })).toHaveAccessibleDescription(
-      /Ø£Ø¯Ø®Ù„ Ø§Ø³Ù… Ø§Ù„Ù…Ù‡Ø§Ø±Ø©/,
+    expect(screen.getByRole("textbox", { name: "اسم المهارة" })).toHaveAccessibleDescription(
+      /أدخل اسم المهارة/,
     );
-    expect(screen.getByLabelText("Ø§Ù„Ø¥ØµØ¯Ø§Ø±")).toHaveTextContent("1.0");
-    expect(screen.getByRole("combobox", { name: "Ø§Ù„Ù…Ù†ØµØ©" })).toBeInTheDocument();
+    expect(screen.getByLabelText("الإصدار")).toHaveTextContent("1.0");
+    expect(screen.getByRole("combobox", { name: "المنصة" })).toBeInTheDocument();
   });
 
   it("supports RTL tab keyboard navigation and a single tab stop", async () => {
     const user = userEvent.setup();
     const { container } = render(<SkillDetailPage skill={sampleSkill} />);
     const tabs = screen.getAllByRole("tab");
-    const overview = screen.getByRole("tab", { name: "Ù†Ø¸Ø±Ø© Ø¹Ø§Ù…Ø©" });
+    const overview = screen.getByRole("tab", { name: "نظرة عامة" });
 
     expect(tabs.filter((tab) => tab.getAttribute("tabindex") === "0")).toEqual([overview]);
     overview.focus();
     await user.keyboard("{ArrowLeft}");
 
-    const versions = screen.getByRole("tab", { name: "Ø§Ù„Ø¥ØµØ¯Ø§Ø±Ø§Øª" });
+    const versions = screen.getByRole("tab", { name: "الإصدارات" });
     expect(document.activeElement).toBe(versions);
     expect(versions).toHaveAttribute("aria-selected", "true");
     expect(tabs.filter((tab) => tab.getAttribute("tabindex") === "0")).toEqual([versions]);
 
     await user.keyboard("{End}");
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Ø§Ù„ØªÙ‚ÙŠÙŠÙ…Ø§Øª" }));
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "التقييمات" }));
     await user.keyboard("{Home}");
     expect(document.activeElement).toBe(overview);
 

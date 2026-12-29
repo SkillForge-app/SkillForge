@@ -161,13 +161,13 @@ describe("FE-10 authenticated Design Run progress stream", () => {
 
   it("links to the real questions page when the run needs input", async () => {
     getRun.mockResolvedValue({
-      data: { ...run("needs_input"), questions: [{ id: "q1", text: "Ù…ÙŠÙ† Ø§Ù„Ø¬Ù…Ù‡ÙˆØ±ØŸ", about: "audience" }] },
+      data: { ...run("needs_input"), questions: [{ id: "q1", text: "مين الجمهور؟", about: "audience" }] },
       error: undefined,
       response: { ok: true, status: 200 },
     });
     render(<JobProgressPage jobId="run-needs-input" />);
 
-    expect(await screen.findByRole("link", { name: /Ø§Ø³ØªÙƒÙ…Ø§Ù„ Ø§Ù„Ø£Ø³Ø¦Ù„Ø©/ })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: /استكمال الأسئلة/ })).toHaveAttribute(
       "href",
       "/skills/requests/run-needs-input/questions",
     );

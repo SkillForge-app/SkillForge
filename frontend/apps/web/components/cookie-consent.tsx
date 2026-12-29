@@ -53,18 +53,18 @@ export default function CookieConsent() {
   if (!visible) return null;
 
   return (
-    <aside className="cookie-consent" role="region" aria-label="Ø§Ø®ØªÙŠØ§Ø± Ù…Ù„ÙØ§Øª Ø§Ù„Ø§Ø±ØªØ¨Ø§Ø·">
+    <aside className="cookie-consent" role="region" aria-label="اختيار ملفات الارتباط">
       <p>
-        Ù„Ø§ ØªÙØ­Ù…Ù‘Ù„ Ø§Ù„ÙˆØ§Ø¬Ù‡Ø© Ø­Ø§Ù„ÙŠÙ‹Ø§ Ø£Ø¯ÙˆØ§Øª ØªØ­Ù„ÙŠÙ„Ø§Øª Ø§Ø®ØªÙŠØ§Ø±ÙŠØ©. Ù†Ø­ÙØ¸ ØªÙØ¶ÙŠÙ„Ùƒ ÙÙŠ Ù…Ø³Ø§Ø­Ø© ØªØ®Ø²ÙŠÙ† Ø§Ù„Ù…ØªØµÙØ­ØŒ Ø£Ù…Ø§
-        Ù…Ù„ÙØ§Øª Ø§Ø±ØªØ¨Ø§Ø· Ø§Ù„Ø­Ø³Ø§Ø¨ ÙØªØ­ØªØ§Ø¬ ØªØ£ÙƒÙŠØ¯Ù‹Ø§ Ù…Ù† Backend.{" "}
-        <Link href="/privacy">Ø§Ù‚Ø±Ø£ Ø³ÙŠØ§Ø³Ø© Ø§Ù„Ø®ØµÙˆØµÙŠØ©</Link>
+        لا تُحمّل الواجهة حاليًا أدوات تحليلات اختيارية. نحفظ تفضيلك في مساحة تخزين المتصفح، أما
+        ملفات ارتباط الحساب فتحتاج تأكيدًا من Backend.{" "}
+        <Link href="/privacy">اقرأ سياسة الخصوصية</Link>
       </p>
       <div className="cookie-consent-actions">
         <button type="button" onClick={() => chooseCookiePreference("rejected")}>
-          Ø±ÙØ¶ Ø§Ù„Ø§Ø®ØªÙŠØ§Ø±ÙŠØ©
+          رفض الاختيارية
         </button>
         <button type="button" className="cookie-consent-primary" onClick={() => chooseCookiePreference("accepted")}>
-          Ù…ÙˆØ§ÙÙ‚Ø©
+          موافقة
         </button>
       </div>
     </aside>
@@ -78,7 +78,7 @@ export function CookiePreferencesButton() {
       type="button"
       onClick={openCookieSettings}
     >
-      Ù…Ø±Ø§Ø¬Ø¹Ø© ØªÙØ¶ÙŠÙ„Ø§Øª Ù…Ù„ÙØ§Øª Ø§Ù„Ø§Ø±ØªØ¨Ø§Ø·
+      مراجعة تفضيلات ملفات الارتباط
     </button>
   );
 }

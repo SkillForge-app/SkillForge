@@ -5,10 +5,10 @@ import CookieConsent from "@/components/cookie-consent";
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://skillforge.app"),
   title: {
-    default: "SkillForge â€” Ø§Ø¨Ù†Ù Ù…Ù‡Ø§Ø±Ø§ØªÙƒ Ø§Ù„Ø°ÙƒÙŠØ©",
+    default: "SkillForge — ابنِ مهاراتك الذكية",
     template: "%s | SkillForge",
   },
-  description: "Ø­ÙˆÙ‘Ù„ Ø£ÙÙƒØ§Ø±Ùƒ Ø¥Ù„Ù‰ Ù…Ù‡Ø§Ø±Ø§Øª Ø°ÙƒÙŠØ©ØŒ Ø®Ø·ÙˆØ© Ø¨Ø®Ø·ÙˆØ©.",
+  description: "حوّل أفكارك إلى مهارات ذكية، خطوة بخطوة.",
   applicationName: "SkillForge",
   alternates: {
     canonical: "/",
@@ -17,13 +17,13 @@ export const metadata: Metadata = {
     type: "website",
     locale: "ar_EG",
     siteName: "SkillForge",
-    title: "SkillForge â€” Ø§Ø¨Ù†Ù Ù…Ù‡Ø§Ø±Ø§ØªÙƒ Ø§Ù„Ø°ÙƒÙŠØ©",
-    description: "Ø­ÙˆÙ‘Ù„ Ø£ÙÙƒØ§Ø±Ùƒ Ø¥Ù„Ù‰ Ù…Ù‡Ø§Ø±Ø§Øª Ø°ÙƒÙŠØ©ØŒ Ø®Ø·ÙˆØ© Ø¨Ø®Ø·ÙˆØ©.",
+    title: "SkillForge — ابنِ مهاراتك الذكية",
+    description: "حوّل أفكارك إلى مهارات ذكية، خطوة بخطوة.",
   },
   twitter: {
     card: "summary",
-    title: "SkillForge â€” Ø§Ø¨Ù†Ù Ù…Ù‡Ø§Ø±Ø§ØªÙƒ Ø§Ù„Ø°ÙƒÙŠØ©",
-    description: "Ø­ÙˆÙ‘Ù„ Ø£ÙÙƒØ§Ø±Ùƒ Ø¥Ù„Ù‰ Ù…Ù‡Ø§Ø±Ø§Øª Ø°ÙƒÙŠØ©ØŒ Ø®Ø·ÙˆØ© Ø¨Ø®Ø·ÙˆØ©.",
+    title: "SkillForge — ابنِ مهاراتك الذكية",
+    description: "حوّل أفكارك إلى مهارات ذكية، خطوة بخطوة.",
   },
   robots: {
     index: true,

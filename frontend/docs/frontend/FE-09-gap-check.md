@@ -1,4 +1,4 @@
-# FE-09 â€” Gap-check result
+# FE-09 — Gap-check result
 
 **Status:** UI preview implemented; Backend/AI agree on the proposed decision flow. Matching/action API contract is not present in the current Frontend OpenAPI snapshot
 **Route:** `/skills/requests/[requestId]/match`

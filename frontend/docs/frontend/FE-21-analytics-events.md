@@ -1,4 +1,4 @@
-# FE-21 â€” Analytics events
+# FE-21 — Analytics events
 
 **Status:** Frontend preparation only. DE-12 v5 is proposed but not merged or applied; Frontend and Backend review approvals are required.
 
