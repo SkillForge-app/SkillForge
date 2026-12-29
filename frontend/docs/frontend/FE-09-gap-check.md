@@ -18,4 +18,3 @@ Backend and AI have agreed on an `awaiting_decision` state with the choices Use 
 Before wiring the flow, add/confirm the OpenAPI status and match-result schemas, plus each action's endpoint/payload and the identifiers returned for continuing with an existing skill, customizing it, or starting a new Design Run. Do not display a similarity score unless the contract supplies one.
 
 FE-09 is complete when the real matching response renders these states and the selected user action starts the agreed flow.
-

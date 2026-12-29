@@ -226,6 +226,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
   }
 
   const allFailed = packages.length > 0 && packages.every((item) => item.status === "failed");
+  const showFailed = allFailed || (Boolean(error) && !loading);
 
   return (
     <main className="skill-result-page" dir="rtl">
@@ -247,9 +248,9 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
       <section className="skill-result-main" aria-live="polite" aria-busy={loading}>
         <div className="skill-result-state">
           <div
-            className={`skill-result-status-icon ${allFailed ? "skill-result-status-failed" : loading ? "skill-result-status-pending" : "skill-result-status-ready"}`}
+            className={`skill-result-status-icon ${showFailed ? "skill-result-status-failed" : loading ? "skill-result-status-pending" : "skill-result-status-ready"}`}
           >
-            {allFailed ? (
+            {showFailed ? (
               <AlertCircle size={23} />
             ) : loading ? (
               <LoaderCircle size={23} />
@@ -259,12 +260,12 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
           </div>
           <span className="skill-result-eyebrow">طلب إنشاء المهارة</span>
           <h1>
-            {allFailed ? "ماقدرناش نجهّز الحزم" : loading ? "بنجهّز حزم المهارة" : "الحزم جاهزة"}
+            {showFailed ? "ماقدرناش نجهّز الحزم" : loading ? "بنجهّز حزم المهارة" : "الحزم جاهزة"}
           </h1>
           <p className="skill-result-description">
             {loading
               ? "بنحوّل نسخة المهارة إلى ملفات قابلة للتنزيل. تقدر تسيب الصفحة وترجع لها."
-              : allFailed
+              : showFailed
                 ? "حصلت مشكلة أثناء البناء. جرّب تاني بعد ما تراجع حالة الطلب."
                 : "نزّل ملف ZIP للمنصة اللي اخترتها وقت إنشاء الطلب."}
           </p>
@@ -337,4 +338,3 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
     </main>
   );
 }
-

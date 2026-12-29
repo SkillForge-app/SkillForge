@@ -55,5 +55,15 @@ describe("skill result compilation and download", () => {
     fireEvent.click(download);
     await waitFor(() => expect(downloadRunZip).toHaveBeenCalledWith("compile-1"));
   });
+
+  it("shows the failed state, not the ready one, when the design run cannot be loaded", async () => {
+    getDesignRun.mockResolvedValue({ data: undefined, error: { detail: "Not found" }, response: { ok: false, status: 404 } });
+    render(<SkillResultView jobId="design-1" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("ماقدرناش نحمّل نتيجة إنشاء المهارة.");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("ماقدرناش نجهّز الحزم");
+    expect(screen.queryByText("الحزم جاهزة")).not.toBeInTheDocument();
+    expect(createRun).not.toHaveBeenCalled();
+  });
 });
 

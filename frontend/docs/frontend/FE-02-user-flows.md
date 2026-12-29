@@ -125,4 +125,3 @@ AI confirmed analyze → clarify when `needs_input` → gap check → generation
 ## Acceptance status
 
 The flows and API questions are prepared for review. FE-02 is not fully accepted until Backend and AI review the flows and wireframes, as required by the task plan.
-

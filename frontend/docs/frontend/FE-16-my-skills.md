@@ -14,4 +14,3 @@
 ## Contract boundary
 
 Backend confirms Registry, Search, Versions, and Ratings contracts are available. Updates and publishing are restricted to the owner or an Admin; takedown is Admin-only. Replace preview records and filters with the authenticated API response, and apply the ownership rules. Feedback-to-analytics event behavior remains pending DE-12 approval.
-

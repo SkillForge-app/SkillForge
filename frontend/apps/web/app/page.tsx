@@ -86,7 +86,6 @@ export default function Home() {
 
   useEffect(() => {
     if (!getAccessToken()) return;
-    setIsAuthenticated(true);
     const controller = new AbortController();
     void currentUserApi
       .me(controller.signal)
@@ -97,7 +96,9 @@ export default function Home() {
           setIsAuthenticated(false);
           return;
         }
-        if (response.ok && !error && data?.full_name) setDisplayName(data.full_name);
+        if (!response.ok || error) return;
+        setIsAuthenticated(true);
+        if (data?.full_name) setDisplayName(data.full_name);
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -287,7 +288,9 @@ export default function Home() {
               </Link>
               <button className="profile-button" type="button" onClick={handleLogout}>
                 <LogOut size={17} />
-                <span className="profile-copy"><strong>تسجيل الخروج</strong></span>
+                <span className="profile-copy">
+                  <strong>تسجيل الخروج</strong>
+                </span>
               </button>
             </div>
           ) : (
@@ -480,4 +483,3 @@ export default function Home() {
     </main>
   );
 }
-

@@ -23,4 +23,3 @@ The Frontend does not send browser error events to a third-party provider. Do no
 ## Completion check
 
 FE-23 is complete for the demo after a controlled server error is visible in the Codespaces-collected process output and the user-facing error page remains generic. Production monitoring is outside the current delivery scope.
-

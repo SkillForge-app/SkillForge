@@ -45,4 +45,3 @@ export async function downloadRunZip(runId: string) {
   link.remove();
   URL.revokeObjectURL(objectUrl);
 }
-

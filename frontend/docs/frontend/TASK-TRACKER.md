@@ -92,4 +92,3 @@
 ## Remaining external blockers
 
 - **FE-19 / FE-20 / FE-23 / FE-24:** DevOps supplied the Codespaces demo flow; acceptance checks still need to run in an active Codespace.
-

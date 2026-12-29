@@ -14,4 +14,3 @@
 ## Contract boundary
 
 Backend confirms Registry, Versions, and Ratings contracts are available. Updates and publishing are restricted to the owner or an Admin; takedown is Admin-only. Replace preview data and apply these permissions when wiring actions. Backend is still reviewing the exact source fields needed by this page; do not infer them from the current source-count fixture.
-

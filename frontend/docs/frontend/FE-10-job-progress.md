@@ -30,4 +30,3 @@ The screen currently displays the number of questions for `needs_input`; wiring 
 - Confirm the end-to-end Codespaces demo against the current Backend service.
 - Connect the `needs_input` state to the Design Run's persisted questions and answer-submission flow, preserving the same `run_id` and encoding skipped questions as `text: null`.
 - Ensure the create-skill flow selects or creates a Project before creating its Design Run.
-

@@ -53,6 +53,7 @@ export default function NewSkillPage() {
       return;
     }
     const request = new URLSearchParams(window.location.search).get("request");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads ?request= once, after hydration
     if (request) setDescription(request);
   }, [router]);
 
@@ -306,4 +307,3 @@ export default function NewSkillPage() {
     </main>
   );
 }
-

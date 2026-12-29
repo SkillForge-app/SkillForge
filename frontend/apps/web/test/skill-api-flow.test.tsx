@@ -37,6 +37,7 @@ describe("skill creation API flow", () => {
   it("creates a project, starts a Design Run, saves selected targets, and opens the real progress ID", async () => {
     createProject.mockResolvedValue(apiResult({ id: "project-real" }));
     createDesignRun.mockResolvedValue(apiResult({ id: "run-real" }));
+    window.sessionStorage.setItem("skillforge_access_token", "test-token");
     render(<NewSkillPage />);
 
     fireEvent.change(document.querySelector(".skill-create-textarea")!, {

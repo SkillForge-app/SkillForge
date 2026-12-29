@@ -25,4 +25,3 @@ confirm those details before OAuth integration.
 
 FE-07 is complete when those flows use BE-04 and protected pages redirect correctly when the user
 is signed out.
-

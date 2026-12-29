@@ -30,4 +30,3 @@
 - Validate the final contract against the generated/contract-verified event types before wiring the commands.
 
 After the contract is merged, replace draft types with generated or contract-verified types, connect the commands to the business operations, and verify event timing against successful responses.
-

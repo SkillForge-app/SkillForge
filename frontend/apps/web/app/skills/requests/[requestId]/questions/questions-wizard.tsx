@@ -195,4 +195,3 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
     </main>
   );
 }
-

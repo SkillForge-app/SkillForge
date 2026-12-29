@@ -51,4 +51,3 @@ There is no automated test script in the current package configuration. CI curre
 - [FE-24 security headers and same-origin API proxy](docs/frontend/FE-24-security-headers.md)
 - [FE-02 user flows and API touchpoints](docs/frontend/FE-02-user-flows.md)
 - [FE-02 low-fidelity wireframes](docs/frontend/FE-02-wireframes.md)
-

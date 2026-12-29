@@ -231,4 +231,3 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
     </div>
   );
 }
-

@@ -132,4 +132,3 @@ export async function consumeEventStream(url: string, options: EventStreamOption
     retryDelay = Math.min(retryDelay * 2, 5_000);
   }
 }
-

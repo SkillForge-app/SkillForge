@@ -26,9 +26,8 @@ function ResultPageFallback() {
         <span className="skill-result-status-icon skill-result-status-pending">
           <LoaderCircle size={23} aria-hidden="true" />
         </span>
-        <p className="skill-result-description">Ø¨Ù†Ø­Ù…Ù‘Ù„ ØªÙØ§ØµÙŠÙ„ Ø§Ù„Ø·Ù„Ø¨â€¦</p>
+        <p className="skill-result-description">بنحمّل تفاصيل الطلب…</p>
       </div>
     </main>
   );
 }
-

@@ -39,4 +39,3 @@ export const repositoriesApi = (client: ApiClient) => ({
       params: { path: { repository_id: repositoryId } },
     }),
 });
-

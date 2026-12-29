@@ -10,4 +10,3 @@ export const authApi = (client: ApiClient) => ({
   register: (body: RegisterInput) => client.POST("/api/v1/auth/register", { body }),
   me: (signal?: AbortSignal) => client.GET("/api/v1/auth/me", { signal }),
 });
-

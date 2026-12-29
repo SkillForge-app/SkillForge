@@ -35,4 +35,3 @@ export const evaluationsApi = (client: ApiClient) => ({
       ...init,
     }),
 });
-

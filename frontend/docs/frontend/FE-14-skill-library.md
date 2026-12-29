@@ -15,4 +15,3 @@
 Backend confirms Registry, Search, and Version contracts are available. Search/filter controls and pagination still operate on local preview records; wire them to the published OpenAPI operations and remove preview data. Backend is reviewing the exact source fields required by FE-15.
 
 FE-14 is complete when the page uses the supported BE-11 search contract, displays returned skill records, and handles registry loading, empty, error, and pagination states.
-

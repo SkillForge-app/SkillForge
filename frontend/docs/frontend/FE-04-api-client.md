@@ -79,4 +79,3 @@ Backend updates or merges the contract. Do not hand-write `schema.d.ts`.
 
 List operations currently return arrays without pagination. This is fine for an initial small
 workspace; add pagination before project/repository lists can grow large.
-

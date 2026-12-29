@@ -33,4 +33,3 @@ export const optimizationsApi = (client: ApiClient) => ({
       ...init,
     }),
 });
-

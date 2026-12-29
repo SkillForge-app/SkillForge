@@ -63,7 +63,11 @@ export default function CookieConsent() {
         <button type="button" onClick={() => chooseCookiePreference("rejected")}>
           رفض الاختيارية
         </button>
-        <button type="button" className="cookie-consent-primary" onClick={() => chooseCookiePreference("accepted")}>
+        <button
+          type="button"
+          className="cookie-consent-primary"
+          onClick={() => chooseCookiePreference("accepted")}
+        >
           موافقة
         </button>
       </div>
@@ -73,13 +77,8 @@ export default function CookieConsent() {
 
 export function CookiePreferencesButton() {
   return (
-    <button
-      className="cookie-preferences-button"
-      type="button"
-      onClick={openCookieSettings}
-    >
+    <button className="cookie-preferences-button" type="button" onClick={openCookieSettings}>
       مراجعة تفضيلات ملفات الارتباط
     </button>
   );
 }
-

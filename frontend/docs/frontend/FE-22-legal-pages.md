@@ -31,4 +31,3 @@
 | Product / Backend | Owner, scope, contact channel, and response time for requests to remove a public page.                                                                                |
 
 These are review items, not promises to users. Keep the privacy page marked as a draft until the relevant teams confirm both wording and implementation.
-

@@ -17,4 +17,3 @@ AI-05 is final: question IDs are `q1` through `q5`; each question has text from 
 Backend confirms the frontend flow uses Design Runs, not Skill Requests: create/select a Project first; questions and answers are saved and restored on the same Design Run; submit skips as `text: null`; and continue the same `run_id` rather than creating a new request.
 
 The current UI still uses local preview fixtures and does not yet submit or restore answers. FE-08 is complete when real Design Run questions render and answers/skips persist and resume through the same run.
-

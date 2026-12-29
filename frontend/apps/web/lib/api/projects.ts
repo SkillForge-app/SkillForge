@@ -31,4 +31,3 @@ export const projectsApi = (client: ApiClient) => ({
       params: { path: { project_id: projectId } },
     }),
 });
-

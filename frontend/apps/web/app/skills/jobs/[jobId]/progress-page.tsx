@@ -379,4 +379,3 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
     </main>
   );
 }
-
