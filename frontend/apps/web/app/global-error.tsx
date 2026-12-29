@@ -49,13 +49,13 @@ export default function GlobalError({
             >
               !
             </span>
-            <h1 style={{ margin: "0 0 10px", fontSize: 22 }}>Ø­ØµÙ„Øª Ù…Ø´ÙƒÙ„Ø© ÙÙŠ ØªØ­Ù…ÙŠÙ„ SkillForge</h1>
+            <h1 style={{ margin: "0 0 10px", fontSize: 22 }}>حصلت مشكلة في تحميل SkillForge</h1>
             <p style={{ margin: "0 0 22px", color: "#77756c", lineHeight: 1.8 }}>
-              Ø­Ø§ÙˆÙ„ ØªØ­Ù…ÙŠÙ„ Ø§Ù„ØªØ·Ø¨ÙŠÙ‚ Ù…Ø±Ø© ØªØ§Ù†ÙŠØ©. Ù„Ùˆ Ø§Ù„Ù…Ø´ÙƒÙ„Ø© Ù…Ø³ØªÙ…Ø±Ø©ØŒ Ø§Ø±Ø¬Ø¹ Ø¨Ø¹Ø¯ Ø´ÙˆÙŠØ©.
+              حاول تحميل التطبيق مرة تانية. لو المشكلة مستمرة، ارجع بعد شوية.
             </p>
             {error.digest && (
               <p style={{ margin: "-10px 0 18px", color: "#68675f", fontSize: 12 }}>
-                Ø±Ù…Ø² Ø§Ù„Ø®Ø·Ø£: <code>{error.digest}</code>
+                رمز الخطأ: <code>{error.digest}</code>
               </p>
             )}
             <button
@@ -72,7 +72,7 @@ export default function GlobalError({
                 cursor: "pointer",
               }}
             >
-              Ø¥Ø¹Ø§Ø¯Ø© Ø§Ù„Ù…Ø­Ø§ÙˆÙ„Ø©
+              إعادة المحاولة
             </button>
           </section>
         </main>

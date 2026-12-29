@@ -16,7 +16,12 @@ function errorMessage(error: unknown) {
     const detail = (error as { detail?: unknown }).detail;
     if (typeof detail === "string") {
       const normalized = detail.toLowerCase();
-      if (normalized.includes("invalid credentials") || normalized.includes("incorrect password") || normalized.includes("invalid email or password") || normalized === "unauthorized") {
+      if (
+        normalized.includes("invalid credentials") ||
+        normalized.includes("incorrect password") ||
+        normalized.includes("invalid email or password") ||
+        normalized === "unauthorized"
+      ) {
         return "البريد الإلكتروني أو كلمة المرور غير صحيحة.";
       }
       return detail;
