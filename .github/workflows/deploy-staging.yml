@@ -116,8 +116,8 @@ jobs:
         run: |
           # The workflow's scripts are main's; the release (what gets built) is the tag's, in release/.
           git init --quiet release
-          git -C release fetch --quiet --depth 1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" \
-            "+refs/tags/${ACTION}:refs/tags/${ACTION}"
+          git -C release remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git -C release fetch --quiet --depth 1 origin "+refs/tags/${ACTION}:refs/tags/${ACTION}"
           # The very tag object gate verified (v* tags are immutable, so this is a second lock, not the first).
           if [ -z "${TAG_OBJECT}" ] || [ "$(git -C release rev-parse "refs/tags/${ACTION}")" != "${TAG_OBJECT}" ]; then
             echo "::error::${ACTION} is not the tag object gate verified (${TAG_OBJECT:-none}); nothing was built"
