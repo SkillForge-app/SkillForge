@@ -68,7 +68,7 @@ jobs:
             https://*) ;;
             *) echo "::error::PREVIEW_API_ORIGIN must be an https:// origin, got '$PREVIEW_API_ORIGIN'"; exit 1 ;;
           esac
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.project.outputs.present == 'true'
         with:
           node-version-file: frontend/.nvmrc
@@ -175,7 +175,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: devops/previews
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.secrets.outputs.ready == 'true'
         with:
           node-version: "24"
@@ -270,7 +270,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: devops/previews
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.secrets.outputs.ready == 'true'
         with:
           node-version: "24"
