@@ -242,8 +242,14 @@ cd ~/skillforge/releases/v0.1.0-rc.2
       ```bash
       SKILLFORGE_IMAGE_TAG=0.1.0-rc.2 bash devops/release/smoke.sh
       ```
-- [ ] **`integration-check.sh` passes, steps 0-4**, with deploy.sh's own compose command (`dc()` in deploy.sh):
+- [ ] **`integration-check.sh` passes, steps 0-4**, with deploy.sh's own compose command (`dc()` in deploy.sh) and
+      the variables deploy.sh exports for it (`use_release`). Without them, compose can't resolve the release's
+      build paths and image tag on the host.
       ```bash
+      export DEPLOY_ROOT="$PWD" SKILLFORGE_IMAGE_TAG=0.1.0-rc.2
+      if [ -f backend/app/main.py ]; then SKILLFORGE_BACKEND_SRC=./backend; else SKILLFORGE_BACKEND_SRC=./.demo/src/backend; fi
+      if [ -f frontend/package.json ]; then DEPLOY_FRONTEND_CONTEXT=./frontend; else DEPLOY_FRONTEND_CONTEXT=./.demo/src/frontend; fi
+      export SKILLFORGE_BACKEND_SRC DEPLOY_FRONTEND_CONTEXT
       DC="docker compose --project-name skillforge --project-directory $PWD --env-file $HOME/skillforge/production.env \
         -f compose.yaml -f devops/deploy/compose.production.yaml -f devops/monitoring/compose.monitoring.yaml \
         --profile production" bash devops/compose/integration-check.sh
@@ -254,8 +260,8 @@ cd ~/skillforge/releases/v0.1.0-rc.2
       - Step 4: an admin's presigned link, signed for `https://files-56-228-58-27.sslip.io`, downloads the package
         with its recorded sha256, and a changed link is refused.
 
-      It leaves its own account, projects, runs and package on staging. Not yet run on the AWS host (verify). #177
-      and #178 ran it against a local `deploy.sh`-style stack.
+      It leaves its own account, projects, runs and package on staging. Run on the AWS host on 29 Dec 2026, with
+      these exports: exit 0. Without them it failed. #177 and #178 ran it against a local `deploy.sh`-style stack.
 - [ ] **The ZIP opens:** the package that step 4 downloaded passes a full archive test.
       ```bash
       python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print(len(z.namelist()), "files")' .demo/check/package.zip
