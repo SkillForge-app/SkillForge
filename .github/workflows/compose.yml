@@ -297,11 +297,13 @@ jobs:
           uid="$(docker compose --profile api exec -T api id -u)"
           echo "uid ${uid}"
           [ "${uid}" != 0 ]
-          # Fake mode (an empty OPENROUTER_API_KEY): no secret file, and no key in the API process.
-          if docker compose --profile api exec -T api test -e /run/secrets/openrouter_api_key; then
-            echo "::error::the api has a key file in fake mode"
+          # Fake mode (an empty OPENROUTER_API_KEY): no key in the secret file (compose may create it empty;
+          # the entrypoint exports only a non-empty one), and no key in any api process.
+          if docker compose --profile api exec -T api test -s /run/secrets/openrouter_api_key; then
+            echo "::error::the api has a non-empty key file in fake mode"
             exit 1
           fi
+          # shellcheck disable=SC2016 # $e expands inside the container, on purpose
           n="$(docker compose --profile api exec -T api sh -c 'n=0; for e in /proc/[0-9]*/environ; do grep -qz "^OPENROUTER_API_KEY=" "$e" 2> /dev/null && n=$((n + 1)); done; echo "$n"')"
           [ "${n}" = 0 ] || { echo "::error::an api process has OPENROUTER_API_KEY in fake mode"; exit 1; }
           echo "api: no OpenRouter key in fake mode"
@@ -422,6 +424,7 @@ jobs:
             [ "${bytes}" = "${#OPENROUTER_API_KEY}" ] || { echo "::error::${svc}: the secret file has ${bytes} bytes"; exit 1; }
             # The entrypoint exported it to the service's process (under docker-init for the worker): a
             # count of processes that have it, never the value. `exec` sessions don't get it.
+            # shellcheck disable=SC2016 # $e expands inside the container, on purpose
             n="$(${DC} exec -T "${svc}" sh -c 'n=0; for e in /proc/[0-9]*/environ; do grep -qz "^OPENROUTER_API_KEY=." "$e" 2> /dev/null && n=$((n + 1)); done; echo "$n"')"
             [ "${n}" -ge 1 ] || { echo "::error::${svc}: no process has OPENROUTER_API_KEY"; exit 1; }
             if docker inspect "$(${DC} ps -q "${svc}")" | grep -qF "${OPENROUTER_API_KEY}"; then

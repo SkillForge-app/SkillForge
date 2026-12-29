@@ -161,7 +161,8 @@ services:
       # Signs the OAuth login session (at least 32 bytes, not JWT_SECRET_KEY's value).
       SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:-}
     # The provider key, as for the worker: a compose secret, NOT in `environment:`, exported by the image's
-    # entrypoint (devops/docker/worker-entrypoint.sh) to the API process only. Empty (fake mode): no file, no key.
+    # entrypoint (devops/docker/worker-entrypoint.sh) to the API process only. Empty (fake mode): no key (at most an
+    # empty file, which the entrypoint ignores).
     # Like the worker, compose refuses to create the api while OPENROUTER_API_KEY is UNSET: export it empty.
     secrets: [openrouter_api_key]
     ports:
