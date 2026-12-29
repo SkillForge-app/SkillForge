@@ -18,6 +18,10 @@ from psycopg.conninfo import make_conninfo
 
 PROPOSAL = Path(__file__).resolve().parents[1] / "docs" / "proposals" / "de-quarantine-injection-chunks.md"
 HASH = "a" * 64
+REVIEWER = "skillforge_quarantine_reviewer"       # Backend creates it; the proposal grants it the two decisions
+# for the tests only, applied before the proposal: the role has to exist for the proposal's GRANT
+ROLES_SQL = (f"DO $r$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{REVIEWER}') THEN "
+             f"CREATE ROLE {REVIEWER} NOLOGIN; END IF; END $r$;\n")
 
 
 def proposed_sql() -> str:
@@ -38,6 +42,8 @@ def connect(scratch_db_url):
             with psycopg.connect(url, autocommit=True) as setup:
                 for sql_file in SCHEMA_FILES:
                     setup.execute(sql_file.read_text(encoding="utf-8"))
+                role_was_there = setup.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (REVIEWER,)).fetchone() is not None
+                setup.execute(ROLES_SQL)
                 setup.execute(proposed_sql())
                 for page in ("one", "two"):
                     _insert_page(setup, page)
@@ -55,6 +61,8 @@ def connect(scratch_db_url):
             for conn in opened:
                 conn.close()
             admin.execute(psycopg.sql.SQL("DROP DATABASE {} WITH (FORCE)").format(psycopg.sql.Identifier(name)))
+            if not role_was_there:                       # a role is cluster-wide: leave the server as it was
+                admin.execute(f"DROP ROLE IF EXISTS {REVIEWER}")
 
 
 def _insert_page(conn, page: str) -> None:
@@ -85,6 +93,7 @@ class Call(threading.Thread):
     def __init__(self, conn: psycopg.Connection, sql: str) -> None:
         super().__init__(daemon=True)
         self.conn, self.sql, self.value, self.error = conn, sql, None, None
+        self.sqlstate = None
         self.start()
 
     def run(self) -> None:
@@ -92,7 +101,7 @@ class Call(threading.Thread):
             self.value = self.conn.execute(self.sql).fetchone()[0]
             self.conn.commit()
         except psycopg.Error as exc:
-            self.error = str(exc)
+            self.error, self.sqlstate = str(exc), exc.sqlstate
             self.conn.rollback()
 
     def result(self):
@@ -128,14 +137,19 @@ def state(conn) -> dict:
     }
 
 
-QUARANTINE = f"SELECT knowledge.quarantine_content('{HASH}', '{{rule}}')"
-CONFIRM = f"SELECT knowledge.confirm_quarantined('{HASH}', 'reviewer-1', 'an attack')"
 FINGERPRINT = "5df4a4ccba21809d"                      # the form of rules_fingerprint(): 16 hex digits
+# two findings in one text, as screen_block would report them
+QUARANTINE = (
+    f"SELECT knowledge.quarantine_content('{HASH}', jsonb_build_array("
+    "jsonb_build_object('rule', '{rule}', 'sentence', 0, 'sha256', repeat('1', 64), 'severity', 'high'), "
+    "jsonb_build_object('rule', 'second-rule', 'sentence', 2, 'sha256', repeat('2', 64), 'severity', 'low')), "
+    f"'{FINGERPRINT}')"
+)
+CONFIRM = f"SELECT knowledge.confirm_quarantined('{HASH}', 'reviewer-1', 'an attack')"
 
-
-def release(opened_as: str, fingerprint: str = FINGERPRINT) -> str:
+def release(opened_as: str, fingerprint: str = FINGERPRINT, by: str = "reviewer-2") -> str:
     """The reviewer's call. `opened_as` is the status the reviewer saw when the case was opened."""
-    return f"SELECT knowledge.release_quarantined('{HASH}', 'reviewer-2', 'a false positive', '{opened_as}', '{fingerprint}')"
+    return f"SELECT knowledge.release_quarantined('{HASH}', '{by}', 'a false positive', '{opened_as}', '{fingerprint}')"
 
 
 PURGE = "SELECT knowledge.purge_quarantine()"
@@ -291,3 +305,236 @@ def test_a_purge_during_a_release_waits_and_the_chunks_come_back_with_their_embe
     assert purge.result() == (0, None), "the evidence was already deleted by the release"
     assert state(observer) == {"status": ["false_positive"], "decisions": ["attack", "false_positive"], "evidence": 0,
                                "chunks": 2, "embeddings": 2}
+
+
+# ---------------------------------------------------------------------------- (d) two releases of the same text
+def findings(conn) -> list:
+    return conn.execute("SELECT id, content_hash, chunk_uuid, rule_id, sentence, sentence_sha256, severity, rules_fingerprint, found_at "
+                        "FROM knowledge.quarantine_findings ORDER BY id").fetchall()
+
+
+@pytest.mark.parametrize("confirmed", [False, True], ids=["both opened it as pending", "both opened it as attack"])
+def test_two_reviewers_releasing_the_same_text_at_once_only_one_succeeds(connect, confirmed):
+    observer = quarantined(connect, confirmed=confirmed)
+    opened_as = "attack" if confirmed else "pending"
+    found_before = findings(observer)
+    first, second = connect(), connect()
+    assert one(first, release(opened_as, by="reviewer-2")) == 2
+
+    other = Call(second, release(opened_as, by="reviewer-3"))
+    wait_until_blocked(observer, other)
+    first.commit()
+
+    value, error = other.result()
+    assert value is None and other.sqlstate == "P0001", "refused on purpose: not a deadlock, not a broken constraint"
+    assert "changed" in error and "is false_positive now" in error and "reviewer-2" in error
+    decisions = (["attack"] if confirmed else []) + ["false_positive"]
+    assert state(observer) == {"status": ["false_positive"], "decisions": decisions, "evidence": 0, "chunks": 2, "embeddings": 2}
+    assert one(observer, "SELECT count(*) FROM knowledge.quarantine_reviews WHERE decided_by = 'reviewer-3'") == 0
+    assert findings(observer) == found_before and len(found_before) == 4, "no finding is added, changed or lost"
+
+
+# ------------------------------------------------------------------------------------------- (e) the findings
+def test_a_finding_is_recorded_for_every_rule_and_every_chunk_that_is_moved(connect):
+    observer = quarantined(connect)
+    moved = {r[0] for r in observer.execute("SELECT (chunk ->> 'id')::uuid FROM knowledge.chunk_quarantine").fetchall()}
+    rows = findings(observer)
+    assert {(r[2], r[3], r[4], r[6]) for r in rows} == {(c, "rule-1", 0, "high") for c in moved} | {(c, "second-rule", 2, "low") for c in moved}
+    assert len(rows) == 4 and {r[1] for r in rows} == {HASH} and {r[7] for r in rows} == {FINGERPRINT}
+    assert one(observer, "SELECT rule FROM knowledge.quarantine_blocks") == "rule-1", "the block keeps the first rule"
+
+
+def test_the_findings_table_has_no_column_for_text(connect):
+    observer = connect(autocommit=True)
+    columns = {r[0] for r in observer.execute("SELECT column_name FROM information_schema.columns "
+                                              "WHERE table_schema = 'knowledge' AND table_name = 'quarantine_findings'").fetchall()}
+    assert columns == {"id", "content_hash", "chunk_uuid", "rule_id", "sentence", "sentence_sha256", "severity", "rules_fingerprint",
+                       "found_at"}
+
+
+GOOD = "jsonb_build_object('rule', 'r', 'sentence', 0, 'sha256', repeat('1', 64), 'severity', 'high')"
+
+
+@pytest.mark.parametrize(
+    ("found", "fingerprint"),
+    [("NULL", FINGERPRINT), ("'[]'::jsonb", FINGERPRINT), (GOOD, FINGERPRINT), (f"jsonb_build_array({GOOD})", "not-a-fingerprint"),
+     (f"jsonb_build_array({GOOD} - 'rule')", FINGERPRINT), (f"jsonb_build_array({GOOD} - 'sentence')", FINGERPRINT),
+     (f"jsonb_build_array({GOOD} - 'sha256')", FINGERPRINT), (f"jsonb_build_array({GOOD} - 'severity')", FINGERPRINT),
+     (f"jsonb_build_array({GOOD}, {GOOD} || jsonb_build_object('rule', ' '))", FINGERPRINT)],
+    ids=["no findings", "an empty list", "not a list", "a bad fingerprint", "no rule", "no sentence", "no sha256", "no severity",
+         "a blank second rule"],
+)
+def test_a_quarantine_without_complete_findings_moves_nothing(connect, found, fingerprint):
+    observer = connect(autocommit=True)
+    with pytest.raises(psycopg.Error) as refused:
+        observer.execute(f"SELECT knowledge.quarantine_content('{HASH}', {found}, '{fingerprint}')")
+    assert refused.value.sqlstate != "42883", "the function must exist with this signature"
+    assert state(observer) == {"status": [], "decisions": [], "evidence": 0, "chunks": 2, "embeddings": 2}
+    assert findings(observer) == []
+
+
+def test_findings_cannot_be_changed_or_deleted_and_survive_the_purge(connect):
+    observer = quarantined(connect, confirmed=True, age_days=31)
+    found = findings(observer)
+    for statement in ("UPDATE knowledge.quarantine_findings SET rule_id = 'x'", "DELETE FROM knowledge.quarantine_findings"):
+        with pytest.raises(psycopg.Error, match="append only"):
+            observer.execute(statement)
+    assert one(observer, PURGE) == 2
+    assert one(observer, QUARANTINE.format(rule="rule-9")) == 0
+    assert findings(observer) == found
+
+
+@pytest.mark.parametrize("call", [
+    "SELECT knowledge.confirm_quarantined('{h}', 'someone', 'why')",
+    "SELECT knowledge.release_quarantined('{h}', 'someone', 'why', 'pending', '{f}')",
+    "SELECT knowledge.purge_quarantine()",
+    "SELECT knowledge.quarantine_content('{h}', '[]'::jsonb, '{f}')",
+    "SELECT * FROM knowledge.quarantine_findings",
+    ("INSERT INTO knowledge.quarantine_findings (content_hash, chunk_uuid, rule_id, sentence, sentence_sha256, severity, rules_fingerprint) "
+     "VALUES ('{h}', gen_random_uuid(), 'r', 0, '{h}', 'low', '{f}')"),
+], ids=["confirm", "release", "purge", "quarantine", "read findings", "write findings"])
+def test_a_role_without_a_grant_can_do_none_of_it(connect, call):
+    observer = quarantined(connect)
+    session = connect()
+    session.execute(f"CREATE ROLE q_nobody_{uuid.uuid4().hex[:8]} NOLOGIN")
+    role = session.execute("SELECT rolname FROM pg_roles WHERE rolname LIKE 'q_nobody_%'").fetchone()[0]
+    session.execute(f"GRANT USAGE ON SCHEMA knowledge TO {role}")
+    session.execute(f"SET LOCAL ROLE {role}")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        session.execute(call.format(h=HASH, f=FINGERPRINT))
+    session.rollback()                                       # the role is gone with the transaction
+    assert state(observer)["status"] == ["pending"] and len(findings(observer)) == 4
+
+
+# --------------------------------------------------------------------------------- (f) the reviewer's role (Backend, 10 December)
+def as_reviewer(connect) -> psycopg.Connection:
+    session = connect(autocommit=True)
+    session.execute(f"SET ROLE {REVIEWER}")
+    return session
+
+
+def test_the_reviewer_role_can_confirm_and_release_and_both_are_in_the_audit(connect):
+    observer = quarantined(connect)
+    reviewer = as_reviewer(connect)
+    reviewer.execute(CONFIRM)
+    assert one(reviewer, release("attack")) == 2
+    assert state(observer) == {"status": ["false_positive"], "decisions": ["attack", "false_positive"], "evidence": 0,
+                               "chunks": 2, "embeddings": 2}
+    assert observer.execute("SELECT decided_by FROM knowledge.quarantine_reviews ORDER BY id").fetchall() == [("reviewer-1",), ("reviewer-2",)]
+
+
+TABLES = ("quarantine_blocks", "quarantine_reviews", "quarantine_findings", "chunk_quarantine", "chunks", "embeddings")
+
+
+@pytest.mark.parametrize("table", TABLES)
+@pytest.mark.parametrize("statement", ["UPDATE knowledge.{t} SET {c} = {c}", "INSERT INTO knowledge.{t} DEFAULT VALUES",
+                                       "DELETE FROM knowledge.{t}", "SELECT * FROM knowledge.{t}"],
+                         ids=["update", "insert", "delete", "select"])
+def test_the_reviewer_role_cannot_touch_a_table_directly(connect, statement, table):
+    quarantined(connect)
+    column = {"quarantine_blocks": "status", "quarantine_reviews": "reason", "quarantine_findings": "rule_id"}.get(table, "id")   # not an identity column
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        as_reviewer(connect).execute(statement.format(t=table, c=column))
+
+
+@pytest.mark.parametrize("call", ["SELECT knowledge.purge_quarantine()", "SELECT knowledge.quarantine_content('{h}', '[]'::jsonb, '{f}')"],
+                         ids=["purge", "quarantine"])
+def test_the_reviewer_role_can_call_nothing_but_the_two_decisions(connect, call):
+    quarantined(connect)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="function"):
+        as_reviewer(connect).execute(call.format(h=HASH, f=FINGERPRINT))
+
+
+@pytest.mark.parametrize("call", [CONFIRM, release("pending")], ids=["confirm", "release"])
+def test_another_role_cannot_call_the_two_decisions(connect, call):
+    observer = quarantined(connect)
+    session = connect()
+    role = f"q_other_{uuid.uuid4().hex[:8]}"
+    session.execute(f"CREATE ROLE {role} NOLOGIN")
+    session.execute(f"GRANT USAGE ON SCHEMA knowledge TO {role}")
+    session.execute(f"SET LOCAL ROLE {role}")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="function"):
+        session.execute(call)
+    session.rollback()
+    assert state(observer)["status"] == ["pending"] and state(observer)["decisions"] == []
+
+
+def test_only_the_two_decisions_and_the_chunk_trigger_run_with_the_owners_rights_and_their_search_path_is_fixed(connect):
+    observer = connect(autocommit=True)
+    rows = observer.execute("SELECT p.proname, p.prosecdef, p.proconfig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                            "WHERE n.nspname = 'knowledge' AND p.proname LIKE '%quarantine%' ORDER BY p.proname").fetchall()
+    definer = {name: config for name, is_definer, config in rows if is_definer}
+    assert definer == {
+        "confirm_quarantined": ["search_path=pg_catalog, knowledge, pg_temp"],
+        "release_quarantined": ["search_path=pg_catalog, knowledge, pg_temp"],
+        "refuse_quarantined_chunk": ["search_path=knowledge, pg_temp"],       # DevOps, 13 December (#118)
+    }
+
+
+# ------------------------------------------------------------------ (g) a role that writes chunks and has no right on the quarantine tables
+TRIGGER = "knowledge.refuse_quarantined_chunk()"
+NEW_CHUNK = ("INSERT INTO knowledge.chunks (chunk_id, document_id, chunk_index, text, content_hash, chunk_config, chunk_config_hash) "
+             "VALUES (%s, (SELECT id FROM knowledge.documents ORDER BY title LIMIT 1), 5, %s, %s, jsonb_build_object('size', 180, "
+             "'overlap', 20, 'splitter', 's', 'pipeline_version', 'test', 'extract_fingerprint', repeat('0', 64)), 'config')")
+
+
+def as_crawler_like(connect) -> psycopg.Connection:
+    """A role like skillforge_crawler: DML on chunks (and SELECT on documents for the key), nothing on the quarantine tables.
+    Made inside the session's transaction (and the grants too), so it is gone at the rollback and the cluster keeps no role."""
+    session = connect()
+    role = f"q_crawler_{uuid.uuid4().hex[:8]}"
+    session.execute(f"CREATE ROLE {role} NOLOGIN")
+    session.execute(f"GRANT USAGE ON SCHEMA knowledge TO {role}")
+    session.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge.chunks TO {role}")
+    session.execute(f"GRANT SELECT ON knowledge.documents TO {role}")
+    session.execute(f"SET LOCAL ROLE {role}")
+    return session
+
+
+def test_a_role_with_no_right_on_the_quarantine_tables_can_insert_an_ordinary_chunk(connect):
+    quarantined(connect)
+    session = as_crawler_like(connect)
+    session.execute(NEW_CHUNK, ("example.org-new", "an ordinary sentence", "c" * 64))
+    assert one(session, "SELECT count(*) FROM knowledge.chunks WHERE content_hash = '" + "c" * 64 + "'") == 1
+    session.rollback()
+
+
+def test_the_same_role_is_refused_a_quarantined_chunk_with_the_triggers_own_message(connect):
+    quarantined(connect)
+    session = as_crawler_like(connect)
+    with pytest.raises(psycopg.Error, match="is quarantined") as refused:
+        session.execute(NEW_CHUNK, ("example.org-blocked", "a flagged sentence", HASH))
+    assert refused.value.sqlstate == "P0001", "the trigger's RAISE EXCEPTION, not a missing right"
+    session.rollback()
+
+
+def test_the_same_role_cannot_read_the_block_list_directly(connect):
+    quarantined(connect)
+    session = as_crawler_like(connect)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        session.execute("SELECT * FROM knowledge.quarantine_blocks")
+    session.rollback()
+
+
+def test_public_cannot_execute_the_chunk_trigger_and_its_owner_owns_the_chunks_table(connect):
+    observer = connect(autocommit=True)
+    assert one(observer, f"SELECT NOT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a "
+                         f"WHERE p.oid = '{TRIGGER}'::regprocedure AND a.grantee = 0)"), "PUBLIC can execute it"
+    assert one(observer, f"SELECT (SELECT proowner FROM pg_proc WHERE oid = '{TRIGGER}'::regprocedure) = "
+                         "(SELECT relowner FROM pg_class WHERE oid = 'knowledge.chunks'::regclass)")
+
+
+def test_two_reviewer_sessions_releasing_at_once_still_only_one_succeeds(connect):
+    observer = quarantined(connect)
+    first, second = connect(), connect()
+    for session in (first, second):
+        session.execute(f"SET ROLE {REVIEWER}")
+        session.commit()
+    assert one(first, release("pending")) == 2
+    other = Call(second, release("pending", by="reviewer-3"))
+    wait_until_blocked(observer, other)
+    first.commit()
+    value, error = other.result()
+    assert value is None and other.sqlstate == "P0001" and "is false_positive now" in error
+    assert state(observer)["decisions"] == ["false_positive"]
+

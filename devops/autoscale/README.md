@@ -162,6 +162,12 @@ bash devops/autoscale/checks.sh              # unit tests, promtool tests, compo
 On Windows, ports in Hyper-V's reserved ranges fail to bind (`netsh interface ipv4 show excludedportrange
 protocol=tcp`). CI runs the same `prove` on a GitHub runner ([../../.github/workflows/autoscale.yml](../../.github/workflows/autoscale.yml)).
 
+`prove` and `baseline` sign in first: Backend keeps projects to their owner, so the load test's API calls carry a
+token. The script registers a new account for each run through [../demo/seed.py](../demo/seed.py) `token` in
+the api container (as [../compose/integration-check.sh](../compose/integration-check.sh) does) and passes the
+token to `loadgen.py` on its stdin. The accounts stay in the stack's database. A Backend without login (before
+BE-04) can't run the load test.
+
 ## Evidence
 
 **Done.** With the load above, in fake LLM mode, the p95 queue wait was **8.6 s for design runs and 14.7 s for

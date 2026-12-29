@@ -8,7 +8,8 @@
 # `bash devops/compose/integration-day.sh up` starts one, and its `check` runs this. CI (the compose
 # workflow's `worker` job) runs it with --kill. What it proves, and a recorded run: devops/compose.md.
 #
-#   1. web -> /api rewrite -> api: a project created through the web app's origin is the API's.
+#   1. web -> /api rewrite -> api: without a login the API answers 401; a project created through the
+#      web app's origin is the API's, and another account gets 404 for it (projects keep to their owner).
 #   2. A design run goes through RQ (queue `skills`) and the worker, to a SkillSpec version.
 #   3. A compile run goes through the compile worker (PostgreSQL queue) to completed.
 #   4. Its package is in SeaweedFS, and an admin's presigned link (signed for S3_PUBLIC_ENDPOINT)
@@ -35,11 +36,13 @@
 # Login: a Backend with login (the Backend branch head) keeps projects to their owner, so every API
 # call carries a token. The check signs in through devops/demo/seed.py's demo-account flow (mode
 # token: login, or register the first time) as its own account, integration-check-...@example.com,
-# with a random password that is never stored. A Backend without login (the release pin) ignores it.
+# with a random password that is never stored. Step 1 needs a Backend with login (the release pin
+# ff14b2e has it): one without it fails there.
 # What it leaves behind: its projects, runs and package (in the stack's database and object store),
 # and that account, which owns them (projects keep their owner: ON DELETE RESTRICT); it has no
-# privileges and its password is gone. The admin user it makes for the download link owns nothing
-# and is deleted at the end. It never prints a secret; tokens travel in a header file, not argv.
+# privileges and its password is gone. The second account step 1 makes, and the admin user step 4
+# makes for the download link, own nothing and are deleted at the end. It never prints a secret;
+# tokens travel in a header file, not argv.
 # It refuses to run unless the worker logs LLM mode FAKE: no model is ever called.
 set -euo pipefail
 
@@ -50,7 +53,7 @@ KILL=0
 case "${1:-}" in
   --kill) KILL=1 ;;
   "") ;;
-  -h | --help) sed -n '2,37p' "$0"; exit 0 ;;
+  -h | --help) sed -n '2,46p' "$0"; exit 0 ;;
   *) echo "usage: $0 [--kill]" >&2; exit 2 ;;
 esac
 
@@ -158,8 +161,14 @@ for pid in [p for p in os.listdir("/proc") if p.isdigit() and int(p) not in (1, 
 }
 
 ADMIN_EMAIL=""
+OTHER_EMAIL=""
+OTHER_HEADERS="${WORK}/other-headers"
 cleanup() {
-  rm -f "${WORK}/s3-headers" "${AUTH_HEADERS}"  # a codespace token, the check account's token
+  # a codespace token, the check account's token, the second account's token
+  rm -f "${WORK}/s3-headers" "${AUTH_HEADERS}" "${OTHER_HEADERS}"
+  if [ -n "${OTHER_EMAIL}" ]; then
+    sql "DELETE FROM users WHERE email = '${OTHER_EMAIL}'" > /dev/null 2>&1 || true
+  fi
   release_lock
   if [ -n "${ADMIN_EMAIL}" ]; then
     sql "DELETE FROM users WHERE email = '${ADMIN_EMAIL}'" > /dev/null 2>&1 || true
@@ -201,14 +210,30 @@ unset token
 echo "signed in as ${CHECK_EMAIL}"
 
 # ---------------------------------------------------------------- 1. web -> /api -> api
-step "1. the browser's path: web (${WEB}) -> /api rewrite -> api"
+step "1. the browser's path: web (${WEB}) -> /api rewrite -> api, with a login"
+code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "${WEB}/api/v1/projects")"
+[ "${code}" = 401 ] || fail "/api/v1/projects through web without a login answered ${code}, not 401"
+echo "no login: 401"
 headers="$(curl -fsS --max-time 20 -H "@${AUTH_HEADERS}" -D - -o "${WORK}/projects.json" "${WEB}/api/v1/projects" | tr -d '\r')"
 printf '%s\n' "${headers}" | grep -iE '^(HTTP/|content-type:|content-security-policy:)' | cut -c1-110
 printf '%s\n' "${headers}" | grep -qi '^content-type: application/json' || fail "/api/v1/projects through web is not JSON"
 PROJECT="$(post /api/v1/projects "{\"name\": \"integration check $(date +%s)\", \"description\": \"devops/compose/integration-check.sh\"}" | field id)"
 [ "$(curl -fsS --max-time 10 -H "@${AUTH_HEADERS}" "${API}/api/v1/projects/${PROJECT}" | field id)" = "${PROJECT}" ] \
   || fail "the project created through web is not in the API"
-pass "project ${PROJECT} created through ${WEB}/api, read back from the API at ${API}"
+# Another account must not see it: Backend answers 404, not 403, so a project's existence doesn't leak.
+OTHER_EMAIL="integration-check-$(date +%s)-$$-other@example.com"
+token="$(api_token "${OTHER_EMAIL}" "check-other-$(date +%s)-$$-$RANDOM$RANDOM")"
+[ -n "${token}" ] || fail "could not sign in as ${OTHER_EMAIL} (devops/demo/seed.py token)"
+: > "${OTHER_HEADERS}"
+chmod 600 "${OTHER_HEADERS}"
+printf 'Authorization: Bearer %s\n' "${token}" > "${OTHER_HEADERS}"
+unset token
+code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -H "@${OTHER_HEADERS}" "${API}/api/v1/projects/${PROJECT}")"
+rm -f "${OTHER_HEADERS}"
+[ "${code}" = 404 ] || fail "another account's request for project ${PROJECT} answered ${code}, not 404"
+sql "DELETE FROM users WHERE email = '${OTHER_EMAIL}'" > /dev/null
+OTHER_EMAIL=""
+pass "no login: 401; project ${PROJECT} created through ${WEB}/api, read back from the API at ${API}; another account: 404"
 
 # ---------------------------------------------------------------- 2. design run (RQ)
 step "2. a design run through RQ (queue skills) and the worker"

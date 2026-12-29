@@ -8,6 +8,9 @@ deny-list and writes one audit line. It deletes **no object**: raw and clean obj
 `storage.jobs.sweep_orphans` removes them once they are 24 hours old. Order: deny-list first (so that a crawl cannot put the page
 back while it is being removed), then the database, then the audit line.
 
+A crawl and a re-fetch read that file by themselves, once when they start (`load_removed_urls`): its path is in `SKILLFORGE_DENY_LIST`, which
+is also the default of `--deny-list`. Without a readable file they do not start.
+
 The deny-list is a text file with one sha256 per line, of the canonical URL. It holds no URL, because a URL can itself name a person.
 (A hash of a URL is not anonymous: whoever guesses the URL can check it.) No schema is involved.
 """
@@ -32,6 +35,11 @@ from .interfaces import NormaliseUrl
 logger = logging.getLogger("skillforge_data.takedown")
 
 _LINE = re.compile(r"[0-9a-f]{64}")
+DENY_LIST_ENV = "SKILLFORGE_DENY_LIST"          # where the file of removed URLs is: remove-url writes it, a run reads it
+
+
+class DenyListError(RuntimeError):
+    """The list of removed URLs could not be read. Nothing may be fetched."""
 
 
 def url_sha256(url: str, normalise_url: NormaliseUrl) -> str:
@@ -76,6 +84,54 @@ class UrlDenyList:
                 # the content is not repeated in the message: it may be a URL that names a person
                 raise ValueError(f"{self.path}: line {number} is not a sha256")
         return {line for line in lines if line}
+
+
+class RemovedUrls:
+    """The list as it was when a run started. `url in removed` with today's normalisation, like `UrlDenyList`."""
+
+    def __init__(self, keys: frozenset[str], normalise_url: NormaliseUrl | None) -> None:
+        self._keys = keys
+        self._normalise = normalise_url
+
+    def __len__(self) -> int:
+        return len(self._keys)
+
+    def __contains__(self, url: object) -> bool:
+        if not self._keys:
+            return False                                      # nothing was ever removed: nothing to compare
+        try:
+            return url_sha256(str(url), self._normalise) in self._keys
+        except ValueError:
+            return False                                      # not an http(s) URL: nothing here can name it
+
+
+def load_removed_urls(normalise_url: NormaliseUrl | None = None, path: str | Path | None = None) -> RemovedUrls:
+    """Read the list for one run: `path`, else `SKILLFORGE_DENY_LIST`. Raises DenyListError; an unknown list is never an empty one.
+
+    Without `normalise_url`, AI's is used (needed only when the list is not empty).
+    """
+    path = path or os.environ.get(DENY_LIST_ENV)
+    if not path:
+        raise DenyListError(f"no list of removed URLs: set {DENY_LIST_ENV} to the file remove-url writes (an empty file if nothing was removed)")
+    try:
+        keys = frozenset(UrlDenyList(path, normalise_url)._keys())          # a missing file or a folder is an error here
+    except (OSError, ValueError) as exc:                                    # ValueError: a line that is not a hash, or not text
+        raise DenyListError(f"the list of removed URLs at {path} cannot be read ({type(exc).__name__})") from None
+    if keys and normalise_url is None:
+        try:
+            from .adapters.ai import make_normalise_url
+            normalise_url = make_normalise_url()
+            normalise_url("https://example.invalid/")                       # fail now, not at the first page
+        except ImportError as exc:
+            raise DenyListError(f"AI's normalise_url is needed to compare URLs with the list ({type(exc).__name__})") from None
+    return RemovedUrls(keys, normalise_url)
+
+
+def give_to_fetcher(fetcher: object, removed: RemovedUrls) -> None:
+    """So that a redirect to a removed URL is not followed. A fetcher of another kind has to offer `use_removed_urls` for that."""
+    use = getattr(fetcher, "use_removed_urls", None)
+    if use is not None:
+        use(removed)
 
 
 @dataclass
@@ -181,11 +237,14 @@ def main(argv: Sequence[str] | None = None, *, conn: psycopg.Connection | None =
     """Exit code 0: done (or dry run). 2: refused, because hidden copies would appear in search."""
     parser = argparse.ArgumentParser(prog="python -m skillforge_data.takedown", description="Remove one URL (takedown request).")
     parser.add_argument("url")
-    parser.add_argument("--deny-list", required=True, help="file of sha256 of removed URLs; the crawler must be given the same file")
+    parser.add_argument("--deny-list", default=os.environ.get(DENY_LIST_ENV),
+                        help=f"file of sha256 of removed URLs, which every crawl reads; default: {DENY_LIST_ENV}")
     parser.add_argument("--audit", required=True, help="file the audit line is appended to")
     parser.add_argument("--apply", action="store_true", help="really remove (the default is a dry run)")
     parser.add_argument("--accept-copies", action="store_true", help="remove although a hidden copy will appear in search")
     args = parser.parse_args(argv)
+    if not args.deny_list:
+        parser.error(f"give --deny-list or set {DENY_LIST_ENV}")
     if normalise_url is None:
         from .adapters.ai import (
             make_normalise_url,  # AI's normalise_url: the URL must be spelled as the pipeline stored it

@@ -3,12 +3,13 @@
 Sets:
 - gate:   the 30 requests of a pinned seed-benchmark release + requests-test.yaml (70) = 100.
           The 90%-per-field done-when of AI-05 is measured on exactly these.
-- dev:    requests-dev.yaml (20). Prompt tuning and few-shot examples only.
-- arabic: requests-arabic.yaml (10). Reported, never gated.
+- dev:     requests-dev.yaml (50). Prompt tuning and few-shot examples only.
+- arabic:  requests-arabic.yaml (10). Reported, never gated.
+- holdout: requests-holdout.yaml (24, team-written). Reported, never gated, and never used for
+           prompt work (no tuning, no few-shot examples).
 Rules for labels: LABELLING.md.
 """
 
-import hashlib
 import json
 import re
 from collections import Counter
@@ -22,16 +23,26 @@ from pydantic import Field, ValidationError
 from core.spec import DOMAIN_AREAS, HIGH_RISK_AREAS, Issue, Kind, RiskLevel, Target, schema_issues
 from core.spec.models import Domain, Id, Line, SpecModel, TargetList
 from evaluation.benchmarks.dataset import SEED_DIR, RequestStyle
+from evaluation.common import HASH_SCHEME, text_sha256
 
 ANALYZER_DIR = Path(__file__).resolve().parent
 SEED_RELEASE = "0.1.0"  # move to 1.0.0 once the reviewed seed benchmark is released
-SetName = Literal["gate", "dev", "arabic"]
+SetName = Literal["gate", "dev", "arabic", "holdout"]
 FILES: dict[str, Path] = {
     "test": ANALYZER_DIR / "requests-test.yaml",
     "dev": ANALYZER_DIR / "requests-dev.yaml",
     "arabic": ANALYZER_DIR / "requests-arabic.yaml",
+    "holdout": ANALYZER_DIR / "requests-holdout.yaml",
 }
-EXPECTED = {"test": 70, "dev": 20, "arabic": 10}
+EXPECTED = {"test": 70, "dev": 50, "arabic": 10, "holdout": 24}
+# Text language per file: the gate's test file is English, the Arabic slice is Arabic; dev and
+# holdout hold team-written requests in Egyptian Arabic, English or a mix.
+LANGUAGE: dict[str, Literal["en", "ar", "any"]] = {
+    "test": "en",
+    "arabic": "ar",
+    "dev": "any",
+    "holdout": "any",
+}
 GATE_SIZE = 100
 SEED_COVERED_AREAS = frozenset(
     {"technology", "data", "marketing", "legal", "medical", "finance", "hr", "writing"}
@@ -54,7 +65,7 @@ class LabelledRequest(SpecModel):
 class LabelFile(SpecModel):
     name: str
     version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
-    split: Literal["test", "dev", "arabic"]
+    split: Literal["test", "dev", "arabic", "holdout"]
     requests: list[LabelledRequest]
 
 
@@ -81,6 +92,7 @@ class DataSource:
     name: str
     version: str
     sha256: str
+    hash: str = HASH_SCHEME  # how sha256 was computed (evaluation.common, AI-25)
 
 
 class DataError(ValueError):
@@ -149,15 +161,10 @@ def sources(release: str = SEED_RELEASE) -> list[DataSource]:
     manifest = json.loads(
         (SEED_DIR / "releases" / release / "manifest.json").read_text(encoding="utf-8")
     )
-    out = [DataSource(manifest["dataset"], manifest["version"], manifest["dataset_sha256"])]
+    seed = manifest["dataset_sha256"]  # the release's own hash of its byte-exact files
+    out = [DataSource(manifest["dataset"], manifest["version"], seed, "manifest-dataset-sha256")]
     for split, path in FILES.items():
-        out.append(
-            DataSource(
-                load_file(split).name,
-                load_file(split).version,
-                hashlib.sha256(path.read_bytes()).hexdigest(),
-            )
-        )
+        out.append(DataSource(load_file(split).name, load_file(split).version, text_sha256(path)))
     return out
 
 
@@ -193,8 +200,11 @@ def check_data() -> list[Issue]:
                 issues.append(
                     Issue(f"{at}/needs_clarification", "vague_rule", "true exactly when vague")
                 )
-            if (split == "arabic") != bool(ARABIC.search(r.text)):
-                issues.append(Issue(f"{at}/text", "language", "Arabic only in the arabic set"))
+            has_arabic = bool(ARABIC.search(r.text))
+            if LANGUAGE[split] == "en" and has_arabic:
+                issues.append(Issue(f"{at}/text", "language", f"{where} is English only"))
+            if LANGUAGE[split] == "ar" and not has_arabic:
+                issues.append(Issue(f"{at}/text", "language", f"{where} is Arabic only"))
     issues += _check_overlaps()
     issues += _check_gate_coverage()
     return issues

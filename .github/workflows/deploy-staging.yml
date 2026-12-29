@@ -7,9 +7,15 @@
 # (devops/aws/bootstrap.sh). That role can push the skillforge-* images to ECR and run ONE command on the staging
 # instance: the SSM document skillforge-staging-deploy, which runs the tag's own devops/deploy/deploy.sh.
 #
-# For a tag: build its images on this runner (devops/aws/build-images.sh; skipped when ECR has them), push them, then
-# deploy. The host pulls instead of building (2 GiB). deploy.sh's exit codes come back through SSM: 0 deployed,
+# For a tag: `gate` first checks the tag is trusted, with main's devops/release/verify_tag.py (annotated, its commit on
+# main, its signature verified if it is signed, and tag creation restricted to org owners by an active ruleset, read
+# through the API with the repository secret RULESET_READ_TOKEN). Nothing from the tag runs before that. Then build its
+# images on this runner (devops/aws/build-images.sh; skipped when ECR has them), push them, then deploy. The host pulls instead of building (2 GiB). deploy.sh's exit codes come back through SSM: 0 deployed,
 # 1 refused before anything changed, 2 rolled back to the running tag, 3 not healthy and no healthy rollback.
+# This repository is public, and so is this log: the host's own output (deploy.sh, compose, and on a failure the last
+# lines of every container's log) stays in AWS, in the SSM command's output and in the host's
+# ~skillforge/skillforge/logs/. The log here gets only the exit code, the release tags and their commits, and a fixed
+# status line: nothing from the host's output but strings that match the tag pattern.
 name: deploy-staging
 
 on:
@@ -34,6 +40,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
+      tag_object: ${{ steps.trust.outputs.tag_object }}
+      commit: ${{ steps.trust.outputs.commit }}
     steps:
       - name: Is staging configured, and is this run allowed?
         id: check
@@ -61,6 +69,23 @@ jobs:
           fi
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
+      # main's checkout (the run is from main): only the verifier is used from it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.check.outputs.enabled == 'true' && inputs.action != 'rollback' && inputs.action != 'status'
+        with:
+          persist-credentials: false
+
+      - name: The tag is trusted (annotated, on main, signature if signed, created by an org owner)
+        id: trust
+        if: steps.check.outputs.enabled == 'true' && inputs.action != 'rollback' && inputs.action != 'status'
+        env:
+          TAG: ${{ inputs.action }}
+          GH_TOKEN: ${{ github.token }}
+          # Administration: read-only on this repository, nothing else: GitHub shows a ruleset's bypass list only to
+          # such a token (devops/release.md, "Tag trust"). Unset: this step fails, it never assumes.
+          RULESET_READ_TOKEN: ${{ secrets.RULESET_READ_TOKEN }}
+        run: python3 devops/release/verify_tag.py "${TAG}"
+
   staging:
     name: staging
     needs: gate
@@ -86,13 +111,16 @@ jobs:
 
       - name: Check out the release tag
         if: inputs.action != 'rollback' && inputs.action != 'status'
+        env:
+          TAG_OBJECT: ${{ needs.gate.outputs.tag_object }}
         run: |
           # The workflow's scripts are main's; the release (what gets built) is the tag's, in release/.
           git init --quiet release
-          git -C release fetch --quiet --depth 1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" \
-            "+refs/tags/${ACTION}:refs/tags/${ACTION}"
-          if [ "$(git -C release cat-file -t "refs/tags/${ACTION}")" != tag ]; then
-            echo "::error::${ACTION} is a lightweight tag; releases are annotated (devops/release.md)"
+          git -C release remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git -C release fetch --quiet --depth 1 origin "+refs/tags/${ACTION}:refs/tags/${ACTION}"
+          # The very tag object gate verified (v* tags are immutable, so this is a second lock, not the first).
+          if [ -z "${TAG_OBJECT}" ] || [ "$(git -C release rev-parse "refs/tags/${ACTION}")" != "${TAG_OBJECT}" ]; then
+            echo "::error::${ACTION} is not the tag object gate verified (${TAG_OBJECT:-none}); nothing was built"
             exit 1
           fi
           git -C release -c advice.detachedHead=false checkout --quiet "refs/tags/${ACTION}"
@@ -125,6 +153,9 @@ jobs:
           bash devops/aws/build-images.sh "${ACTION}" "${registry}" release
 
       - name: Run the deploy document on the staging instance
+        env:
+          TAG_OBJECT: ${{ needs.gate.outputs.tag_object }}
+          TAG_COMMIT: ${{ needs.gate.outputs.commit }}
         run: |
           mapfile -t ids < <(aws ec2 describe-instances \
             --filters Name=tag:skillforge-deploy,Values=staging Name=instance-state-name,Values=running \
@@ -147,16 +178,48 @@ jobs:
               --query Status --output text 2> /dev/null || echo Pending)"
             case "${status}" in Pending | InProgress | Delayed) continue ;; *) break ;; esac
           done
-          aws ssm get-command-invocation --command-id "${command_id}" --instance-id "${instance}" \
-            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
           code="$(aws ssm get-command-invocation --command-id "${command_id}" --instance-id "${instance}" \
             --query ResponseCode --output text 2> /dev/null || echo -1)"
-          echo "status ${status}, exit ${code}"
+          [[ "${code}" =~ ^-?[0-9]+$ ]] || code=-1
+          # The host's output, read into this shell and never printed: only tags are taken from it (TAG_RE, whole
+          # strings, from deploy.sh's own lines), the rest stays in AWS.
+          out="$(aws ssm get-command-invocation --command-id "${command_id}" --instance-id "${instance}" \
+            --query StandardOutputContent --output text 2> /dev/null | tr -d '\r' || true)"
+          TAG_RE='v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?'
+          tag_from() { # tag_from <sed pattern whose first group is the tag>
+            sed -n -E "s/$1/\1/p" <<< "${out}" | grep -xE "${TAG_RE}" | tail -n 1 || true
+          }
+          commit_of() { # the commit a release tag points at, from GitHub (public), or "?"
+            local c
+            c="$(git ls-remote origin "refs/tags/$1^{}" 2> /dev/null | cut -c1-40)"
+            [[ "${c}" =~ ^[0-9a-f]{40}$ ]] && echo "${c:0:12}" || echo "?"
+          }
+          current="" previous=""
+          case "${ACTION}:${code}" in
+            rollback:0) current="$(tag_from "^deploy: rollback: starting the previous tag (${TAG_RE}) again.*$")" ;;
+            status:0)
+              current="$(tag_from "^current: +(${TAG_RE})$")"
+              previous="$(tag_from "^previous: +(${TAG_RE})$")"
+              ;;
+            *:0) current="${ACTION}" ;;
+            *:2) current="$(tag_from "^deploy: rolling back to (${TAG_RE})$")" ;;
+          esac
+          {
+            echo "action:       ${ACTION}"
+            if [ "${ACTION}" != rollback ] && [ "${ACTION}" != status ]; then
+              echo "release:      ${ACTION} (tag object ${TAG_OBJECT:0:12}, commit ${TAG_COMMIT:0:12})"
+            fi
+            echo "SSM status:   ${status}, deploy.sh exit ${code}"
+            [ -z "${current}" ] || echo "running now:  ${current} (commit $(commit_of "${current}"))"
+            [ -z "${previous}" ] || echo "previous:     ${previous} (commit $(commit_of "${previous}"))"
+            echo "full output:  in AWS only (private): Systems Manager > Run Command > ${command_id} on ${instance}, and the host's ~skillforge/skillforge/logs/"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          unset out
           case "${status}:${code}" in
             Success:0) echo "### staging: ${ACTION} done" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
             *:2) echo "::error::${ACTION} was not healthy. The host rolled back to the tag that was running, which is healthy. Migrations are not undone." ;;
             *:3) echo "::error::${ACTION} was not healthy, and there was no healthy rollback: someone must look (Session Manager, deploy.sh status)" ;;
-            *:1) echo "::error::refused or failed before the running stack changed (the output above says why)" ;;
+            *:1) echo "::error::refused or failed before the running stack changed (why: the SSM command's output in AWS, above)" ;;
             Pending:* | InProgress:* | Delayed:*) echo "::error::the SSM command was still ${status} after 70 minutes" ;;
             *) echo "::error::SSM command ${status} (exit ${code}): is the SSM agent online? (Fleet Manager)" ;;
           esac

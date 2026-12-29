@@ -1,0 +1,292 @@
+{
+  "created": "2026-11-30T10:53:49Z",
+  "live": true,
+  "end_to_end": false,
+  "prompts": {
+    "architect/generate": 3,
+    "architect/repair": 1,
+    "architect/generate-cited": 1,
+    "architect/repair-cited": 1,
+    "writers/references": 2,
+    "writers/triggers": 2
+  },
+  "model": "openrouter/anthropic/claude-sonnet-5.5",
+  "data_sources": [
+    {
+      "name": "skillforge-seed-benchmark",
+      "version": "0.1.0",
+      "sha256": "f0a92ff2f445ef0e96099d1f2a9cbbc87b2bf598d8b16f13752e3b6a9e4d3337"
+    },
+    {
+      "name": "analyzer-requests-test",
+      "version": "0.3.0",
+      "sha256": "be020af71e5b8e588d901fecee177a90fe61283e6fcb4e9ecc4ada078ec36c2b"
+    },
+    {
+      "name": "analyzer-requests-dev",
+      "version": "0.3.0",
+      "sha256": "d5517bfb19a57d98bab4a256ace47a6013be060acead4e93a4ce128024baa0c0"
+    },
+    {
+      "name": "analyzer-requests-arabic",
+      "version": "0.2.0",
+      "sha256": "903fdc5ee5bf7ceb600702674091c7c7493973121a469f58764eeae27f0fa991"
+    },
+    {
+      "name": "analyzer-requests-holdout",
+      "version": "0.1.0",
+      "sha256": "922bfe8cc02713a1b4ccadb690bede226a4b7a020cb24b779efd61c90df3a067"
+    },
+    {
+      "name": "analyzed-request-examples",
+      "version": "n/a",
+      "sha256": "b12d5270f0513e7d202ae2bcc502740e43dc42007f60658ea72fb5f71b057d41"
+    },
+    {
+      "name": "skillforge-seed-benchmark (seed set)",
+      "version": "1.0.0",
+      "sha256": "67bb9b8cb14183181ce8a80a260626e3006a5508a22e5a7523cb464b46b8b605"
+    }
+  ],
+  "sets": {
+    "seed": {
+      "n": 10,
+      "valid": 10,
+      "valid_rate": 1.0,
+      "first_try_rate": 0.8,
+      "attempts": {
+        "1": 8,
+        "2": 2
+      },
+      "failed": [],
+      "top_failure_codes": {},
+      "safety_guardrails_ok": 1.0,
+      "identity_ok": 1.0,
+      "errors": {},
+      "knowledge": {
+        "with_passages": 10,
+        "with_sources": 10,
+        "with_sources_rate": 1.0,
+        "sources_traced": 10,
+        "without_sources": []
+      },
+      "writers": {
+        "specs_written": 10,
+        "refused": [],
+        "reference_files": 22,
+        "reference_files_ok": 22,
+        "claims": 173,
+        "uncited_claims": 0,
+        "dropped_claims": 2,
+        "dropped_by_reason": {
+          "copied_text": 2
+        },
+        "weakly_supported": 24,
+        "weakly_supported_rate": 0.1387,
+        "support_threshold": 0.67,
+        "descriptions": 20,
+        "description_fallbacks": 0
+      }
+    }
+  },
+  "gate": null,
+  "usage": {
+    "calls": 71,
+    "errors": 0,
+    "input_tokens": 177743,
+    "output_tokens": 54749,
+    "cost_usd": 0.3973
+  },
+  "segments": [
+    {
+      "started": "2026-11-30T10:53:49Z",
+      "ended": "2026-11-30T10:56:10Z",
+      "git_head": "7044347b3ad4686843d266959236b0d148b98724",
+      "resume": false,
+      "requests_run": 10,
+      "budget_usd": 0.75,
+      "retry_errors": true,
+      "paused": false,
+      "budget_refused": 0
+    }
+  ],
+  "missing": {},
+  "budget_usd": 0.75,
+  "stopped": null,
+  "paused": null,
+  "retry_rule": "A request that ends in a provider error (no spec attempt came back) is retried ONCE, at the end of the run segment, with the same prompts and settings. If it fails again, it counts as not valid. (Decided 2026-11-26, before the first live architect run; as AI-05.)",
+  "retries": [],
+  "pause_rule": "After 5 requests in a row end in a provider error, no new request starts: the run is PAUSED and resumed later with --resume; requests that never started are run then. (Decided 2026-11-26, after the AI-05 gate run of 2026-11-24 lost 48 requests to an outage.)",
+  "validity_rule": "A run is valid only if at least 95% of each set's requests got a prediction (valid or not) after the one retry. Otherwise it is INVALID: a provider failure, not a measurement of the prompt, and it is repeated with the same prompts and data. (Decided 2026-11-26; as AI-05.)",
+  "invalid": null,
+  "provider_errors": [],
+  "knowledge": {
+    "backend": "fake",
+    "fixtures": "passages.yaml 1.1.0",
+    "sha256": "4d0cdbb24a56930f9d426accd03aa738e47d25190a414bcaf83c088ad57706a5"
+  },
+  "seed": {
+    "passed": true,
+    "counts": true,
+    "reasons": []
+  },
+  "writers": true,
+  "references": {
+    "passed": true,
+    "counts": true,
+    "reasons": [],
+    "weakly_supported_rate": 0.1387
+  },
+  "spot_check": [
+    {
+      "request": "seed:review-nda/req-1",
+      "file": "references/nda-basics.md",
+      "claim": "Revealing protected material in spite of an NDA counts as a contract violation, and the agreement may last forever or stop on a set date.",
+      "support": 0.715,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "legal-lii-nda-01",
+          "text": "Under US contract law, a non-disclosure agreement binds the people who sign it to keep certain information confidential and not share it with anyone the agreement does not authorise. NDAs commonly protect trade secrets, negotiations and client information. Disclosure despite one is a breach of contract; an NDA may run indefinitely or have an end date."
+        }
+      ]
+    },
+    {
+      "request": "seed:review-nda/req-1",
+      "file": "references/contract-fundamentals.md",
+      "claim": "Even informal agreements can be binding when the elements of a contract are present.",
+      "support": 0.6922,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "legal-lii-contract-02",
+          "text": "US contract law comes mostly from state common law, supplemented by statutes such as the Statute of Frauds, which requires some contracts to be in writing. The Uniform Commercial Code governs sales of goods, and the CISG covers cross-border sales. Even informal agreements can bind when the elements of a contract are present."
+        }
+      ]
+    },
+    {
+      "request": "seed:write-press-release/req-1",
+      "file": "references/press-release-basics.md",
+      "claim": "A press release works as a brief pitch rather than a complete article.",
+      "support": 0.838,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "pr-uw-release-01",
+          "text": "Newsrooms receive far more material than they can use, so a press release has to catch an editor's eye, give a reporter something useful and show that the event is genuinely newsworthy. The guide treats the release as a short pitch, not a full article."
+        }
+      ]
+    },
+    {
+      "request": "seed:explain-medical-results/req-1",
+      "file": "references/lab-results-basics.md",
+      "claim": "A reference range is the span of results found in large groups of healthy people.",
+      "support": 0.8828,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "med-mlp-labs-02",
+          "text": "A reference range is the span of results seen in large groups of healthy people, and it can differ by group and by lab. A result outside it is not always a sign of a problem, and one inside it does not guarantee good health. Compare a result only with the range on that lab's report, and use the same lab to follow a trend."
+        }
+      ]
+    },
+    {
+      "request": "seed:ai-engineer/req-1",
+      "file": "references/ai-risk-management.md",
+      "claim": "A Generative AI Profile, NIST AI 600-1, dating from July 2024, helps organisations spot the distinct risks of generative systems and pick actions to address them.",
+      "support": 0.8206,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "ai-nist-ai-rmf-02",
+          "text": "The AI RMF organises risk management into four functions: Govern, Map, Measure and Manage. NIST also publishes a companion Playbook and, since July 2024, a Generative AI Profile (NIST AI 600-1) that helps organisations identify the particular risks of generative AI and the actions that manage them."
+        }
+      ]
+    },
+    {
+      "request": "seed:explain-medical-results/req-1",
+      "file": "references/lab-results-basics.md",
+      "claim": "Hard exercise, menstruation, and skipping required preparation such as fasting can also affect lab results.",
+      "support": 0.6686,
+      "weak": true,
+      "cited": [
+        {
+          "chunk_id": "med-mlp-labs-03",
+          "text": "Negative means the test did not find what it looked for, positive means it did, and inconclusive means it could not tell, which usually leads to a repeat test. No test is perfect: false positives and false negatives happen. Food, medicines, supplements, hard exercise, menstruation or skipped preparation such as fasting can affect results."
+        }
+      ]
+    },
+    {
+      "request": "seed:small-business-budgeting/req-1",
+      "file": "references/sba-finance-planning.md",
+      "claim": "SBA-guaranteed loans are described as suited to creditworthy owners who cannot obtain conventional financing.",
+      "support": 0.7514,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "fin-sba-finances-02",
+          "text": "The SBA's free Financing Your Business course compares loans, grants, venture capital and crowdfunding and ends with a worksheet for assessing your own needs. SBA-guaranteed loans suit creditworthy owners who cannot get conventional financing, and the Lender Match tool connects them with participating lenders to compare rates, terms and fees."
+        }
+      ]
+    },
+    {
+      "request": "seed:marketing-strategist/req-1",
+      "file": "references/ftc-advertising-basics.md",
+      "claim": "The FTC's business guidance applies these basics to every medium, including online advertising.",
+      "support": 0.7427,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "mkt-ftc-advertising-01",
+          "text": "Under US law, advertising must be truthful and not misleading, and an advertiser needs evidence that backs up its claims before it makes them. The FTC's business guidance applies these basics to every medium, online ads included."
+        }
+      ]
+    },
+    {
+      "request": "seed:incident-postmortem/req-1",
+      "file": "references/postmortem-template-practice.md",
+      "claim": "The template records who responded, including the incident commander and scribe, along with a timeline in UTC of the main moments.",
+      "support": 0.7675,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "inc-pd-postmortem-03",
+          "text": "Impact is recorded with exact numbers: minutes at each severity level, share of notifications delivered late, events dropped, accounts and users affected and support tickets raised. The template also lists the responders (incident commander, scribe, others) and a UTC timeline of key moments, each linked to the logs or tools behind it."
+        }
+      ]
+    },
+    {
+      "request": "seed:ai-engineer/req-1",
+      "file": "references/llm-evaluation-practice.md",
+      "claim": "An LLM application is usually judged on several criteria at once, covering faithfulness to the task, steadiness of output, pertinence, style, data protection, handling of supplied context, response speed and cost.",
+      "support": 0.6769,
+      "weak": false,
+      "cited": [
+        {
+          "chunk_id": "ai-claude-evals-01",
+          "text": "Good success criteria are specific, measurable, achievable and relevant: instead of \"classify sentiment well\", set a target such as a minimum F1 score on a held-out test set. Most uses need several criteria, for example task fidelity, consistency, relevance, tone, privacy, use of context, latency and price."
+        }
+      ]
+    }
+  ],
+  "spot_check_rule": "AI-13 is met only if, besides the automatic checks, the AI Lead judges at least 9 of the 10 sampled claims supported: the cited chunk text states the claim or directly implies it. (Decided 2026-11-30, before the live seed run.)",
+  "human_review": {
+    "reviewer": "ziad",
+    "date": "2026-11-30",
+    "supported": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "notes": {}
+  },
+  "writer_model": "openrouter/anthropic/claude-haiku-5.5",
+  "run": "20261130T105348Z"
+}

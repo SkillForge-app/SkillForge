@@ -104,6 +104,11 @@ class RobotsRules:
         delays = [d for g in chosen for d in g[2]]
         return cls(rules, delays[0] if delays else None)
 
+    def disallows_everything(self) -> bool:
+        """The whole site is closed to us: a `Disallow: /` (or `*`, `/*`) and no `Allow` rule that could open a part of it."""
+        return (not any(rule.allow for rule in self._rules)
+                and any(not rule.anchored and rule.pattern in ("/", "*", "/*") for rule in self._rules))
+
     def allowed(self, url: str) -> bool:
         parts = urlsplit(url)
         target = _normalise((parts.path or "/") + (f"?{parts.query}" if parts.query else ""))
