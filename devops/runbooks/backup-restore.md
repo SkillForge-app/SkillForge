@@ -46,6 +46,9 @@ issue, and delete the old ones.
   first, before the database, and owned by uid 10001 (the crawler image's `remove-url`).
 - **Restoring into the main project** needs `--into-main` and typing `restore skillforge` at the prompt (see
   [Restore into the main stack](#restore-into-the-main-stack)).
+- **The registry opens only after the ledger replay.** Every restore replays Backend's takedown ledger from the
+  **live** ledger into the restored database, and exits 0 only when every event is there. Exit 4 means the data is
+  restored but the registry must stay closed (see [The ledger replay](#the-ledger-replay)).
 - Everything goes through `docker compose -p <project>` and service names, never container names.
 
 ## Back up
@@ -65,12 +68,16 @@ project; `--no-objects` skips them. `-p <project>` backs up another project.
 bash devops/backup/restore.sh -p skillforge-restore backups/skillforge-<UTC time>
 ```
 
+It replays the ledger from the main project's objectstore (`--ledger-from skillforge`, the default), which must be
+running, and it needs the API image (see [The ledger replay](#the-ledger-replay)).
+
 What it does:
 1. Refuses a backup without `objects/objects.tar`, unless `--db-only`.
 2. Checks `SHA256SUMS`.
 3. Starts `skillforge-restore` (its own volumes, no ports) and checks its mounts.
 4. Refuses a target whose database holds data, or whose buckets hold objects (`s3tool.py check-empty`,
-   read-only). Nothing has been written yet.
+   read-only). Then checks that the ledger replay can run: the API image exists and has Backend's replay, and the
+   live ledger can be read (`s3tool.py ledger-dump`, read-only). Nothing has been written yet.
 5. Restores the roles (`CREATE ROLE` becomes create-if-missing, then the `ALTER ROLE` lines set the attributes
    and password hashes).
 6. Drops and recreates the database from the dump (`pg_restore --create --exit-on-error`). This rebuilds every
@@ -79,6 +86,8 @@ What it does:
 8. Restores the buckets.
 9. **Compares** the restored fingerprints with the backup's and exits 1 if they differ. For the deny-list:
    every key of the backup must be in the target's volume.
+10. **Replays the takedown ledger** (the gate): reads the live ledger again, runs Backend's replay in the target,
+    and checks that every event is in the database. Exit 0: the registry may open. Exit 4: it must stay closed.
 
 If the backup has `scraping/deny-list.tar`, the deny-list is merged into `<project>_scraping-deny-list` (made, with
 compose's labels, if missing) between steps 4 and 5. A scratch project's volume is removed with the project
@@ -120,7 +129,9 @@ To remove it: `docker compose -p skillforge-restore down --volumes`.
 Only to replace the main database. For example, after `docker compose down -v` deleted something you need.
 
 1. Back up the current state first, even if it is broken: `bash devops/backup/backup.sh`.
-2. Stop what writes to the database: `docker compose --profile api --profile worker stop api worker`.
+2. Stop what serves or writes to the database: `docker compose --profile api --profile worker stop api worker
+   compile-worker`. The restore refuses to start while any of the three runs: the registry stays closed until the
+   ledger has been replayed.
 3. Give postgres an empty volume. This **deletes the current database**:
    `docker compose rm -sf postgres`, then `docker volume rm skillforge_pgdata`, then `docker compose up -d postgres`.
    The first-start init creates the empty schema.
@@ -133,9 +144,16 @@ Only to replace the main database. For example, after `docker compose down -v` d
    [A backup without the buckets](#a-backup-without-the-buckets)) and accept that the buckets may not match.
 5. Run `bash devops/backup/restore.sh -p skillforge --into-main backups/<backup>` (add `--db-only` for a backup
    without the buckets). It first checks, read-only, that the database is empty and the buckets hold no
-   objects. Only then does it ask you to type `restore skillforge`, so a refusal never comes after the
-   confirmation and never after anything was dropped.
-6. Start the rest again: `docker compose up -d` with your usual profiles.
+   objects, and that the ledger replay can run. Only then does it ask you to type `restore skillforge`, so a
+   refusal never comes after the confirmation and never after anything was dropped.
+6. **Only if it exited 0**, start the rest again: `docker compose up -d` with your usual profiles. Exit 4: the
+   database is restored but the ledger replay did not succeed. Keep api and the workers stopped and follow
+   [When the gate stays closed](#when-the-gate-stays-closed).
+
+Which ledger it replays: with `--db-only --keep-buckets` (the database was lost, the buckets were not), main's own
+`skillforge-ledger` is the live ledger, and the replay brings back every takedown made after the backup. When step 4
+emptied the buckets, main's ledger comes back from the backup, which lacks those takedowns. The restore then replays
+that copy and exits 4, because nothing can prove the later takedowns are back.
 
 Steps 2 to 4 are deliberately manual: no script deletes a main volume. The `--into-main` path has not been run
 against a real main stack. Its steps are the same as a scratch restore's, which the drill runs every time,
@@ -168,6 +186,77 @@ the self-test (`devops/backup/test-restore-guards.sh`, below).
   settings (UTC, ISO dates, shortest exact floats), so vectors compare exactly. The checks were tested to catch
   a 0.000001 change in one vector component, a changed role password, and a changed object's metadata.
 
+## The ledger replay
+
+Backend records every takedown (BE-14) in two places: first in the write-once bucket `skillforge-ledger`
+(`ledger/<yyyy>/<mm>/<event_id>.json`, [compose.md](../compose.md#the-ledger-bucket)), then in the database. A
+restored database comes from before the backup, so it has lost every takedown made since. Without the replay, a
+skill taken down after the backup would be public again the moment the registry opens.
+
+**What `restore.sh` does**, after the fingerprints matched (the replay changes the database on purpose):
+
+1. **Reads the live ledger**, never the backup's copy: `s3tool.py ledger-dump` in the objectstore of the
+   `--ledger-from` project (default `skillforge`; the drill passes its source). It's read-only and uses the admin
+   key, since the ledger key may not list. For each key under `ledger/` it takes the **first version**. The bucket is
+   write-once and Backend always writes with `If-None-Match: *`, so the first version is the event. A later version
+   could only come from a write without the header: it is not replayed, and the dump warns and names the keys. The
+   dump stops on:
+   - a key under `ledger/` with another shape;
+   - a body that is not one line of JSON;
+   - an `event_id` or month that doesn't match its key;
+   - a delete marker.
+   Keys outside `ledger/` (`ledger-check`'s `_check/`) are skipped.
+2. **Runs Backend's replay**, `replay_takedown_ledger` (`backend/app/services/moderation_ledger.py`, the function
+   Backend's `scripts/moderation_ledger.py replay` wraps). It runs in the API image as the compose service `migrate`,
+   in the target project, through `devops/backup/ledger_replay.py` (mounted read-only). The image has Backend's
+   `app/` but not `scripts/`. The replay is idempotent and runs in one transaction: every event is applied, or none.
+3. **Checks the result** in a new session. Every event needs its audit row, its blocked fingerprints and checksums,
+   and its skill, if the database has one, private and taken down. A skill the database lacks (created after the
+   backup) only needs its fingerprints blocked. The report's `ledger-replay.tsv` records the source, the counts and
+   `gate open` or `gate closed` with the reason.
+
+The ledger is read once before anything is written (to refuse early) and again for the replay, so a takedown
+recorded while the restore runs is included.
+
+**Exit codes:**
+
+| Exit | Meaning | The registry |
+|---|---|---|
+| 0 | Restored, fingerprints equal, every ledger event in the database | May open |
+| 1 | Refused or failed before or during the restore (as before), or the fingerprints differ | Stays closed (nothing to open) |
+| 4 | Restored and equal to the backup, but the replay failed, or there was no live ledger to replay | **Must stay closed** |
+
+**Refused before anything is written** (exit 1, `Nothing was changed`):
+- no API image `skillforge-api:${SKILLFORGE_IMAGE_TAG:-local}`;
+- an image built from a backend without the replay (before BE-14);
+- the `--ledger-from` project's objectstore not running;
+- no `skillforge-ledger` bucket there;
+- an S3 tools image without `ledger-dump` (rebuild it: `docker compose --profile objectstore build
+  objectstore-init`);
+- `--into-main` while `api`, `worker` or `compile-worker` runs.
+
+**The API image.** The restore never builds it, so build it from the backend you will run:
+`docker compose --profile api build migrate`, with `SKILLFORGE_BACKEND_SRC` pointing at that `backend/` when the
+checkout has none. The replay needs a backend with BE-14 **and Backend's #160**: before #160 it fails on every
+takedown by an admin the restored database lacks (an admin created after the backup), because of
+`fk_skills_taken_down_by` (tested below). Neither pinned commit (`devops/release/sources.env`: release 6401120,
+perf cb91c5e) has BE-14 yet.
+
+### When the gate stays closed
+
+The data is restored and verified; only the ledger is not. Don't start api or the workers.
+- **The replay failed** (`restore/ledger-replay.log` says why): fix the cause, then run the replay alone. It is
+  idempotent:
+  ```
+  docker compose -p <project> -f compose.yaml [-f devops/backup/compose.isolated.yaml -f devops/backup/compose.scratch.yaml] \
+    run --rm --no-deps -T -v "$PWD/devops/backup/ledger_replay.py:/opt/ledger_replay.py:ro" \
+    --entrypoint python migrate /opt/ledger_replay.py < backups/restore-<project>-<time>/ledger.jsonl
+  ```
+  The registry may open when it exits 0. Use a fresh `ledger-dump` if time has passed.
+- **No live ledger** (the buckets came from the backup): find a surviving copy of `skillforge-ledger`, dump it with
+  `s3tool.py ledger-dump`, and replay that file as above. If none survives, the takedowns made after the backup
+  are lost. Opening the registry is then a decision for Backend and whoever owns moderation, not for this runbook.
+
 ## The restore drill
 
 ```
@@ -182,14 +271,22 @@ bash devops/backup/drill.sh seeded [CHUNKS] [OBJECTS] # source: a new seeded pro
 - **`seeded`:** builds a separate source project `skillforge-drillsrc-<id>` (own volumes, no ports). It gets
   Data Engineering's schema through the normal first-start init, `data/bench/generate.sql` and
   `build_index.sql` (random unit vectors, 10 chunks per document, HNSW), the buckets, and sample objects in
-  their key layout. Then the same backup, restore and compare as `main`. Both projects are removed at the end.
+  their key layout. The ledger's samples are well-formed takedown events, for skills that don't exist. It also
+  gets Backend's schema (`migrate`) and two public skills. Then the same backup, restore and compare as `main`.
+  **Between the backup and the restore**, an admin who is not in the backup takes one skill down through
+  Backend's own `takedown_skill` (ledger first, then the database). Both projects are removed at the end.
+- **Both need** the API image (see [The ledger replay](#the-ledger-replay)). `main` also needs the main objectstore
+  running, since its ledger is the live one.
 - **Checks:**
   - the Postgres fingerprint: row count and checksum of every table, columns, constraints, indexes (the HNSW
     one valid), views, functions, sequences, grants, extensions, roles with their password hashes;
   - the objects fingerprint: keys, sizes, sha256, content types, metadata, lifecycle rules, bucket policies,
     versioning, and each version of a versioned bucket in its order;
   - when there are embeddings: the exact top-10 of a stored vector is identical in source and restore, and
-    the planner uses the restored HNSW index.
+    the planner uses the restored HNSW index;
+  - the ledger gate: `restore.sh` exited 0, and every event of the live ledger is in the restored database;
+  - `seeded`: the takedown made after the backup is back. The skill is private and taken down by the admin who is
+    not in the backup, with one audit row. The other skill is still public.
 - **Output:** the report, with timings, goes to `backups/drill-<kind>-<id>/drill-report.md`. Copy its tables
   below.
 - **When:** after every change to `data/db/` or to Backend's migrations, after a change to these scripts or to
@@ -294,6 +391,41 @@ have lost the bytes a header-less overwrite replaced.
   first body came back by its new `VersionId`. Deleting that version (ledger key, admin key) and a plain delete were
   all refused, and a re-put with `If-None-Match: *` got 412. Whole drill 50.2 s; buckets backup 2.5 s, buckets
   restore 4.9 s.
+
+### The ledger replay gate, 20 December 2026
+
+Laptop as above. API image built from Backend's #160 (a88a00c) and the S3 tools image from this branch, both
+under a scratch tag (`SKILLFORGE_IMAGE_TAG`). No pin changed.
+
+- **`drill.sh seeded 2000 300` against a88a00c:** pass, run three times. All six checks passed:
+  - Postgres fingerprint: 33 tables, 837 lines, Backend's tables included;
+  - objects fingerprint: 337 objects;
+  - exact top-10 and HNSW;
+  - the gate opened: 76 events from the live ledger, 75 samples and the drill's takedown;
+  - the post-backup takedown is back: taken down by an admin the restored database lacks, 1 audit row, the
+    control skill still public.
+
+  `ledger-dump` replayed the first version of each of the 37 sample keys that have a second version, and named
+  them in its warning. Whole drill 66.4 s; ledger replay 4.5 s.
+- **Replay again** into the restored target: same counts, same checksum of `skills`. It's idempotent.
+- **Negative control, against Backend's head before #160 (fb32ce4):** the drill FAILED as it should. The replay
+  hit `ForeignKeyViolation ... fk_skills_taken_down_by` (the admin is not in the restored database) and applied
+  nothing. `restore.sh` exited 4 with `LEDGER GATE: Backend's ledger replay FAILED` and "the registry must stay
+  closed".
+- **Refused before any write, live:**
+  - no API image;
+  - a `--ledger-from` project without a running objectstore.
+
+  Both targets had no tables afterwards.
+- **Self-test** (`test-restore-guards.sh`, in CI): 39 checks, 20 of them new, covering:
+  - the replay runs after `pg_restore` and the objects fingerprint;
+  - the live ledger is read before `DROP DATABASE` and again after;
+  - each refusal above writes nothing;
+  - a failed replay and a replay of the backup's copy exit 4;
+  - into main, the ledger isn't read before the confirmation when the buckets will come from the backup.
+
+  Against the previous `restore.sh`, 26 of the 39 fail.
+- **Not run:** `--into-main` against a real main stack (as before), and `drill.sh main`.
 
 ## Open for production
 

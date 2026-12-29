@@ -39,10 +39,20 @@ groups:
           summary: "Prometheus can't scrape {{ $labels.job }}: its alerts are blind"
           runbook_url: devops/runbooks/alerts/opsscrapetargetdown.md
 
-      # When Backend exposes /metrics (prometheus.yml's commented `api` job), for example:
-      # - alert: APIErrorRateHigh
-      #   expr: sum(rate(http_requests_total{job="api",status=~"5.."}[5m]))
-      #           / sum(rate(http_requests_total{job="api"}[5m])) > 0.05
+      # Backend's /metrics (prometheus.yml's `api` job) groups statuses: "2xx" ... "5xx", never "500".
+      # More than 5% of the API's answers are server errors for 5 minutes, with at least 0.1 request
+      # a second, so one failure on an idle demo stack doesn't page. Provisional, like QueueBacklog.
+      - alert: APIErrorRateHigh
+        expr: |
+          sum(rate(http_requests_total{job="api",status="5xx"}[5m]))
+            / sum(rate(http_requests_total{job="api"}[5m])) > 0.05
+          and sum(rate(http_requests_total{job="api"}[5m])) > 0.1
+        for: 5m
+        labels: {severity: page, team: ops}
+        annotations:
+          summary: "More than 5% of the API's answers are server errors (5xx) (provisional threshold)"
+          threshold: "0.05"
+          runbook_url: devops/runbooks/alerts/apierrorratehigh.md
 
   - name: skillforge-ops-cost
     rules:

@@ -12,9 +12,10 @@
 # SECURITY DEFINER function, at most 2 connections.
 #
 # EXECUTE on report_package_deletion is Backend's grant, not this file's: Backend's backend/scripts/retention_permissions.sql
-# (#146), run once as the database owner AFTER this file has created the role (it names the role). This file keeps that
-# grant (it revokes every other function right) and says on its last line whether it is there. Without it, every run of
-# the job exits 1 and deletes nothing.
+# (#146), which the next one-shot, package-retention-backend-grant (init/backend-grant.sh), runs as the database owner
+# AFTER this file has created the role (it names the role); nobody runs it by hand. This file keeps that grant (it
+# revokes every other function right) and says on its last line whether it is there yet. Without it, every run of the
+# job exits 1 and deletes nothing.
 #
 # Backend's tables must exist with the retention columns (Backend's migrations be_retention_metadata, #123, and
 # be_retention_state): run `migrate` first. Runs as the database owner (PGPASSWORD from .env, as `migrate` does); the role's password comes from
@@ -165,7 +166,7 @@ SELECT 'package-retention-db-init: ' || CASE
         THEN 'report_package_deletion is not installed (Backend''s migration be_retention_results, #146): every run skips (exit 0, nothing deleted) until it is'
     WHEN has_function_privilege('skillforge_package_retention', 'public.report_package_deletion(uuid, uuid, text)', 'EXECUTE')
         THEN 'report_package_deletion: execute (Backend''s grant)'
-    ELSE 'report_package_deletion: NOT GRANTED YET: run Backend''s backend/scripts/retention_permissions.sql as the database owner; the job exits 1 until then'
+    ELSE 'report_package_deletion: NOT GRANTED YET: package-retention-backend-grant runs Backend''s backend/scripts/retention_permissions.sql next; the job exits 1 until then'
 END;
 SQL
 echo "package-retention-db-init: skillforge_package_retention is ready (no table writes)"

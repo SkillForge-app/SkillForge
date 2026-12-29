@@ -2,7 +2,11 @@
 # starts the whole stack with the version's images on the runner (`staging`), then waits for a reviewer
 # to approve `production`. Production deploys (a no-op until OPS-16) and publishes the GitHub Release.
 # To run it again for an existing tag: Actions > release > Run workflow, with the TAG under "Use workflow
-# from". It refuses to run on a branch. It holds no secret, and the LLM runs in fake mode.
+# from". It refuses to run on a branch. The LLM runs in fake mode.
+# Before anything else from the tag runs, `meta` checks the tag is trusted with MAIN's devops/release/verify_tag.py
+# (not the tag's own copy): annotated, its commit on main (every release, pre-releases too), its signature verified if
+# it is signed, and tag creation restricted to org owners by an active ruleset. The one secret, RULESET_READ_TOKEN
+# (Administration: read-only), is given to that step only (devops/release.md, "Tag trust").
 name: release
 
 on:
@@ -36,13 +40,29 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Every branch and tag: the previous release tag, and origin/main for the final-release check.
+          # Every branch and tag: the previous release tag, and origin/main for main's verify_tag.py.
           fetch-depth: 0
           persist-credentials: false
+      - name: The tag is trusted (annotated, on main, signature if signed, created by an org owner)
+        id: trust
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          # Administration: read-only on this repository, nothing else: GitHub shows a ruleset's bypass list only to
+          # such a token. Unset: this step fails, it never assumes.
+          RULESET_READ_TOKEN: ${{ secrets.RULESET_READ_TOKEN }}
+        run: |
+          # main's verifier, not the tag's: a tag can't bring its own, weaker check.
+          if ! git show origin/main:devops/release/verify_tag.py > "${RUNNER_TEMP}/verify_tag.py"; then
+            echo "::error::main has no devops/release/verify_tag.py yet: no tag can be verified, so nothing runs"
+            exit 1
+          fi
+          python3 "${RUNNER_TEMP}/verify_tag.py" "${TAG}"
       - name: The version, from the tag
         id: version
         env:
           TAG: ${{ github.ref_name }}
+          VERIFIED_COMMIT: ${{ steps.trust.outputs.commit }}
         run: |
           if [[ ! "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.([1-9][0-9]*))?$ ]]; then
             echo "::error::'${TAG}' is not vX.Y.Z or vX.Y.Z-rc.N (devops/release.md). Never move a tag: push a correct one."
@@ -52,22 +72,13 @@ jobs:
           [ -n "${BASH_REMATCH[4]}" ] && prerelease=true
           commit="$(git rev-parse "refs/tags/${TAG}^{commit}")"
           [ "$(git rev-parse HEAD)" = "${commit}" ] || { echo "::error::the checkout is not ${TAG}'s commit"; exit 1; }
+          [ "${commit}" = "${VERIFIED_COMMIT}" ] || { echo "::error::${TAG} is not the commit verify_tag.py checked"; exit 1; }
           {
             echo "tag=${TAG}"
             echo "version=${TAG#v}"
             echo "prerelease=${prerelease}"
           } | tee -a "$GITHUB_OUTPUT"
           echo "commit ${commit}"
-      - name: A final release is on main
-        if: steps.version.outputs.prerelease == 'false'
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::${TAG} is a final release, but its commit is not on main. Pre-releases (-rc.N) may come from any branch."
-            exit 1
-          fi
-          echo "${TAG}'s commit is on main"
       - name: backend/ and frontend/ are pinned to commits
         run: bash devops/release/sources.sh
       - name: CHANGELOG.md has this release, and it matches git

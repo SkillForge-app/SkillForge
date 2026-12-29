@@ -174,8 +174,33 @@ fetch_sources() {
   (cd "${REL}" && env "${refs[@]}" bash devops/demo/fetch-sources.sh) || die "could not fetch backend/ and frontend/"
 }
 
+# check_app_env: APP_ENV must be exactly staging or production. Backend runs its deployment checks only then
+# (development, the compose default, checks nothing), so a host refuses anything else. compose lets a variable set in
+# this shell win over production.env, so when the shell has APP_ENV (even empty), that is the value checked; otherwise
+# the file's last APP_ENV line, with the quotes compose would remove. The one value this script reads (not a
+# secret), and it is never printed.
+check_app_env() {
+  local value where="${ENV_FILE}"
+  if [ -n "${APP_ENV+set}" ]; then
+    value="${APP_ENV}"
+    where="this shell's APP_ENV"
+  else
+    value="$(tr -d '\r' < "${ENV_FILE}" | sed -n -E 's/^APP_ENV=(.*)$/\1/p' | tail -n 1)"
+    case "${value}" in
+      \"*\" | \'*\')
+        value="${value:1}"
+        value="${value%?}"
+        ;;
+    esac
+  fi
+  case "${value}" in
+    staging | production) ;;
+    *) die "APP_ENV must be exactly staging or production on a deploy host (${where}: another value, or none). Backend skips its deployment checks otherwise (devops/deploy/production.env.example)" ;;
+  esac
+}
+
 # Every variable production.env.example leaves empty needs a value in production.env. Names only: no value is
-# read into this script.
+# read into this script (APP_ENV aside, check_app_env).
 check_env() {
   local name
   local -a missing=()
@@ -188,6 +213,7 @@ check_env() {
   done < <(tr -d '\r' < "${REL}/devops/deploy/production.env.example" | sed -n -E 's/^([A-Z][A-Z0-9_]*)=[[:space:]]*$/\1/p')
   [ "${#missing[@]}" = 0 ] \
     || die "${ENV_FILE} needs a value for: ${missing[*]} (see ${REL_TAG}'s devops/deploy/production.env.example)"
+  check_app_env
   if grep -qE '^SKILLFORGE_PIPELINE=real' "${ENV_FILE}" && [ -z "${OPENROUTER_API_KEY:-}" ] \
     && ! grep -qE '^OPENROUTER_API_KEY=[^[:space:]]' "${ENV_FILE}"; then
     die "SKILLFORGE_PIPELINE=real needs OPENROUTER_API_KEY in ${ENV_FILE}"

@@ -8,6 +8,8 @@
     python s3tool.py restore       a tar stream from `backup` on stdin, into the buckets (which must be empty)
     python s3tool.py fingerprint   one sorted line per bucket and object, to compare two stores with `diff`
     python s3tool.py check-empty   exit 0 when no bucket holds an object, 3 when one does (read-only; restore.sh)
+    python s3tool.py ledger-dump   the ledger's takedown events as JSONL on stdout, for Backend's replay (read-only;
+                                   restore.sh). Each key's FIRST version: the write-once record
     python s3tool.py ledger-check T R   the ledger's write-once rules and a T-writer race, R rounds. WRITES objects
                                    that cannot be deleted: a scratch store only
 
@@ -528,14 +530,74 @@ def cmd_check_empty() -> None:
     say(f"empty: {len(buckets)} buckets, no objects")
 
 
+_LEDGER_KEY = re.compile(r"^ledger/(\d{4})/(\d{2})/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$")
+
+
+def cmd_ledger_dump() -> None:
+    """Read-only. Backend's replay (backend/scripts/moderation_ledger.py replay) reads JSONL, one event per line; the
+    ledger holds one event per key, written by Backend's LedgerStorage.append as a single line of JSON. So: every key
+    under ledger/, its FIRST version (the write-once record: a later version can only come from a put without
+    If-None-Match, which Backend never sends, so the first is the event and a later one is reported, not replayed),
+    one line each, sorted by key. Keys outside ledger/ (ledger-check's _check/) are skipped and counted. A key under
+    ledger/ that is not ledger/<yyyy>/<mm>/<event_id>.json, a body that is not one line of JSON, or an event_id or
+    month that does not match its key stops the dump: the replay would otherwise get something nobody checked."""
+    s3 = client()
+    wait_ready(s3)
+    if LEDGER_BUCKET not in existing_buckets(s3):
+        fail(f"no {LEDGER_BUCKET} bucket in this store: there is no ledger to replay")
+    status = versioning(s3, LEDGER_BUCKET)
+    first: dict[str, dict[str, Any]] = {}
+    later: dict[str, int] = {}
+    skipped = 0
+    for item in contents(s3, LEDGER_BUCKET, status):   # fails on a delete marker (see list_versions)
+        key = item["Key"]
+        if not key.startswith("ledger/"):
+            skipped += 1
+            continue
+        if item.get("version", 0) == 0:
+            first[key] = item
+        else:
+            later[key] = later.get(key, 0) + 1
+    lines = []
+    for key in sorted(first):
+        match = _LEDGER_KEY.match(key)
+        if not match:
+            fail(f"{LEDGER_BUCKET}: {key!r} is not ledger/<yyyy>/<mm>/<event_id>.json")
+        body = get_item(s3, LEDGER_BUCKET, first[key])["Body"].read()
+        try:
+            text = body.decode("utf-8").strip()
+            event = json.loads(text)
+        except (UnicodeDecodeError, ValueError):
+            fail(f"{LEDGER_BUCKET}: {key!r} is not JSON")
+        if "\n" in text or not isinstance(event, dict):
+            fail(f"{LEDGER_BUCKET}: {key!r} is not one line holding one JSON object")
+        year, month, event_id = match.groups()
+        if event.get("event_id") != event_id:
+            fail(f"{LEDGER_BUCKET}: {key!r} holds event_id {event.get('event_id')!r}, not the one in its key")
+        if not str(event.get("created_at", "")).startswith(f"{year}-{month}-"):
+            fail(f"{LEDGER_BUCKET}: {key!r} holds created_at {event.get('created_at')!r}, not in {year}-{month}")
+        lines.append(text)
+    sys.stdout.write("".join(f"{line}\n" for line in lines))
+    sys.stdout.flush()
+    if later:
+        say(f"WARNING: {len(later)} ledger key(s) have later versions ({sum(later.values())} in all), written without "
+            f"If-None-Match: only each key's first version is dumped. Find out who wrote them: {sorted(later)[:5]}")
+    say(f"ledger-dump ok: {len(lines)} events from {LEDGER_BUCKET} (versioning {status or 'never enabled'}; "
+        f"{skipped} keys outside ledger/ skipped; {len(later)} keys with later versions)")
+
+
 def cmd_sample(count: int) -> None:
     """Deterministic sample objects in Data Engineering's key layout (data/docs/object-storage.md), for the seeded
-    restore drill only: never run against a store that holds real data."""
+    restore drill only: never run against a store that holds real data. The ledger's samples are well-formed takedown
+    events (Backend's TakedownLedgerEvent, as LedgerStorage.append writes them) for skills that do not exist, so the
+    drill's restore can replay them."""
     s3 = client()
     wait_ready(s3)
     extra_versions = 0
     for i in range(count):
         digest = hashlib.sha256(f"page {i}".encode()).hexdigest()
+        event_id = str(uuid.UUID(digest[:32]))
+        month = 1 + i % 12
         bucket, key, body, content_type = {
             0: (RAW_BUCKET, f"h{i % 50}.example.org/{digest[:2]}/{digest}.html",
                 f"<html><body>sample page {i}</body></html>\n".encode() * (1 + i % 40), "text/html"),
@@ -543,8 +605,12 @@ def cmd_sample(count: int) -> None:
                 f"clean text of sample page {i}\n".encode() * (1 + i % 60), "text/plain"),
             2: ("skillforge-packages", f"sample-skill-{i}/1.{i % 5}.0/package.zip", bytes(range(256)) * (1 + i % 20),
                 "application/zip"),
-            3: (LEDGER_BUCKET, f"ledger/2026/{1 + i % 12:02d}/{uuid.UUID(digest[:32])}.json",
-                json.dumps({"event_id": str(uuid.UUID(digest[:32])), "sample": i}).encode(), "application/json"),
+            3: (LEDGER_BUCKET, f"ledger/2026/{month:02d}/{event_id}.json",
+                json.dumps({"schema_version": 1, "event_id": event_id, "action": "takedown",
+                            "skill_id": str(uuid.UUID(digest[32:])), "spec_fingerprints": [digest],
+                            "package_checksums": [], "admin_id": str(uuid.UUID(digest[:32][::-1])),
+                            "reason": f"drill sample {i}", "created_at": f"2026-{month:02d}-01T00:00:00Z"},
+                           separators=(",", ":")).encode(), "application/json"),
         }[i % 4]
         s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type,
                       Metadata={"sample": "ops-12-drill", "index": str(i)})
@@ -666,7 +732,7 @@ def cmd_ledger_check(threads: int, rounds: int) -> None:
 
 
 COMMANDS = {"init": cmd_init, "smoke": cmd_smoke, "backup": cmd_backup, "restore": cmd_restore,
-            "fingerprint": cmd_fingerprint, "check-empty": cmd_check_empty}
+            "fingerprint": cmd_fingerprint, "check-empty": cmd_check_empty, "ledger-dump": cmd_ledger_dump}
 
 
 def main(argv: list[str]) -> int:
