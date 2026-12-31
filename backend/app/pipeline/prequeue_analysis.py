@@ -8,7 +8,10 @@ from typing import Any
 from fastapi import HTTPException
 
 from backend.app.pipeline.outcome import DesignPipeline, StepOutcome
-from backend.app.pipeline.safety_adapter import ScreeningRejected
+from backend.app.pipeline.safety_adapter import (
+    ScreeningRejected,
+    blocked_category,
+)
 from backend.app.services.usage_limits import resolve_skill_budget
 
 
@@ -52,9 +55,14 @@ def prequeue_analysis(
                 )
 
             if result.status == "blocked":
-                reject(
-                    422,
-                    result.user_message or "Request rejected.",
+                raise ScreeningRejected(
+                    HTTPException(
+                        422,
+                        result.user_message or "Request rejected.",
+                    ),
+                    usage,
+                    error_code="request_blocked",
+                    category=blocked_category(result.error_code),
                 )
 
             if (

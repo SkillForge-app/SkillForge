@@ -22,6 +22,8 @@ from backend.app.core.config import settings
 from backend.app.core.readiness import check_readiness
 from backend.app.core.observability_middleware import observe_request
 from backend.app.core.logging_config import setup_logging
+from backend.app.api.safety_errors import screening_rejected_handler
+from backend.app.pipeline.safety_adapter import ScreeningRejected
 
 
 class HomeResponse(BaseModel):
@@ -42,6 +44,9 @@ app = FastAPI(
     redoc_url="/redoc" if settings.DEBUG else None,
     openapi_url="/openapi.json" if settings.DEBUG else None,
 )
+
+# P0-1: safety rejections get {"detail", "error_code", "category"}.
+app.add_exception_handler(ScreeningRejected, screening_rejected_handler)
 
 
 DOCS_PATHS = {

@@ -489,3 +489,60 @@ def test_be10_preview_respects_moderation(
         assert response.status_code == 409, response.text
 
     assert blocked.call_count == 2
+
+
+def test_p0_1_spec_rejection_on_compile_is_machine_readable(
+    client, monkeypatch,
+):
+    from fastapi import HTTPException
+
+    from backend.app.api.routes import runs
+    from backend.app.pipeline.safety_adapter import ScreeningRejected
+
+    project = client.post(
+        "/api/v1/projects",
+        json={"name": f"P0-1 Spec Safety {uuid4()}"},
+    )
+    assert project.status_code == 201, project.text
+    project_id = project.json()["id"]
+
+    version = client.post(
+        f"/api/v1/projects/{project_id}/versions",
+        json={"spec": load_valid_spec()},
+    )
+    assert version.status_code == 201, version.text
+
+    def reject(spec):
+        raise ScreeningRejected(
+            HTTPException(
+                422,
+                detail={
+                    "code": "blocked.fraud_scams",
+                    "message": "Request blocked.",
+                },
+            ),
+            {"calls": 1, "cost_usd": 0.01},
+            error_code="spec_rejected",
+            category="fraud_scams",
+        )
+
+    monkeypatch.setattr(runs, "ensure_manual_spec_safe", reject)
+
+    response = client.post(
+        "/api/v1/runs",
+        json={
+            "project_id": project_id,
+            "spec_version_id": version.json()["id"],
+            "target_platform": "claude_code",
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": {
+            "code": "blocked.fraud_scams",
+            "message": "Request blocked.",
+        },
+        "error_code": "spec_rejected",
+        "category": "fraud_scams",
+    }

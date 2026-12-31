@@ -9,7 +9,10 @@ from typing import Any
 from fastapi import HTTPException
 
 from backend.app.pipeline.core_adapter import get_pipeline
-from backend.app.pipeline.safety_adapter import ScreeningRejected
+from backend.app.pipeline.safety_adapter import (
+    ScreeningRejected,
+    harm_category,
+)
 from backend.app.services.usage_limits import resolve_skill_budget
 
 
@@ -41,29 +44,38 @@ async def screen_manual_spec(
         return tuple(decision.conditions)
 
     except analysis.SpecRejected as exc:
-        raise HTTPException(
-            422,
-            detail={
-                "code": exc.code,
-                "message": exc.user_message,
-                "issues": [
-                    {
-                        "path": issue.path,
-                        "code": issue.code,
-                        "message": issue.message,
-                    }
-                    for issue in exc.issues
-                ],
-            },
+        raise ScreeningRejected(
+            HTTPException(
+                422,
+                detail={
+                    "code": exc.code,
+                    "message": exc.user_message,
+                    "issues": [
+                        {
+                            "path": issue.path,
+                            "code": issue.code,
+                            "message": issue.message,
+                        }
+                        for issue in exc.issues
+                    ],
+                },
+            ),
+            {},
+            error_code="spec_rejected",
         ) from exc
 
     except analysis.RequestBlocked as exc:
-        raise HTTPException(
-            422,
-            detail={
-                "code": f"blocked.{exc.category}",
-                "message": exc.user_message,
-            },
+        raise ScreeningRejected(
+            HTTPException(
+                422,
+                detail={
+                    "code": f"blocked.{exc.category}",
+                    "message": exc.user_message,
+                },
+            ),
+            {},
+            error_code="spec_rejected",
+            category=harm_category(exc.category),
         ) from exc
 
     except llm.DeadlineExceeded as exc:

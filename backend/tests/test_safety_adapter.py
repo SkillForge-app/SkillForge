@@ -304,3 +304,82 @@ def test_screening_cannot_enqueue_after_budget_exhaustion(
 
     assert exc.value.status_code == 429
     assert exc.value.usage["cost_usd"] == 0.02
+
+
+# P0-1 (B-02): a safety block is machine-readable.
+
+
+@pytest.mark.parametrize(
+    "error_code, expected",
+    [
+        ("blocked.fraud_scams", "fraud_scams"),
+        ("blocked.cyber_attack", "cyber_attack"),
+        ("blocked.other", "other"),
+        ("blocked.a_category_added_later", "other"),
+        ("invalid_request", None),
+        ("budget_exceeded", None),
+        (None, None),
+    ],
+)
+def test_blocked_category(error_code, expected):
+    assert safety_adapter.blocked_category(error_code) == expected
+
+
+def test_harm_categories_match_the_ai_contract():
+    analysis = pytest.importorskip("core.analysis")
+
+    assert set(safety_adapter.HARM_CATEGORIES) == set(
+        analysis.HARM_CATEGORIES
+    )
+
+
+def test_blocked_request_carries_code_and_category(safety_modules):
+    class CategorisedBlock(Exception):
+        user_message = "This request cannot be processed."
+
+        def __init__(self, decision):
+            self.category = decision.category
+
+    async def screen(text, answers):
+        return SimpleNamespace(
+            verdict="block",
+            category="privacy_surveillance",
+            conditions=[],
+        )
+
+    safety_modules.RequestBlocked = CategorisedBlock
+    safety_modules.screen_request = screen
+
+    with pytest.raises(safety_adapter.ScreeningRejected) as exc:
+        safety_adapter.screen_before_job("Rejected test request")
+
+    assert exc.value.status_code == 422
+    assert exc.value.detail == "This request cannot be processed."
+    assert exc.value.error_code == "request_blocked"
+    assert exc.value.category == "privacy_surveillance"
+
+
+def test_wrapping_a_rejection_keeps_its_code_and_category():
+    inner = safety_adapter.ScreeningRejected(
+        HTTPException(422, "Blocked."),
+        {},
+        error_code="request_blocked",
+        category="weapons",
+    )
+
+    outer = safety_adapter.ScreeningRejected(inner, {"calls": 1})
+
+    assert outer.error_code == "request_blocked"
+    assert outer.category == "weapons"
+    assert outer.usage == {"calls": 1}
+    assert outer.detail == "Blocked."
+
+
+def test_non_safety_rejections_have_no_code():
+    rejected = safety_adapter.ScreeningRejected(
+        HTTPException(429, "Skill budget exceeded."),
+        {},
+    )
+
+    assert rejected.error_code is None
+    assert rejected.category is None
