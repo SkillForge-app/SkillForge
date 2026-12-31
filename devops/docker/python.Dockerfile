@@ -180,6 +180,10 @@ print(",".join(sorted(set(nets))))
 EOF
 USER app
 EXPOSE 8000
+# The OpenRouter key, as for the worker: the entrypoint exports /run/secrets/openrouter_api_key when compose gives
+# the api that secret (real mode). In real mode the api calls models itself, synchronously: the request analysis
+# and safety screening on POST /design-runs, the spec screening on POST /runs. Empty in fake mode: no key exported.
+ENTRYPOINT ["/app/devops/worker-entrypoint.sh"]
 # --proxy-headers: the scheme and client address come from X-Forwarded-* (Codespaces terminates
 # TLS), but only from the subnets above, never `*`. --no-server-header: no "server: uvicorn".
 # Shell form only to fill in the subnets; `exec` replaces the shell, so uvicorn gets the signals.
