@@ -31,7 +31,8 @@ const text = {
   eyebrow: "معاينة ملفات المهارة",
   title: "ملفات الحزمة الجاهزة",
   leadEmpty: "راجع محتويات الحزمة قبل التنزيل.",
-  lead: (count: number, platform: string) => `${count} ملفات · ${platform}`,
+  lead: (count: number, platform: string) =>
+    `${count === 1 ? "ملف واحد" : `${count} ملفات`} · ${platform}`,
   platform: "المنصة",
   loading: "جارٍ تحميل ملفات الحزمة…",
   files: "ملفات الحزمة",

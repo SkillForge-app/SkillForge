@@ -59,7 +59,10 @@ export type ErrorContext =
   | "validate_spec"
   | "save_spec"
   | "load_preview"
-  | "load_install";
+  | "load_install"
+  | "load_library"
+  | "load_skill"
+  | "load_my_skills";
 
 type GeneralKind = Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">;
 
@@ -264,6 +267,9 @@ const ar: Catalogue = {
     save_spec: () => "ماقدرناش نحفظ نسخة المواصفات.",
     load_preview: () => "ماقدرناش نحمّل ملفات الحزمة.",
     load_install: () => "ماقدرناش نحمّل تعليمات التثبيت.",
+    load_library: () => "ماقدرناش نحمّل مكتبة المهارات.",
+    load_skill: () => "ماقدرناش نحمّل تفاصيل المهارة.",
+    load_my_skills: () => "ماقدرناش نحمّل مهاراتك.",
   },
   kindByContext: {
     load_preview: {
@@ -274,6 +280,7 @@ const ar: Catalogue = {
       not_found: "مش لاقيين الحزمة دي. ممكن تكون اتمسحت أو مش متاحة لحسابك.",
       conflict: "الحزمة لسه بتتجهّز أو ما اكتملتش، فالتعليمات مش متاحة دلوقتي.",
     },
+    load_skill: { not_found: "المهارة دي مش موجودة أو مش متاحة لحسابك." },
   },
   kind: {
     invalid: "في بيانات في الطلب مش مظبوطة. راجعها وحاول تاني.",
