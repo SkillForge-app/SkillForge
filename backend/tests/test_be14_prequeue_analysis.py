@@ -195,3 +195,59 @@ def test_provider_exception_fails_closed(pipeline):
     assert error.value.status_code == 503
     assert "PRIVATE_PROVIDER_ERROR" not in str(error.value.detail)
     pipeline.design.assert_not_called()
+
+
+# P0-1 (B-02): a blocked analysis says so in a machine-readable way.
+
+
+@pytest.mark.parametrize(
+    "error_code, category",
+    [
+        ("blocked.fraud_scams", "fraud_scams"),
+        ("blocked.self_harm", "self_harm"),
+        ("blocked.unknown_new_category", "other"),
+        (None, None),
+    ],
+)
+def test_blocked_analysis_is_machine_readable(
+    pipeline, error_code, category
+):
+    pipeline.analyze.return_value = StepOutcome(
+        step="analyze",
+        status="blocked",
+        error_code=error_code,
+        user_message="We can't create this skill.",
+    )
+
+    with pytest.raises(adapter.ScreeningRejected) as error:
+        execute(pipeline)
+
+    assert error.value.status_code == 422
+    assert error.value.detail == "We can't create this skill."
+    assert error.value.error_code == "request_blocked"
+    assert error.value.category == category
+    assert error.value.usage["cost_usd"] == pytest.approx(0.02)
+
+
+@pytest.mark.parametrize(
+    "status, error_code",
+    [
+        ("failed", "invalid_request"),
+        ("failed", "budget_exceeded"),
+        ("retry_later", "provider_unavailable"),
+    ],
+)
+def test_other_rejections_are_not_safety_blocks(
+    pipeline, status, error_code
+):
+    pipeline.analyze.return_value = StepOutcome(
+        step="analyze",
+        status=status,
+        error_code=error_code,
+    )
+
+    with pytest.raises(adapter.ScreeningRejected) as error:
+        execute(pipeline)
+
+    assert error.value.error_code is None
+    assert error.value.category is None

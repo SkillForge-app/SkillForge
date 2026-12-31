@@ -98,3 +98,35 @@ def test_required_api_paths():
     }
 
     assert required_paths.issubset(paths)
+
+def test_safety_rejections_are_machine_readable_in_the_contract():
+    """P0-1: 422 on these endpoints documents error_code and category."""
+    schema = app.openapi()
+    components = schema["components"]["schemas"]
+
+    for path in (
+        "/api/v1/design-runs",
+        "/api/v1/design-runs/{run_id}/answers",
+        "/api/v1/runs",
+    ):
+        documented = schema["paths"][path]["post"]["responses"]["422"]
+        body = documented["content"]["application/json"]["schema"]
+        names = [
+            item["$ref"].rsplit("/", 1)[1]
+            for item in body.get("anyOf", [body])
+            if "$ref" in item
+        ]
+        safety = [
+            name for name in names
+            if "error_code" in components[name]["properties"]
+        ]
+
+        assert safety, path
+
+        properties = components[safety[0]]["properties"]
+        codes = properties["error_code"]["anyOf"][0]["enum"]
+        categories = properties["category"]["anyOf"][0]["enum"]
+
+        assert set(codes) == {"request_blocked", "spec_rejected"}
+        assert "fraud_scams" in categories
+        assert "other" in categories

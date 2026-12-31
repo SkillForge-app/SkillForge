@@ -7,14 +7,38 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from backend.app.schemas.safety import (
+    HARM_CATEGORIES,
+    HarmCategory,
+    SafetyErrorCode,
+)
+
+__all__ = [
+    "HARM_CATEGORIES",
+    "ScreeningRejected",
+    "blocked_category",
+    "budgeted_screen",
+    "harm_category",
+    "screen_before_job",
+    "screen_request",
+]
+
 
 class ScreeningRejected(HTTPException):
-    """A rejected screening with its reported usage."""
+    """A rejected screening with its reported usage.
+
+    P0-1: `error_code` and `category` say whether the rejection is a safety
+    block (request_blocked or spec_rejected) and which harm it is. They are
+    None for budget and provider errors. Wrapping a rejection keeps them.
+    """
 
     def __init__(
         self,
         error: HTTPException,
         usage: dict[str, Any],
+        *,
+        error_code: SafetyErrorCode | None = None,
+        category: HarmCategory | None = None,
     ) -> None:
         super().__init__(
             status_code=error.status_code,
@@ -22,7 +46,38 @@ class ScreeningRejected(HTTPException):
             headers=error.headers,
         )
         self.usage = usage
+        self.error_code: SafetyErrorCode | None = (
+            error_code
+            if error_code is not None
+            else getattr(error, "error_code", None)
+        )
+        self.category: HarmCategory | None = (
+            category
+            if category is not None
+            else getattr(error, "category", None)
+        )
 
+
+def harm_category(value: object) -> HarmCategory | None:
+    """A known harm category, "other" for an unknown one, None for none."""
+
+    if value is None:
+        return None
+
+    for known in HARM_CATEGORIES:
+        if value == known:
+            return known
+
+    return "other"
+
+
+def blocked_category(error_code: str | None) -> HarmCategory | None:
+    """The category in an AI error code such as "blocked.fraud_scams"."""
+
+    if error_code is None or not error_code.startswith("blocked."):
+        return None
+
+    return harm_category(error_code.removeprefix("blocked."))
 
 
 async def screen_request(
@@ -56,9 +111,14 @@ async def screen_request(
         return tuple(decision.conditions)
 
     except analysis.RequestBlocked as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=exc.user_message,
+        raise ScreeningRejected(
+            HTTPException(
+                status_code=422,
+                detail=exc.user_message,
+            ),
+            {},
+            error_code="request_blocked",
+            category=harm_category(getattr(exc, "category", None)),
         ) from exc
 
     except llm.BudgetExceeded as exc:

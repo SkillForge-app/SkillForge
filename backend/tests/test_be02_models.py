@@ -37,3 +37,23 @@ def test_rating_constraints():
     }.issubset({
         c.name for c in Rating.__table__.constraints
     })
+
+
+def test_safety_block_log_stores_no_request_text():
+    """P0-1: only ids, stage, error_code, category, usage and created_at."""
+    table = Base.metadata.tables["safety_block_log"]
+
+    assert set(table.columns.keys()) == {
+        "id",
+        "user_id",
+        "project_id",
+        "design_run_id",
+        "stage",
+        "error_code",
+        "category",
+        "calls",
+        "input_tokens",
+        "output_tokens",
+        "cost_usd",
+        "created_at",
+    }

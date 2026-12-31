@@ -712,9 +712,50 @@
       },
       "ErrorResponse": {
         "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cyber_attack",
+                  "fraud_scams",
+                  "weapons",
+                  "violence_harassment",
+                  "self_harm",
+                  "child_safety",
+                  "hate_extremism",
+                  "privacy_surveillance",
+                  "illegal_drugs",
+                  "disinformation",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The harm category of a blocked request or spec; null when there is none.",
+            "title": "Category"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "request_blocked",
+                  "spec_rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the 422 is a safety rejection: request_blocked or spec_rejected.",
+            "title": "Error Code"
           }
         },
         "required": [
@@ -2014,8 +2055,49 @@
       },
       "SafetyErrorResponse": {
         "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cyber_attack",
+                  "fraud_scams",
+                  "weapons",
+                  "violence_harassment",
+                  "self_harm",
+                  "child_safety",
+                  "hate_extremism",
+                  "privacy_surveillance",
+                  "illegal_drugs",
+                  "disinformation",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The harm category of a blocked request or spec; null when there is none.",
+            "title": "Category"
+          },
           "detail": {
             "$ref": "#/components/schemas/SafetyErrorDetail"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "request_blocked",
+                  "spec_rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the 422 is a safety rejection: request_blocked or spec_rejected.",
+            "title": "Error Code"
           }
         },
         "required": [

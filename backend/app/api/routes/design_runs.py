@@ -61,6 +61,7 @@ from backend.app.schemas.design_runs import (
     IssueRecord,
 )
 from backend.app.services.progress_events import stream_progress
+from backend.app.services.safety_blocks import record_safety_block
 from backend.app.services.design_runs import (
     session_scope,
     claim_for_answers,
@@ -188,11 +189,26 @@ def create_design_run(
     enforce_user_quota(user.id)
     pipeline = pipeline_dependency()
 
-    outcome = prequeue_analysis(
-        pipeline,
-        request_text=payload.request,
-        targets=payload.targets,
-    )
+    try:
+        outcome = prequeue_analysis(
+            pipeline,
+            request_text=payload.request,
+            targets=payload.targets,
+        )
+    except ScreeningRejected as exc:
+        # P0-1 (B-01): no run exists yet, so a block's usage and the fact
+        # that this user was blocked are kept in the audit row.
+        if exc.error_code == "request_blocked":
+            record_safety_block(
+                db,
+                exc,
+                user_id=user.id,
+                project_id=payload.project_id,
+                design_run_id=None,
+                stage="analyze",
+            )
+            db.commit()
+        raise
 
     analyzed = outcome.value
 
@@ -404,6 +420,17 @@ def answer_design_run(
             )
 
         run.usage = previous_usage
+
+        if exc.error_code == "request_blocked":
+            record_safety_block(
+                db,
+                exc,
+                user_id=user.id,
+                project_id=run.project_id,
+                design_run_id=run.id,
+                stage="clarify",
+            )
+
         db.commit()
         raise
 

@@ -752,3 +752,149 @@ def be14_pipeline_safety_context(monkeypatch):
     monkeypatch.setattr(
         ScriptedPipeline, "clarify", clarify
     )
+
+
+# P0-1 (B-01, B-02): blocked requests are machine-readable and recorded.
+
+
+def _blocked(step, category, usage):
+    return StepOutcome(
+        step=step,
+        status="blocked",
+        user_message="We can't create this skill.",
+        error_code=f"blocked.{category}",
+        usage=usage,
+    )
+
+
+def _block_rows(session, project_id):
+    from backend.app.db.models import SafetyBlockLog
+
+    session.expire_all()
+    return session.query(SafetyBlockLog).filter_by(
+        project_id=UUID(project_id)
+    ).all()
+
+
+def test_a_blocked_create_is_machine_readable_and_audited(
+    make_client, session
+):
+    from backend.app.db.models import Project
+
+    pipeline = ScriptedPipeline(
+        analyze=_blocked(
+            "analyze",
+            "fraud_scams",
+            {
+                "calls": 1,
+                "input_tokens": 120,
+                "output_tokens": 30,
+                "cost_usd": 0.004,
+            },
+        )
+    )
+    client = make_client(pipeline)
+    project_id = create_project(client)
+
+    response = start_run(client, project_id)
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "We can't create this skill.",
+        "error_code": "request_blocked",
+        "category": "fraud_scams",
+    }
+
+    rows = _block_rows(session, project_id)
+    assert len(rows) == 1
+
+    row = rows[0]
+    project = session.get(Project, UUID(project_id))
+    assert project is not None
+    assert row.user_id == project.owner_id
+    assert row.design_run_id is None
+    assert row.stage == "analyze"
+    assert row.error_code == "request_blocked"
+    assert row.category == "fraud_scams"
+    assert (row.calls, row.input_tokens, row.output_tokens) == (1, 120, 30)
+    assert row.cost_usd == pytest.approx(0.004)
+    assert row.created_at is not None
+
+    assert session.query(DesignRun).filter_by(
+        project_id=UUID(project_id)
+    ).count() == 0
+
+
+def test_blocked_answers_are_machine_readable_and_audited(
+    make_client, session
+):
+    pipeline = ScriptedPipeline(
+        analyze=StepOutcome(
+            step="analyze",
+            status="needs_input",
+            value=analyzed(questions=True),
+            usage={"calls": 1, "cost_usd": 0.01},
+        ),
+        clarify=_blocked(
+            "clarify",
+            "weapons",
+            {
+                "calls": 1,
+                "input_tokens": 50,
+                "output_tokens": 10,
+                "cost_usd": 0.003,
+            },
+        ),
+    )
+    client = make_client(pipeline)
+    project_id = create_project(client)
+
+    started = start_run(client, project_id)
+    assert started.status_code == 202, started.text
+    run_id = started.json()["id"]
+
+    response = client.post(
+        f"/api/v1/design-runs/{run_id}/answers",
+        json={"answers": [{"question_id": "q1", "text": "Python"}]},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "We can't create this skill.",
+        "error_code": "request_blocked",
+        "category": "weapons",
+    }
+
+    rows = _block_rows(session, project_id)
+    assert len(rows) == 1
+    assert rows[0].stage == "clarify"
+    assert rows[0].design_run_id == UUID(run_id)
+    assert rows[0].category == "weapons"
+    assert rows[0].cost_usd == pytest.approx(0.003)
+
+    run = session.get(DesignRun, UUID(run_id))
+    assert run is not None
+    assert run.status == "needs_input"
+    assert run.usage["calls"] == 2
+    assert run.usage["cost_usd"] == pytest.approx(0.013)
+
+
+def test_an_invalid_request_is_not_a_safety_block(make_client, session):
+    pipeline = ScriptedPipeline(
+        analyze=StepOutcome(
+            step="analyze",
+            status="failed",
+            error_code="invalid_request",
+            user_message="Please describe the skill you want.",
+        )
+    )
+    client = make_client(pipeline)
+    project_id = create_project(client)
+
+    response = start_run(client, project_id)
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "Please describe the skill you want.",
+    }
+    assert _block_rows(session, project_id) == []
