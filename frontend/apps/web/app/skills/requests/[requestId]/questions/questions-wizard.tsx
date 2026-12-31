@@ -4,8 +4,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowRight, ChevronLeft, CircleHelp, LoaderCircle, Sparkles } from "lucide-react";
+import AutoDir from "@/components/auto-dir";
+import SafetyBlockPanel, { useFocusWhenShown } from "@/components/safety-block-panel";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
 import { designRunsApi, type DesignRun } from "@/lib/api/design-runs";
+import {
+  classifyApiError,
+  classifyThrown,
+  describeApiError,
+  errorLine,
+  isBlock,
+  type ErrorText,
+} from "@/lib/api/errors";
 
 const api = designRunsApi(createApiClient());
 type Question = DesignRun["questions"][number];
@@ -28,6 +38,9 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [blocked, setBlocked] = useState<ErrorText | null>(null);
+  const [failureCount, setFailureCount] = useState(0);
+  const failureRef = useFocusWhenShown<HTMLDivElement>(error || blocked ? failureCount : 0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -40,7 +53,8 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
             router.replace("/auth/sign-in");
             return;
           }
-          throw new Error("ماقدرناش نحمّل أسئلة الطلب.");
+          setError(errorLine(classifyApiError(result.response, result.error), "load_questions"));
+          return;
         }
 
         if (result.data.status !== "needs_input" || result.data.questions.length === 0) {
@@ -50,7 +64,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
         setQuestions(result.data.questions);
       } catch (loadError) {
         if (loadError instanceof DOMException && loadError.name === "AbortError") return;
-        setError(loadError instanceof Error ? loadError.message : "ماقدرناش نحمّل أسئلة الطلب.");
+        setError(errorLine(classifyThrown(loadError), "load_questions"));
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -63,6 +77,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
     if (submitting || questions.length === 0) return;
     setSubmitting(true);
     setError("");
+    setBlocked(null);
     try {
       const result = await api.answer(requestId, {
         answers: questions.map((question) => ({
@@ -76,11 +91,16 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
           router.replace("/auth/sign-in");
           return;
         }
-        throw new Error("ماقدرناش نبعت الإجابات. راجعها وحاول تاني.");
+        const info = classifyApiError(result.response, result.error, "answers");
+        if (isBlock(info)) setBlocked(describeApiError(info, "answers"));
+        else setError(errorLine(info, "answers"));
+        setFailureCount((count) => count + 1);
+        return;
       }
       router.replace(`/skills/jobs/${encodeURIComponent(requestId)}`);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "ماقدرناش نبعت الإجابات.");
+      setError(errorLine(classifyThrown(submitError, "answers"), "answers"));
+      setFailureCount((count) => count + 1);
     } finally {
       setSubmitting(false);
     }
@@ -124,8 +144,8 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                 <article className="question-card" key={question.id}>
                   <span className="question-card-number">{index + 1}</span>
                   <div className="question-card-copy">
-                    <h2>{question.text}</h2>
-                    <p>{aboutLabels[question.about]}</p>
+                    <AutoDir as="h2">{question.text}</AutoDir>
+                    <AutoDir as="p">{aboutLabels[question.about] ?? question.about}</AutoDir>
                   </div>
                   <label className="sr-only" htmlFor={`answer-${question.id}`}>
                     إجابتك
@@ -147,11 +167,13 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                 </article>
               ))}
             </div>
-            {error && (
-              <p className="question-validation" role="alert">
+            {blocked ? (
+              <SafetyBlockPanel text={blocked} panelRef={failureRef} />
+            ) : error ? (
+              <div className="question-validation" role="alert" tabIndex={-1} ref={failureRef}>
                 {error}
-              </p>
-            )}
+              </div>
+            ) : null}
             <div className="questions-actions">
               <Link
                 className="questions-back"
@@ -164,6 +186,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                 type="button"
                 onClick={submitAnswers}
                 disabled={submitting}
+                aria-busy={submitting}
               >
                 <span>{submitting ? "بنبعت الإجابات…" : "إرسال الإجابات"}</span>
                 {submitting ? (

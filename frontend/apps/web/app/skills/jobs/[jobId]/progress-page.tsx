@@ -11,14 +11,16 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
+import SafetyBlockPanel from "@/components/safety-block-panel";
 import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
 import { designRunsApi, type DesignRun } from "@/lib/api/design-runs";
+import { describeStoppedRun } from "@/lib/api/errors";
 import { consumeEventStream } from "@/lib/api/event-stream";
 
 type RunStatus =
   "queued" | "running" | "needs_input" | "completed" | "blocked" | "retry_later" | "failed";
 type ProgressRun = Omit<
-  Pick<DesignRun, "id" | "status" | "progress" | "questions" | "user_message">,
+  Pick<DesignRun, "id" | "status" | "progress" | "questions" | "user_message" | "error_code">,
   "status"
 > & { status: RunStatus };
 type ProgressEvent = DesignRun["progress"][number];
@@ -218,6 +220,10 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
   const isActive = !status || streamingStatuses.has(status);
   const isSuccess = status === "completed";
   const isFailure = status === "failed" || status === "blocked" || status === "retry_later";
+  const stopped =
+    status === "failed" || status === "blocked" || status === "retry_later"
+      ? describeStoppedRun(status, run?.error_code)
+      : null;
 
   return (
     <main className="job-progress-page" dir="rtl">
@@ -345,14 +351,23 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
             <ArrowRight size={16} />
           </Link>
         ) : null}
-        {isFailure ? (
+        {stopped?.block ? (
+          <SafetyBlockPanel
+            text={stopped}
+            actions={
+              <Link className="job-secondary-action" href="/skills/new">
+                بدء طلب جديد
+              </Link>
+            }
+          />
+        ) : stopped ? (
           <section className="job-failure-card" aria-live="polite">
             <span className="job-failure-icon">
               <CircleAlert size={21} />
             </span>
             <div>
-              <h2>توقفت المهمة</h2>
-              <p>{run?.user_message || "ارجع لصفحة الطلب لمراجعته أو ابدأ طلبًا جديدًا."}</p>
+              <h2>{stopped.title}</h2>
+              <p>{stopped.message}</p>
               <div className="job-progress-actions">
                 <Link className="job-secondary-action" href="/skills/new">
                   بدء طلب جديد

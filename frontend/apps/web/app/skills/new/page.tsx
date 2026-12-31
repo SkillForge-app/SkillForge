@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import {
   ArrowRight,
@@ -10,12 +10,23 @@ import {
   Boxes,
   Check,
   Code2,
+  LoaderCircle,
   Sparkles,
   UserRound,
   Workflow,
 } from "lucide-react";
+import SafetyBlockPanel, { useFocusWhenShown } from "@/components/safety-block-panel";
 import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
 import { designRunsApi } from "@/lib/api/design-runs";
+import {
+  classifyApiError,
+  classifyThrown,
+  describeApiError,
+  errorLine,
+  isBlock,
+  type ErrorContext,
+  type ErrorText,
+} from "@/lib/api/errors";
 import { projectsApi } from "@/lib/api/projects";
 
 const client = createApiClient();
@@ -32,6 +43,18 @@ const skillKinds: { id: SkillKind; title: string; detail: string; icon: typeof U
   { id: "workflow", title: "سير عمل", detail: "مجموعة خطوات مترابطة", icon: Workflow },
 ];
 
+type SubmitFailure = { block: true; text: ErrorText } | { block: false; message: string };
+
+// true once React has hydrated this page; false in the server HTML.
+const subscribeNever = () => () => {};
+function useHydrated() {
+  return useSyncExternalStore(
+    subscribeNever,
+    () => true,
+    () => false,
+  );
+}
+
 const platforms: { id: Platform; title: string; detail: string }[] = [
   { id: "claude_code", title: "Claude Code", detail: "تتثبت كمهارة داخل Claude Code" },
   { id: "codex", title: "Codex", detail: "تتثبت كمهارة داخل Codex" },
@@ -43,9 +66,19 @@ export default function NewSkillPage() {
   const [kind, setKind] = useState<SkillKind | null>(null);
   const [selectedPlatforms, setSelectedPlatforms] = useState<Platform[]>([]);
   const [attempted, setAttempted] = useState(false);
-  const [ready, setReady] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState("");
+  const [failure, setFailure] = useState<SubmitFailure | null>(null);
+  const [failureCount, setFailureCount] = useState(0);
+  const failureRef = useFocusWhenShown<HTMLDivElement>(failure ? failureCount : 0);
+  const hydrated = useHydrated();
+
+  function showFailure(next: SubmitFailure) {
+    setFailure(next);
+    setFailureCount((count) => count + 1);
+  }
+  function clearFailure() {
+    setFailure(null);
+  }
 
   useEffect(() => {
     if (!getAccessToken()) {
@@ -62,8 +95,7 @@ export default function NewSkillPage() {
   const isValid = hasDescription && kind !== null && hasPlatform;
 
   function togglePlatform(platform: Platform) {
-    setReady(false);
-    setSubmitError("");
+    clearFailure();
     setSelectedPlatforms((current) =>
       current.includes(platform)
         ? current.filter((item) => item !== platform)
@@ -74,8 +106,7 @@ export default function NewSkillPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setAttempted(true);
-    setReady(false);
-    setSubmitError("");
+    clearFailure();
 
     if (!getAccessToken()) {
       clearAccessToken();
@@ -90,6 +121,8 @@ export default function NewSkillPage() {
     const request = `نوع المهارة: ${selectedKind}\n\n${cleanDescription}`;
     const projectName =
       `${selectedKind} — ${cleanDescription.replace(/\s+/g, " ").slice(0, 170)}`.slice(0, 255);
+    let stage: ErrorContext = "create_project";
+    let projectId: string | null = null;
 
     try {
       const projectResult = await projectApi.create({
@@ -102,15 +135,15 @@ export default function NewSkillPage() {
         return;
       }
       if (projectResult.error || !projectResult.response.ok || !projectResult.data?.id) {
-        throw new Error(
-          projectResult.response.status === 401
-            ? "انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى."
-            : "ماقدرناش ننشئ المشروع. راجع اتصالك وحاول تاني.",
-        );
+        const info = classifyApiError(projectResult.response, projectResult.error, stage);
+        showFailure({ block: false, message: errorLine(info, stage) });
+        return;
       }
+      projectId = projectResult.data.id;
 
+      stage = "create_request";
       const designRunResult = await designRunApi.create({
-        project_id: projectResult.data.id,
+        project_id: projectId,
         request,
         targets: selectedPlatforms.map((platform) =>
           platform === "claude_code" ? "claude" : platform,
@@ -122,11 +155,19 @@ export default function NewSkillPage() {
         return;
       }
       if (designRunResult.error || !designRunResult.response.ok || !designRunResult.data?.id) {
-        throw new Error(
-          designRunResult.response.status === 401
-            ? "انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى."
-            : "المشروع اتعمل، لكن ماقدرناش نبدأ إنشاء المهارة. حاول تاني.",
+        const info = classifyApiError(designRunResult.response, designRunResult.error, stage);
+        // The project was made only for this request. When the request is refused (blocked or
+        // invalid), nothing else will use it, so remove it rather than leave an orphan in My
+        // Skills. On a 5xx the run may still exist server-side, so the project stays.
+        if (isBlock(info) || info.kind === "invalid") {
+          await removeProject(projectId);
+        }
+        showFailure(
+          isBlock(info)
+            ? { block: true, text: describeApiError(info, stage) }
+            : { block: false, message: errorLine(info, stage) },
         );
+        return;
       }
 
       try {
@@ -135,17 +176,24 @@ export default function NewSkillPage() {
           JSON.stringify(selectedPlatforms),
         );
       } catch {
-        setSubmitError(
-          "الطلب بدأ، لكن المتصفح مش قادر يحفظ المنصات المختارة. افتح التقدم للمتابعة.",
-        );
+        showFailure({
+          block: false,
+          message: "الطلب بدأ، لكن المتصفح مش قادر يحفظ المنصات المختارة. افتح التقدم للمتابعة.",
+        });
       }
       router.push(`/skills/jobs/${encodeURIComponent(designRunResult.data.id)}`);
     } catch (error) {
-      setSubmitError(
-        error instanceof Error ? error.message : "حصلت مشكلة وإحنا بنبدأ الطلب. حاول تاني.",
-      );
+      showFailure({ block: false, message: errorLine(classifyThrown(error, stage), stage) });
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function removeProject(projectId: string) {
+    try {
+      await projectApi.delete(projectId);
+    } catch {
+      // Best effort: the block message matters more than the cleanup.
     }
   }
 
@@ -180,7 +228,17 @@ export default function NewSkillPage() {
           <p>ابدأ بوصف النتيجة اللي عايز الوكيل يساعدك توصل لها.</p>
         </div>
 
-        <form className="skill-create-form" onSubmit={handleSubmit} noValidate>
+        {/* method/action: if a click ever lands before React attaches onSubmit, the browser posts
+            back to this page instead of a GET that reloads it with "?" (issue 1). The fields have
+            no name, so nothing is sent; the submit button stays disabled until hydration. */}
+        <form
+          className="skill-create-form"
+          method="post"
+          action="/skills/new"
+          onSubmit={handleSubmit}
+          noValidate
+          aria-busy={submitting}
+        >
           <section className="skill-create-section">
             <label className="skill-create-label" htmlFor="skill-description">
               احكي لنا عن الدور أو المهمة
@@ -192,27 +250,33 @@ export default function NewSkillPage() {
               value={description}
               onChange={(event) => {
                 setDescription(event.target.value);
-                setReady(false);
-                setSubmitError("");
+                clearFailure();
               }}
               maxLength={3900}
               placeholder="مثال: عايز مساعد يراجع كود React، يكتشف المشاكل، ويشرحلي اقتراحات الإصلاح خطوة بخطوة."
               rows={5}
               aria-invalid={attempted && !hasDescription}
-              aria-describedby="skill-description-hint"
+              aria-describedby={
+                attempted && !hasDescription
+                  ? "skill-description-hint skill-description-error"
+                  : "skill-description-hint"
+              }
             />
             <div className="skill-create-field-footer">
               <span id="skill-description-hint">اكتب بطريقتك، ومش لازم تستخدم مصطلحات تقنية.</span>
-              <span aria-live="polite">{description.length} حرف</span>
+              <span>{description.length} حرف</span>
             </div>
             {attempted && !hasDescription && (
-              <p className="skill-create-field-error" role="alert">
+              <p className="skill-create-field-error" id="skill-description-error" role="alert">
                 اكتب وصفًا بسيطًا للمهارة عشان نكمل.
               </p>
             )}
           </section>
 
-          <fieldset className="skill-create-section skill-create-fieldset">
+          <fieldset
+            className="skill-create-section skill-create-fieldset"
+            aria-describedby={attempted && !kind ? "skill-kind-error" : undefined}
+          >
             <legend className="skill-create-label">نوع المهارة</legend>
             <div className="skill-kind-grid">
               {skillKinds.map(({ id, title, detail, icon: Icon }) => (
@@ -223,8 +287,7 @@ export default function NewSkillPage() {
                   aria-pressed={kind === id}
                   onClick={() => {
                     setKind(id);
-                    setReady(false);
-                    setSubmitError("");
+                    clearFailure();
                   }}
                 >
                   <span className="skill-choice-icon">
@@ -241,15 +304,24 @@ export default function NewSkillPage() {
               ))}
             </div>
             {attempted && !kind && (
-              <p className="skill-create-field-error" role="alert">
+              <p className="skill-create-field-error" id="skill-kind-error" role="alert">
                 اختار النوع الأقرب لفكرتك.
               </p>
             )}
           </fieldset>
 
-          <fieldset className="skill-create-section skill-create-fieldset">
+          <fieldset
+            className="skill-create-section skill-create-fieldset"
+            aria-describedby={
+              attempted && !hasPlatform
+                ? "skill-platform-hint skill-platform-error"
+                : "skill-platform-hint"
+            }
+          >
             <legend className="skill-create-label">هتستخدم المهارة فين؟</legend>
-            <p className="skill-create-section-hint">تقدر تختار منصة واحدة أو الاتنين.</p>
+            <p className="skill-create-section-hint" id="skill-platform-hint">
+              تقدر تختار منصة واحدة أو الاتنين.
+            </p>
             <div className="platform-choice-grid">
               {platforms.map(({ id, title, detail }) => {
                 const selected = selectedPlatforms.includes(id);
@@ -276,7 +348,7 @@ export default function NewSkillPage() {
               })}
             </div>
             {attempted && !hasPlatform && (
-              <p className="skill-create-field-error" role="alert">
+              <p className="skill-create-field-error" id="skill-platform-error" role="alert">
                 اختار منصة واحدة على الأقل.
               </p>
             )}
@@ -287,21 +359,37 @@ export default function NewSkillPage() {
               <BookOpenCheck size={16} />
               هتراجع المهارة قبل ما تستخدمها.
             </p>
-            <button className="skill-create-submit" type="submit" disabled={submitting}>
-              <span>متابعة</span>
-              <ArrowRight size={17} />
+            <button
+              className="skill-create-submit"
+              type="submit"
+              disabled={!hydrated || submitting}
+              aria-busy={submitting}
+            >
+              <span>{submitting ? "بنراجع طلبك…" : "متابعة"}</span>
+              {submitting ? (
+                <LoaderCircle size={17} className="job-progress-spinner" aria-hidden="true" />
+              ) : (
+                <ArrowRight size={17} aria-hidden="true" />
+              )}
             </button>
           </div>
-          {submitError && (
-            <p className="skill-create-field-error" role="alert">
-              {submitError}
+          {submitting && (
+            <p className="sr-only" role="status">
+              بنراجع طلبك…
             </p>
           )}
-          {ready && (
-            <p className="skill-create-api-note" role="status">
-              البيانات مكتملة. هيتوصل الإرسال بالخدمة لما يجهز مسار إنشاء المهارة.
-            </p>
-          )}
+          {failure?.block ? (
+            <SafetyBlockPanel text={failure.text} panelRef={failureRef} />
+          ) : failure ? (
+            <div
+              className="skill-create-field-error skill-create-submit-error"
+              role="alert"
+              tabIndex={-1}
+              ref={failureRef}
+            >
+              {failure.message}
+            </div>
+          ) : null}
         </form>
       </div>
     </main>

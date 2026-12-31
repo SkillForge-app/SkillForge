@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { GitBranch, LockKeyhole, Mail, Sparkles } from "lucide-react";
+import AutoDir from "@/components/auto-dir";
 import { createApiClient, saveAccessToken } from "@/lib/api/client";
 import { authApi } from "@/lib/api/auth";
 
@@ -198,9 +199,9 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
           </form>
 
           {notice && (
-            <p className="auth-status" role="status" aria-live="polite">
+            <AutoDir as="p" className="auth-status" role="status" aria-live="polite">
               {notice}
-            </p>
+            </AutoDir>
           )}
 
           <p className="auth-switch">

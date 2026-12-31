@@ -65,5 +65,44 @@ describe("skill result compilation and download", () => {
     expect(screen.queryByText("الحزم جاهزة")).not.toBeInTheDocument();
     expect(createRun).not.toHaveBeenCalled();
   });
+
+  it("shows the block panel when POST /runs refuses the spec", async () => {
+    createRun.mockResolvedValue({
+      data: undefined,
+      error: { detail: { code: "spec_injection", message: "English message", issues: [] } },
+      response: { ok: false, status: 422 },
+    });
+    render(<SkillResultView jobId="design-1" />);
+
+    const panel = await screen.findByTestId("safety-block-panel");
+    expect(panel).toHaveTextContent("ماقدرناش نجهّز المهارة دي");
+    expect(panel).toHaveTextContent("نص مش مقبول");
+    expect(screen.queryByText(/English message/)).not.toBeInTheDocument();
+    expect(getRun).not.toHaveBeenCalled();
+  });
+
+  it("shows Arabic text, not the English Error message, when the download fails", async () => {
+    const { ApiRequestError } = await import("@/lib/api/errors");
+    downloadRunZip.mockRejectedValue(new ApiRequestError("Package download failed (503)", 503));
+    render(<SkillResultView jobId="design-1" />);
+
+    const download = await screen.findByRole("button", { name: "تنزيل حزمة Claude Code بصيغة ZIP" });
+    await waitFor(() => expect(download).toBeEnabled());
+    fireEvent.click(download);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("ماقدرناش ننزّل الحزمة. الخدمة مش متاحة دلوقتي.");
+    expect(screen.queryByText(/Package download failed/)).not.toBeInTheDocument();
+  });
+
+  it("sends the user to sign in when the download returns 401", async () => {
+    const { ApiRequestError } = await import("@/lib/api/errors");
+    downloadRunZip.mockRejectedValue(new ApiRequestError("Package download failed (401)", 401));
+    render(<SkillResultView jobId="design-1" />);
+
+    const download = await screen.findByRole("button", { name: "تنزيل حزمة Claude Code بصيغة ZIP" });
+    await waitFor(() => expect(download).toBeEnabled());
+    fireEvent.click(download);
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/auth/sign-in"));
+  });
 });
 
