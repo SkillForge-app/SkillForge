@@ -346,9 +346,14 @@ export function describeApiError(
     };
   }
   if (info.kind === "spec_rejected") {
+    // A harmful spec carries a category (Backend P0-1); a malformed one carries only its code.
+    const category = info.category ? text.block.categories[info.category] : null;
     return {
       title: text.spec.title,
-      message: info.specCode ? text.spec.codes[info.specCode] : text.block.genericReason,
+      message:
+        category?.reason ??
+        (info.specCode ? text.spec.codes[info.specCode] : text.block.genericReason),
+      helpWith: category?.helpWith,
       hint: text.block.hint,
     };
   }

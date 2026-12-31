@@ -53,6 +53,18 @@ describe("P0-2 API error catalogue", () => {
     expect(describeApiError(info, "package").message).toContain("نص مش مقبول");
   });
 
+  it("uses the category for a harmful spec rejected by POST /runs (Backend #205 shape)", () => {
+    const info = classifyApiError(response(422), {
+      detail: { code: "invalid_spec", message: "English", issues: [] },
+      error_code: "spec_rejected",
+      category: "privacy_surveillance",
+    });
+    expect(info).toMatchObject({ kind: "spec_rejected", category: "privacy_surveillance" });
+    const text = describeApiError(info, "package");
+    expect(text.message).toBe("الطلب ممكن يتتبع ناس أو يجمع معلومات عنهم من غير موافقتهم.");
+    expect(text.helpWith).toContain("حماية الخصوصية");
+  });
+
   it.each([
     [401, "انتهت جلسة تسجيل الدخول"],
     [404, "مش لاقيين الطلب ده"],
