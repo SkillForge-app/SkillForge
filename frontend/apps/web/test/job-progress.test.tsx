@@ -44,8 +44,8 @@ function run(status: string, progress: Record<string, unknown>[] = []) {
     step: status === "running" ? "design" : null,
     progress,
     questions: [],
-    user_message: null,
-    error_code: null,
+    user_message: null as string | null,
+    error_code: null as string | null,
   };
 }
 
@@ -171,6 +171,28 @@ describe("FE-10 authenticated Design Run progress stream", () => {
       "href",
       "/skills/requests/run-needs-input/questions",
     );
+  });
+
+  it("shows the Arabic block panel for a blocked run, not its English user_message", async () => {
+    respondWithRun({
+      ...run("blocked"),
+      user_message: "We can't create this skill. It would help deceive or defraud people.",
+    });
+    render(<JobProgressPage jobId="run-123" />);
+
+    const panel = await screen.findByTestId("safety-block-panel");
+    expect(panel).toHaveTextContent("ماقدرناش نكمّل الطلب ده");
+    expect(panel).toHaveTextContent("فحص الأمان وقّف الطلب ده");
+    expect(screen.queryByText(/defraud/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "بدء طلب جديد" })).toHaveAttribute("href", "/skills/new");
+  });
+
+  it("shows catalogue text for a failed run with a known error_code", async () => {
+    respondWithRun({ ...run("failed"), user_message: "The skill budget has been exceeded.", error_code: "budget_exceeded" });
+    render(<JobProgressPage jobId="run-123" />);
+
+    expect(await screen.findByText(/وصلت للحد المسموح من التكلفة/)).toBeInTheDocument();
+    expect(screen.queryByText(/budget has been exceeded/)).not.toBeInTheDocument();
   });
 });
 

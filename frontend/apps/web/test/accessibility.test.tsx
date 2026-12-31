@@ -14,6 +14,8 @@ import Home from "@/app/page";
 import LibraryPage from "@/app/library/library-page";
 import SkillDetailPage from "@/app/library/[skillId]/skill-detail-page";
 import NewSkillPage from "@/app/skills/new/page";
+import SafetyBlockPanel from "@/components/safety-block-panel";
+import AutoDir from "@/components/auto-dir";
 import {
   SchemaDrivenForm,
   type JsonSchema,
@@ -233,6 +235,39 @@ describe("FE-18 accessibility", () => {
         ).toBeGreaterThanOrEqual(4.5);
       }
     }
+  });
+
+  it("P0-2: the safety block panel is an alert with a named heading and no axe violations", async () => {
+    const { container } = render(
+      <main dir="rtl">
+        <h1>إنشاء مهارة</h1>
+        <SafetyBlockPanel
+          text={{
+            title: "ماقدرناش نكمّل الطلب ده",
+            message: "الطلب ممكن يساعد في خداع الناس أو النصب عليهم.",
+            helpWith: "نقدر نساعدك تكتشف محاولات النصب وتحمي نفسك وغيرك منها.",
+            hint: "اكتب المهارة هتساعد في إيه بشكل أوضح. لو شايف إن ده غلط، تواصل مع الدعم.",
+          }}
+          actions={<a href="/skills/new">بدء طلب جديد</a>}
+        />
+      </main>,
+    );
+    const panel = screen.getByRole("alert", { name: "ماقدرناش نكمّل الطلب ده" });
+    expect(panel).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("heading", { level: 2, name: "ماقدرناش نكمّل الطلب ده" })).toBeInTheDocument();
+    await expectNoAxeViolations(container);
+  });
+
+  it("P0-3: AutoDir sets dir=auto and keeps the element and its props", () => {
+    render(
+      <AutoDir as="h2" className="x" data-testid="q">
+        Who is it for?
+      </AutoDir>,
+    );
+    const element = screen.getByTestId("q");
+    expect(element.tagName).toBe("H2");
+    expect(element).toHaveAttribute("dir", "auto");
+    expect(element).toHaveClass("x");
   });
 });
 

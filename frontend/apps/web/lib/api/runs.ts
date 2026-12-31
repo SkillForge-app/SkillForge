@@ -1,5 +1,6 @@
 import type { ApiClient } from "./client";
 import { getAccessToken } from "./client";
+import { ApiRequestError } from "./errors";
 import type { components, paths } from "./schema";
 
 export type CompilationRunCreateInput =
@@ -25,7 +26,15 @@ export async function downloadRunZip(runId: string) {
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
   const response = await fetch(url, { method: "GET", headers });
-  if (!response.ok) throw new Error(`Package download failed (${response.status})`);
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    throw new ApiRequestError(
+      `Package download failed (${response.status})`,
+      response.status,
+      body,
+      response.headers.get("Retry-After"),
+    );
+  }
 
   const disposition = response.headers.get("content-disposition") ?? "";
   const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];

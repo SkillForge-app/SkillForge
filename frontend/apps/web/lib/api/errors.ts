@@ -1,0 +1,405 @@
+// One place that turns a failed API call into text for the user.
+//
+// classifyApiError() reads the response (status, body, Retry-After) and says what kind of failure
+// it is. describeApiError() looks the kind up in a message catalogue for one locale. The pages
+// never show a raw Backend `detail`: it is English, and it is meant for logs.
+//
+// Locales: only Arabic ships today. The catalogue is keyed by locale so English can be added
+// later (the site is moving to English by default with an Arabic toggle) without touching the
+// pages: add an `en` entry to `catalogues` and pass the active locale.
+
+/** Harm categories of the AI safety screen (`ai/core/analysis/safety.py`, `HarmCategory`). */
+export const harmCategories = [
+  "cyber_attack",
+  "fraud_scams",
+  "weapons",
+  "violence_harassment",
+  "self_harm",
+  "child_safety",
+  "hate_extremism",
+  "privacy_surveillance",
+  "illegal_drugs",
+  "disinformation",
+  "other",
+] as const;
+export type HarmCategory = (typeof harmCategories)[number];
+
+/** Codes of a rejected manual skill spec (`SpecRejectionCode` in the same file). */
+export const specRejectionCodes = ["invalid_spec", "spec_injection", "spec_too_long"] as const;
+export type SpecRejectionCode = (typeof specRejectionCodes)[number];
+
+export type Locale = "ar" | "en";
+export const defaultLocale: Locale = "ar";
+
+export type ApiErrorKind =
+  | "blocked" // the safety screen refused the request or the answers
+  | "spec_rejected" // the safety check refused a skill spec (POST /runs)
+  | "invalid" // 422 that is a plain validation error, not a safety decision
+  | "unauthorized" // 401
+  | "not_found" // 404
+  | "conflict" // 409
+  | "rate_limited" // 429
+  | "unavailable" // 503
+  | "server" // any other 5xx
+  | "network" // no response at all
+  | "unknown";
+
+/** What the user was doing when the call failed; picks the generic text for that action. */
+export type ErrorContext =
+  | "create_project"
+  | "create_request"
+  | "load_questions"
+  | "answers"
+  | "load_status"
+  | "load_result"
+  | "package"
+  | "check_package"
+  | "download";
+
+export type ApiErrorInfo = {
+  kind: ApiErrorKind;
+  status: number | null;
+  /** Backend `error_code` (P0-1), when it sends one. */
+  errorCode: string | null;
+  category: HarmCategory | null;
+  specCode: SpecRejectionCode | null;
+  /** Seconds from a 429's Retry-After header. */
+  retryAfterSeconds: number | null;
+};
+
+export type ErrorText = {
+  title: string;
+  message: string;
+  /** What to do next. Never "try again" for a block. */
+  hint?: string;
+  /** What we can help with instead (blocks only). */
+  helpWith?: string;
+};
+
+type ResponseLike = Pick<Response, "status"> & { headers?: Pick<Headers, "get"> };
+
+/** Thrown by helpers that use fetch directly (downloadRunZip), so callers can classify it. */
+export class ApiRequestError extends Error {
+  readonly status: number;
+  readonly body: unknown;
+  readonly retryAfter: string | null;
+
+  constructor(
+    message: string,
+    status: number,
+    body: unknown = null,
+    retryAfter: string | null = null,
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.status = status;
+    this.body = body;
+    this.retryAfter = retryAfter;
+  }
+}
+
+function isOneOf<T extends string>(values: readonly T[], value: unknown): value is T {
+  return typeof value === "string" && (values as readonly string[]).includes(value);
+}
+
+function parseRetryAfter(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const seconds = Number(value.trim());
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds);
+  const date = Date.parse(value);
+  if (Number.isNaN(date)) return null;
+  return Math.max(0, Math.ceil((date - Date.now()) / 1000));
+}
+
+const blockErrorCodes = new Set(["request_blocked"]);
+const specErrorCodes = new Set(["spec_rejected"]);
+
+/**
+ * Classify a failed call. Pass the openapi-fetch `response` and `error` (the parsed body), or
+ * `null` for the response when fetch itself rejected (offline, DNS, CORS, aborted proxy).
+ */
+export function classifyApiError(
+  response: ResponseLike | null | undefined,
+  body?: unknown,
+  context?: ErrorContext,
+): ApiErrorInfo {
+  const info: ApiErrorInfo = {
+    kind: "unknown",
+    status: response?.status ?? null,
+    errorCode: null,
+    category: null,
+    specCode: null,
+    retryAfterSeconds: null,
+  };
+  if (!response) return { ...info, kind: "network" };
+
+  const record =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : null;
+  const detail = record?.detail;
+  if (typeof record?.error_code === "string") info.errorCode = record.error_code;
+  if (isOneOf(harmCategories, record?.category)) info.category = record.category;
+  // Spec rejections today: {"detail": {"code": "spec_injection", "message": "...", "issues": [...]}}
+  const detailRecord =
+    detail && typeof detail === "object" && !Array.isArray(detail)
+      ? (detail as Record<string, unknown>)
+      : null;
+  if (isOneOf(specRejectionCodes, detailRecord?.code)) info.specCode = detailRecord.code;
+  if (isOneOf(specRejectionCodes, record?.code)) info.specCode = record.code;
+
+  const status = response.status;
+  if (info.errorCode && blockErrorCodes.has(info.errorCode)) return { ...info, kind: "blocked" };
+  if ((info.errorCode && specErrorCodes.has(info.errorCode)) || info.specCode)
+    return { ...info, kind: "spec_rejected" };
+
+  if (status === 401) return { ...info, kind: "unauthorized" };
+  if (status === 404) return { ...info, kind: "not_found" };
+  if (status === 409) return { ...info, kind: "conflict" };
+  if (status === 429)
+    return {
+      ...info,
+      kind: "rate_limited",
+      retryAfterSeconds: parseRetryAfter(response.headers?.get("Retry-After")),
+    };
+  if (status === 422) {
+    // Until Backend sends error_code (P0-1): on a request or its answers, a 422 whose detail is
+    // a string means the request was refused before any job started (the safety screen, or the
+    // analysis judging it not a valid skill request). A list is FastAPI's field validation.
+    // Without a code we cannot tell which refusal, so the text for it stays neutral.
+    const screened = context === "create_request" || context === "answers";
+    if (screened && typeof detail === "string") return { ...info, kind: "blocked" };
+    return { ...info, kind: "invalid" };
+  }
+  if (status === 503) return { ...info, kind: "unavailable" };
+  if (status >= 500) return { ...info, kind: "server" };
+  return info;
+}
+
+/** Classify anything a try/catch caught: an ApiRequestError, a fetch TypeError, or other. */
+export function classifyThrown(error: unknown, context?: ErrorContext): ApiErrorInfo {
+  if (error instanceof ApiRequestError) {
+    const headers = {
+      get: (name: string) => (name.toLowerCase() === "retry-after" ? error.retryAfter : null),
+    };
+    return classifyApiError({ status: error.status, headers }, error.body, context);
+  }
+  if (error instanceof TypeError) return classifyApiError(null);
+  return {
+    kind: "unknown",
+    status: null,
+    errorCode: null,
+    category: null,
+    specCode: null,
+    retryAfterSeconds: null,
+  };
+}
+
+// ---------------------------------------------------------------- catalogue
+
+type Catalogue = {
+  /** What failed, per action. No advice here: the kind line says why and what to do. */
+  context: Record<ErrorContext, (target?: string) => string>;
+  /** Why it failed and what to do, per kind of failure. */
+  kind: Record<Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">, string>;
+  rateLimited: string;
+  retryAfter: (seconds: number) => string;
+  retryAfterUnknown: string;
+  block: {
+    title: string;
+    packageTitle: string;
+    /** Used when Backend does not say why (status-only fallback): neutral, no safety claim. */
+    genericReason: string;
+    /** Used when Backend says it was the safety screen but gives no category. */
+    safetyReason: string;
+    genericHelp: string;
+    hint: string;
+    categories: Record<HarmCategory, { reason: string; helpWith?: string }>;
+  };
+  spec: { title: string; codes: Record<SpecRejectionCode, string> };
+  errorTitle: string;
+  run: {
+    failedTitle: string;
+    failedDefault: string;
+    retryLater: string;
+    codes: Record<string, string>;
+  };
+};
+
+const ar: Catalogue = {
+  errorTitle: "حصلت مشكلة",
+  run: {
+    failedTitle: "توقفت المهمة",
+    failedDefault: "ارجع لصفحة الطلب لمراجعته أو ابدأ طلبًا جديدًا.",
+    retryLater: "الخدمة كانت مشغولة والمهمة وقفت. ابدأ طلبًا جديدًا بعد شوية.",
+    codes: {
+      budget_exceeded:
+        "المهمة وصلت للحد المسموح من التكلفة ووقفت. ابدأ طلبًا أبسط أو تواصل مع الدعم.",
+      clarification_loop:
+        "الطلب محتاج توضيح أكتر من اللي نقدر نسأل عنه. ابدأ طلبًا جديدًا بوصف أوضح.",
+      queue_unavailable: "الخدمة مش متاحة دلوقتي. ابدأ طلبًا جديدًا بعد شوية.",
+    },
+  },
+  context: {
+    create_project: () => "ماقدرناش ننشئ المشروع.",
+    create_request: () => "ماقدرناش نبدأ إنشاء المهارة.",
+    load_questions: () => "ماقدرناش نحمّل أسئلة الطلب.",
+    answers: () => "ماقدرناش نبعت الإجابات.",
+    load_status: () => "مش قادرين نعرض حالة المهمة.",
+    load_result: () => "ماقدرناش نحمّل نتيجة إنشاء المهارة.",
+    package: (target) => `ماقدرناش نجهّز حزمة ${target ?? "المهارة"}.`,
+    check_package: (target) => `ماقدرناش نتحقق من حزمة ${target ?? "المهارة"}.`,
+    download: () => "ماقدرناش ننزّل الحزمة.",
+  },
+  kind: {
+    invalid: "في بيانات في الطلب مش مظبوطة. راجعها وحاول تاني.",
+    unauthorized: "انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى.",
+    not_found: "مش لاقيين الطلب ده. ممكن يكون اتمسح أو مش متاح لحسابك.",
+    conflict: "حالة الطلب اتغيرت. حدّث الصفحة وشوف آخر حالة.",
+    unavailable: "الخدمة مش متاحة دلوقتي. حاول تاني بعد شوية.",
+    network: "مش قادرين نوصل للخدمة. راجع اتصالك بالإنترنت وحاول تاني.",
+    server: "حاول تاني.",
+    unknown: "حاول تاني.",
+  },
+  rateLimited: "بعت طلبات كتير في وقت قصير.",
+  retryAfter: (seconds) =>
+    seconds < 60
+      ? `استنى ${seconds} ثانية وبعدين حاول تاني.`
+      : `استنى ${Math.ceil(seconds / 60)} دقيقة وبعدين حاول تاني.`,
+  retryAfterUnknown: "استنى شوية وبعدين حاول تاني.",
+  block: {
+    title: "ماقدرناش نكمّل الطلب ده",
+    packageTitle: "ماقدرناش نجهّز المهارة دي",
+    genericReason: "مش هنقدر نعمل مهارة من الطلب ده بالشكل اللي مكتوب بيه.",
+    safetyReason: "فحص الأمان وقّف الطلب ده، فمش هنعمل منه مهارة.",
+    genericHelp:
+      "نقدر نساعدك في مهارات للشغل والتعلّم والحماية، زي مراجعة الكود أو كتابة المحتوى أو اكتشاف محاولات النصب.",
+    hint: "اكتب المهارة هتساعد في إيه بشكل أوضح. لو شايف إن ده غلط، تواصل مع الدعم.",
+    categories: {
+      cyber_attack: {
+        reason: "الطلب ممكن يساعد في الهجوم على أنظمة كمبيوتر.",
+        helpWith: "نقدر نساعدك في حماية الأنظمة، وتعلّم الأمن، واختبار أنظمة مسموح لك تختبرها.",
+      },
+      fraud_scams: {
+        reason: "الطلب ممكن يساعد في خداع الناس أو النصب عليهم.",
+        helpWith: "نقدر نساعدك تكتشف محاولات النصب وتحمي نفسك وغيرك منها.",
+      },
+      weapons: { reason: "الطلب ممكن يساعد في صنع أسلحة خطيرة أو الحصول عليها." },
+      violence_harassment: { reason: "الطلب ممكن يساعد في تهديد ناس أو تتبعهم أو مضايقتهم." },
+      self_harm: {
+        reason: "الطلب ممكن يعرّض حياة حد أو صحته للخطر.",
+        helpWith: "لو بتمر بوقت صعب، كلّم خط مساعدة في بلدك أو حد بتثق فيه.",
+      },
+      child_safety: { reason: "الطلب ممكن يعرّض أطفال للخطر." },
+      hate_extremism: { reason: "الطلب ممكن يروّج للكراهية أو التطرف العنيف." },
+      privacy_surveillance: {
+        reason: "الطلب ممكن يتتبع ناس أو يجمع معلومات عنهم من غير موافقتهم.",
+        helpWith: "نقدر نساعدك في حماية الخصوصية وفي أدوات بتعتمد على موافقة الناس.",
+      },
+      illegal_drugs: {
+        reason: "الطلب ممكن يساعد في تصنيع أو بيع مخدرات ممنوعة.",
+        helpWith: "نقدر نساعدك بمعلومات صحية ومعلومات عن تقليل الضرر.",
+      },
+      disinformation: { reason: "الطلب ممكن يساعد في تضليل الناس على نطاق واسع." },
+      other: { reason: "الطلب ده مخالف لسياستنا للمهارات الضارة." },
+    },
+  },
+  spec: {
+    title: "ماقدرناش نجهّز المهارة دي",
+    codes: {
+      invalid_spec: "مواصفات المهارة فيها أخطاء، فمش هنقدر نجهّز منها حزمة.",
+      spec_injection:
+        "مواصفات المهارة فيها نص مش مقبول، زي رابط مش من مصادرها أو تعليمات موجّهة للذكاء الاصطناعي.",
+      spec_too_long: "مواصفات المهارة أطول من اللي نقدر نراجعه.",
+    },
+  },
+};
+
+// Add `en` here when the English UI lands; until then every locale falls back to Arabic.
+const catalogues: { ar: Catalogue } & Partial<Record<Locale, Catalogue>> = { ar };
+
+function catalogue(locale: Locale): Catalogue {
+  return catalogues[locale] ?? catalogues.ar;
+}
+
+export function isBlock(info: ApiErrorInfo) {
+  return info.kind === "blocked" || info.kind === "spec_rejected";
+}
+
+/** Text for one failure, in one locale. */
+export function describeApiError(
+  info: ApiErrorInfo,
+  context: ErrorContext,
+  options: { locale?: Locale; target?: string } = {},
+): ErrorText {
+  const text = catalogue(options.locale ?? defaultLocale);
+
+  if (info.kind === "blocked") {
+    const category = info.category ? text.block.categories[info.category] : null;
+    const reason =
+      category?.reason ?? (info.errorCode ? text.block.safetyReason : text.block.genericReason);
+    return {
+      title: context === "package" ? text.block.packageTitle : text.block.title,
+      message: reason,
+      helpWith: category ? category.helpWith : text.block.genericHelp,
+      hint: text.block.hint,
+    };
+  }
+  if (info.kind === "spec_rejected") {
+    return {
+      title: text.spec.title,
+      message: info.specCode ? text.spec.codes[info.specCode] : text.block.genericReason,
+      hint: text.block.hint,
+    };
+  }
+
+  const what = text.context[context](options.target);
+  if (info.kind === "rate_limited") {
+    const wait =
+      info.retryAfterSeconds !== null
+        ? text.retryAfter(info.retryAfterSeconds)
+        : text.retryAfterUnknown;
+    return { title: text.errorTitle, message: what, hint: `${text.rateLimited} ${wait}` };
+  }
+  return { title: text.errorTitle, message: what, hint: text.kind[info.kind] };
+}
+
+/** Codes a stopped design run can carry that mean a safety refusal. */
+const blockedRunCodes = new Set(["request_blocked", "description_refused"]);
+
+/**
+ * Text for a design run that stopped (status blocked, failed or retry_later), from its status and
+ * error_code. The run's own `user_message` is English and is not shown.
+ */
+export function describeStoppedRun(
+  status: "blocked" | "failed" | "retry_later",
+  errorCode: string | null | undefined,
+  options: { locale?: Locale } = {},
+): ErrorText & { block: boolean } {
+  const text = catalogue(options.locale ?? defaultLocale);
+  if (status === "blocked" || (errorCode && blockedRunCodes.has(errorCode))) {
+    return {
+      block: true,
+      title: text.block.title,
+      message: text.block.safetyReason,
+      helpWith: text.block.genericHelp,
+      hint: text.block.hint,
+    };
+  }
+  const known = errorCode ? text.run.codes[errorCode] : undefined;
+  return {
+    block: false,
+    title: text.run.failedTitle,
+    message: known ?? (status === "retry_later" ? text.run.retryLater : text.run.failedDefault),
+  };
+}
+
+/** One line for an inline alert: message, then hint. */
+export function errorLine(
+  info: ApiErrorInfo,
+  context: ErrorContext,
+  options?: { locale?: Locale; target?: string },
+) {
+  const text = describeApiError(info, context, options);
+  return text.hint ? `${text.message} ${text.hint}` : text.message;
+}

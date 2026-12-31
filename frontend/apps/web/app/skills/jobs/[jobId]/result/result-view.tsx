@@ -13,8 +13,17 @@ import {
   LoaderCircle,
   Sparkles,
 } from "lucide-react";
+import SafetyBlockPanel from "@/components/safety-block-panel";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
 import { designRunsApi } from "@/lib/api/design-runs";
+import {
+  classifyApiError,
+  classifyThrown,
+  describeApiError,
+  errorLine,
+  isBlock,
+  type ErrorText,
+} from "@/lib/api/errors";
 import { downloadRunZip, runsApi } from "@/lib/api/runs";
 import type { components } from "@/lib/api/schema";
 
@@ -81,6 +90,9 @@ function saveCachedRunIds(designRunId: string, runIds: Partial<Record<TargetPlat
   }
 }
 
+/** An error whose message is already the Arabic text to show. */
+class ShownError extends Error {}
+
 function delay(milliseconds: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
     const finish = () => {
@@ -98,6 +110,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
   const [packages, setPackages] = useState<PackageState[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [blocked, setBlocked] = useState<ErrorText | null>(null);
   const [downloading, setDownloading] = useState<TargetPlatform | null>(null);
 
   useEffect(() => {
@@ -113,7 +126,9 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
             router.replace("/auth/sign-in");
             return;
           }
-          throw new Error("ماقدرناش نحمّل نتيجة إنشاء المهارة.");
+          throw new ShownError(
+            errorLine(classifyApiError(designResult.response, designResult.error), "load_result"),
+          );
         }
 
         const designRun = designResult.data;
@@ -122,7 +137,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
           return;
         }
         if (designRun.status !== "completed" || !designRun.spec_version_id) {
-          throw new Error("الطلب لسه ما اكتملش أو مفيش نسخة جاهزة للبناء.");
+          throw new ShownError("الطلب لسه ما اكتملش أو مفيش نسخة جاهزة للبناء.");
         }
 
         const targets = readTargets(jobId);
@@ -147,7 +162,12 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
               router.replace("/auth/sign-in");
               return;
             }
-            throw new Error(`ماقدرناش نجهّز حزمة ${targetInfo[target].title}.`);
+            const info = classifyApiError(created.response, created.error, "package");
+            if (isBlock(info)) {
+              if (active) setBlocked(describeApiError(info, "package"));
+              return;
+            }
+            throw new ShownError(errorLine(info, "package", { target: targetInfo[target].title }));
           }
           runIds[target] = created.data.id;
           saveCachedRunIds(jobId, runIds);
@@ -175,9 +195,15 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                 if (result.response.status === 401) {
                   clearAccessToken();
                   router.replace("/auth/sign-in");
-                  throw new Error("انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى.");
+                  throw new ShownError(
+                    errorLine(classifyApiError(result.response), "check_package"),
+                  );
                 }
-                throw new Error(`ماقدرناش نتحقق من حزمة ${targetInfo[target].title}.`);
+                throw new ShownError(
+                  errorLine(classifyApiError(result.response, result.error), "check_package", {
+                    target: targetInfo[target].title,
+                  }),
+                );
               }
               return { target, runId, status: result.data.status };
             }),
@@ -192,7 +218,11 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
       } catch (loadError) {
         if (!active || (loadError instanceof DOMException && loadError.name === "AbortError"))
           return;
-        setError(loadError instanceof Error ? loadError.message : "حصلت مشكلة وإحنا بنجهّز الحزم.");
+        setError(
+          loadError instanceof ShownError
+            ? loadError.message
+            : errorLine(classifyThrown(loadError), "load_result"),
+        );
       } finally {
         if (active) setLoading(false);
       }
@@ -212,13 +242,12 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
     try {
       await downloadRunZip(runId);
     } catch (downloadError) {
-      const message =
-        downloadError instanceof Error ? downloadError.message : "ماقدرناش ننزّل الحزمة.";
-      if (message.includes("(401)")) {
+      const info = classifyThrown(downloadError, "download");
+      if (info.kind === "unauthorized") {
         clearAccessToken();
         router.replace("/auth/sign-in");
       } else {
-        setError(message);
+        setError(errorLine(info, "download"));
       }
     } finally {
       setDownloading(null);
@@ -226,7 +255,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
   }
 
   const allFailed = packages.length > 0 && packages.every((item) => item.status === "failed");
-  const showFailed = allFailed || (Boolean(error) && !loading);
+  const showFailed = allFailed || Boolean(blocked) || (Boolean(error) && !loading);
 
   return (
     <main className="skill-result-page" dir="rtl">
@@ -318,6 +347,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
               );
             })}
           </div>
+          {blocked ? <SafetyBlockPanel text={blocked} /> : null}
           {error && (
             <p className="skill-result-preview-note" role="alert">
               {error}

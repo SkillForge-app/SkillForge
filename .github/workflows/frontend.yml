@@ -1,6 +1,7 @@
 # Frontend CI (OPS-02, OPS-03), called by ci.yml when frontend/ changed.
 # Node comes from frontend/.nvmrc. `npm ci` and `npm run build` always run; format:check, api:check,
-# lint, typecheck and test run only when frontend/package.json defines them. With no frontend/
+# lint, typecheck, test and test:e2e (Playwright, after the build) run only when
+# frontend/package.json defines them. With no frontend/
 # (as on main before Frontend merges) every step after the check is skipped.
 # Run it by hand with `frontend-ref` to test another branch's frontend/, e.g. Frontend.
 name: frontend
@@ -64,6 +65,7 @@ jobs:
             echo "lint=$(has lint)"
             echo "typecheck=$(has typecheck)"
             echo "test=$(has test)"
+            echo "test_e2e=$(has test:e2e)"
           } | tee -a "$GITHUB_OUTPUT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.project.outputs.present == 'true'
@@ -99,3 +101,12 @@ jobs:
         if: steps.project.outputs.present == 'true'
         working-directory: frontend
         run: npm run build
+      # Browser smoke against the production build; every API call is mocked in the browser.
+      - name: Install Playwright Chromium
+        if: steps.project.outputs.test_e2e == 'true'
+        working-directory: frontend/apps/web
+        run: npx playwright install --with-deps chromium
+      - name: Browser smoke
+        if: steps.project.outputs.test_e2e == 'true'
+        working-directory: frontend
+        run: npm run test:e2e

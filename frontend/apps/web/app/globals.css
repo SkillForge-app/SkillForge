@@ -1390,15 +1390,78 @@
   background: var(--accent-hover);
   transform: translateY(-1px);
 }
-.skill-create-api-note {
-  margin: -14px 0 0;
-  padding: 12px 14px;
-  border: 1px solid var(--accent-soft-border);
-  border-radius: 10px;
-  background: var(--accent-soft);
-  color: var(--text-secondary);
-  font-size: 12px;
+.skill-create-submit:disabled {
+  cursor: default;
+  transform: none;
+}
+.skill-create-submit[aria-busy="true"] {
+  cursor: progress;
+}
+.skill-create-submit-error {
   line-height: 1.8;
+}
+.skill-create-submit-error:focus,
+.question-validation:focus {
+  outline: none;
+}
+
+/* Safety block panel (P0-2): shared by /skills/new, questions, progress and result. */
+.safety-block-panel {
+  display: flex;
+  align-items: flex-start;
+  gap: 15px;
+  padding: 20px 22px;
+  border: 1px solid color-mix(in srgb, var(--destructive) 30%, var(--border));
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--foreground);
+  scroll-margin: 96px;
+}
+.safety-block-panel:focus {
+  outline: none;
+}
+.safety-block-panel:focus-visible {
+  outline: 2px solid var(--destructive);
+  outline-offset: 3px;
+}
+.safety-block-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--destructive) 10%, var(--background));
+  color: var(--destructive);
+}
+.safety-block-copy {
+  flex: 1;
+  min-width: 0;
+}
+.safety-block-copy h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 620;
+}
+.safety-block-copy p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.85;
+}
+.safety-block-copy .safety-block-help {
+  margin-top: 8px;
+}
+.safety-block-copy .safety-block-hint {
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.safety-block-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 14px;
 }
 
 @media (max-width: 700px) {
