@@ -255,7 +255,8 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
   }
 
   const allFailed = packages.length > 0 && packages.every((item) => item.status === "failed");
-  const showFailed = allFailed || Boolean(blocked) || (Boolean(error) && !loading);
+  const hasFailed = packages.some((item) => item.status === "failed");
+  const showFailed = hasFailed || Boolean(blocked) || (Boolean(error) && !loading);
 
   return (
     <main className="skill-result-page" dir="rtl">

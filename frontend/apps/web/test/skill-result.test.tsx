@@ -104,5 +104,27 @@ describe("skill result compilation and download", () => {
     fireEvent.click(download);
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/auth/sign-in"));
   });
+  it("shows a failure state when one of multiple platform packages fails", async () => {
+    window.sessionStorage.setItem(
+      "skillforge_design_targets:design-1",
+      '["claude_code","codex"]',
+    );
+    createRun
+      .mockResolvedValueOnce(result({ id: "compile-1", status: "completed" }, 201))
+      .mockResolvedValueOnce(result({ id: "compile-2", status: "failed" }, 201));
+    getRun
+      .mockResolvedValueOnce(result({ id: "compile-1", status: "completed" }))
+      .mockResolvedValueOnce(result({ id: "compile-2", status: "failed" }));
+
+    render(<SkillResultView jobId="design-1" />);
+
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(
+      "ماقدرناش نجهّز الحزم",
+    );
+    expect(screen.getByText("جاهزة للتنزيل")).toBeInTheDocument();
+    expect(screen.getByText("تعذر تجهيزها")).toBeInTheDocument();
+    expect(screen.queryByText("الحزم جاهزة")).not.toBeInTheDocument();
+  });
+
 });
 
