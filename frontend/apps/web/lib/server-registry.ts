@@ -1,8 +1,12 @@
 import { createApiClient } from "@/lib/api/client";
 import { registryApi, type RegistrySkill } from "@/lib/api/registry";
 
+// Cloudflare previews set API_INTERNAL_URL to the staging origin at build time. On the
+// standalone server, leave it unset so requests use the same-origin Next.js API rewrite.
 const internalOrigin =
-  process.env.FRONTEND_INTERNAL_URL ?? `http://127.0.0.1:${process.env.PORT ?? "3000"}`;
+  process.env.API_INTERNAL_URL ??
+  process.env.FRONTEND_INTERNAL_URL ??
+  `http://127.0.0.1:${process.env.PORT ?? "3000"}`;
 const registry = registryApi(createApiClient(internalOrigin));
 const pageSize = 100;
 const sitemapLimit = 50_000;
