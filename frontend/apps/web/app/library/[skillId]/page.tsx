@@ -4,6 +4,8 @@ import SkillDetailPage from "./skill-detail-page";
 
 const fallbackDescription = "تفاصيل المهارات العامة المنشورة على SkillForge.";
 
+export const dynamic = "force-dynamic";
+
 export async function generateMetadata({
   params,
 }: {
