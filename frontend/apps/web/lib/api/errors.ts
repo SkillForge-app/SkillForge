@@ -54,7 +54,17 @@ export type ErrorContext =
   | "load_result"
   | "package"
   | "check_package"
-  | "download";
+  | "download"
+  | "load_spec"
+  | "validate_spec"
+  | "save_spec"
+  | "load_preview"
+  | "load_install"
+  | "load_library"
+  | "load_skill"
+  | "load_my_skills";
+
+type GeneralKind = Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">;
 
 export type ApiErrorInfo = {
   kind: ApiErrorKind;
@@ -201,7 +211,9 @@ type Catalogue = {
   /** What failed, per action. No advice here: the kind line says why and what to do. */
   context: Record<ErrorContext, (target?: string) => string>;
   /** Why it failed and what to do, per kind of failure. */
-  kind: Record<Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">, string>;
+  kind: Record<GeneralKind, string>;
+  /** A kind line that reads better for one action (a 404 on a skill is not a missing request). */
+  kindByContext: Partial<Record<ErrorContext, Partial<Record<GeneralKind, string>>>>;
   rateLimited: string;
   retryAfter: (seconds: number) => string;
   retryAfterUnknown: string;
@@ -250,6 +262,25 @@ const ar: Catalogue = {
     package: (target) => `ماقدرناش نجهّز حزمة ${target ?? "المهارة"}.`,
     check_package: (target) => `ماقدرناش نتحقق من حزمة ${target ?? "المهارة"}.`,
     download: () => "ماقدرناش ننزّل الحزمة.",
+    load_spec: () => "ماقدرناش نحمّل مواصفات المهارة.",
+    validate_spec: () => "ماقدرناش نتحقق من المواصفات.",
+    save_spec: () => "ماقدرناش نحفظ نسخة المواصفات.",
+    load_preview: () => "ماقدرناش نحمّل ملفات الحزمة.",
+    load_install: () => "ماقدرناش نحمّل تعليمات التثبيت.",
+    load_library: () => "ماقدرناش نحمّل مكتبة المهارات.",
+    load_skill: () => "ماقدرناش نحمّل تفاصيل المهارة.",
+    load_my_skills: () => "ماقدرناش نحمّل مهاراتك.",
+  },
+  kindByContext: {
+    load_preview: {
+      not_found: "مش لاقيين الحزمة دي. ممكن تكون اتمسحت أو مش متاحة لحسابك.",
+      conflict: "الحزمة لسه بتتجهّز أو ما اكتملتش، فالمعاينة مش متاحة دلوقتي.",
+    },
+    load_install: {
+      not_found: "مش لاقيين الحزمة دي. ممكن تكون اتمسحت أو مش متاحة لحسابك.",
+      conflict: "الحزمة لسه بتتجهّز أو ما اكتملتش، فالتعليمات مش متاحة دلوقتي.",
+    },
+    load_skill: { not_found: "المهارة دي مش موجودة أو مش متاحة لحسابك." },
   },
   kind: {
     invalid: "في بيانات في الطلب مش مظبوطة. راجعها وحاول تاني.",
@@ -366,7 +397,11 @@ export function describeApiError(
         : text.retryAfterUnknown;
     return { title: text.errorTitle, message: what, hint: `${text.rateLimited} ${wait}` };
   }
-  return { title: text.errorTitle, message: what, hint: text.kind[info.kind] };
+  return {
+    title: text.errorTitle,
+    message: what,
+    hint: text.kindByContext[context]?.[info.kind] ?? text.kind[info.kind],
+  };
 }
 
 /** Codes a stopped design run can carry that mean a safety refusal. */

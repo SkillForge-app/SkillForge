@@ -1,73 +1,246 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   ArrowRight,
   BookOpen,
-  Download,
   ExternalLink,
   FileText,
   History,
-  MessageSquare,
   Sparkles,
   Star,
 } from "lucide-react";
+import AutoDir from "@/components/auto-dir";
+import { clearAccessToken, createApiClient } from "@/lib/api/client";
+import { classifyApiError, classifyThrown, errorLine, type ApiErrorInfo } from "@/lib/api/errors";
+import {
+  registryApi,
+  type RegistryRatingSummary,
+  type RegistrySkill,
+  type RegistrySkillVersion,
+} from "@/lib/api/registry";
+import { platformLabel } from "@/lib/platforms";
+import { safeHttpUrl } from "@/lib/safe-url";
 
-type Skill = {
-  id: string;
-  title: string;
-  category: string;
-  summary: string;
-  platforms: string[];
-  version: string;
-  sources: number;
-  updatedAt: string;
+const registry = registryApi(createApiClient());
+
+// Every user-facing string of this page, so it can move to an en/ar file later.
+const text = {
+  home: "SkillForge — الرئيسية",
+  back: "العودة للمكتبة",
+  loading: "جارٍ تحميل تفاصيل المهارة…",
+  failedTitle: "تعذر عرض المهارة",
+  notFoundTitle: "المهارة دي مش موجودة",
+  tabs: {
+    overview: "نظرة عامة",
+    versions: "الإصدارات",
+    sources: "المصادر",
+    files: "الملفات",
+    ratings: "التقييمات",
+  },
+  tabsLabel: "تفاصيل المهارة",
+  untitled: "المهارة",
+  noDescription: "لا يوجد وصف لهذه المهارة.",
+  noDomain: "غير مصنّف",
+  currentVersion: (number: number) => `الإصدار الحالي · v${number}`,
+  noVersions: "لا توجد إصدارات",
+  platforms: "المنصات المتاحة",
+  noPlatforms: "المنصات غير محددة",
+  sourceCount: (count: number) => (count === 1 ? "مصدر واحد" : `${count} مصادر`),
+  kind: "النوع:",
+  published: "تاريخ النشر:",
+  use: "استخدم المهارة",
+  download: "تنزيل الحزمة",
+  comingSoon: "متاح قريبًا",
+  actionsNote: "تقدر تستعرض بيانات النشر والإصدارات والمصادر والتقييمات.",
+  about: "عن المهارة",
+  facts: {
+    domain: "التصنيف",
+    version: "الإصدار الحالي",
+    platforms: "المنصات",
+    sources: "عدد المصادر",
+  },
+  versionLabel: (number: number) => `الإصدار v${number}`,
+  noVersionsHint: "لم تُنشر نسخة من هذه المهارة بعد.",
+  noSources: "لا توجد مصادر",
+  noSourcesHint: "لا يحتوي الإصدار الحالي على مصادر مسجلة.",
+  source: "مصدر",
+  licence: "الترخيص:",
+  filesTitle: "ملفات الحزمة غير متاحة هنا",
+  filesHint: "معاينة الملفات والتنزيل متاحين للحزم اللي بتجهّزها من صفحة إنشاء المهارة.",
+  noAverage: "لا يوجد متوسط تقييم",
+  average: (score: number) => `${score.toFixed(1)} / 5`,
+  ratingCount: (count: number) => (count === 1 ? "تقييم واحد" : `${count} تقييمات`),
+  ratingsUnavailable: "التقييمات مش متاحة دلوقتي.",
 };
 
-type Tab = "overview" | "versions" | "sources" | "files" | "ratings";
-
-const tabs: Array<{ id: Tab; label: string; icon: typeof BookOpen }> = [
-  { id: "overview", label: "نظرة عامة", icon: BookOpen },
-  { id: "versions", label: "الإصدارات", icon: History },
-  { id: "sources", label: "المصادر", icon: ExternalLink },
-  { id: "files", label: "الملفات", icon: FileText },
-  { id: "ratings", label: "التقييمات", icon: Star },
+type Tab = keyof typeof text.tabs;
+const tabs: Array<{ id: Tab; icon: typeof BookOpen }> = [
+  { id: "overview", icon: BookOpen },
+  { id: "versions", icon: History },
+  { id: "sources", icon: ExternalLink },
+  { id: "files", icon: FileText },
+  { id: "ratings", icon: Star },
 ];
 
-export default function SkillDetailPage({ skill }: { skill: Skill }) {
+/** An error that already carries what to show. */
+class ShownError extends Error {
+  constructor(readonly info: ApiErrorInfo) {
+    super(errorLine(info, "load_skill"));
+  }
+}
+
+const dateFormat = new Intl.DateTimeFormat("ar-EG", { dateStyle: "medium" });
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonEmpty(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function readSkillSpec(version: RegistrySkillVersion | null) {
+  const data = version?.spec_data;
+  const spec = isRecord(data) ? data : {};
+  const meta = isRecord(spec.skill) ? spec.skill : {};
+  const sources = Array.isArray(spec.sources) ? spec.sources.filter(isRecord) : [];
+  const targets = Array.isArray(spec.targets)
+    ? spec.targets.filter((target): target is string => typeof target === "string")
+    : [];
+  return { meta, sources, targets };
+}
+
+export default function SkillDetailPage({ skillId }: { skillId: string }) {
+  const router = useRouter();
+  const [skill, setSkill] = useState<RegistrySkill | null>(null);
+  const [versions, setVersions] = useState<RegistrySkillVersion[]>([]);
+  const [rating, setRating] = useState<RegistryRatingSummary | null>(null);
+  const [ratingFailed, setRatingFailed] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("overview");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<{ message: string; notFound: boolean } | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    function signOut() {
+      clearAccessToken();
+      router.replace("/auth/sign-in");
+    }
+
+    async function loadDetail() {
+      try {
+        const [skillResult, versionsResult] = await Promise.all([
+          registry.get(skillId, controller.signal),
+          registry.listVersions(skillId, controller.signal),
+        ]);
+        if (!skillResult.response.ok || skillResult.error || !skillResult.data) {
+          if (skillResult.response.status === 401) return signOut();
+          throw new ShownError(classifyApiError(skillResult.response, skillResult.error));
+        }
+        if (!versionsResult.response.ok || versionsResult.error || !versionsResult.data) {
+          if (versionsResult.response.status === 401) return signOut();
+          throw new ShownError(classifyApiError(versionsResult.response, versionsResult.error));
+        }
+
+        const orderedVersions = [...versionsResult.data].sort(
+          (left, right) => right.version_number - left.version_number,
+        );
+        if (active) {
+          setSkill(skillResult.data);
+          setVersions(orderedVersions);
+        }
+        const latestVersion = orderedVersions[0];
+        if (latestVersion) {
+          // The rating is extra: the page works without it, and says so.
+          try {
+            const ratingResult = await registry.ratingSummary(
+              skillId,
+              latestVersion.id,
+              controller.signal,
+            );
+            if (!active) return;
+            if (ratingResult.response.ok && ratingResult.data) setRating(ratingResult.data);
+            else setRatingFailed(true);
+          } catch (caught) {
+            if (active && !(caught instanceof DOMException && caught.name === "AbortError"))
+              setRatingFailed(true);
+          }
+        }
+      } catch (caught) {
+        if (!active || (caught instanceof DOMException && caught.name === "AbortError")) return;
+        const info = caught instanceof ShownError ? caught.info : classifyThrown(caught);
+        setError({ message: errorLine(info, "load_skill"), notFound: info.kind === "not_found" });
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void loadDetail();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [router, skillId]);
+
+  const currentVersion = versions[0] ?? null;
+  const spec = useMemo(() => readSkillSpec(currentVersion), [currentVersion]);
+  const title = nonEmpty(spec.meta.title) ?? nonEmpty(skill?.name) ?? text.untitled;
+  const summary = nonEmpty(spec.meta.summary) ?? nonEmpty(skill?.description);
+  const domain = nonEmpty(spec.meta.domain);
+  const kind = nonEmpty(spec.meta.kind) ?? "—";
+  const platforms = spec.targets.map(platformLabel);
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const isRtl = event.currentTarget.closest("[dir]")?.getAttribute("dir") === "rtl";
     let nextIndex = index;
-
-    if (event.key === "Home") {
-      nextIndex = 0;
-    } else if (event.key === "End") {
-      nextIndex = tabs.length - 1;
-    } else if (event.key === "ArrowRight") {
+    if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = tabs.length - 1;
+    else if (event.key === "ArrowRight")
       nextIndex = (index + (isRtl ? -1 : 1) + tabs.length) % tabs.length;
-    } else if (event.key === "ArrowLeft") {
+    else if (event.key === "ArrowLeft")
       nextIndex = (index + (isRtl ? 1 : -1) + tabs.length) % tabs.length;
-    } else {
-      return;
-    }
-
+    else return;
     event.preventDefault();
-    const nextTab = tabs[nextIndex];
-    setActiveTab(nextTab.id);
+    setActiveTab(tabs[nextIndex].id);
     tabRefs.current[nextIndex]?.focus();
   }
+
+  if (loading) {
+    return (
+      <main className="skill-detail-page" dir="rtl" aria-busy="true">
+        <p className="skill-detail-loading" role="status">
+          {text.loading}
+        </p>
+      </main>
+    );
+  }
+  if (error || !skill) {
+    return (
+      <main className="skill-detail-page" dir="rtl">
+        <div className="skill-detail-empty" role="alert">
+          <h1>{error?.notFound ? text.notFoundTitle : text.failedTitle}</h1>
+          {error && <p>{error.message}</p>}
+          <Link href="/library">{text.back}</Link>
+        </div>
+      </main>
+    );
+  }
+
+  const summaryNode = summary ? <AutoDir as="p">{summary}</AutoDir> : <p>{text.noDescription}</p>;
 
   return (
     <main className="skill-detail-page" dir="rtl">
       <header className="skill-detail-topbar">
         <Link className="skill-detail-back" href="/library">
-          <ArrowRight size={17} /> العودة للمكتبة
+          <ArrowRight size={17} /> {text.back}
         </Link>
-        <Link className="skill-detail-brand" href="/" aria-label="SkillForge — الرئيسية">
+        <Link className="skill-detail-brand" href="/" aria-label={text.home}>
           <span className="skill-detail-brand-mark">
             <Sparkles size={17} />
           </span>
@@ -78,60 +251,66 @@ export default function SkillDetailPage({ skill }: { skill: Skill }) {
       </header>
 
       <section className="skill-detail-content" aria-labelledby="skill-detail-title">
-        <div className="skill-detail-preview-note" role="status">
-          <Sparkles size={16} />
-          <span>
-            دي معاينة ببيانات محلية؛ تفاصيل الإصدارات والمصادر والملفات والتقييمات هتظهر لما يتوفر
-            عقد مكتبة المهارات من الـ Backend.
-          </span>
-        </div>
-
         <div className="skill-detail-hero">
           <div className="skill-detail-copy">
             <div className="skill-detail-badges">
-              <span className="skill-detail-category">{skill.category}</span>
-              <span className="skill-detail-version">الإصدار الحالي · v{skill.version}</span>
+              {domain ? (
+                <AutoDir className="skill-detail-category">{domain}</AutoDir>
+              ) : (
+                <span className="skill-detail-category">{text.noDomain}</span>
+              )}
+              <span className="skill-detail-version">
+                {currentVersion
+                  ? text.currentVersion(currentVersion.version_number)
+                  : text.noVersions}
+              </span>
             </div>
-            <h1 id="skill-detail-title">{skill.title}</h1>
-            <p>{skill.summary}</p>
-            <div className="skill-detail-platforms" aria-label="المنصات المتاحة">
-              {skill.platforms.map((platform) => (
-                <span key={platform}>{platform}</span>
-              ))}
+            <AutoDir as="h1" id="skill-detail-title">
+              {title}
+            </AutoDir>
+            {summaryNode}
+            <div className="skill-detail-platforms" aria-label={text.platforms}>
+              {platforms.length ? (
+                platforms.map((platform) => <span key={platform}>{platform}</span>)
+              ) : (
+                <span>{text.noPlatforms}</span>
+              )}
             </div>
             <div className="skill-detail-meta">
               <span>
-                <BookOpen size={15} /> {skill.sources} مصادر مذكورة
+                <BookOpen size={15} /> {text.sourceCount(spec.sources.length)}
               </span>
-              <span>آخر تحديث: {skill.updatedAt}</span>
+              <span>
+                {text.kind} <AutoDir>{kind}</AutoDir>
+              </span>
+              <span>
+                {text.published} {dateFormat.format(new Date(skill.created_at))}
+              </span>
             </div>
           </div>
           <div className="skill-detail-actions">
-            <button type="button" disabled title="يتطلب ربط مكتبة المهارات بالـ Backend">
-              استخدم المهارة
-            </button>
-            <button type="button" disabled title="يتطلب ربط مكتبة المهارات بالـ Backend">
-              تخصيص
+            <button type="button" disabled title={text.comingSoon}>
+              {text.use}
             </button>
             <button
               className="skill-detail-download"
               type="button"
               disabled
-              title="يتطلب API تنزيل الحزمة"
+              title={text.comingSoon}
             >
-              <Download size={16} /> تنزيل الحزمة
+              {text.download}
             </button>
-            <span>الإجراءات هتتفعّل بعد ربط الـ APIs.</span>
+            <span>{text.actionsNote}</span>
           </div>
         </div>
 
         <nav
           className="skill-detail-tabs"
-          aria-label="تفاصيل المهارة"
+          aria-label={text.tabsLabel}
           aria-orientation="horizontal"
           role="tablist"
         >
-          {tabs.map(({ id, label, icon: Icon }, index) => (
+          {tabs.map(({ id, icon: Icon }, index) => (
             <button
               key={id}
               ref={(element) => {
@@ -147,8 +326,7 @@ export default function SkillDetailPage({ skill }: { skill: Skill }) {
               onKeyDown={(event) => handleTabKeyDown(event, index)}
               onClick={() => setActiveTab(id)}
             >
-              <Icon size={16} /> {label}
-              {id === "sources" && <span className="skill-detail-tab-count">{skill.sources}</span>}
+              <Icon size={16} /> {text.tabs[id]}
             </button>
           ))}
         </nav>
@@ -163,58 +341,101 @@ export default function SkillDetailPage({ skill }: { skill: Skill }) {
           {activeTab === "overview" && (
             <div className="skill-detail-overview">
               <div>
-                <span className="skill-detail-eyebrow">عن المهارة</span>
-                <h2>إيه اللي بتعمله المهارة دي؟</h2>
-                <p>{skill.summary}</p>
+                <span className="skill-detail-eyebrow">{text.about}</span>
+                <AutoDir as="h2">{title}</AutoDir>
+                {summaryNode}
               </div>
               <div className="skill-detail-facts">
                 <div>
-                  <span>التصنيف</span>
-                  <strong>{skill.category}</strong>
+                  <span>{text.facts.domain}</span>
+                  <strong>{domain ? <AutoDir>{domain}</AutoDir> : text.noDomain}</strong>
                 </div>
                 <div>
-                  <span>الإصدار الحالي</span>
-                  <strong>v{skill.version}</strong>
+                  <span>{text.facts.version}</span>
+                  <strong>{currentVersion ? `v${currentVersion.version_number}` : "—"}</strong>
                 </div>
                 <div>
-                  <span>المنصات</span>
-                  <strong>{skill.platforms.join("، ")}</strong>
+                  <span>{text.facts.platforms}</span>
+                  <strong>{platforms.join("، ") || "—"}</strong>
                 </div>
                 <div>
-                  <span>عدد المصادر</span>
-                  <strong>{skill.sources}</strong>
+                  <span>{text.facts.sources}</span>
+                  <strong>{spec.sources.length}</strong>
                 </div>
               </div>
             </div>
           )}
-          {activeTab === "versions" && (
-            <EmptyDetail
-              icon={History}
-              title="سجل الإصدارات غير متاح"
-              description={`المتاح في بيانات المعاينة هو الإصدار الحالي v${skill.version} فقط. سجل الإصدارات محتاج endpoint من الـ Backend.`}
-            />
-          )}
-          {activeTab === "sources" && (
-            <EmptyDetail
-              icon={ExternalLink}
-              title="تفاصيل المصادر غير متاحة"
-              description={`المعاينة بتشير إلى ${skill.sources} مصادر، لكن بياناتها وروابطها الأصلية مش موجودة في الـ API الحالي.`}
-            />
-          )}
+          {activeTab === "versions" &&
+            (versions.length ? (
+              <ol className="skill-detail-version-list">
+                {versions.map((version) => (
+                  <li key={version.id}>
+                    <strong>{text.versionLabel(version.version_number)}</strong>
+                    <span>{dateFormat.format(new Date(version.created_at))}</span>
+                    <code dir="ltr">{version.id}</code>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <EmptyDetail
+                icon={History}
+                title={text.noVersions}
+                description={text.noVersionsHint}
+              />
+            ))}
+          {activeTab === "sources" &&
+            (spec.sources.length ? (
+              <ul className="skill-detail-source-list">
+                {spec.sources.map((source, index) => {
+                  const url = safeHttpUrl(source.url);
+                  const label = nonEmpty(source.title) ?? nonEmpty(source.url) ?? text.source;
+                  const licence = nonEmpty(source.licence);
+                  return (
+                    <li key={nonEmpty(source.id) ?? String(index)}>
+                      {url ? (
+                        <a href={url} target="_blank" rel="noreferrer">
+                          <AutoDir>{label}</AutoDir>
+                          <ExternalLink size={14} />
+                        </a>
+                      ) : (
+                        <AutoDir>{label}</AutoDir>
+                      )}
+                      {licence && (
+                        <small>
+                          {text.licence} <AutoDir>{licence}</AutoDir>
+                        </small>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <EmptyDetail
+                icon={ExternalLink}
+                title={text.noSources}
+                description={text.noSourcesHint}
+              />
+            ))}
           {activeTab === "files" && (
-            <EmptyDetail
-              icon={FileText}
-              title="ملفات المهارة غير متاحة"
-              description="قائمة الملفات ومحتواها هتظهر هنا لما يتوفر عقد تفاصيل المهارة من الـ Backend."
-            />
+            <EmptyDetail icon={FileText} title={text.filesTitle} description={text.filesHint} />
           )}
-          {activeTab === "ratings" && (
-            <EmptyDetail
-              icon={MessageSquare}
-              title="مفيش تقييمات في المعاينة"
-              description="بيانات التقييمات وعددها محتاجة endpoint من الـ Backend."
-            />
-          )}
+          {activeTab === "ratings" &&
+            (ratingFailed ? (
+              <div className="skill-detail-rating" role="status">
+                <Star size={20} />
+                <span>{text.ratingsUnavailable}</span>
+              </div>
+            ) : (
+              <div className="skill-detail-rating" role="status">
+                <Star size={20} />
+                <strong>
+                  {rating?.average_score == null
+                    ? text.noAverage
+                    : text.average(rating.average_score)}
+                </strong>
+                <span>{text.ratingCount(rating?.rating_count ?? 0)}</span>
+              </div>
+            ))}
         </section>
       </section>
     </main>

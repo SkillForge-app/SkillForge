@@ -5,6 +5,17 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+const registryMocks = vi.hoisted(() => ({
+  listPublic: vi.fn(),
+  searchPublic: vi.fn(),
+  get: vi.fn(),
+  listMine: vi.fn(),
+  listVersions: vi.fn(),
+  ratingSummary: vi.fn(),
+}));
+
+vi.mock("@/lib/api/registry", () => ({ registryApi: () => registryMocks }));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
 }));
@@ -165,9 +176,45 @@ describe("FE-18 accessibility", () => {
 
   it("supports RTL tab keyboard navigation and a single tab stop", async () => {
     const user = userEvent.setup();
-    const { container } = render(<SkillDetailPage skill={sampleSkill} />);
+    registryMocks.get.mockResolvedValue({
+      response: { ok: true, status: 200 },
+      data: {
+        id: "demo",
+        user_id: "user",
+        name: "demo-skill",
+        description: "Skill summary",
+        is_public: true,
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    });
+    registryMocks.listVersions.mockResolvedValue({
+      response: { ok: true, status: 200 },
+      data: [
+        {
+          id: "version-1",
+          skill_id: "demo",
+          version_number: 1,
+          spec_data: {
+            skill: {
+              title: "Demo skill",
+              summary: "Skill summary",
+              domain: "technology/testing",
+              kind: "task",
+            },
+            targets: ["codex"],
+            sources: [],
+          },
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+    registryMocks.ratingSummary.mockResolvedValue({
+      response: { ok: true, status: 200 },
+      data: { skill_version_id: "version-1", rating_count: 0, average_score: null },
+    });
+    const { container } = render(<SkillDetailPage skillId="demo" />);
+    const overview = await screen.findByRole("tab", { name: "نظرة عامة" });
     const tabs = screen.getAllByRole("tab");
-    const overview = screen.getByRole("tab", { name: "نظرة عامة" });
 
     expect(tabs.filter((tab) => tab.getAttribute("tabindex") === "0")).toEqual([overview]);
     overview.focus();
@@ -270,4 +317,3 @@ describe("FE-18 accessibility", () => {
     expect(element).toHaveClass("x");
   });
 });
-
