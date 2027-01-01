@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import LegalPage from "@/components/legal-page";
 
 const removalRequestUrl =
-  "https://github.com/SkillForge-app/SkillForge/issues/new?template=content-removal-request.yml";
+  "https://github.com/SkillForge-app/SkillForge/issues/new?template=content-removal.yml";
 
 export const metadata: Metadata = {
   title: "المصادر وطلبات إزالة المحتوى",
