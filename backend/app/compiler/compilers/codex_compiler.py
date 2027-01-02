@@ -7,6 +7,7 @@ from backend.app.compiler.base_compiler import (
 )
 from backend.app.compiler.native_skill import render_native_skill
 from backend.app.compiler.package_validator import validate_package
+from backend.app.compiler.reference_files import add_reference_files
 from backend.app.compiler.platform_schema import CODEX_SCHEMA
 from backend.app.compiler.spec_adapter import (
     get_validated_spec,
@@ -66,6 +67,7 @@ class CodexCompiler(BaseCompiler):
         *,
         autonomy_level: AutonomyLevel = "medium",
         descriptions: Mapping[str, str] | None = None,
+        reference_files: Mapping[str, str] | None = None,
     ) -> dict[str, str]:
         spec = get_validated_spec(skill_spec)
 
@@ -88,6 +90,8 @@ class CodexCompiler(BaseCompiler):
             )
         )
 
-        validate_package(files, "codex")
+        add_reference_files(files, spec, "codex", reference_files)
+
+        validate_package(files, "codex", spec=spec)
 
         return files

@@ -58,6 +58,8 @@ def _outcome(result: Any) -> StepOutcome:
             for issue in result.issues
         ],
         usage=result.usage.model_dump(mode="json"),
+        # Older ai/ packages have no reference_files: then there are none.
+        reference_files=dict(getattr(result, "reference_files", None) or {}),
     )
 
 
@@ -224,6 +226,7 @@ class CorePipeline:
             status=status,
             value=outcome.value if status == "ok" else None,
             descriptions=descriptions if status == "ok" else {},
+            reference_files=outcome.reference_files if status == "ok" else {},
             usage=combined_usage,
             error_code=error_code,
             user_message=user_message,

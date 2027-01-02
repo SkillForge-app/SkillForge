@@ -138,14 +138,16 @@ def worker_setup(monkeypatch, tmp_path):
         id=spec_id,
         spec_data={"name": "test-skill"},
         descriptions={"claude": "Test AI description."},
+        reference_files={"references/guide.md": "# Guide"},
     )
 
     db = FakeSession(run, task, spec)
     monkeypatch.setattr(worker, "SessionLocal", lambda: db)
 
     class FakeCompiler:
-        def compile(self, spec_data, *, descriptions=None):
+        def compile(self, spec_data, *, descriptions=None, reference_files=None):
             assert descriptions == spec.descriptions
+            assert reference_files == spec.reference_files
             return {"CLAUDE.md": "# Test instructions"}
 
     schema = SimpleNamespace(instruction_file="CLAUDE.md")

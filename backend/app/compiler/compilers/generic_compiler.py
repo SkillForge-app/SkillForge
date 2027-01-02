@@ -4,6 +4,7 @@ from typing import Any
 
 from backend.app.compiler.base_compiler import AutonomyLevel, BaseCompiler
 from backend.app.compiler.package_validator import validate_package
+from backend.app.compiler.reference_files import add_reference_files
 from backend.app.compiler.spec_adapter import get_validated_spec
 from backend.app.compiler.template_engine import render_template
 
@@ -17,6 +18,7 @@ class GenericMarkdownCompiler(BaseCompiler):
         *,
         autonomy_level: AutonomyLevel = "medium",
         descriptions: Mapping[str, str] | None = None,
+        reference_files: Mapping[str, str] | None = None,
     ) -> dict[str, str]:
         spec = get_validated_spec(skill_spec)
 
@@ -44,5 +46,7 @@ class GenericMarkdownCompiler(BaseCompiler):
             ) + "\n",
         }
 
-        validate_package(files, "generic")
+        add_reference_files(files, spec, "generic", reference_files)
+
+        validate_package(files, "generic", spec=spec)
         return files

@@ -136,6 +136,7 @@ def _execute_benchmark_job(
         generated_files = compiler_class().compile(
             spec_version.spec_data,
             descriptions=spec_version.descriptions,
+            reference_files=spec_version.reference_files,
         )
         instruction_file = platform_schema.instruction_file
         if instruction_file not in generated_files:
