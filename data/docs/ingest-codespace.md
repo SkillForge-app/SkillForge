@@ -3,8 +3,9 @@
 The command crawls a list of URLs and processes every page with AI's real code (extract, chunk, embed) into PostgreSQL. What it does and what it prints:
 the top of `data/skillforge_data/ingest.py`. This file is the exact steps for a Codespace (Linux, a terminal at the repository root).
 
-**Not yet run in a Codespace.** The steps below follow the repository's own files (`compose.yaml`, `data/docs/ai-install.md`, `CLAUDE.md` of `data/`). If a step fails,
-write down the command and the first lines of the error.
+**Tried in a Codespace (2 January 2027):** one real page of docs.python.org was fetched and processed into 2 chunks, visible in `knowledge_chunks`; the tests ran on
+PostgreSQL (840 passed, 0 skipped) and the 7 `ai_real` tests passed. The steps follow the repository's own files (`compose.yaml`, `data/docs/ai-install.md`, `CLAUDE.md` of `data/`).
+If a step fails, write down the command and the first lines of the error.
 
 What the command needs, read from AI's code: **no LLM key.** The embedding model (`bge-small-en-v1.5`, about 66 MB) runs inside the process and is downloaded once.
 The fetch of the pages needs the network. Nothing here sends a secret anywhere.
@@ -98,6 +99,9 @@ Check the result in the database:
 docker compose exec postgres psql -U skillforge -d skillforge -c \
   "SELECT count(*) AS chunks_visible FROM knowledge.knowledge_chunks"
 ```
+
+**Several domains at once:** `--manifest data/seed/kb-sources.tsv` (instead of `--urls` and `--domain`; a TSV `URL<TAB>domain[<TAB>licence label]`) runs one crawl for each domain.
+That file is a **draft for Zaid's review and is not crawled yet**: use `--limit 5` and look at the JSON first.
 
 Run the same command again: the pages that did not change are counted in `pages_unchanged`, and the number of chunks stays the same.
 
