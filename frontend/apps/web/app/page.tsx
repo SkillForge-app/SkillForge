@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
 import { authApi } from "@/lib/api/auth";
+import { themeStorageKey } from "@/components/theme-script";
 
 const currentUserApi = authApi(createApiClient());
 
@@ -147,27 +148,12 @@ export default function Home() {
     return () => document.removeEventListener("keydown", handleDrawerKeyDown);
   }, [sidebarOpen]);
 
-  useEffect(() => {
-    let initialTheme: Theme = window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-
-    try {
-      const savedTheme = window.localStorage.getItem("skillforge-theme");
-      if (savedTheme === "light" || savedTheme === "dark") initialTheme = savedTheme;
-    } catch {
-      // Keep the system preference when browser storage is unavailable.
-    }
-
-    applyTheme(initialTheme);
-  }, []);
-
   function toggleTheme() {
     const nextTheme: Theme = theme === "light" ? "dark" : "light";
     applyTheme(nextTheme);
 
     try {
-      window.localStorage.setItem("skillforge-theme", nextTheme);
+      window.localStorage.setItem(themeStorageKey, nextTheme);
     } catch {
       // The selected theme remains active for the current page session.
     }

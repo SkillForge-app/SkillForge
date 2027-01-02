@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import CookieConsent from "@/components/cookie-consent";
+import ThemeScript from "@/components/theme-script";
 import { rootRobots, siteUrl } from "@/lib/site";
 
 const baseUrl = siteUrl();
@@ -33,7 +34,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ar" dir="rtl">
+    // suppressHydrationWarning: the theme script changes <html> before React hydrates it.
+    <html lang="ar" dir="rtl" suppressHydrationWarning>
+      <head>
+        <ThemeScript />
+      </head>
       <body>
         {children}
         <CookieConsent />
