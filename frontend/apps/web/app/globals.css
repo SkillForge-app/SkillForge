@@ -5161,6 +5161,39 @@
   text-align: center;
 }
 
+/* Platform picker and download error: existing tokens and sizes only. */
+.skill-detail-platform-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.skill-detail-platform-picker select {
+  min-height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0 10px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.skill-detail-download-error {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.skill-detail-download-error a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 .skill-detail-tabs {
   display: flex;
   gap: 8px;
@@ -5304,7 +5337,9 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .skill-detail-actions > span {
+  .skill-detail-actions > span,
+  .skill-detail-actions > .skill-detail-platform-picker,
+  .skill-detail-actions > .skill-detail-download-error {
     grid-column: 1 / -1;
   }
 
