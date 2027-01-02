@@ -1759,10 +1759,10 @@ export interface components {
             detail: string;
             /**
              * Error Code
-             * @description rate_limited: too many attempts, wait Retry-After seconds. auth_limiter_unavailable: the limit service is down (503), sign-in is refused. password_incorrect: the confirmation password is wrong. confirmation_mismatch: the typed email is not the account's. project_busy: work is queued or running. last_admin: the only administrator cannot delete the account.
+             * @description rate_limited: too many attempts, wait Retry-After seconds. auth_limiter_unavailable: the limit service is down (503), sign-in is refused. password_incorrect: the confirmation password is wrong. confirmation_mismatch: the typed email is not the account's. project_busy: work is queued or running. last_admin: the only administrator cannot delete the account. cannot_change_own_role: an administrator cannot change their own role. last_admin_required: the role change would leave no active administrator.
              * @enum {string}
              */
-            error_code: "rate_limited" | "auth_limiter_unavailable" | "password_incorrect" | "confirmation_mismatch" | "project_busy" | "last_admin";
+            error_code: "rate_limited" | "auth_limiter_unavailable" | "password_incorrect" | "confirmation_mismatch" | "project_busy" | "last_admin" | "cannot_change_own_role" | "last_admin_required";
         };
         /** ComparisonRates */
         ComparisonRates: {
@@ -3733,13 +3733,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description You cannot change your own role, or the change would leave no active administrator */
+            /** @description error_code cannot_change_own_role (you cannot change your own role) or last_admin_required (the change would leave no active administrator) */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["CodedErrorResponse"];
                 };
             };
             /** @description Invalid parameters */

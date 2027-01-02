@@ -149,22 +149,33 @@ describe("admin users page", () => {
     [
       409,
       "At least one active administrator is required",
-      "At least one active admin has to remain.",
+      "last_admin_required",
+      "We couldn't change the role. At least one active admin has to remain.",
     ],
-    [409, "You cannot change your own role", "You can't change your own role."],
-    [403, "Admin access required", "You're no longer an admin. Reload the page."],
-    [404, "User not found", "This user no longer exists. Reload the list."],
-    [500, "boom", "We couldn't change the role. Try again."],
-  ])("a %i (%s) shows its own message and leaves the role", async (status, detail, text) => {
-    api.setRole.mockResolvedValue(failed(status, detail));
-    renderPage();
-    const omarCard = await waitFor(() => card("omar@example.com"));
-    fireEvent.click(within(omarCard).getByRole("button", { name: "Make normal user" }));
-    fireEvent.click(within(omarCard).getByRole("button", { name: "Confirm" }));
-    expect(await within(omarCard).findByRole("alert")).toHaveTextContent(text);
-    expect(within(omarCard).getByText("Admin")).toBeInTheDocument();
-    expect(screen.queryByText(detail)).toBeNull();
-  });
+    [
+      409,
+      "You cannot change your own role",
+      "cannot_change_own_role",
+      "We couldn't change the role. You can't change your own role.",
+    ],
+    // P1-8: the code decides, never the English detail; a 409 without a code is a plain failure.
+    [409, "You cannot change your own role", undefined, "We couldn't change the role. Try again."],
+    [403, "Admin access required", undefined, "You're no longer an admin. Reload the page."],
+    [404, "User not found", undefined, "This user no longer exists. Reload the list."],
+    [500, "boom", undefined, "We couldn't change the role. Try again."],
+  ])(
+    "a %i (%s, code %s) shows its own message and leaves the role",
+    async (status, detail, code, text) => {
+      api.setRole.mockResolvedValue(failed(status, detail, code));
+      renderPage();
+      const omarCard = await waitFor(() => card("omar@example.com"));
+      fireEvent.click(within(omarCard).getByRole("button", { name: "Make normal user" }));
+      fireEvent.click(within(omarCard).getByRole("button", { name: "Confirm" }));
+      expect(await within(omarCard).findByRole("alert")).toHaveTextContent(text);
+      expect(within(omarCard).getByText("Admin")).toBeInTheDocument();
+      expect(screen.queryByText(detail)).toBeNull();
+    },
+  );
 
   it("a network failure on the switch shows the generic message", async () => {
     api.setRole.mockRejectedValue(new TypeError("Failed to fetch"));
@@ -174,6 +185,19 @@ describe("admin users page", () => {
     fireEvent.click(within(monaCard).getByRole("button", { name: "Confirm" }));
     expect(await within(monaCard).findByRole("alert")).toHaveTextContent(
       "We couldn't change the role. Try again.",
+    );
+  });
+
+  it("shows a role-switch code in Arabic", async () => {
+    api.setRole.mockResolvedValue(
+      failed(409, "At least one active administrator is required", "last_admin_required"),
+    );
+    renderPage("ar");
+    const omarCard = await waitFor(() => card("omar@example.com"));
+    fireEvent.click(within(omarCard).getAllByRole("button")[0]);
+    fireEvent.click(within(omarCard).getAllByRole("button")[0]);
+    expect(await within(omarCard).findByRole("alert")).toHaveTextContent(
+      "ماقدرناش نغيّر الدور. لازم يفضل مشرف واحد نشط على الأقل.",
     );
   });
 

@@ -46,7 +46,3 @@ export const adminApi = (client: ApiClient) => ({
 });
 
 export type AdminApi = ReturnType<typeof adminApi>;
-
-/** The two 409 details of POST /admin/users/{id}/role (backend/app/services/admin.py). */
-export const ownRoleDetail = "You cannot change your own role";
-export const lastAdminDetail = "At least one active administrator is required";

@@ -675,8 +675,6 @@
       "nowAdmin": "{email} is now an admin.",
       "nowUser": "{email} is now a normal user.",
       "errors": {
-        "ownRole": "You can't change your own role.",
-        "lastAdmin": "At least one active admin has to remain.",
         "forbidden": "You're no longer an admin. Reload the page.",
         "notFound": "This user no longer exists. Reload the list.",
         "failed": "We couldn't change the role. Try again."

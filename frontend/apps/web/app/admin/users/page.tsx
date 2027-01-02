@@ -2,13 +2,8 @@
 
 import { useState } from "react";
 import { UserRound } from "lucide-react";
-import {
-  lastAdminDetail,
-  ownRoleDetail,
-  type AdminApi,
-  type AdminRole,
-  type AdminUser,
-} from "@/lib/api/admin";
+import type { AdminApi, AdminRole, AdminUser } from "@/lib/api/admin";
+import { classifyApiError, errorLine, type ApiErrorInfo } from "@/lib/api/errors";
 import { useI18n } from "@/lib/i18n/client";
 import type { MessageKey } from "@/lib/i18n/translate";
 import { AdminList, useAdmin, useAdminList, useDateTime } from "../admin-shell";
@@ -16,21 +11,24 @@ import { AdminList, useAdmin, useAdminList, useDateTime } from "../admin-shell";
 const loadUsers = (api: AdminApi, query: { limit: number; offset: number }, signal: AbortSignal) =>
   api.users(query, signal);
 
-function roleErrorKey(status: number, detail: unknown): MessageKey {
-  if (status === 409 && detail === ownRoleDetail) return "admin.users.errors.ownRole";
-  if (status === 409 && detail === lastAdminDetail) return "admin.users.errors.lastAdmin";
+/** The role switch's own 409s (P1-8): matched on the Backend's error_code, never on its detail. */
+const roleCodes = new Set(["cannot_change_own_role", "last_admin_required"]);
+
+type RoleMessage = { error: boolean; key: MessageKey } | { error: true; info: ApiErrorInfo };
+
+function roleErrorKey(status: number | null): MessageKey {
   if (status === 403) return "admin.users.errors.forbidden";
   if (status === 404) return "admin.users.errors.notFound";
   return "admin.users.errors.failed";
 }
 
 function UserCard({ user, onChanged }: { user: AdminUser; onChanged: (user: AdminUser) => void }) {
-  const { t, plural } = useI18n();
+  const { t, plural, locale } = useI18n();
   const { api, adminId } = useAdmin();
   const { date } = useDateTime();
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<{ error: boolean; key: MessageKey } | null>(null);
+  const [message, setMessage] = useState<RoleMessage | null>(null);
   const isSelf = user.id === adminId;
   const nextRole: AdminRole = user.role === "admin" ? "user" : "admin";
   const titleId = `user-${user.id}`;
@@ -42,8 +40,12 @@ function UserCard({ user, onChanged }: { user: AdminUser; onChanged: (user: Admi
     try {
       const { data, error, response } = await api.setRole(user.id, nextRole);
       if (!response.ok || !data) {
-        const detail = (error as { detail?: unknown } | undefined)?.detail;
-        setMessage({ error: true, key: roleErrorKey(response.status, detail) });
+        const info = classifyApiError(response, error);
+        setMessage(
+          info.errorCode && roleCodes.has(info.errorCode)
+            ? { error: true, info }
+            : { error: true, key: roleErrorKey(info.status) },
+        );
         return;
       }
       onChanged(data);
@@ -91,7 +93,9 @@ function UserCard({ user, onChanged }: { user: AdminUser; onChanged: (user: Admi
             className={message.error ? "admin-card-alert" : "my-skills-note"}
             role={message.error ? "alert" : "status"}
           >
-            {t(message.key, { email: user.email })}
+            {"info" in message
+              ? errorLine(message.info, "change_role", { locale })
+              : t(message.key, { email: user.email })}
           </p>
         )}
       </div>

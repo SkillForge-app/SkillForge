@@ -7,8 +7,9 @@ export function ok<T>(data: T) {
   return { data, error: undefined, response: { ok: true, status: 200 } };
 }
 
-export function failed(status: number, detail: unknown = "English detail") {
-  return { data: undefined, error: { detail }, response: { ok: false, status } };
+export function failed(status: number, detail: unknown = "English detail", errorCode?: string) {
+  const error = errorCode ? { detail, error_code: errorCode } : { detail };
+  return { data: undefined, error, response: { ok: false, status } };
 }
 
 export function page<T>(items: T[], total = items.length, offset = 0, limit = 20) {
