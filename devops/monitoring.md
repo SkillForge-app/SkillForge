@@ -92,8 +92,9 @@ Free and needs no card. A *page* arrives loud; a *ticket* arrives **silently** (
 
 **The worker's OpenRouter key is not visible to it either.** The proxy allows reading a container's
 configuration, so the key is no longer in the worker's environment. It is a compose secret
-(`devops/demo/compose.demo.yaml`), exported by the image's entrypoint to the worker process only. Checked in
-live mode with a dummy key: 0 matches in the worker's `docker inspect`, also through the proxy.
+(`compose.yaml`), exported by the image's entrypoint to the worker process only. The api gets the same secret the
+same way (it calls models in live mode). Checked with a dummy key: 0 matches in the worker's and the api's
+`docker inspect` (the compose workflow's `worker` job).
 
 **Not covered yet:**
 - **Real AI events from design runs** need the RQ worker to call AI's `install_json_logs(sys.stdout)` (AI's

@@ -106,6 +106,9 @@ jobs:
           API_INTERNAL_URL: ${{ env.PREVIEW_API_ORIGIN }}
           # Empty: the browser calls same-origin /api (lib/api/client.ts).
           NEXT_PUBLIC_API_BASE_URL: ""
+          # Frontend's production build needs the site's origin (P0-8): staging's, the site a preview stands in
+          # for. NEXT_PUBLIC_INDEXABLE stays unset, so previews are noindex.
+          NEXT_PUBLIC_SITE_URL: ${{ vars.STAGING_WEB_URL || 'https://56-228-58-27.sslip.io' }}
         run: npx --no-install opennextjs-cloudflare build
       - name: Run the built Worker locally and check the pages answer
         if: steps.project.outputs.present == 'true'

@@ -11,6 +11,7 @@ places (listed below).
 | `github/ruleset-main.json` | Protection for `main`: PR required, code owner approval, no force push, no deletion. The org owner may bypass it on PRs |
 | `github/ruleset-main-ci.json` | `main` requires the `ci-ok` check. No bypass, not even for the owner |
 | `github/ruleset-departments.json` | Protection for the 5 department branches: no force push, no deletion |
+| `github/ruleset-{ai,devops,frontend}-ci.json`, `github/ruleset-backend-ci.json` | AI, DevOps and Frontend require `ci-ok`; Backend requires `test` (its only PR workflow, `backend-tests.yml`). The org owner may bypass them on PRs. Data-Engineering has none yet |
 | `github/ruleset-release-tags-create.json`, `github/ruleset-release-tags-immutable.json` | Release tags `v*` (OPS-15): only org owners create them; nobody moves or deletes them |
 | `github/mirror.sh` | The one-time copy from `mmtrabya/AgentForge` (kept for the record) |
 | `ci/changed-folders.sh` | CI: which department folders a PR changed |
@@ -78,11 +79,12 @@ Grafana gets its HTTPS settings from `monitoring/compose.monitoring.https.yaml`.
 ## CI (OPS-02)
 
 `.github/workflows/ci.yml` runs on every PR into `main` or a department branch, and every push to `main`
-(`ci-ok` is required only on `main`). `data.yml` and `backend.yml` test against a throwaway pgvector database
-(`backend.yml` runs Backend's Alembic migrations first) and fail if any test is skipped. `data.yml`'s `ai-real` job
-also runs Data Engineering's `ai_real` tests (deselected in its default run) against `ai/` installed as a package, as
-`python.Dockerfile` installs it, with no network, and fails unless at least 7 of them pass. It runs when `data/` or
-`ai/` changed; when only `ai/` changed, `data.yml` runs `ai-real` alone:
+(`ci-ok` is required on `main`, `AI`, `DevOps` and `Frontend`; `Backend` requires `test`). `data.yml` and
+`backend.yml` test against a throwaway pgvector database (`backend.yml` runs Backend's Alembic migrations first)
+and fail if any test is skipped. `data.yml`'s `ai-real` job also runs Data Engineering's `ai_real` tests (deselected
+in its default run) against `ai/` installed as a package, as `python.Dockerfile` installs it, with no network, and
+fails unless at least 7 of them pass. It runs when `data/` or `ai/` changed; when only `ai/` changed, `data.yml`
+runs `ai-real` alone:
 
 | Job | What it does |
 |---|---|
@@ -108,8 +110,9 @@ devops/github/setup-org.sh
 - **Add or remove a person:** edit `MEMBERS` in `setup-org.sh` and re-run. New people get an org invite. People
   not listed are removed from that team.
 - **Change branch protection:** edit the ruleset JSON and re-run. The script updates the ruleset with the same name.
-- **CI checks (OPS-02):** required checks live in `ruleset-main-ci.json` (no bypass). Only add a new one after the CI job
-  has run once, or every PR will wait for a check that never reports.
+- **CI checks (OPS-02):** required checks live in `ruleset-main-ci.json` (no bypass) and, for the department
+  branches, `ruleset-<branch>-ci.json`. Only add a new one after the CI job has run once on a PR into that branch,
+  or every PR will wait for a check that never reports. A required check also blocks direct pushes to the branch.
 
 ## Files outside devops/
 

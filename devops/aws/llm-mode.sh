@@ -16,7 +16,8 @@
 #      tag, then the same document deploys that tag. It is the document the deploy-staging workflow runs; the tag's
 #      images are already in ECR, so nothing is built. Not run when nothing is deployed yet.
 # fake changes those two parameters and nothing else: the key stays in Parameter Store. A deploy in fake mode leaves
-# it out of the host's production.env, so only a real-mode deploy puts it on the host, and only the worker gets it.
+# it out of the host's production.env, so only a real-mode deploy puts it on the host, and only the api and the worker
+# get it (both call models).
 #
 # Exit: 0 switched (or printed); 1 refused or failed (the output says what changed); 2 or 3 the redeploy was not
 # healthy (deploy.sh's codes: 2 rolled back to the previous tag, 3 a person must look).
