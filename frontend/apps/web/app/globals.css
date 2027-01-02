@@ -6042,3 +6042,212 @@
 .legal-header {
   justify-content: space-between;
 }
+
+/* P2-6: the account page. Logical properties, so it mirrors in Arabic. */
+.account-content {
+  max-width: 760px;
+}
+
+.account-panel {
+  margin-block-end: 22px;
+  padding: 22px 24px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.account-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: 18px;
+}
+
+.account-panel p {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.account-details {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.account-details div {
+  display: grid;
+  grid-template-columns: minmax(110px, 160px) 1fr;
+  gap: 12px;
+}
+
+.account-details dt {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.account-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.account-danger {
+  border-color: color-mix(in srgb, var(--destructive) 40%, var(--border));
+}
+
+.account-danger h2 {
+  color: var(--destructive);
+}
+
+.account-effects {
+  margin: 0 0 18px;
+  padding-inline-start: 20px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.account-form {
+  display: grid;
+  gap: 16px;
+}
+
+.account-methods {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.account-methods legend {
+  margin-block-end: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.account-methods label,
+.account-understand {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.account-methods input,
+.account-understand input {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  accent-color: var(--destructive);
+}
+
+.account-field {
+  display: grid;
+  gap: 6px;
+}
+
+.account-field label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.account-field input {
+  min-height: 44px;
+  padding: 0 12px;
+  /* 3:1 against the page (WCAG 1.4.11); --input alone is too faint. */
+  border: 1px solid color-mix(in srgb, var(--text-secondary) 75%, var(--background));
+  border-radius: 10px;
+  background: var(--background);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.account-field input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.account-field input[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+
+.account-field small {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.account-panel .account-switched {
+  margin: 4px 0 0;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.account-panel .account-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--destructive) 30%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--destructive) 8%, var(--background));
+  color: var(--destructive);
+}
+
+.account-delete-button,
+.account-secondary {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  padding: 0 18px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.account-delete-button {
+  border: 0;
+  background: var(--destructive);
+  /* The page background on the red: 5.3:1 light, 7.5:1 dark. */
+  color: var(--background);
+}
+
+.account-delete-button:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.account-secondary {
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.account-delete-button:focus-visible,
+.account-secondary:focus-visible,
+.account-done h2:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+.account-done a {
+  color: var(--accent);
+}
+
+@media (max-width: 560px) {
+  .account-panel {
+    padding: 18px;
+  }
+
+  .account-details div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}

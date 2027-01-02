@@ -13,7 +13,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: "/",
-      disallow: ["/admin", "/auth/", "/my/", "/skills/"],
+      disallow: ["/account", "/admin", "/auth/", "/my/", "/skills/"],
     },
     ...(baseUrl ? { sitemap: `${baseUrl}/sitemap.xml` } : {}),
   };

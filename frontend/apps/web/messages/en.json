@@ -57,7 +57,8 @@
       }
     },
     "privacy": "Your space is private. Your skills stay yours.",
-    "footer": "SkillForge helps you build your AI skills"
+    "footer": "SkillForge helps you build your AI skills",
+    "accountSettings": "Account settings"
   },
   "newSkill": {
     "back": "Back to home",
@@ -353,6 +354,40 @@
       "details": "View details",
       "noMatches": "No matching skills",
       "noMatchesHint": "Change the search or the visibility filter."
+    },
+    "account": "Account settings"
+  },
+  "account": {
+    "home": "Home",
+    "eyebrow": "Account settings",
+    "title": "Your account",
+    "lead": "Your account details, and the option to delete your account.",
+    "loading": "Loading your account…",
+    "retry": "Try again",
+    "details": "Account details",
+    "name": "Name",
+    "email": "Email",
+    "memberSince": "Member since",
+    "delete": {
+      "title": "Delete my account",
+      "intro": "This deletes your account and its data for good. You can't undo it.",
+      "removed": "Deleted: your projects and skill requests with the text you wrote, their specs, packages and test runs, your private skills, your ratings, and your GitHub or Google sign-in.",
+      "kept": "Kept: skills you published in the library stay there, marked \"author deleted\", and are no longer linked to you.",
+      "method": "How do you sign in?",
+      "methodPassword": "With my email and a password",
+      "methodEmail": "Only with GitHub or Google",
+      "password": "Your password",
+      "passwordHint": "Type your password to confirm.",
+      "email": "Your account email",
+      "emailHint": "Your account has no password, so type its email to confirm.",
+      "switchedToEmail": "This account signs in with GitHub or Google and has no password. Type the account email to confirm.",
+      "switchedToPassword": "This account has a password. Type the password to confirm.",
+      "understand": "I understand that my account and its data are deleted for good.",
+      "submit": "Delete my account",
+      "submitting": "Deleting…",
+      "done": "Your account is deleted",
+      "doneText": "We deleted your account and its data, and signed you out. Skills you published stay in the library, marked \"author deleted\".",
+      "toHome": "Back to home"
     }
   },
   "auth": {

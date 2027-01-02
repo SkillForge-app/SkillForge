@@ -1,18 +1,20 @@
 import type { MetadataRoute } from "next";
+import { siteUrl, skillCanonical } from "@/lib/site";
+import { listPublicRegistrySkills } from "@/lib/server-registry";
 
-const previewSkillIds = [
-  "code-review",
-  "meeting-notes",
-  "content-editor",
-  "api-documentation",
-  "research-brief",
-  "requirements-helper",
-  "test-case-writer",
-  "weekly-report",
-];
+export const dynamic = "force-dynamic";
 
-export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://skillforge.app";
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const baseUrl = siteUrl();
+  if (!baseUrl) return [];
+
+  let skills: Awaited<ReturnType<typeof listPublicRegistrySkills>> = [];
+
+  try {
+    skills = await listPublicRegistrySkills();
+  } catch {
+    // Keep the stable public routes when the registry is temporarily unavailable.
+  }
 
   return [
     {
@@ -25,8 +27,9 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: "daily",
       priority: 0.8,
     },
-    ...previewSkillIds.map((id) => ({
-      url: `${baseUrl}/library/${id}`,
+    ...skills.map((skill) => ({
+      url: `${baseUrl}${skillCanonical(skill.id)}`,
+      lastModified: new Date(skill.created_at),
       changeFrequency: "weekly" as const,
       priority: 0.7,
     })),

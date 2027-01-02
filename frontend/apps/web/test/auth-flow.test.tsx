@@ -93,3 +93,87 @@ describe("FE-07 authentication", () => {
   });
 });
 
+
+describe("P1-1 sign-in and sign-up limits", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    replace.mockReset();
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  function answer(status: number, code: string, headers: Record<string, string> = {}) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        Response.json({ detail: "English detail", error_code: code }, { status, headers }),
+      ),
+    );
+  }
+
+  function submit(mode: "sign-in" | "sign-up", locale: "ar" | "en") {
+    render(<AuthForm mode={mode} />, { locale });
+    const label = (ar: string, en: string) => screen.getByLabelText(locale === "ar" ? ar : en);
+    if (mode === "sign-up") {
+      fireEvent.change(label("الاسم الكامل", "Full name"), { target: { value: user.full_name } });
+    }
+    fireEvent.change(label("البريد الإلكتروني", "Email"), { target: { value: user.email } });
+    fireEvent.change(label("كلمة المرور", "Password"), {
+      target: { value: "correct horse battery staple" },
+    });
+    fireEvent.submit(document.querySelector("form")!);
+  }
+
+  it("a 429 on sign-in says how long to wait, in English", async () => {
+    answer(429, "rate_limited", { "Retry-After": "120" });
+    submit("sign-in", "en");
+    expect(await screen.findByText(/We couldn't sign you in\./)).toHaveTextContent(
+      "We couldn't sign you in. You sent a lot of requests in a short time. Wait 2 minutes, then try again.",
+    );
+    expect(window.sessionStorage.getItem("skillforge_access_token")).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("a 429 on sign-in says how long to wait, in Arabic", async () => {
+    answer(429, "rate_limited", { "Retry-After": "30" });
+    submit("sign-in", "ar");
+    expect(await screen.findByText(/ماقدرناش نسجّل دخولك\./)).toHaveTextContent(
+      "ماقدرناش نسجّل دخولك. بعت طلبات كتير في وقت قصير. استنى 30 ثانية وبعدين حاول تاني.",
+    );
+  });
+
+  it("a 429 on sign-up without Retry-After still asks to wait", async () => {
+    answer(429, "rate_limited");
+    submit("sign-up", "en");
+    expect(await screen.findByText(/We couldn't create your account\./)).toHaveTextContent(
+      "Wait a little, then try again.",
+    );
+  });
+
+  it("a 503 from the limiter says the account service is paused, in both languages", async () => {
+    answer(503, "auth_limiter_unavailable");
+    submit("sign-in", "en");
+    expect(await screen.findByText(/We couldn't sign you in\./)).toHaveTextContent(
+      "The account service is paused for a moment. Try again in a little while.",
+    );
+  });
+
+  it("a 503 from the limiter in Arabic", async () => {
+    answer(503, "auth_limiter_unavailable");
+    submit("sign-in", "ar");
+    expect(await screen.findByText(/ماقدرناش نسجّل دخولك\./)).toHaveTextContent(
+      "خدمة الحسابات متوقفة مؤقتًا. حاول تاني بعد شوية.",
+    );
+  });
+
+  it("a wrong password still shows the wrong-credentials text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        Response.json({ detail: "Invalid email or password" }, { status: 401 }),
+      ),
+    );
+    submit("sign-in", "en");
+    expect(await screen.findByText("The email or the password is wrong.")).toBeInTheDocument();
+  });
+});

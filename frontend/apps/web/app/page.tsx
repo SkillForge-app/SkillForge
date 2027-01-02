@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  UserRound,
   WandSparkles,
   X,
 } from "lucide-react";
@@ -312,6 +313,16 @@ export default function Home() {
           </div>
           <div className="topbar-end">
             <LanguageToggle />
+            {isAuthenticated && (
+              <Link
+                className="icon-button"
+                href="/account"
+                aria-label={t("home.accountSettings")}
+                title={t("home.accountSettings")}
+              >
+                <UserRound size={18} aria-hidden="true" />
+              </Link>
+            )}
             <button
               className="icon-button theme-toggle"
               onClick={toggleTheme}

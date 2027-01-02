@@ -202,7 +202,17 @@ export interface paths {
         get: operations["me_api_v1_auth_me_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Me
+         * @description P2-6: delete the account and everything it owns.
+         *
+         *     Projects go with their design runs (and request text), spec versions,
+         *     compilations, packages and evaluation runs; skill requests, ratings and
+         *     sign-in identities go too. Published skills stay in the registry with the
+         *     owner detached (author_deleted). Confirm with `password`, or with
+         *     `confirm_email` for an account that has no password.
+         */
+        delete: operations["delete_me_api_v1_auth_me_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -474,6 +484,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/evaluations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Evaluations
+         * @description List evaluations accessible to the current user.
+         */
+        get: operations["get_evaluations_api_v1_evaluations_get"];
+        put?: never;
+        /**
+         * Create Evaluation
+         * @description Queue an evaluation for an accessible project.
+         */
+        post: operations["create_evaluation_api_v1_evaluations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evaluations/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Evaluation Tasks
+         * @description List reusable evaluation task metadata.
+         */
+        get: operations["get_evaluation_tasks_api_v1_evaluations_tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evaluations/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Evaluation
+         * @description Track an accessible evaluation run.
+         */
+        get: operations["get_evaluation_api_v1_evaluations__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/optimizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Optimizations
+         * @description List optimization jobs.
+         */
+        get: operations["get_optimizations_api_v1_optimizations_get"];
+        put?: never;
+        /**
+         * Create Optimization
+         * @description Validate and start an optimization job.
+         */
+        post: operations["create_optimization_api_v1_optimizations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/optimizations/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Optimization
+         * @description Track an optimization job.
+         */
+        get: operations["get_optimization_api_v1_optimizations__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -503,7 +621,14 @@ export interface paths {
         get: operations["get_project_api_v1_projects__project_id__get"];
         put?: never;
         post?: never;
-        /** Delete Project */
+        /**
+         * Delete Project
+         * @description P2-6: delete the project with its design runs, spec versions,
+         *     compilations, packages, repositories and evaluation runs.
+         *
+         *     Files (package objects, artifact folders) are removed right after the
+         *     commit; any that fail stay queued for the storage purge command.
+         */
         delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
         head?: never;
@@ -1052,6 +1177,20 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AccountDeleteRequest
+         * @description P2-6: confirmation for DELETE /auth/me.
+         *
+         *     An account with a password sends `password`. An account that signs in only
+         *     with GitHub or Google has none, and sends `confirm_email`: the account's
+         *     email, typed again.
+         */
+        AccountDeleteRequest: {
+            /** Confirm Email */
+            confirm_email?: string | null;
+            /** Password */
+            password?: string | null;
+        };
+        /**
          * AdminBlockedAttemptItem
          * @description One row of safety_block_log. The log holds no request text.
          */
@@ -1282,10 +1421,97 @@ export interface components {
              */
             text?: string | null;
         };
+        /** ArmMetrics */
+        ArmMetrics: {
+            /** Critical Items */
+            critical_items: number;
+            /** Critical Pass Rate */
+            critical_pass_rate: number | null;
+            /** Critical Passed */
+            critical_passed: number;
+            /** Pass Rate */
+            pass_rate: number | null;
+            /** Passed */
+            passed: number;
+            /** Rubric Items */
+            rubric_items: number;
+        };
         /** AuthResponse */
         AuthResponse: {
             token: components["schemas"]["TokenResponse"];
             user: components["schemas"]["UserResponse"];
+        };
+        /** BenchmarkErrorsReason */
+        BenchmarkErrorsReason: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "benchmark_errors";
+            /** Errors */
+            errors: unknown;
+            /**
+             * Run
+             * @enum {string}
+             */
+            run: "baseline" | "candidate";
+        };
+        /** BenchmarkIncompleteDetailPayload */
+        BenchmarkIncompleteDetailPayload: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "benchmark_incomplete";
+            /** Detail */
+            detail: string;
+        };
+        BenchmarkIncompleteReason: components["schemas"]["BenchmarkIncompleteDetailPayload"] | components["schemas"]["BenchmarkIncompleteRunPayload"];
+        /** BenchmarkIncompleteRunPayload */
+        BenchmarkIncompleteRunPayload: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "benchmark_incomplete";
+            /**
+             * Run
+             * @enum {string}
+             */
+            run: "baseline" | "candidate";
+            /** Status */
+            status: unknown;
+        };
+        /** BenchmarkMetrics */
+        BenchmarkMetrics: {
+            /** Completed */
+            completed: number;
+            /** Critical Items By Prompt */
+            critical_items_by_prompt?: {
+                [key: string]: {
+                    [key: string]: {
+                        [key: string]: boolean;
+                    };
+                };
+            } | null;
+            /** Errors */
+            errors: {
+                [key: string]: number;
+            };
+            /** N */
+            n: number;
+            /** Rubric Items By Prompt */
+            rubric_items_by_prompt?: {
+                [key: string]: {
+                    [key: string]: {
+                        [key: string]: boolean;
+                    };
+                };
+            } | null;
+            /** Uplift */
+            uplift: number | null;
+            with_skill: components["schemas"]["ArmMetrics"];
+            without_skill: components["schemas"]["ArmMetrics"];
         };
         /** BenchmarkRunCreate */
         BenchmarkRunCreate: {
@@ -1438,6 +1664,83 @@ export interface components {
             return_to: string;
             user: components["schemas"]["UserResponse"];
         };
+        /** CalibrationIdentityReason */
+        CalibrationIdentityReason: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "calibration_identity_mismatch";
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "dataset" | "dataset_version" | "dataset_sha256" | "skill" | "judge_model" | "judge_prompt_version";
+        };
+        /** CalibrationLabelsReason */
+        CalibrationLabelsReason: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "calibration_labels_insufficient";
+            /** Labels */
+            labels: unknown;
+            /** Minimum Labels */
+            minimum_labels: number;
+        };
+        /** CalibrationResult */
+        CalibrationResult: {
+            /** Agreement */
+            agreement: number | null;
+            /** Cohen Kappa */
+            cohen_kappa: number | null;
+            /** Labels */
+            labels?: number | null;
+            /** Matches */
+            matches: number;
+            /** Minimum Labels */
+            minimum_labels?: number | null;
+            /** N */
+            n: number;
+            /** Passed */
+            passed: boolean;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_calibrated" | "passed" | "failed" | "hybrid_labels";
+            /** Threshold */
+            threshold: number;
+        };
+        /** CandidateComparisonSummary */
+        CandidateComparisonSummary: {
+            /** Critical Items */
+            critical_items: components["schemas"]["CriticalItemComparison"][];
+            /** Priority Rank */
+            priority_rank: number;
+            /** Reasons */
+            reasons: (components["schemas"]["SimpleComparisonReason"] | components["schemas"]["SkillEffectReason"] | components["schemas"]["CriticalItemRegressionReason"] | components["schemas"]["CalibrationLabelsReason"] | components["schemas"]["CalibrationIdentityReason"] | components["schemas"]["OverallPassRateReason"] | components["schemas"]["SkillUpliftReason"] | components["schemas"]["CriticalItemThresholdReason"] | components["schemas"]["BenchmarkErrorsReason"] | components["schemas"]["LLMCallErrorsReason"] | components["schemas"]["BenchmarkIncompleteReason"])[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "baseline_retained" | "evidence_pending" | "candidate_eligible";
+        };
+        /** CandidateSafety */
+        CandidateSafety: {
+            /** Category */
+            category?: string | null;
+            /** Conditions */
+            conditions: string[];
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "allow" | "block";
+        };
         /** ClarifyingQuestion */
         ClarifyingQuestion: {
             /**
@@ -1449,6 +1752,69 @@ export interface components {
             id: string;
             /** Text */
             text: string;
+        };
+        /** CodedErrorResponse */
+        CodedErrorResponse: {
+            /** Detail */
+            detail: string;
+            /**
+             * Error Code
+             * @description rate_limited: too many attempts, wait Retry-After seconds. auth_limiter_unavailable: the limit service is down (503), sign-in is refused. password_incorrect: the confirmation password is wrong. confirmation_mismatch: the typed email is not the account's. project_busy: work is queued or running. last_admin: the only administrator cannot delete the account.
+             * @enum {string}
+             */
+            error_code: "rate_limited" | "auth_limiter_unavailable" | "password_incorrect" | "confirmation_mismatch" | "project_busy" | "last_admin";
+        };
+        /** ComparisonRates */
+        ComparisonRates: {
+            with_skill_critical_pass_rate: components["schemas"]["RateComparison"];
+            with_skill_pass_rate: components["schemas"]["RateComparison"];
+            without_skill_critical_pass_rate: components["schemas"]["RateComparison"];
+            without_skill_pass_rate: components["schemas"]["RateComparison"];
+        };
+        /** CriticalItemComparison */
+        CriticalItemComparison: {
+            /** Baseline Passed Prompts */
+            baseline_passed_prompts: number;
+            /** Candidate Meets 100 Percent */
+            candidate_meets_100_percent?: boolean | null;
+            /** Candidate Pass Rate */
+            candidate_pass_rate?: number | null;
+            /** Candidate Passed Prompts */
+            candidate_passed_prompts: number;
+            /** Delta Passed Prompts */
+            delta_passed_prompts: number;
+            /** Non Regressed */
+            non_regressed: boolean;
+            /** Rubric Id */
+            rubric_id: string;
+        };
+        /** CriticalItemRegressionReason */
+        CriticalItemRegressionReason: {
+            /** Baseline Passed Prompts */
+            baseline_passed_prompts: number;
+            /** Candidate Passed Prompts */
+            candidate_passed_prompts: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "critical_item_regressed";
+            /** Rubric Id */
+            rubric_id: string;
+        };
+        /** CriticalItemThresholdReason */
+        CriticalItemThresholdReason: {
+            /** Candidate Passed Prompts */
+            candidate_passed_prompts: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "critical_item_below_100_percent";
+            /** Required Prompts */
+            required_prompts: number;
+            /** Rubric Id */
+            rubric_id: string;
         };
         /** DesignRunAnswers */
         DesignRunAnswers: {
@@ -1534,6 +1900,8 @@ export interface components {
             /** Version Number */
             version_number: number | null;
         };
+        /** EmptyComparisonRates */
+        EmptyComparisonRates: Record<string, never>;
         /** ErrorResponse */
         ErrorResponse: {
             /**
@@ -1566,6 +1934,219 @@ export interface components {
              * @description Requests the skill should handle well.
              */
             test_prompts: string[];
+        };
+        /** EvaluationReport */
+        EvaluationReport: {
+            calibration: components["schemas"]["CalibrationResult"];
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Dataset */
+            dataset: string;
+            /** Dataset Sha256 */
+            dataset_sha256: string;
+            /** Dataset Version */
+            dataset_version: string;
+            /** Instructions Hash */
+            instructions_hash?: string | null;
+            /** Live */
+            live: boolean;
+            /** Max Cost Usd */
+            max_cost_usd?: number | null;
+            metrics: components["schemas"]["BenchmarkMetrics"];
+            /** Models */
+            models: {
+                [key: string]: string;
+            };
+            /** Models Answered */
+            models_answered?: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            } | null;
+            /** Platform */
+            platform?: ("claude_code" | "codex") | null;
+            /** Prompt Ids */
+            prompt_ids?: string[] | null;
+            /** Prompt Limit */
+            prompt_limit?: number | null;
+            /** Prompts */
+            prompts: {
+                [key: string]: number;
+            };
+            /** Provenance */
+            provenance?: {
+                [key: string]: unknown;
+            } | null;
+            /** Report Sha256 */
+            report_sha256?: string | null;
+            /**
+             * Report Type
+             * @constant
+             */
+            report_type: "benchmark";
+            /** Review Status */
+            review_status: string;
+            /** Skill */
+            skill: string;
+            /** Skill Instructions Sha256 */
+            skill_instructions_sha256: string;
+            spend?: components["schemas"]["EvaluationSpend"] | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "completed_with_errors" | "failed";
+            usage: components["schemas"]["EvaluationUsage"];
+        };
+        /**
+         * EvaluationRunCreate
+         * @description Request to start a skill evaluation.
+         */
+        EvaluationRunCreate: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
+            /** Experiment Id */
+            experiment_id?: string | null;
+            /**
+             * Live
+             * @default false
+             */
+            live: boolean;
+            /**
+             * Platform
+             * @enum {string}
+             */
+            platform: "claude_code" | "codex";
+            /** Repository Id */
+            repository_id?: string | null;
+            /**
+             * Spec Version Id
+             * Format: uuid
+             */
+            spec_version_id: string;
+            /** Split */
+            split?: string | null;
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
+         * EvaluationRunResponse
+         * @description Evaluation run status and typed AI-16 results.
+         */
+        EvaluationRunResponse: {
+            /** Completed At */
+            completed_at: string | null;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error Message */
+            error_message: string | null;
+            /** Experiment Id */
+            experiment_id: string | null;
+            /** Gates */
+            gates: {
+                [key: string]: unknown;
+            };
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Instructions Hash */
+            instructions_hash: string | null;
+            /** Live */
+            live: boolean;
+            /** Platform */
+            platform: string | null;
+            /**
+             * Report Available
+             * @default false
+             */
+            report_available: boolean;
+            report_data: components["schemas"]["EvaluationReport"] | null;
+            /** Repository Id */
+            repository_id: string | null;
+            /** Spec Version Id */
+            spec_version_id: string | null;
+            /** Split */
+            split: string | null;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "completed" | "failed" | "cancelled";
+            /** Summary */
+            summary: {
+                [key: string]: unknown;
+            };
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /** Usage */
+            usage: {
+                [key: string]: unknown;
+            };
+        };
+        /** EvaluationSpend */
+        EvaluationSpend: {
+            /** Max Cost Usd */
+            max_cost_usd: number | null;
+            /** Spent Usd */
+            spent_usd: number;
+            /** Stop Reason */
+            stop_reason: string | null;
+            /** Stopped At Cap */
+            stopped_at_cap: boolean;
+        };
+        /**
+         * EvaluationTaskResponse
+         * @description Benchmark task metadata available to authenticated users.
+         */
+        EvaluationTaskResponse: {
+            /** Dataset Version */
+            dataset_version: string | null;
+            /** Description */
+            description: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Task Type */
+            task_type: string;
+        };
+        /** EvaluationUsage */
+        EvaluationUsage: {
+            /** Calls */
+            calls: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Errors */
+            errors: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
         };
         /** Expertise */
         Expertise: {
@@ -1713,6 +2294,225 @@ export interface components {
             /** References */
             references?: components["schemas"]["Reference"][];
         };
+        /** LLMCallErrorsReason */
+        LLMCallErrorsReason: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "llm_call_errors";
+            /** Errors */
+            errors: unknown;
+            /**
+             * Run
+             * @enum {string}
+             */
+            run: "baseline" | "candidate";
+        };
+        /** OptimizationCandidate */
+        OptimizationCandidate: {
+            /** Area */
+            area: string;
+            comparison: components["schemas"]["OptimizationComparison"];
+            generation_usage?: components["schemas"]["EvaluationUsage"] | null;
+            /** Priority Rank */
+            priority_rank: number;
+            report: components["schemas"]["EvaluationReport"];
+            safety?: components["schemas"]["CandidateSafety"] | null;
+            /** Screening Usage */
+            screening_usage?: {
+                [key: string]: unknown;
+            } | null;
+            /** Spec Data */
+            spec_data: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @default accepted
+             * @constant
+             */
+            status: "accepted";
+        };
+        /** OptimizationComparison */
+        OptimizationComparison: {
+            /** Baseline Instructions Sha256 */
+            baseline_instructions_sha256: string;
+            /** Candidate Instructions Sha256 */
+            candidate_instructions_sha256: string;
+            criteria?: components["schemas"]["OptimizationCriteria"] | null;
+            /** Dataset */
+            dataset: string;
+            /** Dataset Sha256 */
+            dataset_sha256: string;
+            /** Dataset Version */
+            dataset_version: string;
+            /** Evidence Ready */
+            evidence_ready?: boolean | null;
+            /** Interpretation */
+            interpretation: string;
+            /**
+             * Judge Calibration
+             * @enum {string}
+             */
+            judge_calibration: "missing" | "not_calibrated" | "passed" | "failed" | "hybrid_labels";
+            /** Models */
+            models: {
+                [key: string]: string;
+            };
+            /** Prompt Count */
+            prompt_count: number;
+            /** Prompt Ids */
+            prompt_ids?: string[] | null;
+            /** Prompt Versions */
+            prompt_versions: {
+                [key: string]: number;
+            };
+            /** Provenance */
+            provenance?: {
+                [key: string]: unknown;
+            } | null;
+            /** Rates */
+            rates: components["schemas"]["ComparisonRates"] | components["schemas"]["EmptyComparisonRates"];
+            /** Reasons */
+            reasons?: (components["schemas"]["SimpleComparisonReason"] | components["schemas"]["SkillEffectReason"] | components["schemas"]["CriticalItemRegressionReason"] | components["schemas"]["CalibrationLabelsReason"] | components["schemas"]["CalibrationIdentityReason"] | components["schemas"]["OverallPassRateReason"] | components["schemas"]["SkillUpliftReason"] | components["schemas"]["CriticalItemThresholdReason"] | components["schemas"]["BenchmarkErrorsReason"] | components["schemas"]["LLMCallErrorsReason"] | components["schemas"]["BenchmarkIncompleteReason"])[] | null;
+            /**
+             * Report Type
+             * @constant
+             */
+            report_type: "optimizer_comparison";
+            /** Skill */
+            skill: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "baseline_retained" | "evidence_pending" | "candidate_eligible";
+        };
+        /** OptimizationCriteria */
+        OptimizationCriteria: {
+            /** Candidate Skill Uplift */
+            candidate_skill_uplift?: number | null;
+            /** Candidate With Skill Pass Rate */
+            candidate_with_skill_pass_rate?: number | null;
+            /** Critical Items */
+            critical_items: components["schemas"]["CriticalItemComparison"][];
+            /** Minimum Skill Effect Delta */
+            minimum_skill_effect_delta: number;
+            /** Minimum Skill Uplift */
+            minimum_skill_uplift?: number | null;
+            /** Minimum With Skill Pass Rate */
+            minimum_with_skill_pass_rate?: number | null;
+            /** Passed */
+            passed: boolean;
+            /** Skill Effect Delta */
+            skill_effect_delta: number | null;
+        };
+        /** OptimizationResult */
+        OptimizationResult: {
+            /** Baseline Evaluation Id */
+            baseline_evaluation_id: string;
+            /** Candidates */
+            candidates: (components["schemas"]["OptimizationCandidate"] | components["schemas"]["RejectedOptimizationCandidate"])[];
+        };
+        /**
+         * OptimizationRunCreate
+         * @description Request to start a skill optimization.
+         */
+        OptimizationRunCreate: {
+            /**
+             * Evaluation Run Id
+             * Format: uuid
+             */
+            evaluation_run_id: string;
+            /**
+             * Spec Version Id
+             * Format: uuid
+             */
+            spec_version_id: string;
+        };
+        /**
+         * OptimizationRunResponse
+         * @description Optimization job status and results.
+         */
+        OptimizationRunResponse: {
+            /**
+             * Best Spec Version Id
+             * @description Null in fake mode. Automatic promotion is disabled.
+             */
+            best_spec_version_id?: string | null;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error Message */
+            error_message?: string | null;
+            /**
+             * Evaluation Run Id
+             * Format: uuid
+             */
+            evaluation_run_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            result_data?: components["schemas"]["OptimizationResult"] | null;
+            /**
+             * Spec Version Id
+             * Format: uuid
+             */
+            spec_version_id: string;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "completed" | "failed" | "cancelled";
+            summary?: components["schemas"]["OptimizationSummary"] | null;
+            /** Usage */
+            usage?: {
+                [key: string]: unknown;
+            };
+        };
+        /** OptimizationSummary */
+        OptimizationSummary: {
+            /**
+             * Candidate Count
+             * @description Number of accepted candidates successfully evaluated and compared.
+             */
+            candidate_count: number;
+            /** Comparisons */
+            comparisons?: components["schemas"]["CandidateComparisonSummary"][];
+            /**
+             * Decision
+             * @constant
+             */
+            decision: "baseline_retained";
+            /**
+             * Mode
+             * @constant
+             */
+            mode: "fake";
+            /**
+             * Promotion Allowed
+             * @constant
+             */
+            promotion_allowed: false;
+            /**
+             * Rejected Count
+             * @default 0
+             */
+            rejected_count: number;
+        };
         /** Output */
         Output: {
             /**
@@ -1732,6 +2532,18 @@ export interface components {
             template: string;
             /** Title */
             title?: string | null;
+        };
+        /** OverallPassRateReason */
+        OverallPassRateReason: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "overall_pass_rate_below_threshold";
+            /** Observed */
+            observed: number;
+            /** Required */
+            required: number;
         };
         /** PackageDownloadResponse */
         PackageDownloadResponse: {
@@ -1870,6 +2682,15 @@ export interface components {
             /** Name */
             name?: string;
         };
+        /** RateComparison */
+        RateComparison: {
+            /** Baseline */
+            baseline: number;
+            /** Candidate */
+            candidate: number;
+            /** Delta */
+            delta: number;
+        };
         /** RatingCreate */
         RatingCreate: {
             /** Feedback */
@@ -1937,6 +2758,21 @@ export interface components {
             sources: string[];
             /** Title */
             title?: string | null;
+        };
+        /** RejectedOptimizationCandidate */
+        RejectedOptimizationCandidate: {
+            /** Area */
+            area: string;
+            /** Priority Rank */
+            priority_rank: number;
+            /** Rejection Code */
+            rejection_code: string;
+            safety?: components["schemas"]["CandidateSafety"] | null;
+            /**
+             * Status
+             * @constant
+             */
+            status: "rejected";
         };
         /** RepositoryCreate */
         RepositoryCreate: {
@@ -2176,9 +3012,29 @@ export interface components {
              */
             task_id: string;
         };
+        /** SimpleComparisonReason */
+        SimpleComparisonReason: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "benchmark_runs_not_live" | "calibration_calls_failed" | "calibration_missing" | "calibration_not_live" | "calibration_not_passed" | "calibration_result_missing" | "calibration_result_not_passed" | "skill_not_reviewed";
+        };
         /** SkillCreate */
         SkillCreate: {
             spec: components["schemas"]["SkillSpec"];
+        };
+        /** SkillEffectReason */
+        SkillEffectReason: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "skill_effect_below_threshold";
+            /** Observed */
+            observed: number;
+            /** Required */
+            required: number;
         };
         /** SkillMeta */
         SkillMeta: {
@@ -2273,6 +3129,12 @@ export interface components {
         /** SkillResponse */
         SkillResponse: {
             /**
+             * Author Deleted
+             * @description The author deleted the account; the skill stays in the registry.
+             * @default false
+             */
+            author_deleted: boolean;
+            /**
              * Created At
              * Format: date-time
              */
@@ -2288,11 +3150,8 @@ export interface components {
             is_public: boolean;
             /** Name */
             name: string;
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
+            /** User Id */
+            user_id: string | null;
         };
         /**
          * SkillSpec
@@ -2329,6 +3188,18 @@ export interface components {
         SkillTakedownRequest: {
             /** Reason */
             reason: string;
+        };
+        /** SkillUpliftReason */
+        SkillUpliftReason: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "skill_uplift_below_threshold";
+            /** Observed */
+            observed: number;
+            /** Required */
+            required: number;
         };
         /** SkillVersionCreate */
         SkillVersionCreate: {
@@ -2935,6 +3806,24 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description error_code rate_limited; wait Retry-After seconds */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
+                };
+            };
+            /** @description error_code auth_limiter_unavailable: the limit service is down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
+                };
+            };
         };
     };
     browser_register_api_v1_auth_browser_register_post: {
@@ -2970,6 +3859,24 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description error_code rate_limited; wait Retry-After seconds */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
+                };
+            };
+            /** @description error_code auth_limiter_unavailable: the limit service is down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
+                };
+            };
         };
     };
     login_api_v1_auth_login_post: {
@@ -3001,6 +3908,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description error_code rate_limited; wait Retry-After seconds */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
+                };
+            };
+            /** @description error_code auth_limiter_unavailable: the limit service is down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
                 };
             };
         };
@@ -3043,6 +3968,73 @@ export interface operations {
             };
         };
     };
+    delete_me_api_v1_auth_me_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description error_code password_incorrect (accounts with a password) or confirmation_mismatch (GitHub or Google only: confirm_email is not the account's email); or an invalid request origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
+                };
+            };
+            /** @description error_code project_busy (a project has work queued or running) or last_admin */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description error_code rate_limited; wait Retry-After seconds */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
+                };
+            };
+            /** @description error_code auth_limiter_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
+                };
+            };
+        };
+    };
     register_api_v1_auth_register_post: {
         parameters: {
             query?: never;
@@ -3072,6 +4064,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description error_code rate_limited; wait Retry-After seconds */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
+                };
+            };
+            /** @description error_code auth_limiter_unavailable: the limit service is down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodedErrorResponse"];
                 };
             };
         };
@@ -3969,6 +4979,414 @@ export interface operations {
             };
         };
     };
+    get_evaluations_api_v1_evaluations_get: {
+        parameters: {
+            query?: {
+                spec_version_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationRunResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Spec version not found or inaccessible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_evaluation_api_v1_evaluations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluationRunCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationRunResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Live mode or custom configuration requires admin access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found or inaccessible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Skill content is under moderation */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invalid request, configuration or safety rejection */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyErrorResponse"] | components["schemas"]["ErrorResponse"] | components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+            /** @description Budget or usage quota exceeded */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyErrorResponse"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Safety provider or worker queue unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyErrorResponse"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_evaluation_tasks_api_v1_evaluations_tasks_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationTaskResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_evaluation_api_v1_evaluations__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationRunResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Evaluation not found or inaccessible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_optimizations_api_v1_optimizations_get: {
+        parameters: {
+            query?: {
+                spec_version_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptimizationRunResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Spec version not found or inaccessible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_optimization_api_v1_optimizations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptimizationRunCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptimizationRunResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Spec or evaluation not found or inaccessible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invalid baseline evaluation or unsupported live mode */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Usage quota exceeded */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Optimizer, quota service or queue unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_optimization_api_v1_optimizations__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptimizationRunResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Optimization not found or inaccessible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_projects_api_v1_projects_get: {
         parameters: {
             query?: {
@@ -4146,13 +5564,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Project has related records */
+            /** @description error_code project_busy: a design run, compilation job or evaluation run is queued or running */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["CodedErrorResponse"];
                 };
             };
             /** @description Validation Error */

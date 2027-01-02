@@ -29,6 +29,17 @@ export type HarmCategory = (typeof harmCategories)[number];
 export const specRejectionCodes = ["invalid_spec", "spec_injection", "spec_too_long"] as const;
 export type SpecRejectionCode = (typeof specRejectionCodes)[number];
 
+/** Backend `error_code`s of rate limits and of account and project deletes (P1-1, P2-6). */
+export const codedErrorCodes = [
+  "rate_limited",
+  "auth_limiter_unavailable",
+  "password_incorrect",
+  "confirmation_mismatch",
+  "project_busy",
+  "last_admin",
+] as const;
+export type CodedErrorCode = (typeof codedErrorCodes)[number];
+
 export type { Locale };
 
 export type ApiErrorKind =
@@ -36,6 +47,7 @@ export type ApiErrorKind =
   | "spec_rejected" // the safety check refused a skill spec (POST /runs)
   | "invalid" // 422 that is a plain validation error, not a safety decision
   | "unauthorized" // 401
+  | "forbidden" // 403 (a wrong confirmation, an origin the API refuses)
   | "not_found" // 404
   | "conflict" // 409
   | "gone" // 410
@@ -67,7 +79,11 @@ export type ErrorContext =
   | "load_my_skills"
   | "load_my_projects"
   | "load_gap_check"
-  | "decision";
+  | "decision"
+  | "sign_in"
+  | "sign_up"
+  | "load_account"
+  | "delete_account";
 
 type GeneralKind = Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">;
 
@@ -169,6 +185,7 @@ export function classifyApiError(
     return { ...info, kind: "spec_rejected" };
 
   if (status === 401) return { ...info, kind: "unauthorized" };
+  if (status === 403) return { ...info, kind: "forbidden" };
   if (status === 404) return { ...info, kind: "not_found" };
   if (status === 409) return { ...info, kind: "conflict" };
   if (status === 410) return { ...info, kind: "gone" };
@@ -220,6 +237,11 @@ type Catalogue = {
   kind: Record<GeneralKind, string>;
   /** A kind line that reads better for one action (a 404 on a skill is not a missing request). */
   kindByContext: Partial<Record<ErrorContext, Partial<Record<GeneralKind, string>>>>;
+  /**
+   * The line for a Backend `error_code` (P1-1, P2-6), whatever the action: it says more than the
+   * status does (a 409 that is busy work, not a changed request).
+   */
+  codes: Record<CodedErrorCode, string>;
   rateLimited: string;
   retryAfter: (seconds: number) => string;
   retryAfterUnknown: string;
@@ -280,6 +302,10 @@ const ar: Catalogue = {
     load_my_projects: () => "ماقدرناش نحمّل طلباتك.",
     load_gap_check: () => "ماقدرناش ندوّر في المكتبة على مهارة مشابهة.",
     decision: () => "ماقدرناش نسجّل اختيارك.",
+    sign_in: () => "ماقدرناش نسجّل دخولك.",
+    sign_up: () => "ماقدرناش ننشئ حسابك.",
+    load_account: () => "ماقدرناش نحمّل بيانات حسابك.",
+    delete_account: () => "ماقدرناش نمسح حسابك.",
   },
   kindByContext: {
     decision: {
@@ -297,6 +323,18 @@ const ar: Catalogue = {
       conflict: "الحزمة لسه بتتجهّز أو ما اكتملتش، فالتعليمات مش متاحة دلوقتي.",
     },
     load_skill: { not_found: "المهارة دي مش موجودة أو مش متاحة لحسابك." },
+    sign_in: {
+      unauthorized: "البريد الإلكتروني أو كلمة المرور غلط.",
+      unavailable: "تسجيل الدخول مش متاح دلوقتي. حاول تاني بعد شوية.",
+    },
+    sign_up: {
+      conflict: "في حساب بالبريد ده خلاص. سجّل الدخول بدل ما تعمل حساب جديد.",
+      unavailable: "إنشاء الحسابات مش متاح دلوقتي. حاول تاني بعد شوية.",
+    },
+    delete_account: {
+      forbidden: "التأكيد مش مظبوط. راجعه وحاول تاني.",
+      conflict: "حصل تغيير على حسابك. حدّث الصفحة وحاول تاني.",
+    },
     download_skill: {
       unauthorized: "لازم تسجّل الدخول عشان تنزّل الحزمة.",
       not_found: "مش لاقيين الإصدار ده أو حزمة المنصة دي.",
@@ -308,6 +346,7 @@ const ar: Catalogue = {
   kind: {
     invalid: "في بيانات في الطلب مش مظبوطة. راجعها وحاول تاني.",
     unauthorized: "انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى.",
+    forbidden: "مش مسموح بالخطوة دي لحسابك.",
     not_found: "مش لاقيين الطلب ده. ممكن يكون اتمسح أو مش متاح لحسابك.",
     conflict: "حالة الطلب اتغيرت. حدّث الصفحة وشوف آخر حالة.",
     gone: "الملف ده اتمسح ومش متاح تاني.",
@@ -315,6 +354,15 @@ const ar: Catalogue = {
     network: "مش قادرين نوصل للخدمة. راجع اتصالك بالإنترنت وحاول تاني.",
     server: "حاول تاني.",
     unknown: "حاول تاني.",
+  },
+  codes: {
+    rate_limited: "بعت طلبات كتير في وقت قصير.",
+    auth_limiter_unavailable: "خدمة الحسابات متوقفة مؤقتًا. حاول تاني بعد شوية.",
+    password_incorrect: "كلمة المرور غلط.",
+    confirmation_mismatch: "البريد اللي كتبته مش هو بريد الحساب.",
+    project_busy:
+      "في مهمة لسه شغالة أو مستنية دورها في واحد من مشاريعك. استنى لما تخلص وبعدين حاول تاني.",
+    last_admin: "إنت المسؤول الوحيد. خلّي حد تاني مسؤول الأول، وبعدين امسح حسابك.",
   },
   rateLimited: "بعت طلبات كتير في وقت قصير.",
   retryAfter: (seconds) =>
@@ -407,6 +455,10 @@ const en: Catalogue = {
     load_my_projects: () => "We couldn't load your requests.",
     load_gap_check: () => "We couldn't search the library for a similar skill.",
     decision: () => "We couldn't save your choice.",
+    sign_in: () => "We couldn't sign you in.",
+    sign_up: () => "We couldn't create your account.",
+    load_account: () => "We couldn't load your account.",
+    delete_account: () => "We couldn't delete your account.",
   },
   kindByContext: {
     decision: {
@@ -429,6 +481,18 @@ const en: Catalogue = {
         "The package is still being prepared or didn't finish, so the instructions aren't available yet.",
     },
     load_skill: { not_found: "This skill doesn't exist, or your account can't open it." },
+    sign_in: {
+      unauthorized: "The email or the password is wrong.",
+      unavailable: "Signing in isn't available right now. Try again in a little while.",
+    },
+    sign_up: {
+      conflict: "There is already an account with this email. Sign in instead.",
+      unavailable: "Creating accounts isn't available right now. Try again in a little while.",
+    },
+    delete_account: {
+      forbidden: "The confirmation isn't right. Check it and try again.",
+      conflict: "Your account has changed. Refresh the page and try again.",
+    },
     download_skill: {
       unauthorized: "Sign in to download the package.",
       not_found: "We can't find this version or this platform's package.",
@@ -442,6 +506,7 @@ const en: Catalogue = {
   kind: {
     invalid: "Some of the request's details aren't right. Check them and try again.",
     unauthorized: "Your session has ended. Sign in and try again.",
+    forbidden: "Your account can't do this.",
     not_found:
       "We can't find this request. It may have been deleted, or your account can't open it.",
     conflict: "The request's status has changed. Refresh the page to see the latest status.",
@@ -450,6 +515,17 @@ const en: Catalogue = {
     network: "We can't reach the service. Check your internet connection and try again.",
     server: "Try again.",
     unknown: "Try again.",
+  },
+  codes: {
+    rate_limited: "You sent a lot of requests in a short time.",
+    auth_limiter_unavailable:
+      "The account service is paused for a moment. Try again in a little while.",
+    password_incorrect: "The password is wrong.",
+    confirmation_mismatch: "The email you typed isn't this account's email.",
+    project_busy:
+      "One of your projects still has work running or waiting to run. Wait until it finishes, then try again.",
+    last_admin:
+      "You are the only administrator. Make someone else an administrator first, then delete your account.",
   },
   rateLimited: "You sent a lot of requests in a short time.",
   retryAfter: (seconds) =>
@@ -559,10 +635,11 @@ export function describeApiError(
         : text.retryAfterUnknown;
     return { title: text.errorTitle, message: what, hint: `${text.rateLimited} ${wait}` };
   }
+  const coded = isOneOf(codedErrorCodes, info.errorCode) ? text.codes[info.errorCode] : undefined;
   return {
     title: text.errorTitle,
     message: what,
-    hint: text.kindByContext[context]?.[info.kind] ?? text.kind[info.kind],
+    hint: coded ?? text.kindByContext[context]?.[info.kind] ?? text.kind[info.kind],
   };
 }
 
