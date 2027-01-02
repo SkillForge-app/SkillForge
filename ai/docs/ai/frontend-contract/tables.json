@@ -1,13 +1,13 @@
 {
   "pipeline": {
-    "pipeline_version": "0.1",
+    "pipeline_version": "0.2",
     "StepName": {
       "values": [
         "analyze",
         "clarify",
         "design"
       ],
-      "source": "ai/core/pipeline/interface.py:71"
+      "source": "ai/core/pipeline/interface.py:74"
     },
     "StepStatus": {
       "values": [
@@ -17,7 +17,7 @@
         "retry_later",
         "failed"
       ],
-      "source": "ai/core/pipeline/interface.py:72"
+      "source": "ai/core/pipeline/interface.py:75"
     },
     "Stage": {
       "values": [
@@ -27,98 +27,98 @@
         "done",
         "failed"
       ],
-      "source": "ai/core/pipeline/interface.py:73"
+      "source": "ai/core/pipeline/interface.py:76"
     },
     "error_codes": [
       {
         "code": "provider_unavailable",
-        "source": "ai/core/pipeline/interface.py:353"
+        "source": "ai/core/pipeline/interface.py:376"
       },
       {
         "code": "deadline_exceeded",
-        "source": "ai/core/pipeline/interface.py:351"
+        "source": "ai/core/pipeline/interface.py:374"
       },
       {
         "code": "budget_exceeded",
-        "source": "ai/core/pipeline/interface.py:357"
+        "source": "ai/core/pipeline/interface.py:380"
       },
       {
         "code": "invalid_request",
-        "source": "ai/core/pipeline/interface.py:179"
+        "source": "ai/core/pipeline/interface.py:186"
       },
       {
         "code": "blocked.<blocked.category>",
-        "source": "ai/core/pipeline/interface.py:323"
+        "source": "ai/core/pipeline/interface.py:346"
       },
       {
         "code": "analysis_failed.<type(exc).__name__>",
-        "source": "ai/core/pipeline/interface.py:338"
+        "source": "ai/core/pipeline/interface.py:361"
       },
       {
         "code": "not_screened",
-        "source": "ai/core/pipeline/interface.py:270"
+        "source": "ai/core/pipeline/interface.py:284"
       },
       {
         "code": "open_questions",
-        "source": "ai/core/pipeline/interface.py:273"
-      },
-      {
-        "code": "blocked.other",
         "source": "ai/core/pipeline/interface.py:287"
       },
       {
+        "code": "blocked.other",
+        "source": "ai/core/pipeline/interface.py:301"
+      },
+      {
         "code": "invalid_spec",
-        "source": "ai/core/pipeline/interface.py:302"
+        "source": "ai/core/pipeline/interface.py:308"
       }
     ],
     "messages": {
       "BUDGET_MESSAGE": {
         "text": "This skill needs more work than we can do for one request. Please narrow it down.",
-        "source": "ai/core/pipeline/interface.py:142"
+        "source": "ai/core/pipeline/interface.py:149"
       },
       "DESIGN_BLOCKED_MESSAGE": {
         "text": "Stopped: this request can't be built",
-        "source": "ai/core/pipeline/interface.py:152"
+        "source": "ai/core/pipeline/interface.py:159"
       },
       "DESIGN_BUDGET_MESSAGE": {
         "text": "Stopped: too much work for one request",
-        "source": "ai/core/pipeline/interface.py:153"
+        "source": "ai/core/pipeline/interface.py:160"
       },
       "DESIGN_INVALID_MESSAGE": {
         "text": "Could not produce a valid design",
-        "source": "ai/core/pipeline/interface.py:150"
+        "source": "ai/core/pipeline/interface.py:157"
       },
       "DESIGN_NOT_READY_MESSAGE": {
         "text": "Stopped: the request isn't ready",
-        "source": "ai/core/pipeline/interface.py:154"
+        "source": "ai/core/pipeline/interface.py:161"
       },
       "DESIGN_PAUSED_MESSAGE": {
         "text": "Paused: we'll try again shortly",
-        "source": "ai/core/pipeline/interface.py:151"
+        "source": "ai/core/pipeline/interface.py:158"
       },
       "DESIGN_READY_MESSAGE": {
         "text": "Design ready",
-        "source": "ai/core/pipeline/interface.py:149"
+        "source": "ai/core/pipeline/interface.py:156"
       },
       "FAILED_MESSAGE": {
         "text": "We could not design this skill. Please rephrase or add detail and try again.",
-        "source": "ai/core/pipeline/interface.py:141"
+        "source": "ai/core/pipeline/interface.py:148"
       },
       "INVALID_ANSWERS_MESSAGE": {
         "text": "Please answer only the questions shown, at most once each.",
-        "source": "ai/core/pipeline/interface.py:144"
+        "source": "ai/core/pipeline/interface.py:151"
       },
       "INVALID_REQUEST_MESSAGE": {
         "text": "Please describe the skill you want in 1 to 4000 characters.",
-        "source": "ai/core/pipeline/interface.py:143"
+        "source": "ai/core/pipeline/interface.py:150"
       },
       "RETRY_LATER_MESSAGE": {
         "text": "Something went wrong on our side. Please try again in a few minutes.",
-        "source": "ai/core/pipeline/interface.py:140"
+        "source": "ai/core/pipeline/interface.py:147"
       }
     },
     "closing_event": {
-      "source": "ai/core/pipeline/interface.py:157",
+      "source": "ai/core/pipeline/interface.py:164",
       "rows": [
         {
           "status": "ok",

@@ -174,5 +174,6 @@
     "output_tokens": 0,
     "cost_usd": 0.0
   },
-  "pipeline_version": "0.1"
+  "pipeline_version": "0.2",
+  "reference_files": {}
 }

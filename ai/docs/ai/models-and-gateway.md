@@ -348,7 +348,7 @@ Each case: what you see, the evidence, and what is done about it. "Open" means n
 - **What you see:** a skill designed without sources, with no warning, although the store holds passages for its area.
 - **Evidence:** E17. In the pilot (`architect-dev-e2e-2026-11-30`), d-07's analyzer named `medical/discharge-instructions`, and the passages are tagged `medical/patient-education`. In Run A (`architect-seed-e2e-2026-11-30`), 7 of the 10 seed skills found no passages end to end.
 - **Why:** a passage matches only an equal domain or a path prefix ([retrieval.md](retrieval.md)). The real retriever uses the same rule, also in SQL. Only an empty index adds the `knowledge_unavailable` warning; "nothing found for the domain" does not ([skill-architect.md](skill-architect.md)).
-- **Mitigation:** open (follow-up from E17). The AI-12/AI-13 re-gate ran in labels mode (Run B) for this reason, decided before either seed run.
+- **Mitigation:** `research` now searches the request's area when its own domain finds nothing (`search_domains`, [skill-architect.md](skill-architect.md)), and an empty result on a filled index adds a `knowledge_not_found` warning. Tested offline only; not yet re-measured end to end (the re-measure after the merge). The AI-12/AI-13 re-gate ran in labels mode (Run B) for this reason, decided before either seed run.
 
 ### Prompt-cache hit rate across OpenRouter providers
 - **What you see:** the Architect's cache is read on about half of the calls that could read it.
@@ -356,9 +356,9 @@ Each case: what you see, the evidence, and what is done about it. "Open" means n
 - **Mitigation:** open. Pinning OpenRouter's provider routing could raise the rate (follow-up from E17). The budgets were measured at this rate, so nothing depends on a better one.
 
 ### Writers not wired into `RealPipeline.design`
-- **What you see:** the shipped pipeline's design step writes no reference files (AI-13) and no trigger descriptions (AI-14). Nothing under `core/pipeline/` calls the writers.
+- **What you saw:** the shipped pipeline's design step wrote no reference files (AI-13) and no trigger descriptions (AI-14). Nothing under `core/pipeline/` called the writers. (Backend's adapter calls the trigger writer itself.)
 - **Evidence:** E17's follow-ups ([experiments.md](experiments.md)); [production-config.md](production-config.md). The AI-12/AI-13 results (E15, E17) come from the evaluation harness (`evaluation.architect run --writers`), which calls the writers after the Architect.
-- **Mitigation:** open, outside AI-20. The production budgets already include the writers' cost (about $0.002 to $0.003 per skill on Haiku). Wiring them changes the per-skill path, so it needs a new E-run.
+- **Mitigation:** the reference writer is wired: `RealPipeline.design` writes a file for every reference after the Architect, inside the same budget, usage and deadline, and returns them in `StepResult.reference_files` (`core/pipeline/references.py`). A reference that gets no file is dropped from the spec, with its `uses` and the sources only it cited (`reference_dropped` warning). The production budgets already include the writers' cost (about $0.002 to $0.003 per skill on Haiku). It changes the per-skill path, so it needs a new E-run: not run yet (no live calls in this change).
 
 ### Also seen: replies that fail validation, fixed by the repair
 - **Evidence:** E12 gate: 14 replies broke `summary:string_too_long`, each fixed by the one repair call (114 calls for 100 requests). E13 gate: 2 Architect repairs in 105 calls.

@@ -177,6 +177,9 @@ class Research:
 
     queries: tuple[str, ...] = ()
     index_empty: bool = False  # the knowledge index has no chunks yet: designed without them
+    # The domains searched, in order: the request's, then each parent up to its area, stopping
+    # at the first that found passages (the last one is where they came from, if any).
+    domains: tuple[str, ...] = ()
     passages: tuple[Passage, ...] = ()
     sources: tuple[Source, ...] = ()  # src-1, src-2, ...: one per page, with its licence
     chunks: dict[str, tuple[str, ...]] = field(default_factory=dict)  # source id -> chunk ids
@@ -243,30 +246,50 @@ def number_sources(passages: Sequence[Passage]) -> tuple[list[Source], dict[str,
     return sources, chunks
 
 
+def search_domains(domain: str) -> list[str]:
+    """The domain, then each parent up to its area: `medical/discharge-instructions`, `medical`.
+
+    A passage matches only an equal domain or a path prefix (contract A4), so a request in a
+    sibling sub-area of the stored passages (`medical/discharge-instructions` next to
+    `medical/patient-education`) finds nothing at its own level (E17 Run A: 7 of 10 seed skills).
+    Its area matches every sub-area under it."""
+    parts = domain.split("/")
+    return ["/".join(parts[:n]) for n in range(len(parts), 0, -1)]
+
+
 async def research(analyzed: AnalyzedRequest) -> Research:
     """Retrieve passages for the request: each query in turn, k=RESEARCH_K, the first
-    MAX_PASSAGES distinct chunks kept in order. No passages is not an error: the Architect then
-    designs without web knowledge (no references, no sources)."""
+    MAX_PASSAGES distinct chunks kept in order. It searches the request's domain first, and only
+    when that finds nothing, each parent up to the area (search_domains). No passages is not an
+    error: the Architect then designs without web knowledge (no references, no sources)."""
     queries = research_queries(analyzed)
     passages: list[Passage] = []
-    seen: set[str] = set()
-    for query in queries:
-        try:
-            found = await retrieve(query, analyzed.domain, RESEARCH_K)
-        except EmptyIndexError:
-            return Research(queries=tuple(queries), index_empty=True)
-        except (ConfigError, RetrievalInputError):
-            raise  # a deployment or input mistake: retrying the job will not help
-        except Exception as exc:  # the store or the embedding model failed: retry the job later
-            raise ArchitectUnavailable(f"knowledge retrieval failed: {type(exc).__name__}") from exc
-        for passage in found:
-            if passage.chunk_id not in seen:
-                seen.add(passage.chunk_id)
-                passages.append(passage)
+    searched: list[str] = []
+    for domain in search_domains(analyzed.domain):
+        searched.append(domain)
+        seen: set[str] = set()
+        for query in queries:
+            try:
+                found = await retrieve(query, domain, RESEARCH_K)
+            except EmptyIndexError:
+                return Research(queries=tuple(queries), index_empty=True, domains=tuple(searched))
+            except (ConfigError, RetrievalInputError):
+                raise  # a deployment or input mistake: retrying the job will not help
+            except Exception as exc:  # the store or the embedding model failed: retry later
+                raise ArchitectUnavailable(
+                    f"knowledge retrieval failed: {type(exc).__name__}"
+                ) from exc
+            for passage in found:
+                if passage.chunk_id not in seen:
+                    seen.add(passage.chunk_id)
+                    passages.append(passage)
+        if passages:
+            break
     kept = tuple(passages[:MAX_PASSAGES])
     sources, chunks = number_sources(kept)
     return Research(
         queries=tuple(queries),
+        domains=tuple(searched),
         passages=kept,
         sources=tuple(sources),
         chunks={k: tuple(v) for k, v in chunks.items()},
@@ -626,6 +649,17 @@ def knowledge_issues(spec: SkillSpec, analyzed: AnalyzedRequest, found: Research
                 "/sources",
                 "knowledge_unavailable",
                 "the knowledge index is empty; designed without web knowledge",
+                "warning",
+            )
+        )
+    if found.queries and not found.index_empty and not found.passages:
+        # Research ran on a filled index and matched nothing, not even in the request's area.
+        issues.append(
+            Issue(
+                "/sources",
+                "knowledge_not_found",
+                "no passage in the knowledge index matches this domain or its area; designed "
+                "without web knowledge",
                 "warning",
             )
         )

@@ -5,8 +5,11 @@
     fake.set("analyze", "blocked", user_message="We can't create this skill. ...")
 
 By default it returns the example AnalyzedRequests and SkillSpecs from ai/examples/, and emits
-the same progress events as the real pipeline. Like the real one, the default analysis holds the
-request it was given: analyze's is the text (stripped), clarify's keeps the analyzed request's.
+the same progress events as the real pipeline. An ok design also returns a reference file for
+every reference of its spec (example_reference_files: a canned page that names the reference's
+sources and says no model was called), as the real design step does. Like the real one, the
+default analysis holds the request it was given: analyze's is the text (stripped), clarify's
+keeps the analyzed request's.
 Every call is recorded in `fake.calls`.
 It applies the real input rules first (interface.py): blank or over-4000-character text, or
 answers to questions that weren't asked, give `failed` / "invalid_request" whatever is scripted.
@@ -32,6 +35,27 @@ from core.pipeline.interface import (
 from core.spec import SkillSpec, Target, load_spec
 
 AI_ROOT = Path(__file__).resolve().parents[2]
+
+
+def example_reference_files(spec: SkillSpec) -> dict[str, str]:
+    """A canned file for every reference of `spec` ({references/<id>.md: Markdown}), as the real
+    design step returns them (StepResult.reference_files). No model is called, so a file holds
+    no claims: its title, a line that says it is an example, and the reference's sources."""
+    sources = {s.id: s for s in spec.sources}
+    files: dict[str, str] = {}
+    for ref in spec.knowledge.references:
+        lines = [
+            f"# {ref.title or ref.id}",
+            "",
+            "Example reference file from the fake pipeline: no model was called.",
+            "",
+            "## Sources",
+            "",
+        ]
+        cited = [sources[s] for s in ref.sources if s in sources]
+        lines += [f"{n}. {s.title or s.url}. <{s.url}>" for n, s in enumerate(cited, 1)]
+        files[ref.file] = "\n".join(lines) + "\n"
+    return files
 
 
 def example_request(name: str = "ai-engineer") -> AnalyzedRequest:
@@ -119,6 +143,9 @@ class FakePipeline:
             ("design", {"analyzed": analyzed, "existing_names": list(existing_names)})
         )
         result = self._answer("design", example_spec("ai-engineer"))
+        if result.status == "ok" and isinstance(result.value, SkillSpec):
+            files = example_reference_files(result.value)
+            result = result.model_copy(update={"reference_files": files})
         if on_progress:
             on_progress(
                 ProgressEvent(step="design", stage="started", message="Starting the skill design")

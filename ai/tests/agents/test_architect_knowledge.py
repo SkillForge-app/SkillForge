@@ -28,6 +28,7 @@ from core.agents.architect import (
     REPAIR_CITED,
     _generate_inputs,
     number_sources,
+    search_domains,
 )
 from core.analysis import AnalyzedRequest
 from core.knowledge import (
@@ -97,6 +98,56 @@ async def test_research_finds_nothing_for_a_domain_without_passages(
 ) -> None:
     found = await research(no_passages_request())
     assert found.passages == () and found.sources == () and not found.index_empty
+
+
+def test_search_domains_go_from_the_request_up_to_its_area() -> None:
+    assert search_domains("medical/discharge-instructions") == [
+        "medical/discharge-instructions",
+        "medical",
+    ]
+    assert search_domains("technology/ai/agents") == [
+        "technology/ai/agents",
+        "technology/ai",
+        "technology",
+    ]
+    assert search_domains("marketing") == ["marketing"]
+
+
+async def test_a_sibling_subdomain_falls_back_to_the_area(retriever: FakeRetriever) -> None:
+    """E17 Run A: the analyzer named a sub-area next to the stored one, and found nothing."""
+    analyzed = screened("ai-engineer", domain="hr/onboarding")  # the fixtures: hr/recruiting
+    found = await research(analyzed)
+    assert found.passages and found.domains == ("hr/onboarding", "hr")
+    n = len(found.queries)
+    assert [c.domain for c in retriever.calls] == ["hr/onboarding"] * n + ["hr"] * n
+    hr = {e.passage.chunk_id for e in retriever.entries if e.domain.startswith("hr/")}
+    assert {p.chunk_id for p in found.passages} <= hr
+
+
+async def test_the_area_is_not_searched_when_the_domain_has_passages(
+    retriever: FakeRetriever,
+) -> None:
+    found = await research(screened("ai-engineer"))
+    assert found.passages and found.domains == ("technology/ai",)
+
+
+async def test_nothing_in_the_area_either_warns_knowledge_not_found(
+    retriever: FakeRetriever, fake: FakeGateway
+) -> None:
+    found = await research(no_passages_request())
+    assert found.domains == ("design/ux", "design") and not found.passages
+    result = await build_spec(no_passages_request())
+    assert result.ok
+    [issue] = [i for i in result.issues if i.code == "knowledge_not_found"]
+    assert issue.severity == "warning"
+
+
+async def test_found_passages_give_no_knowledge_not_found(
+    retriever: FakeRetriever, fake: FakeGateway
+) -> None:
+    result = await build_spec(screened("ai-engineer", domain="hr/onboarding"))
+    assert result.ok and result.passages
+    assert not any(i.code == "knowledge_not_found" for i in result.issues)
 
 
 def make_passage(chunk_id: str, url: str, text: str = "Some text.") -> Passage:
@@ -240,6 +291,7 @@ async def test_knowledge_off_makes_no_retrieval(
     result = await build_spec(screened("ai-engineer"), knowledge=False)
     assert result.ok and result.spec is not None and result.spec.sources == []
     assert retriever.calls == []
+    assert not any(i.code == "knowledge_not_found" for i in result.issues)  # not searched
 
 
 class EmptyIndex:
@@ -257,6 +309,7 @@ async def test_an_empty_index_designs_without_knowledge_and_says_so(fake: FakeGa
     result = await build_spec(screened("ai-engineer"))
     assert result.ok and result.spec is not None and result.spec.sources == []
     assert any(i.code == "knowledge_unavailable" and i.severity == "warning" for i in result.issues)
+    assert not any(i.code == "knowledge_not_found" for i in result.issues)  # only one of them
 
 
 async def test_a_failing_store_means_retry_later(fake: FakeGateway) -> None:
