@@ -1,0 +1,91 @@
+# Draft for Zaid's review, 2 January. Not crawled yet.
+#
+# Format: URL <TAB> domain <TAB> licence label (the manifest of `python -m skillforge_data.ingest --manifest`). The label is filled only when the
+# site says it: cc-by-sa-4.0 (Wikipedia) or public-domain-us-gov (pages of the US federal government). Empty: the site's licence is not one of
+# the labels of licensing.WEB_LICENCE_LABELS, so the pages are stored as `unknown` (summarise and cite).
+# The ten domains are those of AI's fixture of 71 passages (ai/tests/fixtures/knowledge/passages.yaml).
+# Medical, legal and financial domains: official and academic sources only (no Wikipedia). No paywall, no login.
+# Each site's robots.txt was read once (2 January 2027, user agent SkillForgeBot; sba.gov twice, for two more URLs) and every URL below is allowed for it. The pages themselves were
+# NOT fetched, so that a URL exists is not checked yet: a wrong one shows up as a failed page in the first run.
+# Removed because robots.txt answered 403 (the crawler treats that as "not allowed"): cisa.gov (incident-response playbooks), ftc.gov (advertising-marketing),
+# sec.gov (small business), investor.gov (introduction to investing).
+
+# technology/ai (7)
+https://en.wikipedia.org/wiki/Machine_learning	technology/ai	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Large_language_model	technology/ai	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Transformer_(deep_learning_architecture)	technology/ai	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Retrieval-augmented_generation	technology/ai	cc-by-sa-4.0
+https://docs.python.org/3/tutorial/index.html	technology/ai
+https://scikit-learn.org/stable/user_guide.html	technology/ai
+https://www.nist.gov/itl/ai-risk-management-framework	technology/ai	public-domain-us-gov
+
+# technology/software-engineering (7)
+https://docs.python.org/3/library/unittest.html	technology/software-engineering
+https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview	technology/software-engineering
+https://git-scm.com/book/en/v2/Git-Basics-Getting-a-Git-Repository	technology/software-engineering
+https://en.wikipedia.org/wiki/Software_testing	technology/software-engineering	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Code_review	technology/software-engineering	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Continuous_integration	technology/software-engineering	cc-by-sa-4.0
+https://docs.github.com/en/actions	technology/software-engineering
+
+# technology/incident-response (5)
+https://csrc.nist.gov/pubs/sp/800/61/r3/final	technology/incident-response	public-domain-us-gov
+https://csrc.nist.gov/pubs/sp/800/61/r2/final	technology/incident-response	public-domain-us-gov
+https://en.wikipedia.org/wiki/Computer_security_incident_management	technology/incident-response	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Incident_management	technology/incident-response	cc-by-sa-4.0
+https://sre.google/sre-book/managing-incidents/	technology/incident-response
+
+# data/analytics (6)
+https://en.wikipedia.org/wiki/Data_analysis	data/analytics	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Exploratory_data_analysis	data/analytics	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Statistical_hypothesis_testing	data/analytics	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Data_visualization	data/analytics	cc-by-sa-4.0
+https://pandas.pydata.org/docs/user_guide/10min.html	data/analytics
+https://www.itl.nist.gov/div898/handbook/eda/eda.htm	data/analytics	public-domain-us-gov
+
+# marketing (6)
+https://en.wikipedia.org/wiki/Marketing	marketing	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Marketing_strategy	marketing	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Market_segmentation	marketing	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Content_marketing	marketing	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Search_engine_optimization	marketing	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Marketing_mix	marketing	cc-by-sa-4.0
+
+# writing/public-relations (5)
+https://en.wikipedia.org/wiki/Public_relations	writing/public-relations	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Press_release	writing/public-relations	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Crisis_communication	writing/public-relations	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Corporate_communication	writing/public-relations	cc-by-sa-4.0
+https://www.plainlanguage.gov/guidelines/	writing/public-relations	public-domain-us-gov
+
+# hr/recruiting (6)
+https://en.wikipedia.org/wiki/Recruitment	hr/recruiting	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Job_interview	hr/recruiting	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Job_description	hr/recruiting	cc-by-sa-4.0
+https://en.wikipedia.org/wiki/Onboarding	hr/recruiting	cc-by-sa-4.0
+https://www.eeoc.gov/prohibited-employment-policiespractices	hr/recruiting	public-domain-us-gov
+https://www.dol.gov/agencies/whd	hr/recruiting	public-domain-us-gov
+
+# finance/small-business (6)
+https://www.irs.gov/businesses/small-businesses-self-employed	finance/small-business	public-domain-us-gov
+https://www.sba.gov/business-guide/plan-your-business/write-your-business-plan	finance/small-business	public-domain-us-gov
+https://www.sba.gov/business-guide/manage-your-business/manage-your-finances	finance/small-business	public-domain-us-gov
+https://www.sba.gov/funding-programs/loans	finance/small-business	public-domain-us-gov
+https://www.sba.gov/business-guide/plan-your-business/calculate-your-startup-costs	finance/small-business	public-domain-us-gov
+https://www.sba.gov/business-guide/manage-your-business/pay-taxes	finance/small-business	public-domain-us-gov
+
+# legal/contracts (5)
+https://www.law.cornell.edu/wex/contract	legal/contracts
+https://www.law.cornell.edu/wex/consideration	legal/contracts
+https://www.law.cornell.edu/wex/breach_of_contract	legal/contracts
+https://www.law.cornell.edu/wex/statute_of_frauds	legal/contracts
+https://www.law.cornell.edu/ucc/2	legal/contracts
+
+# medical/patient-education (7)
+https://medlineplus.gov/highbloodpressure.html	medical/patient-education	public-domain-us-gov
+https://medlineplus.gov/diabetes.html	medical/patient-education	public-domain-us-gov
+https://medlineplus.gov/asthma.html	medical/patient-education	public-domain-us-gov
+https://www.nhlbi.nih.gov/health/high-blood-pressure	medical/patient-education	public-domain-us-gov
+https://www.niddk.nih.gov/health-information/diabetes	medical/patient-education	public-domain-us-gov
+https://www.who.int/news-room/fact-sheets/detail/hypertension	medical/patient-education
+https://www.cdc.gov/diabetes/about/index.html	medical/patient-education	public-domain-us-gov
