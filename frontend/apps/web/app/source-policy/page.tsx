@@ -8,6 +8,7 @@ export const metadata: Metadata = {
   title: "المصادر وطلبات إزالة المحتوى",
   description:
     "كيف يستخدم SkillForge المصادر العامة وكيف يطلب مالك المحتوى مراجعتها أو إزالتها من فهرس المعرفة.",
+  alternates: { canonical: "/source-policy" },
 };
 
 export default function SourcePolicyPage() {
