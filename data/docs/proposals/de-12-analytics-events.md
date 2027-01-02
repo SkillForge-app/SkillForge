@@ -138,7 +138,7 @@ Backend owns the write interface and the validation (Backend, 2 December); DE ow
 CREATE FUNCTION analytics.record_event(
     p_event_id uuid, p_event_name text, p_schema_version integer, p_occurred_at timestamptz,
     p_producer text, p_source text, p_platform text, p_actor_key text, p_properties jsonb
-) RETURNS boolean LANGUAGE sql AS $$
+) RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = analytics, pg_temp AS $$
     WITH ins AS (
         INSERT INTO analytics.events (event_id, event_name, schema_version, occurred_at, producer, source, platform, actor_key, properties)
         VALUES (p_event_id, p_event_name, p_schema_version, p_occurred_at, p_producer, p_source, p_platform, p_actor_key, p_properties)
@@ -146,9 +146,19 @@ CREATE FUNCTION analytics.record_event(
         RETURNING 1)
     SELECT EXISTS (SELECT 1 FROM ins);          -- true: written; false: it was already there
 $$;
+
+-- The function is the ONLY way to write an event: the two roles below have no INSERT on the table. The role names are a proposal;
+-- DevOps creates the roles (Backend's API and the worker's side), and Backend and DevOps may name them otherwise.
+REVOKE ALL ON FUNCTION analytics.record_event(uuid, text, integer, timestamptz, text, text, text, text, jsonb) FROM PUBLIC;
+GRANT USAGE ON SCHEMA analytics TO skillforge_backend, skillforge_worker;
+GRANT EXECUTE ON FUNCTION analytics.record_event(uuid, text, integer, timestamptz, text, text, text, text, jsonb) TO skillforge_backend, skillforge_worker;
+REVOKE INSERT, UPDATE, DELETE ON analytics.events FROM skillforge_backend, skillforge_worker;
 ```
 
-(`p_platform` is null for a request event.) The role that calls it, and whether events go through a queue instead, are open (below).
+(`p_platform` is null for a request event.)
+
+- **`SECURITY DEFINER` with a fixed `search_path`** (`analytics, pg_temp`): the function runs with the rights of the table's owner, so the caller needs no right on the table. `EXECUTE` is taken from `PUBLIC` and given to **`skillforge_backend`** (the API) and **`skillforge_worker`** (the execution side) only. **Neither role has `INSERT` (or `UPDATE` or `DELETE`) on `analytics.events`**: the function is the only road for writing.
+- **A failure to record an event (agreed with Backend, Abdo, 2 January 2027).** Recording an event must **never make the user's action fail**: a download or a rating that worked stays successful even if the event was not written. When the write fails, Backend **logs the error and retries with the same `event_id` and the same `occurred_at`**; the function ignores a duplicate (it returns `false`), so a retry is harmless. **Whether the retry runs from an outbox table or from a queue is Backend's choice;** the contract does not change with it.
 
 ## Deleting a user's events (decision 10)
 
@@ -239,7 +249,7 @@ An event with a wrong clock lands in the default partition, so a real dashboard 
 
 **Backend (BE-18):**
 1. Decisions 3 to 10 and 12 to 15 are agreed (21 December and 2 January 2027). Still proposed: 11 (`schema_version`).
-2. Where do events go: your service inserts into `analytics.events` (a role with `INSERT` only), or into a queue that a DE job reads? Which database role do the API and the worker use?
+2. Events are written through `analytics.record_event` by two roles, proposed as `skillforge_backend` and `skillforge_worker` (DevOps creates them; the names may change). Is that the split you want? The outbox or queue for the retry is yours (see "The writer").
 3. A new schema `analytics` in the shared database: acceptable? Who owns migrations (which tool) and who runs the monthly partition job and the 13-month drop?
 4. Is `internal_user_id` neither an email nor a username? How is the HMAC secret rotated (a rotation makes old events anonymous: decision 10)?
 5. `failure_code`: when is the **compiler's** list tied to the execution (a structured `error_code`)?

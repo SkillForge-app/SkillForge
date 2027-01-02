@@ -114,69 +114,69 @@ def test_valid_platforms_function_on_its_own(analytics):
 
 
 # ---------------------------------------------------------------------------------------------------------------------------- the writer
-def test_the_writer_writes_once_and_says_so_when_it_is_asked_again(analytics):
-    analytics.execute(sql_under("The writer"))
-    call = ("SELECT analytics.record_event(%s, 'skill_rated', 1, '2026-12-01T10:00:00Z', 'frontend', 'api', 'codex', NULL, %s)")
-    args = (uuid.uuid4(), Jsonb({"request_id": "x", "rating": 4}))
-    assert analytics.execute(call, args).fetchone()[0] is True
-    assert analytics.execute(call, args).fetchone()[0] is False, "the same event_id and occurred_at is not written twice"
-    assert analytics.execute("SELECT count(*) FROM analytics.events").fetchone()[0] == 1
-
-
-# ------------------------------------------------------------------------------------------------------------------- deleting a user's events
-KEY_A, KEY_B = "a" * 64, "b" * 64
+WRITERS = ("skillforge_backend", "skillforge_worker")
+CALL = "SELECT analytics.record_event(%s, 'skill_rated', 1, '2026-12-01T10:00:00Z', 'backend', 'api', 'codex', NULL, %s)"
 
 
 @pytest.fixture
-def deletion(analytics):
-    """The table, plus Backend's role (made here, in the transaction: DevOps makes it in real life), plus the deletion function of the proposal."""
-    analytics.execute("CREATE ROLE skillforge_backend NOLOGIN")
-    analytics.execute(sql_under("Deleting a user's events (decision 10)"))
-    for key in (KEY_A, KEY_A, KEY_B, None):
-        analytics.execute(
-            f"INSERT INTO analytics.events (event_id, event_name, schema_version, occurred_at, producer, source, platform, actor_key, properties) "
-            f"VALUES (%s, 'skill_rated', 1, {WEEK}, 'backend', 'api', 'codex', %s, %s)", (uuid.uuid4(), key, Jsonb({"request_id": "x", "rating": 4})))
+def writer(analytics):
+    """The table plus the two roles of the proposal (made here, in the transaction: DevOps makes them in real life) plus the writer and its grants."""
+    for role in WRITERS:
+        analytics.execute(f"CREATE ROLE {role} NOLOGIN")
+    analytics.execute(sql_under("The writer"))
     return analytics
 
 
-def remaining(conn, key):
-    return conn.execute("SELECT count(*) FROM analytics.events WHERE actor_key IS NOT DISTINCT FROM %s", (key,)).fetchone()[0]
+def rating():
+    return uuid.uuid4(), Jsonb({"request_id": "x", "rating": 4})
 
 
-def test_the_function_deletes_the_events_of_one_actor_and_says_how_many(deletion):
-    assert deletion.execute("SELECT analytics.delete_actor_events(%s)", (KEY_A,)).fetchone()[0] == 2
-    assert (remaining(deletion, KEY_A), remaining(deletion, KEY_B), remaining(deletion, None)) == (0, 1, 1)
+def test_the_writer_writes_once_and_says_so_when_it_is_asked_again(writer):
+    args = rating()
+    assert writer.execute(CALL, args).fetchone()[0] is True
+    assert writer.execute(CALL, args).fetchone()[0] is False, "the same event_id and occurred_at is not written twice"
+    assert writer.execute("SELECT count(*) FROM analytics.events").fetchone()[0] == 1
 
 
-def test_the_function_deletes_nothing_for_a_key_that_has_no_events(deletion):
-    assert deletion.execute("SELECT analytics.delete_actor_events(%s)", ("c" * 64,)).fetchone()[0] == 0
-    assert deletion.execute("SELECT count(*) FROM analytics.events").fetchone()[0] == 4
+@pytest.mark.parametrize("role", WRITERS)
+def test_a_role_that_is_allowed_writes_the_event_and_the_same_event_twice_is_one_row(writer, role):
+    writer.execute(f"SET LOCAL ROLE {role}")
+    args = rating()
+    assert writer.execute(CALL, args).fetchone()[0] is True
+    assert writer.execute(CALL, args).fetchone()[0] is False
+    writer.execute("RESET ROLE")
+    assert writer.execute("SELECT count(*) FROM analytics.events").fetchone()[0] == 1
 
 
-@pytest.mark.parametrize("key", [None, "", "abc", "A" * 64, "a" * 63, "a" * 65, "jane@example.org"])
-def test_the_function_refuses_a_key_that_is_not_64_hexadecimal_characters_and_deletes_nothing(deletion, key):
-    with pytest.raises(psycopg.errors.InvalidParameterValue), deletion.transaction():
-        deletion.execute("SELECT analytics.delete_actor_events(%s)", (key,))
-    assert deletion.execute("SELECT count(*) FROM analytics.events").fetchone()[0] == 4
+@pytest.mark.parametrize("role", WRITERS)
+def test_a_role_that_is_allowed_cannot_insert_into_the_table_directly(writer, role):
+    writer.execute(f"SET LOCAL ROLE {role}")
+    insert = ("INSERT INTO analytics.events (event_id, event_name, schema_version, occurred_at, producer, source, platform, properties) "
+              "VALUES (gen_random_uuid(), 'skill_rated', 1, now(), 'backend', 'api', 'codex', '{}')")
+    for statement in (insert, "UPDATE analytics.events SET platform = 'codex'", "DELETE FROM analytics.events"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), writer.transaction():
+            writer.execute(statement)
+    writer.execute("RESET ROLE")
 
 
-def test_the_backend_role_can_call_it_and_cannot_touch_the_table(deletion):
-    deletion.execute("GRANT USAGE ON SCHEMA analytics TO skillforge_backend")
-    deletion.execute("SET LOCAL ROLE skillforge_backend")
-    assert deletion.execute("SELECT analytics.delete_actor_events(%s)", (KEY_B,)).fetchone()[0] == 1
-    with pytest.raises(psycopg.errors.InsufficientPrivilege), deletion.transaction():
-        deletion.execute("DELETE FROM analytics.events")
-    deletion.execute("RESET ROLE")
+def test_another_role_cannot_call_the_writer_and_nothing_is_written(writer):
+    writer.execute("CREATE ROLE analytics_stranger NOLOGIN")
+    writer.execute("GRANT USAGE ON SCHEMA analytics TO analytics_stranger")
+    writer.execute("SET LOCAL ROLE analytics_stranger")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), writer.transaction():
+        writer.execute(CALL, rating())
+    writer.execute("RESET ROLE")
+    assert writer.execute("SELECT count(*) FROM analytics.events").fetchone()[0] == 0
 
 
-def test_another_role_cannot_call_it(deletion):
-    deletion.execute("CREATE ROLE analytics_stranger NOLOGIN")
-    deletion.execute("GRANT USAGE ON SCHEMA analytics TO analytics_stranger")
-    deletion.execute("SET LOCAL ROLE analytics_stranger")
-    with pytest.raises(psycopg.errors.InsufficientPrivilege), deletion.transaction():
-        deletion.execute("SELECT analytics.delete_actor_events(%s)", (KEY_A,))
-    deletion.execute("RESET ROLE")
-    assert remaining(deletion, KEY_A) == 2
+def test_the_writer_is_security_definer_with_a_fixed_search_path(writer):
+    definer, config = writer.execute("SELECT prosecdef, proconfig FROM pg_proc WHERE proname = 'record_event'").fetchone()
+    assert definer is True and config == ["search_path=analytics, pg_temp"]
+
+
+def test_public_has_no_right_to_call_the_writer(writer):
+    """No entry of the function's ACL is for PUBLIC (grantee 0)."""
+    assert writer.execute("SELECT NOT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(p.proacl) a WHERE p.proname = 'record_event' AND a.grantee = 0)").fetchone()[0] is True
 
 
 # ----------------------------------------------------------------------------------------------------------------- the dashboard queries
