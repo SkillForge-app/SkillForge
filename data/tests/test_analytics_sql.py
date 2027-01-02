@@ -123,6 +123,62 @@ def test_the_writer_writes_once_and_says_so_when_it_is_asked_again(analytics):
     assert analytics.execute("SELECT count(*) FROM analytics.events").fetchone()[0] == 1
 
 
+# ------------------------------------------------------------------------------------------------------------------- deleting a user's events
+KEY_A, KEY_B = "a" * 64, "b" * 64
+
+
+@pytest.fixture
+def deletion(analytics):
+    """The table, plus Backend's role (made here, in the transaction: DevOps makes it in real life), plus the deletion function of the proposal."""
+    analytics.execute("CREATE ROLE skillforge_backend NOLOGIN")
+    analytics.execute(sql_under("Deleting a user's events (decision 10)"))
+    for key in (KEY_A, KEY_A, KEY_B, None):
+        analytics.execute(
+            f"INSERT INTO analytics.events (event_id, event_name, schema_version, occurred_at, producer, source, platform, actor_key, properties) "
+            f"VALUES (%s, 'skill_rated', 1, {WEEK}, 'backend', 'api', 'codex', %s, %s)", (uuid.uuid4(), key, Jsonb({"request_id": "x", "rating": 4})))
+    return analytics
+
+
+def remaining(conn, key):
+    return conn.execute("SELECT count(*) FROM analytics.events WHERE actor_key IS NOT DISTINCT FROM %s", (key,)).fetchone()[0]
+
+
+def test_the_function_deletes_the_events_of_one_actor_and_says_how_many(deletion):
+    assert deletion.execute("SELECT analytics.delete_actor_events(%s)", (KEY_A,)).fetchone()[0] == 2
+    assert (remaining(deletion, KEY_A), remaining(deletion, KEY_B), remaining(deletion, None)) == (0, 1, 1)
+
+
+def test_the_function_deletes_nothing_for_a_key_that_has_no_events(deletion):
+    assert deletion.execute("SELECT analytics.delete_actor_events(%s)", ("c" * 64,)).fetchone()[0] == 0
+    assert deletion.execute("SELECT count(*) FROM analytics.events").fetchone()[0] == 4
+
+
+@pytest.mark.parametrize("key", [None, "", "abc", "A" * 64, "a" * 63, "a" * 65, "jane@example.org"])
+def test_the_function_refuses_a_key_that_is_not_64_hexadecimal_characters_and_deletes_nothing(deletion, key):
+    with pytest.raises(psycopg.errors.InvalidParameterValue), deletion.transaction():
+        deletion.execute("SELECT analytics.delete_actor_events(%s)", (key,))
+    assert deletion.execute("SELECT count(*) FROM analytics.events").fetchone()[0] == 4
+
+
+def test_the_backend_role_can_call_it_and_cannot_touch_the_table(deletion):
+    deletion.execute("GRANT USAGE ON SCHEMA analytics TO skillforge_backend")
+    deletion.execute("SET LOCAL ROLE skillforge_backend")
+    assert deletion.execute("SELECT analytics.delete_actor_events(%s)", (KEY_B,)).fetchone()[0] == 1
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), deletion.transaction():
+        deletion.execute("DELETE FROM analytics.events")
+    deletion.execute("RESET ROLE")
+
+
+def test_another_role_cannot_call_it(deletion):
+    deletion.execute("CREATE ROLE analytics_stranger NOLOGIN")
+    deletion.execute("GRANT USAGE ON SCHEMA analytics TO analytics_stranger")
+    deletion.execute("SET LOCAL ROLE analytics_stranger")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), deletion.transaction():
+        deletion.execute("SELECT analytics.delete_actor_events(%s)", (KEY_A,))
+    deletion.execute("RESET ROLE")
+    assert remaining(deletion, KEY_A) == 2
+
+
 # ----------------------------------------------------------------------------------------------------------------- the dashboard queries
 @pytest.fixture
 def week(analytics):

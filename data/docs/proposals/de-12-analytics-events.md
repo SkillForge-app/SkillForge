@@ -1,13 +1,12 @@
-# Proposal: analytics event schema (DE-12), version 5
+# Analytics event schema (DE-12), version 5: the agreed contract
 
 > **Version 5 replaces every earlier draft of this file (v1 to v4).** Where an older text said something else, this file counts. The older text was removed or rewritten here; the history is in git.
 
 > **THIS IS A CONTRACT. Producer: Data Engineering. Consumers: Frontend and Backend. It needs a pull request approved by Frontend and Backend (label `contract-change`, review requested from both) before anything is applied.**
-> Today it is a proposal: **nothing is applied**, `db/schema-draft.sql` and the views are not changed. **Backend asked to review these proposals before any pull request is opened.**
+> The contract is merged (#153 and #170). **The table is not applied yet:** `db/schema-draft.sql` and the views are not changed; the migration is Backend's. The SQL below is a **proposal for that migration**, tried on PostgreSQL.
 
-Status: **proposal v5, 13 December 2026.** The decisions below were sent to the group on 13 December; **any objection is expected in the pull request review.**
-Where a decision is not yet confirmed by Backend, it is marked **proposed 13 December, to confirm in the PR review**. Without that mark, the decision was
-confirmed by the person named.
+Status: **Agreed contract, version 5 (merged in #153 and #170). The table is not applied yet: the migration is Backend's.**
+A decision that Backend has not confirmed is marked **proposed**; a decision without that mark was confirmed by the person named. The one still proposed: decision 11.
 DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboard is used in the weekly review.** Needs: BE-18.
 
 **Tried locally on 13 December 2026 (PostgreSQL 18):** `data/tests/test_analytics_sql.py` applies the SQL below (table, checks, `analytics.valid_platforms()`, the writer and the three dashboard queries) on small data, and `data/tests/test_analytics_contract.py` checks the five JSON Schemas: **67 passed (24 SQL and 43 schemas).** **A deliberate break:** with the `CASE` taken out of `valid_platforms()` (so that it gives NULL for a missing list), **2 of the 24 SQL tests failed** (a request event with no `platforms`, and the function on its own); with the `CASE` back, 24 passed. **Not tried:** a role that is not a superuser, the monthly partitions, and the real writer of Backend.
@@ -24,15 +23,15 @@ DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboar
 | 6 | **Who writes:** `skill_request_started` is written by the **API** (`source = 'api'`). `skill_request_completed` and `skill_request_failed` are written by the **execution side (the worker)**, through **Backend's writer**, with `source = 'worker'`. **One exception, decision 15:** a failure that happens before the worker starts is written by the API. | **Agreed:** Backend (Abdo), 21 December, review on #153 (event ownership) |
 | 7 | **`budget_exceeded`** is a `skill_request_failed` with `failure_code = 'budget_exceeded'`. It may carry `cost_usd`: what was spent until the stop. **`cost_usd` is allowed on a failed event only for this code** (the schema refuses it for any other code). | AI agreed, 19 December. **Agreed:** Backend (Abdo), 21 December, review on #153 (failure codes, cost) |
 | 8 | **`cost_usd`:** model calls (LLM) **only**, in USD, **6 decimals**, **once**, on `skill_request_completed` (and on a `budget_exceeded` failure, see 7). If the price of a model is not known, **the field is left out.** | Backend and AI, 2 and 25 November (the rule); the failed request and the missing price: AI agreed, 19 December. **Agreed:** Backend (Abdo), 21 December, review on #153 |
-| 9 | **Retention:** raw events **13 months**; aggregates **24 months**, **without `actor_key`**. | proposed 13 December, to confirm in the PR review (Backend said on 2 December that no number was approved) |
-| 10 | **Deletion of a user's events:** Backend computes the `actor_key` (HMAC) and deletes within **30 days** of the account's deletion. Changing the HMAC secret makes the old events anonymous (the key can no longer be recomputed). | HMAC: Backend, 2 December. The 30 days: proposed 13 December, to confirm in the PR review |
+| 9 | **Retention:** raw events **13 months**; aggregates **24 months**, **without `actor_key`**. | **Agreed:** Backend (Abdo), 2 January 2027 (policy and contract; the deletion mechanism is still to be verified). (On 2 December Backend had said that no number was approved.) |
+| 10 | **Deletion of a user's events:** Backend computes the `actor_key` (HMAC) and deletes within **30 days** of the account's deletion. Changing the HMAC secret makes the old events anonymous (the key can no longer be recomputed). | HMAC: Backend, 2 December. The 30 days: **Agreed:** Backend (Abdo), 2 January 2027 (policy and contract; the deletion mechanism is still to be verified). The function that deletes is in "Deleting a user's events" below. |
 | 11 | **`schema_version = 1`** for all five events. **Compatibility:** inside a version, only **an optional field may be added**. A rename, a removal, a type change or a new required field is a new version. | proposed 13 December, to confirm in the PR review |
-| 12 | **How the event is written** (a SQL function or a Python package) is **Backend's decision**; the contract (the events, the fields, the schemas) does not change with it. | proposed 13 December, to confirm in the PR review |
+| 12 | **How the event is written** (a SQL function or a Python package) is **Backend's decision**; the contract (the events, the fields, the schemas) does not change with it. | **Backend's decision** (Abdo, 2 January 2027) |
 | 13 | **`cost_usd` is a decimal string** (`"0.123456"`), not a JSON number: a number loses exactness for money (the dashboard casts it with `::numeric`). **At most 6 decimals, not negative** (no sign), LLM model calls only, **left out when the price of the model is not known**. Frontend keeps it as a **string**: no conversion to `Number`, no floating point arithmetic. | **Agreed:** Frontend (14 December), AI (Zaid, 15 December), Backend (Abdo, 18 December) |
 | 14 | **`failure_code` is an open code with the pattern `^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63})?$`**: a name, or a name, **one dot** and a category (`blocked.<category>`); never an error text. **The list is not closed in the schema** (a pattern, not an enum; a new code needs no new `schema_version`). The **known codes** (worker, compiler, AI) are listed in "The five events". Frontend shows a **general message** for any code it does not know. | Worker codes: Backend (Abdo), 17 December. AI's codes: Zaid, 15 December. Frontend: 14 December. **The compiler's codes are proposed by Backend and not yet tied to the execution** |
 | 15 | **A failure before the worker starts** (for example `budget_exceeded` or `invalid_request` found by the API) is a `skill_request_failed` written by **Backend's API**: `producer = 'backend'`, `source = 'api'`. Otherwise it stays `producer = 'worker'`, `source = 'worker'`. No other pair is accepted (the schema pairs them: worker with worker, backend with api). Only for `budget_exceeded` may it carry `cost_usd` (decision 7). | **Backend decision (Abdo), 21 December**, review on #153 |
 
-Decisions 13 and 14 were first choices of DE, inside the decisions of 13 December. Decision 15 is Backend's (21 December). Decisions 9 to 12 (retention of 13 and 24 months, the 30 days, `schema_version`, the writer) were **not named** in Backend's review of 21 December and stay proposed.
+Decisions 13 and 14 were first choices of DE, inside the decisions of 13 December. Decision 15 is Backend's (21 December). Decisions 9, 10 and 12 were agreed by Backend on 2 January 2027. Decision 11 (`schema_version`) stays proposed.
 
 ## Design
 
@@ -61,8 +60,8 @@ Decisions 13 and 14 were first choices of DE, inside the decisions of 13 Decembe
 | `skill_request_started` | `backend` / `api` | empty | `request_id` uuid **req**; `platforms` array **req** (1 to 4 of the four values, no duplicate); `domain` text (one value, optional; its rule is copied from the database, see below) |
 | `skill_request_completed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `duration_ms` int ≥ 0; `cost_usd` (decimal string, at most 6 decimals, not negative; the whole request, LLM only; left out if the price is unknown); `input_tokens` int ≥ 0; `output_tokens` int ≥ 0; `model` text |
 | `skill_request_failed` | `worker` / `worker`, **or `backend` / `api`** for a failure before the worker starts (decision 15) | empty | `request_id` **req**; `platforms` **req**; `failure_code` code **req** (pattern of decision 14); `duration_ms` int ≥ 0; `cost_usd` (**allowed only when `failure_code` is `budget_exceeded`**: what was spent until the stop; same form, left out if the price is unknown) |
-| `skill_package_downloaded` | `frontend` or `backend` / `api` | **required** | `request_id` **req** |
-| `skill_rated` | `frontend` or `backend` / `api` | **required** | `request_id` **req**; `rating` int **req**, a whole number from 1 to 5 |
+| `skill_package_downloaded` | **`backend` / `api`** (the schema also accepts `frontend`; see below) | **required** | `request_id` **req** |
+| `skill_rated` | **`backend` / `api`** (the schema also accepts `frontend`; see below) | **required** | `request_id` **req**; `rating` int **req**, a whole number from 1 to 5 |
 
 - **`failure_code`: the known codes (Backend, Abdo, 17 December; AI, Zaid, 15 December).** A list of what is known, **not a closed list**: the JSON Schema checks the **pattern**, so a new code needs no new `schema_version`, and Frontend shows a general message for a code it does not know. A code that two sides send is written once.
   - **Worker** (Backend, 17 December; the five marked * are also AI's): `queue_unavailable`, `worker_failure`, `pipeline_initialization_failed`, `internal_error`, `gap_check_unavailable`, `clarification_loop`, `missing_safety_clearance`, `safety_clearance_mismatch`, `missing_analysis`, `open_questions`*, `empty_result`, `invalid_spec`*, `description_refused`, `provider_unavailable`*, `budget_exceeded`*, `deadline_exceeded`*, `job_timeout`.
@@ -72,7 +71,7 @@ Decisions 13 and 14 were first choices of DE, inside the decisions of 13 Decembe
 - **Names:** these five are the only names. The old names are gone: `skill_requested` is now `skill_request_started`; `skill_generated` is split into `skill_request_completed` and `skill_request_failed`; `skill_downloaded` is now `skill_package_downloaded`. `retrieval_called` and `crawl_run_finished` are **not part of this contract**: crawl health stays in `knowledge.crawl_runs` (DE-11).
 - **`rating`** is a whole number from 1 to 5. There is **no** feedback text and no flag about one: **no payload may carry personal data, the user's own text, or written feedback.**
 - **`cost_usd`** is the cost of the **LLM model calls only**, once per request, in **USD, a decimal string with at most 6 decimals and not negative** (decision 13); it is left out when the price of the model is not known. It is not a cost per platform. Total model spend = the cost of the completed requests **plus** the cost of the `budget_exceeded` failures. **Who has the cost (AI, Zaid, 19 December):** the gateway computes it (`total_usd` of the usage tracker, which is also what raises `budget_exceeded`), so `cost_usd` is available to Backend; the field is left out **only** when the model has no price. **The budget** is `skill_budget_usd` in `ai/core/ops/environments.yaml` (AI-20, E17): at 19 December **0.50 USD in production, 1.00 in staging and 5.00 in dev**. It is changed in that file, by a pull request, so **this contract points to the file and does not copy a number**. When it is used up, the answer is `budget_exceeded`.
-- **Wiring Frontend to the events waits for the final schema.** The interface should not send these events before the pull request is approved and merged.
+- **Who writes a download and a rating (Backend, 2 January 2027):** Backend writes both, from its endpoints, with `producer = 'backend'` and `source = 'api'`. **The interface sends no event.** The schemas of the two events still accept `producer = 'frontend'`, and are left as they are; **the agreed producer is `backend`**.
 
 ## Files (`data/contracts/analytics/v1/`)
 
@@ -151,6 +150,29 @@ $$;
 
 (`p_platform` is null for a request event.) The role that calls it, and whether events go through a queue instead, are open (below).
 
+## Deleting a user's events (decision 10)
+
+Backend computes the `actor_key` and calls this function when an account is deleted (within 30 days). It is the **one** way to delete events by user: the role that writes events needs no `DELETE` on the table. `SECURITY DEFINER` (it runs with the rights of the table's owner), a fixed `search_path`, and `EXECUTE` for Backend's role only. **The role name is a proposal;** DevOps creates the role, Backend and DevOps may give it another name.
+
+```sql
+CREATE FUNCTION analytics.delete_actor_events(p_actor_key text) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = analytics, pg_temp AS $$
+DECLARE n bigint;
+BEGIN
+    IF p_actor_key IS NULL OR p_actor_key !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'actor_key must be 64 hexadecimal characters' USING ERRCODE = '22023';     -- never delete "everything with a null key" by mistake
+    END IF;
+    DELETE FROM analytics.events WHERE actor_key = p_actor_key;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    RETURN n;                                   -- how many events were deleted, to write in Backend's deletion log
+END $$;
+
+REVOKE ALL ON FUNCTION analytics.delete_actor_events(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION analytics.delete_actor_events(text) TO skillforge_backend;
+```
+
+It deletes in every partition (a delete on the parent table). **Still to verify with Backend:** that the account deletion calls it within the 30 days, and that a failed call is retried and logged. Events of a user who was never given an `actor_key` (NULL) cannot be found by this function, by design.
+
 ## Weekly dashboard: definitions and SQL (the three queries are run by `test_analytics_sql.py` on small data)
 
 Indicators are per `platform` and per week, except the cost. `finished = completed + failed`. **Requests, completed and failed are counted per platform by `unnest` of `platforms[]`**: a request for two platforms counts once for each, so **the sum over platforms is more than the number of requests**. Downloads and ratings use the `platform` column.
@@ -216,7 +238,7 @@ An event with a wrong clock lands in the default partition, so a real dashboard 
 ## Open questions
 
 **Backend (BE-18):**
-1. Decisions 3 to 8, 13, 14 and 15 are agreed (21 December). Still to confirm: 9 to 12 (marked above). In particular the retention numbers (you said on 2 December that none was approved) and the 30 days.
+1. Decisions 3 to 10 and 12 to 15 are agreed (21 December and 2 January 2027). Still proposed: 11 (`schema_version`).
 2. Where do events go: your service inserts into `analytics.events` (a role with `INSERT` only), or into a queue that a DE job reads? Which database role do the API and the worker use?
 3. A new schema `analytics` in the shared database: acceptable? Who owns migrations (which tool) and who runs the monthly partition job and the 13-month drop?
 4. Is `internal_user_id` neither an email nor a username? How is the HMAC secret rotated (a rotation makes old events anonymous: decision 10)?
@@ -224,9 +246,11 @@ An event with a wrong clock lands in the default partition, so a real dashboard 
 6. Do you already log requests and costs somewhere? Two sources give two answers to the same question.
 7. **Integration tests of the writer and its idempotency** (the same `event_id` and `occurred_at` sent twice writes one row; a wrong `producer`/`source` pair or a `cost_usd` on another code is refused) are **Backend's**: please add them to the writer's tests. DE's `test_analytics_contract.py` and `test_analytics_sql.py` test the schemas and the table, not Backend's writer.
 
+8. **`request_id` = `design_runs.id` (a UUID)?** We propose that the `request_id` of the five events is the id of the design run (one id, already in the database, random, not derived from user data), so an event can be joined to its run. Please confirm or say what it is instead.
+
 **Frontend:**
-8. Which questions should the weekly review answer? Please write them as sentences ("how many requests per platform", "at which step do users leave"); the dashboards follow the questions.
-9. Confirm a rating is of one request (`request_id`), not of a skill version, and how you identify a visitor before login (a consent banner?).
+9. Which questions should the weekly review answer? Please write them as sentences ("how many requests per platform", "at which step do users leave"); the dashboards follow the questions.
+10. Confirm a rating is of one request (`request_id`), not of a skill version, and how you identify a visitor before login (a consent banner?).
 
 **AI:** answered (Zaid, 19 December): the gateway computes the cost (`total_usd` in the usage tracker), so `cost_usd` is available to Backend; it is left out only when a model has no price (decision 8).
 
