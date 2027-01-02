@@ -84,7 +84,8 @@ thrown away at the end. It is checked in two ways:
   - the API answers `/health`;
   - it signs in as its own account (`devops/demo/seed.py token` in the api container, as the integration check
     does: Backend keeps projects to their owner), then a project goes through a full round trip on the API (create,
-    read, delete, then a 404). The account stays, owning nothing;
+    read, delete, then a 404). At exit it deletes its account with `DELETE /auth/me` (Backend #223); a Backend
+    from before #223 answers 405 and the account stays, owning nothing. Any other answer fails the test;
   - the web app serves its page and its static assets;
   - the web app asks not to be indexed (P0-8): the page has a `noindex` robots meta tag and `/robots.txt` has
     `Disallow: /`. The image is built for staging's origin (`NEXT_PUBLIC_SITE_URL`) and never with

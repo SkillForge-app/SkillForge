@@ -36,13 +36,14 @@
 # Login: a Backend with login (the Backend branch head) keeps projects to their owner, so every API
 # call carries a token. The check signs in through devops/demo/seed.py's demo-account flow (mode
 # token: login, or register the first time) as its own account, integration-check-...@example.com,
-# with a random password that is never stored. Step 1 needs a Backend with login (the release pin
-# ff14b2e has it): one without it fails there.
-# What it leaves behind: its projects, runs and package (in the stack's database and object store),
-# and that account, which owns them (projects keep their owner: ON DELETE RESTRICT); it has no
-# privileges and its password is gone. The second account step 1 makes, and the admin user step 4
-# makes for the download link, own nothing and are deleted at the end. It never prints a secret;
-# tokens travel in a header file, not argv.
+# with a random password that is never stored or printed. Step 1 needs a Backend with login (the
+# release pin ff14b2e has it): one without it fails there.
+# What it leaves behind: at the end it deletes that account through DELETE /auth/me (Backend #223),
+# which takes its projects, runs and package with it. A Backend from before #223 (the release pin
+# ff14b2e) has no such route: there the account and what it owns stay (projects keep their owner: ON
+# DELETE RESTRICT), with no privileges, and a cleanup line says so. The second account step 1 makes,
+# and the admin user step 4 makes for the download link, own nothing and are deleted at the end. It
+# never prints a secret; tokens and the delete's password travel in mode-600 files, not argv.
 # It refuses to run unless the worker logs LLM mode FAKE: no model is ever called.
 set -euo pipefail
 
@@ -162,10 +163,33 @@ for pid in [p for p in os.listdir("/proc") if p.isdigit() and int(p) not in (1, 
 
 ADMIN_EMAIL=""
 OTHER_EMAIL=""
+CHECK_EMAIL=""
+CHECK_PASSWORD=""
 OTHER_HEADERS="${WORK}/other-headers"
+ADMIN_HEADERS="${WORK}/admin-headers"
+DELETE_BODY="${WORK}/delete-body.json"
+# delete_check_account: the check account goes through DELETE /auth/me (Backend #223), which deletes its
+# projects, runs and packages in Backend's own order; a plain DELETE FROM users can't (the keys are RESTRICT).
+# The password travels in a mode-600 body file and the token in the header file, never on a command line.
+# A Backend from before #223 answers 405: the account is left, and the line says so.
+delete_check_account() {
+  local code
+  [ -n "${CHECK_EMAIL}" ] && [ -s "${AUTH_HEADERS}" ] || return 0
+  : > "${DELETE_BODY}"
+  chmod 600 "${DELETE_BODY}"
+  printf '{"password": "%s"}' "${CHECK_PASSWORD}" > "${DELETE_BODY}"
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -X DELETE -H "@${AUTH_HEADERS}" \
+    -H 'Content-Type: application/json' --data "@${DELETE_BODY}" "${API}/api/v1/auth/me" 2> /dev/null)" || true
+  rm -f "${DELETE_BODY}"
+  case "${code}" in
+    204) echo "cleanup: deleted the check account ${CHECK_EMAIL} (DELETE /auth/me)" ;;
+    405) echo "cleanup: left ${CHECK_EMAIL}: this Backend has no DELETE /auth/me (before Backend #223)" ;;
+    *) echo "cleanup: left ${CHECK_EMAIL}: DELETE /auth/me answered ${code:-nothing}" >&2 ;;
+  esac
+}
 cleanup() {
-  # a codespace token, the check account's token, the second account's token
-  rm -f "${WORK}/s3-headers" "${AUTH_HEADERS}" "${OTHER_HEADERS}"
+  # a codespace token, the second account's token, the admin's token
+  rm -f "${WORK}/s3-headers" "${OTHER_HEADERS}" "${ADMIN_HEADERS}"
   if [ -n "${OTHER_EMAIL}" ]; then
     sql "DELETE FROM users WHERE email = '${OTHER_EMAIL}'" > /dev/null 2>&1 || true
   fi
@@ -173,6 +197,9 @@ cleanup() {
   if [ -n "${ADMIN_EMAIL}" ]; then
     sql "DELETE FROM users WHERE email = '${ADMIN_EMAIL}'" > /dev/null 2>&1 || true
   fi
+  # After release_lock: a project row the check still held would make the delete wait, then answer 409.
+  delete_check_account
+  rm -f "${AUTH_HEADERS}" "${DELETE_BODY}"
 }
 trap cleanup EXIT
 
@@ -202,8 +229,10 @@ S3_PUBLIC="$(dc exec -T api printenv S3_PUBLIC_ENDPOINT < /dev/null | tr -d '\r'
 pass "api, worker, compile-worker, web and objectstore healthy; LLM mode FAKE; storage on; links signed for ${S3_PUBLIC}"
 
 # The check's own account (see the top): every call below carries its token.
+# Its password stays in this shell (cleanup deletes the account with it); it is never printed.
 CHECK_EMAIL="integration-check-$(date +%s)-$$-user@example.com"
-token="$(api_token "${CHECK_EMAIL}" "check-user-$(date +%s)-$$-$RANDOM$RANDOM")"
+CHECK_PASSWORD="check-user-$(date +%s)-$$-$RANDOM$RANDOM"
+token="$(api_token "${CHECK_EMAIL}" "${CHECK_PASSWORD}")"
 [ -n "${token}" ] || fail "could not sign in as ${CHECK_EMAIL} (devops/demo/seed.py token)"
 printf 'Authorization: Bearer %s\n' "${token}" > "${AUTH_HEADERS}"
 unset token
@@ -265,7 +294,8 @@ row="$(sql "SELECT object_key || ' ' || size_bytes || ' ' || checksum FROM compi
 [ -n "${row}" ] || fail "no compilation_packages row: was the package uploaded?"
 read -r KEY SIZE SUM <<< "${row}"
 echo "stored: skillforge-packages/${KEY} (${SIZE} bytes)"
-# Backend has no admin bootstrap: the check registers a user and promotes it in SQL, then deletes it.
+# Backend's first-admin bootstrap (python -m backend.app.admin) refuses once any admin exists, so it can't
+# make a throwaway admin on a used stack: the check registers a user, promotes it in SQL, then deletes it.
 ADMIN_EMAIL="integration-check-$(date +%s)-$$@example.com"
 PASSWORD="check-$(date +%s)-$$-$RANDOM$RANDOM"
 api_token "${ADMIN_EMAIL}" "${PASSWORD}" > /dev/null  # registers it
@@ -274,7 +304,12 @@ TOKEN="$(api_token "${ADMIN_EMAIL}" "${PASSWORD}")"
 [ -n "${TOKEN}" ] || fail "could not sign in as the admin ${ADMIN_EMAIL}"
 code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST "${WEB}/api/v1/runs/${COMPILE}/download-link")"
 [ "${code}" = 401 ] || fail "a download link without a token answered ${code}, not 401"
-curl -fsS --max-time 10 -X POST -H "Authorization: Bearer ${TOKEN}" "${WEB}/api/v1/runs/${COMPILE}/download-link" > "${WORK}/link.json"
+# The admin's token, from a mode-600 header file like the others: never on a command line.
+: > "${ADMIN_HEADERS}"
+chmod 600 "${ADMIN_HEADERS}"
+printf 'Authorization: Bearer %s\n' "${TOKEN}" > "${ADMIN_HEADERS}"
+unset TOKEN
+curl -fsS --max-time 10 -X POST -H "@${ADMIN_HEADERS}" "${WEB}/api/v1/runs/${COMPILE}/download-link" > "${WORK}/link.json"
 URL="$(field download_url < "${WORK}/link.json")"
 case "${URL}" in
   "${S3_PUBLIC}"/*) ;;

@@ -127,9 +127,10 @@ jobs:
 
       - name: The OIDC subject GitHub sends (AWS's trust must match it)
         run: |
-          # Only the subject claim is printed, never the token.
-          token="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r .value)"
+          # Only the subject claim is printed, never the token. The request token reaches curl on stdin
+          # (--header @-; printf is a builtin), so it is in no process's command line.
+          token="$(printf 'Authorization: bearer %s\n' "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            | curl -fsS --header @- "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r .value)"
           payload="$(cut -d. -f2 <<< "${token}" | tr '_-' '/+')"
           while [ $(( ${#payload} % 4 )) != 0 ]; do payload="${payload}="; done
           sub="$(base64 -d <<< "${payload}" | jq -r .sub)"
