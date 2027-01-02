@@ -29,7 +29,10 @@ export type HarmCategory = (typeof harmCategories)[number];
 export const specRejectionCodes = ["invalid_spec", "spec_injection", "spec_too_long"] as const;
 export type SpecRejectionCode = (typeof specRejectionCodes)[number];
 
-/** Backend `error_code`s of rate limits and of account and project deletes (P1-1, P2-6). */
+/**
+ * Backend `error_code`s of rate limits, of account and project deletes (P1-1, P2-6) and of the
+ * admin role switch (P1-8).
+ */
 export const codedErrorCodes = [
   "rate_limited",
   "auth_limiter_unavailable",
@@ -37,6 +40,8 @@ export const codedErrorCodes = [
   "confirmation_mismatch",
   "project_busy",
   "last_admin",
+  "cannot_change_own_role",
+  "last_admin_required",
 ] as const;
 export type CodedErrorCode = (typeof codedErrorCodes)[number];
 
@@ -83,7 +88,8 @@ export type ErrorContext =
   | "sign_in"
   | "sign_up"
   | "load_account"
-  | "delete_account";
+  | "delete_account"
+  | "change_role";
 
 type GeneralKind = Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">;
 
@@ -306,6 +312,7 @@ const ar: Catalogue = {
     sign_up: () => "ماقدرناش ننشئ حسابك.",
     load_account: () => "ماقدرناش نحمّل بيانات حسابك.",
     delete_account: () => "ماقدرناش نمسح حسابك.",
+    change_role: () => "ماقدرناش نغيّر الدور.",
   },
   kindByContext: {
     decision: {
@@ -363,6 +370,8 @@ const ar: Catalogue = {
     project_busy:
       "في مهمة لسه شغالة أو مستنية دورها في واحد من مشاريعك. استنى لما تخلص وبعدين حاول تاني.",
     last_admin: "إنت المسؤول الوحيد. خلّي حد تاني مسؤول الأول، وبعدين امسح حسابك.",
+    cannot_change_own_role: "ماتقدرش تغيّر دورك بنفسك.",
+    last_admin_required: "لازم يفضل مشرف واحد نشط على الأقل.",
   },
   rateLimited: "بعت طلبات كتير في وقت قصير.",
   retryAfter: (seconds) =>
@@ -459,6 +468,7 @@ const en: Catalogue = {
     sign_up: () => "We couldn't create your account.",
     load_account: () => "We couldn't load your account.",
     delete_account: () => "We couldn't delete your account.",
+    change_role: () => "We couldn't change the role.",
   },
   kindByContext: {
     decision: {
@@ -526,6 +536,8 @@ const en: Catalogue = {
       "One of your projects still has work running or waiting to run. Wait until it finishes, then try again.",
     last_admin:
       "You are the only administrator. Make someone else an administrator first, then delete your account.",
+    cannot_change_own_role: "You can't change your own role.",
+    last_admin_required: "At least one active admin has to remain.",
   },
   rateLimited: "You sent a lot of requests in a short time.",
   retryAfter: (seconds) =>

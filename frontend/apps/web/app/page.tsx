@@ -17,6 +17,7 @@ import {
   PanelLeftOpen,
   Plus,
   Search,
+  ShieldCheck,
   Sparkles,
   Sun,
   UserRound,
@@ -69,6 +70,8 @@ export default function Home() {
   const { t } = useI18n();
   const [displayName, setDisplayName] = useState("");
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  // Only shows the Admin link; /admin checks /auth/admin/check and the Backend checks every call.
+  const [isAdmin, setIsAdmin] = useState(false);
   const [draft, setDraft] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -80,6 +83,7 @@ export default function Home() {
   function handleLogout() {
     clearAccessToken();
     setIsAuthenticated(false);
+    setIsAdmin(false);
     setDisplayName("");
     router.push("/auth/sign-in");
   }
@@ -98,6 +102,7 @@ export default function Home() {
         }
         if (!response.ok || error) return;
         setIsAuthenticated(true);
+        setIsAdmin(data?.role === "admin");
         if (data?.full_name) setDisplayName(data.full_name);
       })
       .catch(() => undefined);
@@ -245,6 +250,12 @@ export default function Home() {
             <BookOpen size={17} />
             <span>{t("home.library")}</span>
           </Link>
+          {isAdmin && (
+            <Link className="nav-item" href="/admin">
+              <ShieldCheck size={17} />
+              <span>{t("home.admin")}</span>
+            </Link>
+          )}
         </nav>
 
         <div className="sidebar-bottom">

@@ -21,6 +21,7 @@
     "navigation": "Navigation",
     "mySkills": "My skills",
     "library": "Skill library",
+    "admin": "Admin",
     "account": "Your account",
     "signOut": "Sign out",
     "signIn": "Sign in",
@@ -617,5 +618,134 @@
     "newRequest": "Start a new request",
     "notReady": "The request isn't finished yet, or there's no version ready to build.",
     "slow": "Preparing the files is taking longer than usual. Come back to the page in a little while."
+  },
+  "admin": {
+    "eyebrow": "Administration",
+    "title": "Admin",
+    "lead": "Accounts, published skills, blocked requests and takedowns. Everything here is read-only except role changes and takedowns.",
+    "home": "Home",
+    "nav": {
+      "label": "Admin sections",
+      "users": "Users",
+      "skills": "Skills",
+      "blocked": "Blocked attempts",
+      "takedowns": "Takedowns"
+    },
+    "checking": "Checking your access…",
+    "forbidden": {
+      "title": "Admins only",
+      "message": "This area is for SkillForge administrators, and your account doesn't have access.",
+      "home": "Back to home"
+    },
+    "loading": "Loading…",
+    "retry": "Try again",
+    "errors": {
+      "check": "We couldn't check your access.",
+      "load": "We couldn't load this list.",
+      "network": "We can't reach the service. Check your internet connection and try again.",
+      "unavailable": "The service isn't available right now. Try again in a little while.",
+      "invalid": "The page or filter isn't valid. Go back to the first page and try again.",
+      "generic": "Try again."
+    },
+    "pager": {
+      "label": "Pages",
+      "range": "{from}–{to} of {total}",
+      "previous": "Previous page",
+      "next": "Next page"
+    },
+    "users": {
+      "title": "Users",
+      "empty": "No users yet.",
+      "admin": "Admin",
+      "user": "User",
+      "inactive": "Inactive",
+      "joined": "Joined {date}",
+      "projects": {
+        "one": "{count} project",
+        "other": "{count} projects"
+      },
+      "you": "This is you",
+      "makeAdmin": "Make admin",
+      "makeUser": "Make normal user",
+      "confirmAdmin": "Make {email} an admin?",
+      "confirmUser": "Make {email} a normal user?",
+      "confirm": "Confirm",
+      "cancel": "Cancel",
+      "saving": "Saving…",
+      "nowAdmin": "{email} is now an admin.",
+      "nowUser": "{email} is now a normal user.",
+      "errors": {
+        "forbidden": "You're no longer an admin. Reload the page.",
+        "notFound": "This user no longer exists. Reload the list.",
+        "failed": "We couldn't change the role. Try again."
+      }
+    },
+    "skills": {
+      "title": "Skills",
+      "filter": "Show",
+      "all": "Published and taken down",
+      "published": "Published",
+      "takenDown": "Taken down",
+      "empty": "No skills here.",
+      "by": "By {email}",
+      "authorDeleted": "Author deleted",
+      "created": "Created {date}",
+      "takenDownOn": "Taken down {date}",
+      "reason": "Reason: {reason}",
+      "takedown": "Take down",
+      "takedownLabel": "Reason for taking down {name}",
+      "takedownHint": "Kept in the moderation record. Up to 1000 characters.",
+      "confirmTakedown": "Take down",
+      "cancel": "Cancel",
+      "takingDown": "Taking down…",
+      "takenDownDone": "{name} was taken down.",
+      "errors": {
+        "reasonRequired": "Write a reason for the takedown.",
+        "reasonTooLong": "The reason is longer than 1000 characters.",
+        "ledger": "The moderation record isn't available right now, so nothing changed. Try again later.",
+        "notFound": "This skill no longer exists. Reload the list.",
+        "invalid": "The reason isn't accepted. Check it and try again.",
+        "forbidden": "You're no longer an admin. Reload the page.",
+        "failed": "We couldn't take the skill down. Try again."
+      }
+    },
+    "blocked": {
+      "title": "Blocked attempts",
+      "lead": "Requests the safety screen refused. The request text is never stored.",
+      "empty": "No blocked attempts.",
+      "deletedUser": "Deleted user",
+      "stage": {
+        "analyze": "Blocked at the request",
+        "clarify": "Blocked at the answers"
+      },
+      "noCategory": "No category",
+      "categories": {
+        "cyber_attack": "Cyber attack",
+        "fraud_scams": "Fraud and scams",
+        "weapons": "Weapons",
+        "violence_harassment": "Violence and harassment",
+        "self_harm": "Self-harm",
+        "child_safety": "Child safety",
+        "hate_extremism": "Hate and extremism",
+        "privacy_surveillance": "Privacy and surveillance",
+        "illegal_drugs": "Illegal drugs",
+        "disinformation": "Disinformation",
+        "otherHarm": "Other"
+      },
+      "project": "Project {id}",
+      "run": "Run {id}",
+      "calls": "Screen calls: {calls}",
+      "tokens": "Tokens: {input} in, {output} out",
+      "cost": "Cost: {cost}"
+    },
+    "takedowns": {
+      "title": "Takedowns",
+      "empty": "No takedowns yet.",
+      "deletedSkill": "Deleted skill",
+      "by": "By {email}",
+      "deletedAdmin": "Deleted admin",
+      "on": "{date}",
+      "skillId": "Skill {id}"
+    }
   }
 }
