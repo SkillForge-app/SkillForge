@@ -72,6 +72,7 @@ describe("skill creation API flow", () => {
       project_id: "project-real",
       request: expect.stringContaining("TypeScript"),
       targets: ["claude"],
+      gap_check_enabled: true,
     }));
     expect(window.sessionStorage.getItem("skillforge_design_targets:run-real")).toBe('["claude_code"]');
   });
@@ -101,6 +102,20 @@ describe("skill creation API flow", () => {
       ],
     }));
     expect(router.replace).toHaveBeenCalledWith("/skills/jobs/run-questions");
+  });
+
+  it("P0-6: answers that lead to the library check go to the job page, which decides the match step", async () => {
+    getDesignRun.mockResolvedValue(apiResult({
+      id: "run-gap",
+      status: "needs_input",
+      questions: [{ id: "q1", text: "مين الجمهور المستهدف؟", about: "audience" }],
+    }, 200));
+    answerDesignRun.mockResolvedValue(apiResult({ id: "run-gap", status: "awaiting_decision" }, 200));
+    render(<QuestionsWizard requestId="run-gap" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /إرسال الإجابات/ }));
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/skills/jobs/run-gap"));
   });
 
   it("shows the signed-in user's name from the Backend profile", async () => {

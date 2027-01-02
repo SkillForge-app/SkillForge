@@ -148,6 +148,9 @@ export default function NewSkillPage() {
         targets: selectedPlatforms.map((platform) =>
           platform === "claude_code" ? "claude" : platform,
         ),
+        // Look for a matching library skill first (P0-6). The job page shows the match step only
+        // when the library has real candidates; otherwise it continues with a new skill.
+        gap_check_enabled: true,
       });
       if (designRunResult.response.status === 401) {
         clearAccessToken();

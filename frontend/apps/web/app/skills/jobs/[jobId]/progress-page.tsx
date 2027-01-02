@@ -14,11 +14,19 @@ import {
 import SafetyBlockPanel from "@/components/safety-block-panel";
 import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
 import { designRunsApi, type DesignRun } from "@/lib/api/design-runs";
-import { describeStoppedRun } from "@/lib/api/errors";
+import { describeStoppedRun, errorLine } from "@/lib/api/errors";
 import { consumeEventStream } from "@/lib/api/event-stream";
+import { resolveGapCheck } from "@/lib/gap-check";
 
 type RunStatus =
-  "queued" | "running" | "needs_input" | "completed" | "blocked" | "retry_later" | "failed";
+  | "queued"
+  | "running"
+  | "needs_input"
+  | "awaiting_decision"
+  | "completed"
+  | "blocked"
+  | "retry_later"
+  | "failed";
 type ProgressRun = Omit<
   Pick<DesignRun, "id" | "status" | "progress" | "questions" | "user_message" | "error_code">,
   "status"
@@ -32,31 +40,67 @@ const knownStatuses = new Set<RunStatus>([
   "queued",
   "running",
   "needs_input",
+  "awaiting_decision",
   "completed",
   "blocked",
   "retry_later",
   "failed",
 ]);
-const statusLabels: Record<RunStatus, string> = {
-  queued: "في انتظار بدء التنفيذ",
-  running: "جاري إنشاء المهارة",
-  needs_input: "المهمة محتاجة إجاباتك",
-  completed: "اكتمل إنشاء المهارة",
-  blocked: "توقفت المهمة وتحتاج مراجعة",
-  retry_later: "انتهى الوقت المتاح للمهمة",
-  failed: "تعذر إنشاء المهارة",
-};
-const stepLabels: Record<string, string> = {
-  analyze: "فهم الطلب",
-  clarify: "توضيح المتطلبات",
-  design: "تصميم المهارة",
-};
-const stageLabels: Record<string, string> = {
-  started: "بدأت المرحلة",
-  attempt: "محاولة تنفيذ",
-  repairing: "مراجعة وتحسين",
-  done: "اكتملت المرحلة",
-  failed: "توقفت المرحلة",
+
+// Every user-facing string of this page, so it can move to an en/ar file later.
+const text = {
+  home: "SkillForge — الرئيسية",
+  exit: "العودة لإنشاء مهارة",
+  status: {
+    queued: "في انتظار بدء التنفيذ",
+    running: "جاري إنشاء المهارة",
+    needs_input: "المهمة محتاجة إجاباتك",
+    awaiting_decision: "بندوّر في المكتبة على مهارة مشابهة",
+    completed: "اكتمل إنشاء المهارة",
+    blocked: "توقفت المهمة وتحتاج مراجعة",
+    retry_later: "انتهى الوقت المتاح للمهمة",
+    failed: "تعذر إنشاء المهارة",
+  } satisfies Record<RunStatus, string>,
+  steps: {
+    analyze: "فهم الطلب",
+    clarify: "توضيح المتطلبات",
+    design: "تصميم المهارة",
+  } as Record<string, string>,
+  stages: {
+    started: "بدأت المرحلة",
+    attempt: "محاولة تنفيذ",
+    repairing: "مراجعة وتحسين",
+    done: "اكتملت المرحلة",
+    failed: "توقفت المرحلة",
+  } as Record<string, string>,
+  loadFailedBadge: "تعذر تحميل حالة المهمة",
+  loadingBadge: "جاري تحميل حالة المهمة",
+  loadFailedTitle: "مش قادرين نعرض حالة المهمة",
+  loadingTitle: "بنجهز مهارتك",
+  loadFailedIntro: "تحقق من اتصالك وحاول تحميل الحالة مرة أخرى. لم نغيّر حالة المهمة على الخادم.",
+  needsInputIntro: (count: number) => `المهمة تنتظر إجاباتك. عدد الأسئلة: ${count}.`,
+  needsInputEmptyIntro:
+    "المهمة تنتظر استكمال المعلومات، لكن لم تصل أسئلة صالحة للعرض. ارجع لصفحة الطلب وراجع حالته.",
+  awaitingDecisionIntro:
+    "بنشوف لو في مهارة منشورة في المكتبة تنفع لطلبك. لو مفيش، هنكمّل بإنشاء مهارة جديدة على طول.",
+  retryLaterIntro:
+    "انتهى الوقت المتاح لهذه المحاولة. ابدأ طلبًا جديدًا بدل إعادة استخدام معرّف المهمة نفسه.",
+  failureIntro: "توقفت المهمة. يمكنك الرجوع للطلب أو بدء محاولة جديدة.",
+  successIntro: "اكتمل إنشاء المهارة، وتقدر تفتح النتيجة لمراجعتها.",
+  activeIntro: "بنحدّث حالة التنفيذ تلقائيًا. تقدر تسيب الصفحة وترجع لها لاحقًا.",
+  reload: "إعادة تحميل الحالة",
+  retryGapCheck: "حاول تاني",
+  stagesTitle: "مراحل التنفيذ",
+  stepFallback: "مرحلة التنفيذ",
+  stageFallback: "تحديث الحالة",
+  viewResult: "عرض النتيجة",
+  answerQuestions: "استكمال الأسئلة",
+  newRequest: "بدء طلب جديد",
+  streamConnected: "التحديثات المباشرة متصلة.",
+  streamReconnecting: "الاتصال انقطع؛ بنحاول نرجع تلقائيًا.",
+  streamConnecting: "جارٍ الاتصال بالتحديثات المباشرة.",
+  streamNote: "الحالة النهائية بتتحدد من حالة المهمة.",
+  jobId: "معرّف المهمة:",
 };
 
 function isRunStatus(value: unknown): value is RunStatus {
@@ -107,6 +151,8 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
   const streamState = streamEnabled ? connectionState : "closed";
   const progressById = useRef(new Map<number, ProgressEvent>());
   const initialSnapshot = useRef(true);
+  const [gapError, setGapError] = useState<string | null>(null);
+  const [gapAttempt, setGapAttempt] = useState(0);
 
   const refresh = useCallback(
     async (signal?: AbortSignal): Promise<ProgressRun | null> => {
@@ -159,6 +205,34 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
     void refresh(controller.signal);
     return () => controller.abort();
   }, [refresh, refreshKey, router]);
+
+  // awaiting_decision: show the match page only for real library candidates; otherwise continue
+  // as a new skill at once (lib/gap-check.ts).
+  const awaitingDecision = run?.status === "awaiting_decision";
+  useEffect(() => {
+    if (!awaitingDecision) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const outcome = await resolveGapCheck(api, jobId, controller.signal);
+        if (controller.signal.aborted) return;
+        if (outcome.kind === "unauthorized") {
+          clearAccessToken();
+          router.replace("/auth/sign-in");
+        } else if (outcome.kind === "candidates") {
+          router.replace(`/skills/requests/${encodeURIComponent(jobId)}/match`);
+        } else if (outcome.kind === "generated") {
+          setGapError(null);
+          await refresh();
+        } else {
+          setGapError(errorLine(outcome.info, outcome.context));
+        }
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) throw error;
+      }
+    })();
+    return () => controller.abort();
+  }, [awaitingDecision, gapAttempt, jobId, refresh, router]);
 
   useEffect(() => {
     if (!streamEnabled) return;
@@ -217,7 +291,8 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
   }, [jobId, refresh, router, streamEnabled]);
 
   const status = run?.status;
-  const isActive = !status || streamingStatuses.has(status);
+  const isStreaming = !status || streamingStatuses.has(status);
+  const isActive = isStreaming || status === "awaiting_decision";
   const isSuccess = status === "completed";
   const isFailure = status === "failed" || status === "blocked" || status === "retry_later";
   const stopped =
@@ -228,7 +303,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
   return (
     <main className="job-progress-page" dir="rtl">
       <header className="job-progress-topbar">
-        <Link className="job-progress-brand" href="/" aria-label="SkillForge — الرئيسية">
+        <Link className="job-progress-brand" href="/" aria-label={text.home}>
           <span className="job-progress-brand-mark">
             <Sparkles size={18} />
           </span>
@@ -238,7 +313,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
         </Link>
         <Link className="job-progress-exit" href="/skills/new">
           <ArrowRight size={17} />
-          <span>العودة لإنشاء مهارة</span>
+          <span>{text.exit}</span>
         </Link>
       </header>
 
@@ -254,34 +329,28 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
             <CircleCheck size={16} />
           )}
           <span>
-            {loadError
-              ? "تعذر تحميل حالة المهمة"
-              : status
-                ? statusLabels[status]
-                : "جاري تحميل حالة المهمة"}
+            {loadError ? text.loadFailedBadge : status ? text.status[status] : text.loadingBadge}
           </span>
         </div>
         <h1 id="job-progress-title">
-          {loadError
-            ? "مش قادرين نعرض حالة المهمة"
-            : status
-              ? statusLabels[status]
-              : "بنجهز مهارتك"}
+          {loadError ? text.loadFailedTitle : status ? text.status[status] : text.loadingTitle}
         </h1>
         <p className="job-progress-intro">
           {loadError
-            ? "تحقق من اتصالك وحاول تحميل الحالة مرة أخرى. لم نغيّر حالة المهمة على الخادم."
+            ? text.loadFailedIntro
             : status === "needs_input"
               ? run?.questions?.length
-                ? `المهمة تنتظر إجاباتك. عدد الأسئلة: ${run.questions.length}.`
-                : "المهمة تنتظر استكمال المعلومات، لكن لم تصل أسئلة صالحة للعرض. ارجع لصفحة الطلب وراجع حالته."
-              : status === "retry_later"
-                ? "انتهى الوقت المتاح لهذه المحاولة. ابدأ طلبًا جديدًا بدل إعادة استخدام معرّف المهمة نفسه."
-                : isFailure
-                  ? "توقفت المهمة. يمكنك الرجوع للطلب أو بدء محاولة جديدة."
-                  : isSuccess
-                    ? "اكتمل إنشاء المهارة، وتقدر تفتح النتيجة لمراجعتها."
-                    : "بنحدّث حالة التنفيذ تلقائيًا. تقدر تسيب الصفحة وترجع لها لاحقًا."}
+                ? text.needsInputIntro(run.questions.length)
+                : text.needsInputEmptyIntro
+              : status === "awaiting_decision"
+                ? text.awaitingDecisionIntro
+                : status === "retry_later"
+                  ? text.retryLaterIntro
+                  : isFailure
+                    ? text.failureIntro
+                    : isSuccess
+                      ? text.successIntro
+                      : text.activeIntro}
         </p>
 
         {loadError ? (
@@ -293,25 +362,48 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
               setRefreshKey((key) => key + 1);
             }}
           >
-            <RefreshCw size={16} /> إعادة تحميل الحالة
+            <RefreshCw size={16} /> {text.reload}
           </button>
+        ) : null}
+
+        {!loadError && awaitingDecision && gapError ? (
+          <section className="job-failure-card" role="alert">
+            <span className="job-failure-icon">
+              <CircleAlert size={21} />
+            </span>
+            <div>
+              <p>{gapError}</p>
+              <div className="job-progress-actions">
+                <button
+                  className="job-secondary-action"
+                  type="button"
+                  onClick={() => {
+                    setGapError(null);
+                    setGapAttempt((attempt) => attempt + 1);
+                  }}
+                >
+                  {text.retryGapCheck}
+                </button>
+              </div>
+            </div>
+          </section>
         ) : null}
 
         {!loadError && run && run.progress.length > 0 ? (
           <section className="job-stage-card" aria-labelledby="job-stages-title">
             <div className="job-stage-heading">
-              <h2 id="job-stages-title">مراحل التنفيذ</h2>
+              <h2 id="job-stages-title">{text.stagesTitle}</h2>
             </div>
             <ol className="job-stage-list">
               {run.progress.map((event, index) => {
                 const step =
                   typeof event.step === "string"
-                    ? (stepLabels[event.step] ?? "مرحلة التنفيذ")
-                    : "مرحلة التنفيذ";
+                    ? (text.steps[event.step] ?? text.stepFallback)
+                    : text.stepFallback;
                 const stage =
                   typeof event.stage === "string"
-                    ? (stageLabels[event.stage] ?? "تحديث الحالة")
-                    : "تحديث الحالة";
+                    ? (text.stages[event.stage] ?? text.stageFallback)
+                    : text.stageFallback;
                 return (
                   <li
                     className="job-stage job-stage-complete"
@@ -338,7 +430,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
             className="job-primary-action job-result-link"
             href={`/skills/jobs/${encodeURIComponent(jobId)}/result`}
           >
-            <span>عرض النتيجة</span>
+            <span>{text.viewResult}</span>
             <ArrowRight size={16} />
           </Link>
         ) : null}
@@ -347,7 +439,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
             className="job-primary-action job-result-link"
             href={`/skills/requests/${encodeURIComponent(jobId)}/questions`}
           >
-            <span>استكمال الأسئلة</span>
+            <span>{text.answerQuestions}</span>
             <ArrowRight size={16} />
           </Link>
         ) : null}
@@ -356,7 +448,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
             text={stopped}
             actions={
               <Link className="job-secondary-action" href="/skills/new">
-                بدء طلب جديد
+                {text.newRequest}
               </Link>
             }
           />
@@ -370,25 +462,25 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
               <p>{stopped.message}</p>
               <div className="job-progress-actions">
                 <Link className="job-secondary-action" href="/skills/new">
-                  بدء طلب جديد
+                  {text.newRequest}
                 </Link>
               </div>
             </div>
           </section>
         ) : null}
 
-        {isActive ? (
+        {isStreaming ? (
           <p className="job-preview-note" role="status">
             {streamState === "connected"
-              ? "التحديثات المباشرة متصلة."
+              ? text.streamConnected
               : streamState === "reconnecting"
-                ? "الاتصال انقطع؛ بنحاول نرجع تلقائيًا."
-                : "جارٍ الاتصال بالتحديثات المباشرة."}{" "}
-            الحالة النهائية بتتحدد من حالة المهمة.
+                ? text.streamReconnecting
+                : text.streamConnecting}{" "}
+            {text.streamNote}
           </p>
         ) : null}
         <p className="job-id-label">
-          معرّف المهمة: <span dir="ltr">{jobId}</span>
+          {text.jobId} <span dir="ltr">{jobId}</span>
         </p>
       </section>
     </main>
