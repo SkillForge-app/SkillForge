@@ -67,6 +67,11 @@ COMPILERS = {
 
 
 def get_ai_budget_limit() -> float | None:
+    """AI's budget per skill from its environment profile (production: 0.50), or None when no
+    profile is in force (then Backend's USER_SKILL_BUDGET_USD alone caps the run)."""
+    from backend.app.pipeline.ai_environment import apply_ai_environment
+
+    apply_ai_environment()
     from core.llm import get_limits
 
     limit = get_limits().skill_budget_usd
