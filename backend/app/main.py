@@ -1,5 +1,6 @@
 from collections.abc import Awaitable, Callable
 
+from backend.app.api.routes.admin import router as admin_router
 from backend.app.api.routes.auth import router as auth_router
 from backend.app.api.routes.benchmark import router as benchmark_router
 from backend.app.api.routes.design_runs import router as design_runs_router
@@ -178,6 +179,8 @@ app.include_router(ratings_router)
 app.include_router(evaluations_router)
 
 app.include_router(optimizations_router)
+
+app.include_router(admin_router)
 
 
 @app.get("/internal/load-test-safety", include_in_schema=False)
