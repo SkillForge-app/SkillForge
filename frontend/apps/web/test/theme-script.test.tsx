@@ -4,6 +4,9 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// The home page routes its composer with the App Router.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+
 import RootLayout from "@/app/layout";
 import Home from "@/app/page";
 import { themeScript, themeStorageKey } from "@/components/theme-script";
