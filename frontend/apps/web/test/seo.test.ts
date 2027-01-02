@@ -157,8 +157,20 @@ describe("P0-8 page metadata", () => {
     const privacy = await import("@/app/privacy/page");
     const terms = await import("@/app/terms/page");
     const sourcePolicy = await import("@/app/source-policy/page");
-    expect(privacy.metadata.alternates).toEqual({ canonical: "/privacy" });
-    expect(terms.metadata.alternates).toEqual({ canonical: "/terms" });
-    expect(sourcePolicy.metadata.alternates).toEqual({ canonical: "/source-policy" });
+    expect((await privacy.generateMetadata()).alternates).toEqual({ canonical: "/privacy" });
+    expect((await terms.generateMetadata()).alternates).toEqual({ canonical: "/terms" });
+    expect((await sourcePolicy.generateMetadata()).alternates).toEqual({
+      canonical: "/source-policy",
+    });
+  });
+
+  it("the legal and library titles follow the locale cookie, with one | SkillForge", async () => {
+    const terms = await import("@/app/terms/page");
+    const library = await import("@/app/library/page");
+    expect((await terms.generateMetadata()).title).toBe("Terms of use");
+    expect((await library.generateMetadata()).title).toBe("Skill library");
+    requestCookies.set("skillforge-locale", "ar");
+    expect((await terms.generateMetadata()).title).toBe("شروط الاستخدام");
+    expect((await library.generateMetadata()).title).toBe("مكتبة المهارات");
   });
 });

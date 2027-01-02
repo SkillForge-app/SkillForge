@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import ar from "@/messages/ar.json";
@@ -132,23 +132,27 @@ describe("P0-i18n translator", () => {
 });
 
 describe("P0-i18n pages moved to the dictionaries", () => {
-  // Part (a). The rest of the pages follow in part (b).
+  // Every page and component. lib/ holds no UI text except the error catalogue, which has a
+  // catalogue per language (lib/api/errors.ts), so it is left out.
+  const root = resolve(__dirname, "..");
   const moved = [
-    "app/layout.tsx",
-    "app/page.tsx",
-    "app/not-found.tsx",
-    "app/error.tsx",
-    "app/global-error.tsx",
-    "app/loading.tsx",
-    "app/skills/new/page.tsx",
-    "app/skills/requests/[requestId]/questions/page.tsx",
-    "app/skills/requests/[requestId]/questions/questions-wizard.tsx",
-    "app/skills/jobs/[jobId]/page.tsx",
-    "app/skills/jobs/[jobId]/progress-page.tsx",
-    "components/cookie-consent.tsx",
-    "components/language-toggle.tsx",
-    "components/root-document.tsx",
-  ];
+    ...["app", "components"].flatMap((dir) =>
+      readdirSync(resolve(root, dir), { recursive: true, encoding: "utf8" })
+        .filter((file) => /\.tsx?$/.test(file))
+        .map((file) => `${dir}/${file.replaceAll("\\", "/")}`),
+    ),
+    ...readdirSync(resolve(root, "lib"), { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/.test(file) && !/api[\\/]errors\.ts$/.test(file))
+      .map((file) => `lib/${file.replaceAll("\\", "/")}`),
+  ].sort();
+
+  it("finds the pages", () => {
+    expect(moved).toContain("app/page.tsx");
+    expect(moved).toContain("app/skills/jobs/[jobId]/result/result-view.tsx");
+    expect(moved).toContain("components/legal-page.tsx");
+    expect(moved).not.toContain("lib/api/errors.ts");
+  });
+
   const source = (file: string) => readFileSync(resolve(__dirname, "..", file), "utf8");
 
   it.each(moved)("%s has no Arabic text and no dir of its own", (file) => {

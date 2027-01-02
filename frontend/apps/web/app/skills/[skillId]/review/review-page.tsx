@@ -3,16 +3,24 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, BookOpenCheck, CircleHelp, LoaderCircle, Sparkles } from "lucide-react";
+import { ArrowLeft, BookOpenCheck, CircleHelp, LoaderCircle, Sparkles } from "lucide-react";
 import {
   SchemaDrivenForm,
   createInitialValue,
   type JsonSchema,
   type SchemaValidationIssue,
 } from "@/components/schema-driven-form";
+import LanguageToggle from "@/components/language-toggle";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
 import { designRunsApi } from "@/lib/api/design-runs";
-import { classifyApiError, classifyThrown, errorLine, type ErrorContext } from "@/lib/api/errors";
+import {
+  classifyApiError,
+  classifyThrown,
+  errorLine,
+  type ApiErrorInfo,
+  type ErrorContext,
+} from "@/lib/api/errors";
+import { useI18n } from "@/lib/i18n/client";
 import { specsApi, type SpecValidation } from "@/lib/api/specs";
 import { readReviewedSpecVersion, saveReviewedSpecVersion } from "@/lib/skill-session";
 import skillSpecSchemaFile from "@/lib/skillspec/schema.json";
@@ -22,29 +30,16 @@ const client = createApiClient();
 const designRuns = designRunsApi(client);
 const specs = specsApi(client);
 
-// Every user-facing string of this page, so it can move to an en/ar file later.
-const text = {
-  home: "SkillForge — الرئيسية",
-  back: "العودة للنتيجة",
-  eyebrow: "مراجعة المهارة",
-  title: "راجع مواصفات المهارة",
-  lead: "عدّل الحقول، تحقّق منها، ثم احفظها كنسخة جديدة.",
-  note: "الحفظ ينشئ نسخة جديدة. أخطاء التحقق تمنع الحفظ، والتحذيرات لا تمنعه.",
-  loading: "جارٍ تحميل مواصفات المهارة…",
-  notReady: "الطلب لسه ما طلّعش مواصفات. استنى لما يكتمل وارجع هنا.",
-  versionMissing: "نسخة المواصفات المرتبطة بالطلب مش موجودة.",
-  unsaved: "توجد تغييرات غير محفوظة.",
-  hasErrors: "راجع الأخطاء بجانب الحقول قبل الحفظ.",
-  validWithWarnings: "التحقق اكتمل. تقدر تحفظ النسخة مع مراجعة التحذيرات.",
-  valid: "المواصفات سليمة وجاهزة للحفظ.",
-  saved: (versionNumber: number) => `تم حفظ النسخة رقم ${versionNumber}.`,
-  validate: "تحقّق من المواصفات",
-  save: "احفظ نسخة جديدة",
-  requestId: "معرّف الطلب:",
-};
+type LoadFailure = { kind: "api"; info: ApiErrorInfo } | { kind: "notReady" | "versionMissing" };
+type Message =
+  { kind: "hasErrors" | "validWithWarnings" | "valid" } | { kind: "saved"; number: number };
 
-/** An error whose message is already the text to show. */
-class ShownError extends Error {}
+/** Stops loading with what went wrong. */
+class FailedLoad extends Error {
+  constructor(readonly failure: LoadFailure) {
+    super("spec load failed");
+  }
+}
 
 function validationIssues(result: SpecValidation): SchemaValidationIssue[] {
   return [...result.errors, ...result.warnings].map((issue) => ({
@@ -59,18 +54,31 @@ function isAbort(error: unknown) {
 
 export default function SkillReviewPage({ skillId }: { skillId: string }) {
   const router = useRouter();
+  const { locale, t } = useI18n();
   const [projectId, setProjectId] = useState<string | null>(null);
   const [spec, setSpec] = useState<Record<string, unknown>>(() =>
     createInitialValue(skillSpecSchema),
   );
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  // Failures and messages are kept as what happened, not as text, so they follow a language switch.
+  const [loadFailure, setLoadFailure] = useState<LoadFailure | null>(null);
   const [busy, setBusy] = useState<"validate" | "save" | null>(null);
   const [issues, setIssues] = useState<SchemaValidationIssue[]>([]);
   const [validation, setValidation] = useState<SpecValidation | null>(null);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [messageState, setMessage] = useState<Message | null>(null);
+  const [failure, setError] = useState<{ info: ApiErrorInfo; context: ErrorContext } | null>(null);
+  const loadError = !loadFailure
+    ? ""
+    : loadFailure.kind === "api"
+      ? errorLine(loadFailure.info, "load_spec", { locale })
+      : t(`review.${loadFailure.kind}`);
+  const message = !messageState
+    ? ""
+    : messageState.kind === "saved"
+      ? t("review.saved", { number: messageState.number })
+      : t(`review.${messageState.kind}`);
+  const error = failure ? errorLine(failure.info, failure.context, { locale }) : "";
   const latestValidation = useMemo(() => JSON.stringify(spec), [spec]);
   const [validatedSpec, setValidatedSpec] = useState<string | null>(null);
   // Validate and save run outside the effect; this aborts them when the page unmounts.
@@ -91,19 +99,21 @@ export default function SkillReviewPage({ skillId }: { skillId: string }) {
         const runResult = await designRuns.get(skillId, { signal: controller.signal });
         if (!runResult.response.ok || runResult.error || !runResult.data) {
           if (runResult.response.status === 401) return signOut();
-          throw new ShownError(
-            errorLine(classifyApiError(runResult.response, runResult.error), "load_spec"),
-          );
+          throw new FailedLoad({
+            kind: "api",
+            info: classifyApiError(runResult.response, runResult.error),
+          });
         }
 
         const run = runResult.data;
-        if (!run.spec_version_id) throw new ShownError(text.notReady);
+        if (!run.spec_version_id) throw new FailedLoad({ kind: "notReady" });
         const versionsResult = await specs.listVersions(run.project_id, controller.signal);
         if (!versionsResult.response.ok || versionsResult.error || !versionsResult.data) {
           if (versionsResult.response.status === 401) return signOut();
-          throw new ShownError(
-            errorLine(classifyApiError(versionsResult.response, versionsResult.error), "load_spec"),
-          );
+          throw new FailedLoad({
+            kind: "api",
+            info: classifyApiError(versionsResult.response, versionsResult.error),
+          });
         }
 
         // Show the version saved here last, so a reload does not bring back the older one.
@@ -111,17 +121,17 @@ export default function SkillReviewPage({ skillId }: { skillId: string }) {
         const version =
           versionsResult.data.find((item) => item.id === wanted) ??
           versionsResult.data.find((item) => item.id === run.spec_version_id);
-        if (!version) throw new ShownError(text.versionMissing);
+        if (!version) throw new FailedLoad({ kind: "versionMissing" });
         if (active) {
           setProjectId(run.project_id);
           setSpec(version.spec_data);
         }
       } catch (caught) {
         if (!active || isAbort(caught)) return;
-        setLoadError(
-          caught instanceof ShownError
-            ? caught.message
-            : errorLine(classifyThrown(caught), "load_spec"),
+        setLoadFailure(
+          caught instanceof FailedLoad
+            ? caught.failure
+            : { kind: "api", info: classifyThrown(caught) },
         );
       } finally {
         if (active) setLoading(false);
@@ -141,8 +151,8 @@ export default function SkillReviewPage({ skillId }: { skillId: string }) {
     setValidation(null);
     setValidatedSpec(null);
     setIssues([]);
-    setMessage("");
-    setError("");
+    setMessage(null);
+    setError(null);
   }
 
   /** Runs one action; returns null when it failed (the error is shown) or signed the user out. */
@@ -163,33 +173,33 @@ export default function SkillReviewPage({ skillId }: { skillId: string }) {
           router.replace("/auth/sign-in");
           return null;
         }
-        setError(errorLine(classifyApiError(result.response, result.error), context));
+        setError({ info: classifyApiError(result.response, result.error), context });
         return null;
       }
       return result.data;
     } catch (caught) {
-      if (!isAbort(caught)) setError(errorLine(classifyThrown(caught), context));
+      if (!isAbort(caught)) setError({ info: classifyThrown(caught), context });
       return null;
     }
   }
 
   async function validateSpec() {
     setBusy("validate");
-    setError("");
-    setMessage("");
+    setError(null);
+    setMessage(null);
     const checked = JSON.stringify(spec);
     const result = await runAction("validate_spec", (signal) => specs.validate(spec, signal));
     if (result) {
       setValidation(result);
       setValidatedSpec(checked);
       setIssues(validationIssues(result));
-      setMessage(
-        result.errors.length
-          ? text.hasErrors
+      setMessage({
+        kind: result.errors.length
+          ? "hasErrors"
           : result.warnings.length
-            ? text.validWithWarnings
-            : text.valid,
-      );
+            ? "validWithWarnings"
+            : "valid",
+      });
     }
     setBusy(null);
   }
@@ -197,57 +207,60 @@ export default function SkillReviewPage({ skillId }: { skillId: string }) {
   async function saveVersion() {
     if (!projectId || !validation?.valid || validatedSpec !== latestValidation) return;
     setBusy("save");
-    setError("");
+    setError(null);
     const result = await runAction("save_spec", (signal) =>
       specs.createVersion(projectId, spec, signal),
     );
     if (result) {
       saveReviewedSpecVersion(skillId, result.id);
       setHasUnsavedEdits(false);
-      setMessage(text.saved(result.version_number));
+      setMessage({ kind: "saved", number: result.version_number });
     }
     setBusy(null);
   }
 
   return (
-    <main className="skill-review-page" dir="rtl">
+    <main className="skill-review-page">
       <header className="skill-review-topbar">
-        <Link className="skill-review-brand" href="/" aria-label={text.home}>
+        <Link className="skill-review-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="skill-review-brand-mark">
             <Sparkles size={18} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
-        <Link
-          className="skill-review-back"
-          href={`/skills/jobs/${encodeURIComponent(skillId)}/result`}
-        >
-          <ArrowRight size={17} /> {text.back}
-        </Link>
+        <div className="topbar-actions">
+          <LanguageToggle />
+          <Link
+            className="skill-review-back"
+            href={`/skills/jobs/${encodeURIComponent(skillId)}/result`}
+          >
+            <ArrowLeft size={17} className="flip-rtl" /> {t("review.back")}
+          </Link>
+        </div>
       </header>
 
       <section className="skill-review-main" aria-labelledby="review-title" aria-busy={loading}>
         <div className="skill-review-eyebrow">
-          <BookOpenCheck size={15} /> {text.eyebrow}
+          <BookOpenCheck size={15} /> {t("review.eyebrow")}
         </div>
         <div className="skill-review-title-row">
           <div>
-            <h1 id="review-title">{text.title}</h1>
-            <p>{text.lead}</p>
+            <h1 id="review-title">{t("review.title")}</h1>
+            <p>{t("review.lead")}</p>
           </div>
           <span className="skill-review-schema-version">SkillSpec v0.2</span>
         </div>
 
         <div className="skill-review-contract-note" role="note">
           <CircleHelp size={17} />
-          <p>{text.note}</p>
+          <p>{t("review.note")}</p>
         </div>
 
         {loading ? (
           <p className="skill-review-dirty" role="status">
-            {text.loading}
+            {t("review.loading")}
           </p>
         ) : loadError ? (
           <p className="skill-review-dirty" role="alert">
@@ -257,7 +270,7 @@ export default function SkillReviewPage({ skillId }: { skillId: string }) {
           <>
             {hasUnsavedEdits && (
               <p className="skill-review-dirty" role="status">
-                {text.unsaved}
+                {t("review.unsaved")}
               </p>
             )}
             <SchemaDrivenForm
@@ -285,7 +298,7 @@ export default function SkillReviewPage({ skillId }: { skillId: string }) {
                 onClick={() => void validateSpec()}
               >
                 {busy === "validate" && <LoaderCircle size={15} className="job-progress-spinner" />}
-                {text.validate}
+                {t("review.validate")}
               </button>
               <button
                 type="button"
@@ -300,13 +313,13 @@ export default function SkillReviewPage({ skillId }: { skillId: string }) {
                 onClick={() => void saveVersion()}
               >
                 {busy === "save" && <LoaderCircle size={15} className="job-progress-spinner" />}
-                {text.save}
+                {t("review.save")}
               </button>
             </div>
           </>
         )}
         <p className="skill-review-id">
-          {text.requestId} <span dir="ltr">{skillId}</span>
+          {t("review.requestId")} <span dir="ltr">{skillId}</span>
         </p>
       </section>
     </main>

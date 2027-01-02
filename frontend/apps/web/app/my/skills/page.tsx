@@ -3,11 +3,20 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowRight, CirclePlus, Code2, Search, Sparkles } from "lucide-react";
+import { ArrowLeft, CirclePlus, Code2, Search, Sparkles } from "lucide-react";
 import AutoDir from "@/components/auto-dir";
+import LanguageToggle from "@/components/language-toggle";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
-import { ApiRequestError, classifyThrown, errorLine, type ErrorContext } from "@/lib/api/errors";
+import {
+  ApiRequestError,
+  classifyThrown,
+  errorLine,
+  type ApiErrorInfo,
+  type ErrorContext,
+} from "@/lib/api/errors";
 import { registryApi, type RegistrySkill } from "@/lib/api/registry";
+import { useI18n } from "@/lib/i18n/client";
+import { intlLocale } from "@/lib/i18n/config";
 import { loadWizardWork, maxProjects, type WizardItem } from "@/lib/wizard-work";
 
 const registry = registryApi(createApiClient());
@@ -15,63 +24,27 @@ const registry = registryApi(createApiClient());
 // The Registry returns one page; paging comes when users have more skills than this.
 const pageSize = 100;
 
-// Every user-facing string of this page, so it can move to an en/ar file later.
-const text = {
-  home: "الرئيسية",
-  homeLabel: "SkillForge — الرئيسية",
-  eyebrow: "مساحة العمل",
-  title: "مهاراتي",
-  lead: "طلباتك من معالج الإنشاء، ومهاراتك المنشورة والخاصة.",
-  create: "أنشئ مهارة",
-  retry: "حاول تاني",
-  empty: "لسه ما أنشأتش مهارات",
-  emptyHint: "أنشئ أول مهارة وراجعها من هنا.",
-  work: {
-    title: "طلباتك",
-    loading: "جارٍ تحميل طلباتك…",
-    empty: "مفيش طلبات لسه.",
-    partial: "ماقدرناش نحمّل حالة بعض الطلبات.",
-    capped: (count: number) => `بنعرض طلبات أحدث ${count} مشروع بس.`,
-    updated: "آخر تحديث",
-  },
-  status: {
-    queued: "قيد التنفيذ",
-    running: "قيد التنفيذ",
-    needs_input: "مستنية إجاباتك",
-    awaiting_decision: "مستنية قرارك",
-    completed: "جاهزة",
-    blocked: "اتوقفت",
-    failed: "ما اكتملتش",
-    retry_later: "اتأجلت",
-    unknown: "حالة غير معروفة",
-  },
-  action: {
-    progress: "تابع التقدّم",
-    questions: "جاوب على الأسئلة",
-    result: "اعرض النتيجة",
-    details: "شوف التفاصيل",
-  },
-  skills: {
-    title: "مهاراتك في المكتبة",
-    loading: "جارٍ تحميل مهاراتك…",
-    searchLabel: "ابحث في مهاراتي",
-    searchPlaceholder: "ابحث بالاسم أو الوصف…",
-    visibility: "الظهور",
-    all: "الكل",
-    public: "منشورة",
-    private: "خاصة",
-    noDescription: "لا يوجد وصف لهذه المهارة.",
-    created: "أُنشئت",
-    details: "عرض التفاصيل",
-    noMatches: "مفيش مهارات مطابقة",
-    noMatchesHint: "غيّر البحث أو فلتر الظهور.",
-  },
-};
+const statuses = [
+  "queued",
+  "running",
+  "needs_input",
+  "awaiting_decision",
+  "completed",
+  "blocked",
+  "failed",
+  "retry_later",
+  "unknown",
+] as const;
+type Status = (typeof statuses)[number];
+type Action = "progress" | "questions" | "result" | "details";
 
-const dateFormat = new Intl.DateTimeFormat("ar-EG", { dateStyle: "medium" });
-
-type Status = keyof typeof text.status;
-type Action = keyof typeof text.action;
+function useDateFormat() {
+  const { locale } = useI18n();
+  return useMemo(
+    () => new Intl.DateTimeFormat(intlLocale[locale], { dateStyle: "medium" }),
+    [locale],
+  );
+}
 
 /** How each design run status looks, and the page that continues from it. */
 const runViews: Record<Status, { tone: string; action?: Action }> = {
@@ -102,17 +75,22 @@ async function loadRegistrySkills(signal: AbortSignal): Promise<RegistrySkill[]>
   return data;
 }
 
-/** One section's data: loading, then the data or the Arabic error. A 401 goes to sign-in. */
+/** One section's data: loading, then the data or the error text. A 401 goes to sign-in. */
 function useSection<T>(load: (signal: AbortSignal) => Promise<T>, context: ErrorContext) {
   const router = useRouter();
-  const [state, setState] = useState<{ data: T | null; error: string }>({ data: null, error: "" });
+  const { locale } = useI18n();
+  // The failure, not its text, so the message follows a language switch.
+  const [state, setState] = useState<{ data: T | null; failure: ApiErrorInfo | null }>({
+    data: null,
+    failure: null,
+  });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     load(controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setState({ data, error: "" });
+        if (!controller.signal.aborted) setState({ data, failure: null });
       },
       (caught: unknown) => {
         if (controller.signal.aborted) return;
@@ -122,18 +100,19 @@ function useSection<T>(load: (signal: AbortSignal) => Promise<T>, context: Error
           router.replace("/auth/sign-in");
           return;
         }
-        setState({ data: null, error: errorLine(info, context) });
+        setState({ data: null, failure: info });
       },
     );
     return () => controller.abort();
   }, [load, context, router, attempt]);
 
   function retry() {
-    setState({ data: null, error: "" });
+    setState({ data: null, failure: null });
     setAttempt((value) => value + 1);
   }
 
-  return { ...state, loading: state.data === null && !state.error, retry };
+  const error = state.failure ? errorLine(state.failure, context, { locale }) : "";
+  return { data: state.data, error, loading: state.data === null && !state.failure, retry };
 }
 
 function Notice({
@@ -157,18 +136,21 @@ function Notice({
 }
 
 function SectionHeading({ id, title, count }: { id: string; title: string; count?: number }) {
+  const { formatNumber } = useI18n();
   return (
     <div className="my-skills-results-heading">
       <h2 id={id}>{title}</h2>
-      {count ? <span>{count.toLocaleString("ar-EG")}</span> : null}
+      {count ? <span>{formatNumber(count)}</span> : null}
     </div>
   );
 }
 
 function WorkCard({ item }: { item: WizardItem }) {
+  const { t } = useI18n();
+  const dateFormat = useDateFormat();
   // The Backend can add a status before this page knows it.
   const status = (
-    Object.hasOwn(text.status, item.run.status) ? item.run.status : "unknown"
+    (statuses as readonly string[]).includes(item.run.status) ? item.run.status : "unknown"
   ) as Status;
   const { tone, action } = runViews[status];
   const titleId = `work-${item.projectId}`;
@@ -182,18 +164,18 @@ function WorkCard({ item }: { item: WizardItem }) {
           <AutoDir as="h3" id={titleId} className="my-skills-project-title">
             {item.name}
           </AutoDir>
-          <span className={`my-skills-status ${tone}`}>{text.status[status]}</span>
+          <span className={`my-skills-status ${tone}`}>{t(`mySkills.status.${status}`)}</span>
         </div>
         <div className="my-skills-card-meta">
           <span>
-            {text.work.updated} {dateFormat.format(new Date(item.run.updated_at))}
+            {t("mySkills.work.updated")} {dateFormat.format(new Date(item.run.updated_at))}
           </span>
         </div>
       </div>
       {action && (
         <div className="my-skills-card-actions">
           <Link href={actionHref(action, item.run.id)} aria-describedby={titleId}>
-            {text.action[action]}
+            {t(`mySkills.action.${action}`)}
           </Link>
         </div>
       )}
@@ -202,6 +184,8 @@ function WorkCard({ item }: { item: WizardItem }) {
 }
 
 function SkillCard({ skill }: { skill: RegistrySkill }) {
+  const { t } = useI18n();
+  const dateFormat = useDateFormat();
   const titleId = `skill-${skill.id}`;
   return (
     <article className="my-skills-card">
@@ -214,23 +198,23 @@ function SkillCard({ skill }: { skill: RegistrySkill }) {
             {skill.name}
           </AutoDir>
           <span className={`my-skills-status ${skill.is_public ? "is-ready" : "is-draft"}`}>
-            {skill.is_public ? text.skills.public : text.skills.private}
+            {skill.is_public ? t("mySkills.skills.public") : t("mySkills.skills.private")}
           </span>
         </div>
         {skill.description ? (
           <AutoDir as="p">{skill.description}</AutoDir>
         ) : (
-          <p>{text.skills.noDescription}</p>
+          <p>{t("mySkills.skills.noDescription")}</p>
         )}
         <div className="my-skills-card-meta">
           <span>
-            {text.skills.created} {dateFormat.format(new Date(skill.created_at))}
+            {t("mySkills.skills.created")} {dateFormat.format(new Date(skill.created_at))}
           </span>
         </div>
       </div>
       <div className="my-skills-card-actions">
         <Link href={`/library/${encodeURIComponent(skill.id)}`} aria-describedby={titleId}>
-          {text.skills.details}
+          {t("mySkills.skills.details")}
         </Link>
       </div>
     </article>
@@ -238,6 +222,7 @@ function SkillCard({ skill }: { skill: RegistrySkill }) {
 }
 
 export default function MySkillsPage() {
+  const { t } = useI18n();
   const work = useSection(loadWizardWork, "load_my_projects");
   const skills = useSection(loadRegistrySkills, "load_my_skills");
   const [query, setQuery] = useState("");
@@ -263,16 +248,19 @@ export default function MySkillsPage() {
   const noSkills = skills.data !== null && !skills.data.length;
 
   return (
-    <main className="my-skills-page" dir="rtl">
+    <main className="my-skills-page">
       <header className="my-skills-topbar">
-        <Link className="my-skills-back" href="/">
-          <ArrowRight size={17} /> {text.home}
-        </Link>
-        <Link className="my-skills-brand" href="/" aria-label={text.homeLabel}>
+        <div className="topbar-actions">
+          <Link className="my-skills-back" href="/">
+            <ArrowLeft size={17} className="flip-rtl" /> {t("mySkills.home")}
+          </Link>
+          <LanguageToggle />
+        </div>
+        <Link className="my-skills-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="my-skills-brand-mark">
             <Sparkles size={17} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
@@ -286,40 +274,40 @@ export default function MySkillsPage() {
         <div className="my-skills-heading">
           <div>
             <span className="my-skills-eyebrow">
-              <Code2 size={15} /> {text.eyebrow}
+              <Code2 size={15} /> {t("mySkills.eyebrow")}
             </span>
-            <h1 id="my-skills-title">{text.title}</h1>
-            <p>{text.lead}</p>
+            <h1 id="my-skills-title">{t("mySkills.title")}</h1>
+            <p>{t("mySkills.lead")}</p>
           </div>
           <Link className="my-skills-create" href="/skills/new">
-            <CirclePlus size={17} /> {text.create}
+            <CirclePlus size={17} /> {t("mySkills.create")}
           </Link>
         </div>
 
         {noWork && noSkills ? (
-          <Notice role="status" title={text.empty}>
-            <p>{text.emptyHint}</p>
-            <Link href="/skills/new">{text.create}</Link>
+          <Notice role="status" title={t("mySkills.empty")}>
+            <p>{t("mySkills.emptyHint")}</p>
+            <Link href="/skills/new">{t("mySkills.create")}</Link>
           </Notice>
         ) : (
           <>
             <section className="my-skills-section" aria-labelledby="my-work-title">
               <SectionHeading
                 id="my-work-title"
-                title={text.work.title}
+                title={t("mySkills.work.title")}
                 count={work.data?.items.length}
               />
               {work.loading ? (
-                <Notice role="status" title={text.work.loading} />
+                <Notice role="status" title={t("mySkills.work.loading")} />
               ) : work.error ? (
                 <Notice role="alert" title={work.error}>
                   <button type="button" onClick={work.retry}>
-                    {text.retry}
+                    {t("mySkills.retry")}
                   </button>
                 </Notice>
               ) : noWork ? (
-                <Notice role="status" title={text.work.empty}>
-                  <Link href="/skills/new">{text.create}</Link>
+                <Notice role="status" title={t("mySkills.work.empty")}>
+                  <Link href="/skills/new">{t("mySkills.create")}</Link>
                 </Notice>
               ) : (
                 <>
@@ -330,16 +318,18 @@ export default function MySkillsPage() {
                   </div>
                   {work.data?.failed ? (
                     <p className="my-skills-note" role="alert">
-                      {text.work.partial}{" "}
+                      {t("mySkills.work.partial")}{" "}
                       <button type="button" onClick={work.retry}>
-                        {text.retry}
+                        {t("mySkills.retry")}
                       </button>
                     </p>
                   ) : null}
                 </>
               )}
               {work.data?.capped && (
-                <p className="my-skills-note">{text.work.capped(maxProjects)}</p>
+                <p className="my-skills-note">
+                  {t("mySkills.work.capped", { count: maxProjects })}
+                </p>
               )}
             </section>
 
@@ -348,15 +338,15 @@ export default function MySkillsPage() {
               <section className="my-skills-section" aria-labelledby="my-registry-title">
                 <SectionHeading
                   id="my-registry-title"
-                  title={text.skills.title}
+                  title={t("mySkills.skills.title")}
                   count={skills.data?.length}
                 />
                 {skills.loading ? (
-                  <Notice role="status" title={text.skills.loading} />
+                  <Notice role="status" title={t("mySkills.skills.loading")} />
                 ) : skills.error ? (
                   <Notice role="alert" title={skills.error}>
                     <button type="button" onClick={skills.retry}>
-                      {text.retry}
+                      {t("mySkills.retry")}
                     </button>
                   </Notice>
                 ) : (
@@ -364,25 +354,25 @@ export default function MySkillsPage() {
                     <div className="my-skills-toolbar">
                       <label className="my-skills-search">
                         <Search size={17} aria-hidden="true" />
-                        <span className="sr-only">{text.skills.searchLabel}</span>
+                        <span className="sr-only">{t("mySkills.skills.searchLabel")}</span>
                         <input
                           dir="auto"
                           value={query}
                           onChange={(event) => setQuery(event.target.value)}
-                          placeholder={text.skills.searchPlaceholder}
+                          placeholder={t("mySkills.skills.searchPlaceholder")}
                         />
                       </label>
                       <label className="my-skills-filter">
-                        <span>{text.skills.visibility}</span>
+                        <span>{t("mySkills.skills.visibility")}</span>
                         <select
                           value={visibility}
                           onChange={(event) =>
                             setVisibility(event.target.value as typeof visibility)
                           }
                         >
-                          <option value="all">{text.skills.all}</option>
-                          <option value="public">{text.skills.public}</option>
-                          <option value="private">{text.skills.private}</option>
+                          <option value="all">{t("mySkills.skills.all")}</option>
+                          <option value="public">{t("mySkills.skills.public")}</option>
+                          <option value="private">{t("mySkills.skills.private")}</option>
                         </select>
                       </label>
                     </div>
@@ -393,8 +383,8 @@ export default function MySkillsPage() {
                         ))}
                       </div>
                     ) : (
-                      <Notice role="status" title={text.skills.noMatches}>
-                        <p>{text.skills.noMatchesHint}</p>
+                      <Notice role="status" title={t("mySkills.skills.noMatches")}>
+                        <p>{t("mySkills.skills.noMatchesHint")}</p>
                       </Notice>
                     )}
                   </>

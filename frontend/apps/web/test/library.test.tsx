@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "./render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { listPublic, searchPublic } = vi.hoisted(() => ({
@@ -7,6 +7,8 @@ const { listPublic, searchPublic } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api/registry", () => ({ registryApi: () => ({ listPublic, searchPublic }) }));
+// The header language toggle refreshes the router after a switch.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 import LibraryPage from "@/app/library/library-page";
 
@@ -98,5 +100,26 @@ describe("public skill library", () => {
     expect(alert).toHaveTextContent("مش قادرين نوصل للخدمة");
     expect(alert).not.toHaveTextContent("Failed to fetch");
     await waitFor(() => expect(screen.queryByText(/^(\d+ مهارات|مهارة واحدة)$/)).toBeNull());
+  });
+
+  it("renders in English when the locale is English (P0-i18n)", async () => {
+    render(<LibraryPage />, { locale: "en" });
+
+    expect(await screen.findByRole("heading", { level: 3, name: "Code reviewer" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Discover published skills" })).toBeVisible();
+    expect(screen.getByText("1 skill")).toBeInTheDocument();
+    expect(screen.getByText("This skill has no description.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Details" })).toHaveAttribute("href", "/library/s1");
+    // Only the toggle's own label is Arabic.
+    expect(document.body.textContent?.replace("عربي", "")).not.toMatch(/[\u0600-\u06FF]/);
+  });
+
+  it("shows the English error text, not the Backend detail, in English", async () => {
+    listPublic.mockResolvedValue(failed(503));
+    render(<LibraryPage />, { locale: "en" });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toMatch(/[\u0600-\u06FF]/);
+    expect(alert).not.toHaveTextContent("English detail");
   });
 });

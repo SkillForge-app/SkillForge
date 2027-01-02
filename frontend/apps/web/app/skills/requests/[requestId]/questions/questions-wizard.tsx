@@ -127,7 +127,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
           <span className="questions-brand-mark">
             <Sparkles size={18} strokeWidth={1.8} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>

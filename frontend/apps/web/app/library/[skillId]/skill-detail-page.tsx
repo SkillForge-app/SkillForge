@@ -3,16 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import {
-  ArrowRight,
-  BookOpen,
-  ExternalLink,
-  FileText,
-  History,
-  Sparkles,
-  Star,
-} from "lucide-react";
+import { ArrowLeft, BookOpen, ExternalLink, FileText, History, Sparkles, Star } from "lucide-react";
 import AutoDir from "@/components/auto-dir";
+import LanguageToggle from "@/components/language-toggle";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
 import { classifyApiError, classifyThrown, errorLine, type ApiErrorInfo } from "@/lib/api/errors";
 import {
@@ -24,66 +17,12 @@ import {
 } from "@/lib/api/registry";
 import { packagePlatforms, platformLabel, type RegistryPackagePlatform } from "@/lib/platforms";
 import { safeHttpUrl } from "@/lib/safe-url";
+import { useI18n } from "@/lib/i18n/client";
+import { intlLocale } from "@/lib/i18n/config";
 
 const registry = registryApi(createApiClient());
 
-// Every user-facing string of this page, so it can move to an en/ar file later.
-const text = {
-  home: "SkillForge — الرئيسية",
-  back: "العودة للمكتبة",
-  loading: "جارٍ تحميل تفاصيل المهارة…",
-  failedTitle: "تعذر عرض المهارة",
-  notFoundTitle: "المهارة دي مش موجودة",
-  tabs: {
-    overview: "نظرة عامة",
-    versions: "الإصدارات",
-    sources: "المصادر",
-    files: "الملفات",
-    ratings: "التقييمات",
-  },
-  tabsLabel: "تفاصيل المهارة",
-  untitled: "المهارة",
-  noDescription: "لا يوجد وصف لهذه المهارة.",
-  noDomain: "غير مصنّف",
-  currentVersion: (number: number) => `الإصدار الحالي · v${number}`,
-  noVersions: "لا توجد إصدارات",
-  platforms: "المنصات المتاحة",
-  noPlatforms: "المنصات غير محددة",
-  sourceCount: (count: number) => (count === 1 ? "مصدر واحد" : `${count} مصادر`),
-  kind: "النوع:",
-  published: "تاريخ النشر:",
-  use: "استخدم المهارة",
-  download: "تنزيل الحزمة",
-  downloadFor: (platform: string) => `تنزيل حزمة ${platform}`,
-  downloading: "جارٍ تنزيل الحزمة…",
-  downloadPlatform: "منصة الحزمة",
-  noDownloadPlatforms: "الإصدار ده مالوش منصة نقدر نجهّز لها حزمة.",
-  signIn: "تسجيل الدخول",
-  comingSoon: "متاح قريبًا",
-  actionsNote: "نزّل حزمة الإصدار الحالي للمنصة اللي تختارها.",
-  about: "عن المهارة",
-  facts: {
-    domain: "التصنيف",
-    version: "الإصدار الحالي",
-    platforms: "المنصات",
-    sources: "عدد المصادر",
-  },
-  versionLabel: (number: number) => `الإصدار v${number}`,
-  noVersionsHint: "لم تُنشر نسخة من هذه المهارة بعد.",
-  noSources: "لا توجد مصادر",
-  noSourcesHint: "لا يحتوي الإصدار الحالي على مصادر مسجلة.",
-  source: "مصدر",
-  licence: "الترخيص:",
-  filesTitle: "ملفات الحزمة غير متاحة هنا",
-  filesHint:
-    "معاينة الملفات متاحة للحزم اللي بتجهّزها من صفحة إنشاء المهارة. تقدر تنزّل حزمة الإصدار الحالي من زرار التنزيل.",
-  noAverage: "لا يوجد متوسط تقييم",
-  average: (score: number) => `${score.toFixed(1)} / 5`,
-  ratingCount: (count: number) => (count === 1 ? "تقييم واحد" : `${count} تقييمات`),
-  ratingsUnavailable: "التقييمات مش متاحة دلوقتي.",
-};
-
-type Tab = keyof typeof text.tabs;
+type Tab = "overview" | "versions" | "sources" | "files" | "ratings";
 const tabs: Array<{ id: Tab; icon: typeof BookOpen }> = [
   { id: "overview", icon: BookOpen },
   { id: "versions", icon: History },
@@ -92,14 +31,12 @@ const tabs: Array<{ id: Tab; icon: typeof BookOpen }> = [
   { id: "ratings", icon: Star },
 ];
 
-/** An error that already carries what to show. */
-class ShownError extends Error {
+/** A failed Registry call, classified. */
+class FailedLoad extends Error {
   constructor(readonly info: ApiErrorInfo) {
-    super(errorLine(info, "load_skill"));
+    super("skill load failed");
   }
 }
-
-const dateFormat = new Intl.DateTimeFormat("ar-EG", { dateStyle: "medium" });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -122,18 +59,24 @@ function readSkillSpec(version: RegistrySkillVersion | null) {
 
 export default function SkillDetailPage({ skillId }: { skillId: string }) {
   const router = useRouter();
+  const { locale, dir, t, plural } = useI18n();
+  const dateFormat = useMemo(
+    () => new Intl.DateTimeFormat(intlLocale[locale], { dateStyle: "medium" }),
+    [locale],
+  );
   const [skill, setSkill] = useState<RegistrySkill | null>(null);
   const [versions, setVersions] = useState<RegistrySkillVersion[]>([]);
   const [rating, setRating] = useState<RegistryRatingSummary | null>(null);
   const [ratingFailed, setRatingFailed] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{ message: string; notFound: boolean } | null>(null);
+  // Failures are kept as what failed, not as text, so their message follows a language switch.
+  const [error, setError] = useState<ApiErrorInfo | null>(null);
   const [chosenPlatform, setChosenPlatform] = useState<RegistryPackagePlatform | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<{
-    message: string;
-    signIn: boolean;
+    info: ApiErrorInfo;
+    platform: RegistryPackagePlatform;
   } | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -154,11 +97,11 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
         ]);
         if (!skillResult.response.ok || skillResult.error || !skillResult.data) {
           if (skillResult.response.status === 401) return signOut();
-          throw new ShownError(classifyApiError(skillResult.response, skillResult.error));
+          throw new FailedLoad(classifyApiError(skillResult.response, skillResult.error));
         }
         if (!versionsResult.response.ok || versionsResult.error || !versionsResult.data) {
           if (versionsResult.response.status === 401) return signOut();
-          throw new ShownError(classifyApiError(versionsResult.response, versionsResult.error));
+          throw new FailedLoad(classifyApiError(versionsResult.response, versionsResult.error));
         }
 
         const orderedVersions = [...versionsResult.data].sort(
@@ -187,8 +130,7 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
         }
       } catch (caught) {
         if (!active || (caught instanceof DOMException && caught.name === "AbortError")) return;
-        const info = caught instanceof ShownError ? caught.info : classifyThrown(caught);
-        setError({ message: errorLine(info, "load_skill"), notFound: info.kind === "not_found" });
+        setError(caught instanceof FailedLoad ? caught.info : classifyThrown(caught));
       } finally {
         if (active) setLoading(false);
       }
@@ -203,7 +145,7 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
 
   const currentVersion = versions[0] ?? null;
   const spec = useMemo(() => readSkillSpec(currentVersion), [currentVersion]);
-  const title = nonEmpty(spec.meta.title) ?? nonEmpty(skill?.name) ?? text.untitled;
+  const title = nonEmpty(spec.meta.title) ?? nonEmpty(skill?.name) ?? t("skillDetail.untitled");
   const summary = nonEmpty(spec.meta.summary) ?? nonEmpty(skill?.description);
   const domain = nonEmpty(spec.meta.domain);
   const kind = nonEmpty(spec.meta.kind) ?? "—";
@@ -223,17 +165,15 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
     } catch (caught) {
       const info = classifyThrown(caught, "download_skill");
       if (info.kind === "unauthorized") clearAccessToken();
-      setDownloadError({
-        message: errorLine(info, "download_skill", { target: platformLabel(platform) }),
-        signIn: info.kind === "unauthorized",
-      });
+      setDownloadError({ info, platform });
     } finally {
       setDownloading(false);
     }
   }
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const isRtl = event.currentTarget.closest("[dir]")?.getAttribute("dir") === "rtl";
+    // The arrow keys follow the reading direction of the page's language.
+    const isRtl = dir === "rtl";
     let nextIndex = index;
     if (event.key === "Home") nextIndex = 0;
     else if (event.key === "End") nextIndex = tabs.length - 1;
@@ -249,38 +189,49 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
 
   if (loading) {
     return (
-      <main className="skill-detail-page" dir="rtl" aria-busy="true">
+      <main className="skill-detail-page" aria-busy="true">
         <p className="skill-detail-loading" role="status">
-          {text.loading}
+          {t("skillDetail.loading")}
         </p>
       </main>
     );
   }
   if (error || !skill) {
     return (
-      <main className="skill-detail-page" dir="rtl">
+      <main className="skill-detail-page">
         <div className="skill-detail-empty" role="alert">
-          <h1>{error?.notFound ? text.notFoundTitle : text.failedTitle}</h1>
-          {error && <p>{error.message}</p>}
-          <Link href="/library">{text.back}</Link>
+          <h1>
+            {error?.kind === "not_found"
+              ? t("skillDetail.notFoundTitle")
+              : t("skillDetail.failedTitle")}
+          </h1>
+          {error && <p>{errorLine(error, "load_skill", { locale })}</p>}
+          <Link href="/library">{t("skillDetail.back")}</Link>
         </div>
       </main>
     );
   }
 
-  const summaryNode = summary ? <AutoDir as="p">{summary}</AutoDir> : <p>{text.noDescription}</p>;
+  const summaryNode = summary ? (
+    <AutoDir as="p">{summary}</AutoDir>
+  ) : (
+    <p>{t("skillDetail.noDescription")}</p>
+  );
 
   return (
-    <main className="skill-detail-page" dir="rtl">
+    <main className="skill-detail-page">
       <header className="skill-detail-topbar">
-        <Link className="skill-detail-back" href="/library">
-          <ArrowRight size={17} /> {text.back}
-        </Link>
-        <Link className="skill-detail-brand" href="/" aria-label={text.home}>
+        <div className="topbar-actions">
+          <Link className="skill-detail-back" href="/library">
+            <ArrowLeft size={17} className="flip-rtl" /> {t("skillDetail.back")}
+          </Link>
+          <LanguageToggle />
+        </div>
+        <Link className="skill-detail-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="skill-detail-brand-mark">
             <Sparkles size={17} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
@@ -293,44 +244,44 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
               {domain ? (
                 <AutoDir className="skill-detail-category">{domain}</AutoDir>
               ) : (
-                <span className="skill-detail-category">{text.noDomain}</span>
+                <span className="skill-detail-category">{t("skillDetail.noDomain")}</span>
               )}
               <span className="skill-detail-version">
                 {currentVersion
-                  ? text.currentVersion(currentVersion.version_number)
-                  : text.noVersions}
+                  ? t("skillDetail.currentVersion", { number: currentVersion.version_number })
+                  : t("skillDetail.noVersions")}
               </span>
             </div>
             <AutoDir as="h1" id="skill-detail-title">
               {title}
             </AutoDir>
             {summaryNode}
-            <div className="skill-detail-platforms" aria-label={text.platforms}>
+            <div className="skill-detail-platforms" aria-label={t("skillDetail.platforms")}>
               {platforms.length ? (
                 platforms.map((platform) => <span key={platform}>{platform}</span>)
               ) : (
-                <span>{text.noPlatforms}</span>
+                <span>{t("skillDetail.noPlatforms")}</span>
               )}
             </div>
             <div className="skill-detail-meta">
               <span>
-                <BookOpen size={15} /> {text.sourceCount(spec.sources.length)}
+                <BookOpen size={15} /> {plural("skillDetail.sourceCount", spec.sources.length)}
               </span>
               <span>
-                {text.kind} <AutoDir>{kind}</AutoDir>
+                {t("skillDetail.kind")} <AutoDir>{kind}</AutoDir>
               </span>
               <span>
-                {text.published} {dateFormat.format(new Date(skill.created_at))}
+                {t("skillDetail.published")} {dateFormat.format(new Date(skill.created_at))}
               </span>
             </div>
           </div>
           <div className="skill-detail-actions">
-            <button type="button" disabled title={text.comingSoon}>
-              {text.use}
+            <button type="button" disabled title={t("skillDetail.comingSoon")}>
+              {t("skillDetail.use")}
             </button>
             {downloadPlatforms.length > 1 && (
               <label className="skill-detail-platform-picker">
-                <span>{text.downloadPlatform}</span>
+                <span>{t("skillDetail.downloadPlatform")}</span>
                 <select
                   value={platform ?? ""}
                   onChange={(event) =>
@@ -353,19 +304,26 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
               onClick={() => void handleDownload()}
             >
               {downloading
-                ? text.downloading
+                ? t("skillDetail.downloading")
                 : downloadPlatforms.length === 1 && platform
-                  ? text.downloadFor(platformLabel(platform))
-                  : text.download}
+                  ? t("skillDetail.downloadFor", { platform: platformLabel(platform) })
+                  : t("skillDetail.download")}
             </button>
             {downloadError ? (
               <p className="skill-detail-download-error" role="alert">
-                {downloadError.message}{" "}
-                {downloadError.signIn && <Link href="/auth/sign-in">{text.signIn}</Link>}
+                {errorLine(downloadError.info, "download_skill", {
+                  locale,
+                  target: platformLabel(downloadError.platform),
+                })}{" "}
+                {downloadError.info.kind === "unauthorized" && (
+                  <Link href="/auth/sign-in">{t("skillDetail.signIn")}</Link>
+                )}
               </p>
             ) : (
               <span>
-                {currentVersion && !platform ? text.noDownloadPlatforms : text.actionsNote}
+                {currentVersion && !platform
+                  ? t("skillDetail.noDownloadPlatforms")
+                  : t("skillDetail.actionsNote")}
               </span>
             )}
           </div>
@@ -373,7 +331,7 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
 
         <nav
           className="skill-detail-tabs"
-          aria-label={text.tabsLabel}
+          aria-label={t("skillDetail.tabsLabel")}
           aria-orientation="horizontal"
           role="tablist"
         >
@@ -393,7 +351,7 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
               onKeyDown={(event) => handleTabKeyDown(event, index)}
               onClick={() => setActiveTab(id)}
             >
-              <Icon size={16} /> {text.tabs[id]}
+              <Icon size={16} /> {t(`skillDetail.tabs.${id}`)}
             </button>
           ))}
         </nav>
@@ -408,25 +366,27 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
           {activeTab === "overview" && (
             <div className="skill-detail-overview">
               <div>
-                <span className="skill-detail-eyebrow">{text.about}</span>
+                <span className="skill-detail-eyebrow">{t("skillDetail.about")}</span>
                 <AutoDir as="h2">{title}</AutoDir>
                 {summaryNode}
               </div>
               <div className="skill-detail-facts">
                 <div>
-                  <span>{text.facts.domain}</span>
-                  <strong>{domain ? <AutoDir>{domain}</AutoDir> : text.noDomain}</strong>
+                  <span>{t("skillDetail.facts.domain")}</span>
+                  <strong>
+                    {domain ? <AutoDir>{domain}</AutoDir> : t("skillDetail.noDomain")}
+                  </strong>
                 </div>
                 <div>
-                  <span>{text.facts.version}</span>
+                  <span>{t("skillDetail.facts.version")}</span>
                   <strong>{currentVersion ? `v${currentVersion.version_number}` : "—"}</strong>
                 </div>
                 <div>
-                  <span>{text.facts.platforms}</span>
-                  <strong>{platforms.join("، ") || "—"}</strong>
+                  <span>{t("skillDetail.facts.platforms")}</span>
+                  <strong>{platforms.join(t("skillDetail.listSeparator")) || "—"}</strong>
                 </div>
                 <div>
-                  <span>{text.facts.sources}</span>
+                  <span>{t("skillDetail.facts.sources")}</span>
                   <strong>{spec.sources.length}</strong>
                 </div>
               </div>
@@ -437,7 +397,9 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
               <ol className="skill-detail-version-list">
                 {versions.map((version) => (
                   <li key={version.id}>
-                    <strong>{text.versionLabel(version.version_number)}</strong>
+                    <strong>
+                      {t("skillDetail.versionLabel", { number: version.version_number })}
+                    </strong>
                     <span>{dateFormat.format(new Date(version.created_at))}</span>
                     <code dir="ltr">{version.id}</code>
                   </li>
@@ -446,8 +408,8 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
             ) : (
               <EmptyDetail
                 icon={History}
-                title={text.noVersions}
-                description={text.noVersionsHint}
+                title={t("skillDetail.noVersions")}
+                description={t("skillDetail.noVersionsHint")}
               />
             ))}
           {activeTab === "sources" &&
@@ -455,7 +417,8 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
               <ul className="skill-detail-source-list">
                 {spec.sources.map((source, index) => {
                   const url = safeHttpUrl(source.url);
-                  const label = nonEmpty(source.title) ?? nonEmpty(source.url) ?? text.source;
+                  const label =
+                    nonEmpty(source.title) ?? nonEmpty(source.url) ?? t("skillDetail.source");
                   const licence = nonEmpty(source.licence);
                   return (
                     <li key={nonEmpty(source.id) ?? String(index)}>
@@ -469,7 +432,7 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
                       )}
                       {licence && (
                         <small>
-                          {text.licence} <AutoDir>{licence}</AutoDir>
+                          {t("skillDetail.licence")} <AutoDir>{licence}</AutoDir>
                         </small>
                       )}
                     </li>
@@ -479,28 +442,32 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
             ) : (
               <EmptyDetail
                 icon={ExternalLink}
-                title={text.noSources}
-                description={text.noSourcesHint}
+                title={t("skillDetail.noSources")}
+                description={t("skillDetail.noSourcesHint")}
               />
             ))}
           {activeTab === "files" && (
-            <EmptyDetail icon={FileText} title={text.filesTitle} description={text.filesHint} />
+            <EmptyDetail
+              icon={FileText}
+              title={t("skillDetail.filesTitle")}
+              description={t("skillDetail.filesHint")}
+            />
           )}
           {activeTab === "ratings" &&
             (ratingFailed ? (
               <div className="skill-detail-rating" role="status">
                 <Star size={20} />
-                <span>{text.ratingsUnavailable}</span>
+                <span>{t("skillDetail.ratingsUnavailable")}</span>
               </div>
             ) : (
               <div className="skill-detail-rating" role="status">
                 <Star size={20} />
                 <strong>
                   {rating?.average_score == null
-                    ? text.noAverage
-                    : text.average(rating.average_score)}
+                    ? t("skillDetail.noAverage")
+                    : t("skillDetail.average", { score: rating.average_score.toFixed(1) })}
                 </strong>
-                <span>{text.ratingCount(rating?.rating_count ?? 0)}</span>
+                <span>{plural("skillDetail.ratingCount", rating?.rating_count ?? 0)}</span>
               </div>
             ))}
         </section>

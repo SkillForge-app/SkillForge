@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "./render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { getDesignRun, createRun, getRun, downloadRunZip, router } = vi.hoisted(() => ({
