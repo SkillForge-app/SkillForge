@@ -17,6 +17,13 @@ export const designRunsApi = (client: ApiClient) => ({
       ...init,
     }),
 
+  /** Every design run of a project, newest first. */
+  listForProject: (projectId: string, init?: Pick<RequestInit, "signal">) =>
+    client.GET("/api/v1/projects/{project_id}/design-runs", {
+      params: { path: { project_id: projectId } },
+      ...init,
+    }),
+
   answer: (runId: string, body: DesignRunAnswersInput) =>
     client.POST("/api/v1/design-runs/{run_id}/answers", {
       params: { path: { run_id: runId } },

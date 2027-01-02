@@ -62,7 +62,8 @@ export type ErrorContext =
   | "load_install"
   | "load_library"
   | "load_skill"
-  | "load_my_skills";
+  | "load_my_skills"
+  | "load_my_projects";
 
 type GeneralKind = Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">;
 
@@ -270,6 +271,7 @@ const ar: Catalogue = {
     load_library: () => "ماقدرناش نحمّل مكتبة المهارات.",
     load_skill: () => "ماقدرناش نحمّل تفاصيل المهارة.",
     load_my_skills: () => "ماقدرناش نحمّل مهاراتك.",
+    load_my_projects: () => "ماقدرناش نحمّل طلباتك.",
   },
   kindByContext: {
     load_preview: {
