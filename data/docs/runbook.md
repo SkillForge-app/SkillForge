@@ -273,6 +273,43 @@ Exit code: 0 done, 1 no connection or no `DATABASE_URL`, 2 refused (nothing writ
   `SKILLFORGE_PGVECTOR_DSN=<the reader's connection string>`, `SKILLFORGE_PGVECTOR_TABLE=knowledge.knowledge_chunks`.
 - **Not tried:** a Codespace, and a database that other services are using at the same time.
 
+## Starter knowledge base (real-mode deployments, until a crawl fills it)
+
+AI's 71 reviewed fixture passages (`ai/tests/fixtures/knowledge/passages.yaml`, version 1.1.0): summaries in our own words of
+31 real pages, over the 10 seed domains. One page = one source and one document, one passage = one chunk. They are the passages
+the Skill Architect can cite on a real-mode deployment before any crawl: an empty knowledge base gives designs with no
+references and no sources (knowledge_unavailable).
+
+**Nobody runs it by hand on staging or production:** `devops/deploy/deploy.sh` runs `--apply --if-empty` after each real-mode
+deploy, then checks that the worker sees chunks (`worker_check.py --require-knowledge`). By hand, from `data/` (`pip install -e .`
+once), with `DATABASE_URL` set to the owner role of the database to fill (the AI reader role is read-only):
+
+```
+python -m skillforge_data.seed_knowledge                          # dry run: writes nothing, prints the counts
+python -m skillforge_data.seed_knowledge --apply                  # load; running it again changes nothing
+python -m skillforge_data.seed_knowledge --apply --if-empty       # load only if knowledge_chunks shows no chunk at all
+python -m skillforge_data.seed_knowledge --remove                 # dry run of the removal
+python -m skillforge_data.seed_knowledge --remove --apply         # remove these rows, and only them
+```
+
+Exit code: 0 done (or dry run, or skipped by `--if-empty`), 1 no connection or no `DATABASE_URL`, 2 refused (nothing written).
+The log line is one JSON object of counts (`pages_written`, `pages_unchanged`, `chunks_visible`); it never prints the
+connection string.
+
+- **No model and no internet are needed to load it.** The texts and vectors are in `seed/knowledge_passages.json` (about 0.9 MB;
+  in the database about 71 rows of chunks and embeddings). Pipeline version `ai-fixture-passages-1`: `--remove` finds its rows by
+  it, and keeps a source that another pipeline version also fetched.
+- **Build it again when AI's passages or embedding model change** (`tests/test_seed_knowledge.py` fails when
+  `passages.yaml` changed: it compares `source_sha256`): `python seed/build_knowledge_fixture.py`, with AI's package and the
+  model (`ai-install.md`). It screens every page with AI's injection rules and stops on an error finding. Licence: AI's host
+  rule (`licence_for_url`); 16 of the 31 pages are `unknown` (what is stored is our summary, never the page's text).
+- **Remove it before the first crawl of that database.** On an empty database the seed's chunk config becomes the active one
+  (`active_config` is created once and never switched: the rebuild job is TODO), so crawled pages would be stored but **not
+  shown**; the re-fetch job would also fetch these real URLs over our summaries. `--remove --apply` also deletes the
+  `active_config` row when no chunk of it is left, so the crawl then creates its own. After a crawl, `--if-empty` skips.
+- **The loader refuses** (exit 2, nothing written) when the database's `active_config` is another config or embedding version
+  (the demo's, or a crawl's), and when the fixture's embedding version is not the pinned one.
+
 ## The list of removed URLs (needed by every crawl and re-fetch)
 
 `SKILLFORGE_DENY_LIST` is the path of the file `remove-url` writes (`remove-url.md`). A crawl or a re-fetch **stops with `DenyListError` when it is not set or
