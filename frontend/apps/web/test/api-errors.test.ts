@@ -3,6 +3,7 @@ import {
   ApiRequestError,
   classifyApiError,
   classifyThrown,
+  codedErrorCodes,
   describeApiError,
   describeStoppedRun,
   errorLine,
@@ -154,5 +155,68 @@ describe("P0-2 API error catalogue", () => {
     expect(describeStoppedRun("failed", "something_new", { locale: "ar" }).message).toBe(
       "ارجع لصفحة الطلب لمراجعته أو ابدأ طلبًا جديدًا.",
     );
+  });
+});
+
+describe("P1-1 / P2-6 coded errors", () => {
+  const arabicText = /[\u0600-\u06FF]/;
+
+  it("a 403 is forbidden, and keeps its error_code", () => {
+    const info = classifyApiError(response(403), {
+      detail: "English",
+      error_code: "password_incorrect",
+    });
+    expect(info).toMatchObject({ kind: "forbidden", status: 403, errorCode: "password_incorrect" });
+  });
+
+  it("every coded error has its own text in both languages, and never the English detail", () => {
+    for (const code of codedErrorCodes) {
+      const info = classifyApiError(response(409), { detail: "English detail", error_code: code });
+      const ar = errorLine(info, "delete_account", { locale: "ar" });
+      const en = errorLine(info, "delete_account", { locale: "en" });
+      expect(ar, code).toMatch(arabicText);
+      expect(en, code).not.toMatch(arabicText);
+      expect(`${ar} ${en}`, code).not.toContain("English detail");
+    }
+  });
+
+  it("a code wins over the context's generic hint", () => {
+    const info = classifyApiError(response(409), { detail: "x", error_code: "last_admin" });
+    expect(describeApiError(info, "delete_account", { locale: "en" }).hint).toMatch(
+      /^You are the only administrator/,
+    );
+    const plain = classifyApiError(response(409), { detail: "x" });
+    expect(describeApiError(plain, "delete_account", { locale: "en" }).hint).toBe(
+      "Your account has changed. Refresh the page and try again.",
+    );
+  });
+
+  it("a 429 on sign-in and sign-up names the action and the wait", () => {
+    const info = classifyApiError(response(429, { "Retry-After": "61" }), {
+      detail: "x",
+      error_code: "rate_limited",
+    });
+    expect(info).toMatchObject({ kind: "rate_limited", retryAfterSeconds: 61 });
+    expect(errorLine(info, "sign_in", { locale: "en" })).toBe(
+      "We couldn't sign you in. You sent a lot of requests in a short time. Wait 2 minutes, then try again.",
+    );
+    expect(errorLine(info, "sign_up", { locale: "ar" })).toBe(
+      "ماقدرناش ننشئ حسابك. بعت طلبات كتير في وقت قصير. استنى 2 دقيقة وبعدين حاول تاني.",
+    );
+  });
+
+  it("a 503 without a code on sign-in says sign-in isn't available", () => {
+    const info = classifyApiError(response(503), { detail: "x" });
+    expect(errorLine(info, "sign_in", { locale: "en" })).toBe(
+      "We couldn't sign you in. Signing in isn't available right now. Try again in a little while.",
+    );
+  });
+
+  it("the account contexts have text in both languages", () => {
+    const info = classifyApiError(response(500), { detail: "x" });
+    expect(errorLine(info, "load_account", { locale: "en" })).toBe(
+      "We couldn't load your account. Try again.",
+    );
+    expect(errorLine(info, "delete_account", { locale: "ar" })).toBe("ماقدرناش نمسح حسابك. حاول تاني.");
   });
 });

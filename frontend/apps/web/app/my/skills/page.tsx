@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, CirclePlus, Code2, Search, Sparkles } from "lucide-react";
+import { ArrowLeft, CirclePlus, Code2, Search, Sparkles, UserRound } from "lucide-react";
 import AutoDir from "@/components/auto-dir";
 import LanguageToggle from "@/components/language-toggle";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
@@ -255,6 +255,9 @@ export default function MySkillsPage() {
             <ArrowLeft size={17} className="flip-rtl" /> {t("mySkills.home")}
           </Link>
           <LanguageToggle />
+          <Link className="my-skills-back" href="/account">
+            <UserRound size={17} aria-hidden="true" /> {t("mySkills.account")}
+          </Link>
         </div>
         <Link className="my-skills-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="my-skills-brand-mark">

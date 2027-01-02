@@ -9,13 +9,18 @@ import AutoDir from "@/components/auto-dir";
 import LanguageToggle from "@/components/language-toggle";
 import { createApiClient, saveAccessToken } from "@/lib/api/client";
 import { authApi } from "@/lib/api/auth";
+import { classifyApiError, errorLine, type ApiErrorInfo } from "@/lib/api/errors";
 import { useI18n } from "@/lib/i18n/client";
 
 type AuthMode = "sign-in" | "sign-up";
 const api = authApi(createApiClient());
 
 /** What went wrong, not its text, so the message follows a language switch. */
-type Notice = { kind: "badCredentials" | "failed" | "network" } | { kind: "detail"; text: string };
+type Notice =
+  | { kind: "badCredentials" | "failed" | "network" }
+  | { kind: "detail"; text: string }
+  // P1-1: too many attempts (429, with the wait) or the limit service down (503), from errors.ts.
+  | { kind: "api"; info: ApiErrorInfo };
 
 /** A Backend detail we recognise becomes our own text; another string detail is shown as is. */
 function errorNotice(error: unknown): Notice {
@@ -47,16 +52,18 @@ function errorNotice(error: unknown): Notice {
 
 export default function AuthForm({ mode }: { mode: AuthMode }) {
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [showPassword, setShowPassword] = useState(false);
   const [failure, setFailure] = useState<Notice | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const isSignUp = mode === "sign-up";
   const notice = !failure
     ? ""
     : failure.kind === "detail"
       ? failure.text
-      : t(`auth.${failure.kind}`);
-  const [submitting, setSubmitting] = useState(false);
-  const isSignUp = mode === "sign-up";
+      : failure.kind === "api"
+        ? errorLine(failure.info, isSignUp ? "sign_up" : "sign_in", { locale })
+        : t(`auth.${failure.kind}`);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -78,7 +85,12 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
         : await api.login({ email, password });
 
       if (result.error || !result.data || !result.response.ok) {
-        setFailure(errorNotice(result.error));
+        const info = classifyApiError(result.response, result.error);
+        setFailure(
+          info.kind === "rate_limited" || info.kind === "unavailable"
+            ? { kind: "api", info }
+            : errorNotice(result.error),
+        );
         return;
       }
 
