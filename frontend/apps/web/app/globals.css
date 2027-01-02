@@ -4982,6 +4982,102 @@
   }
 }
 
+/* P2-1 admin pages: the My Skills look, plus tabs, a pager and the takedown reason.
+   Layout only; every colour is an existing variable. */
+.admin-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-tabs a {
+  margin-bottom: -1px;
+  padding: 10px 12px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.admin-tabs a:hover {
+  color: var(--text-primary);
+}
+
+.admin-tabs a[aria-current="page"] {
+  border-bottom-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.admin-lead {
+  margin: -4px 0 14px;
+}
+
+.admin-toolbar {
+  grid-template-columns: minmax(220px, 320px);
+}
+
+.admin-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.admin-pager button {
+  gap: 4px;
+}
+
+.admin-confirm {
+  margin: 8px 0 0;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.admin-card-alert {
+  margin: 8px 0 0;
+  color: var(--destructive);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.admin-reason {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.admin-reason label {
+  color: var(--text-primary);
+}
+
+.admin-reason textarea {
+  min-height: 84px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: inherit;
+  resize: vertical;
+}
+
+.admin-reason textarea:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.admin-reason .my-skills-card-actions {
+  margin-top: 4px;
+}
+
 .skill-detail-page {
   min-height: 100vh;
   background: var(--canvas);

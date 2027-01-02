@@ -35,7 +35,7 @@ describe("P0-8 robots()", () => {
     vi.stubEnv("NEXT_PUBLIC_INDEXABLE", "true");
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://skillforge.example.org/");
     expect(robots()).toEqual({
-      rules: { userAgent: "*", allow: "/", disallow: ["/auth/", "/my/", "/skills/"] },
+      rules: { userAgent: "*", allow: "/", disallow: ["/admin", "/auth/", "/my/", "/skills/"] },
       sitemap: "https://skillforge.example.org/sitemap.xml",
     });
   });
@@ -172,5 +172,19 @@ describe("P0-8 page metadata", () => {
     requestCookies.set("skillforge-locale", "ar");
     expect((await terms.generateMetadata()).title).toBe("شروط الاستخدام");
     expect((await library.generateMetadata()).title).toBe("مكتبة المهارات");
+  });
+});
+
+describe("P2-1 admin pages", () => {
+  it("are never indexed and take their title from the locale", async () => {
+    const admin = await import("@/app/admin/layout");
+    requestCookies.delete("skillforge-locale");
+    expect(await admin.generateMetadata()).toEqual({
+      title: "Admin",
+      robots: { index: false, follow: false },
+    });
+    requestCookies.set("skillforge-locale", "ar");
+    expect((await admin.generateMetadata()).title).toBe("لوحة الإشراف");
+    requestCookies.delete("skillforge-locale");
   });
 });
