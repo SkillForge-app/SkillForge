@@ -99,6 +99,8 @@ def test_delete_removes_the_whole_project_and_its_files(setup, storage):
         ("job", "running"),
         ("evaluation", "queued"),
         ("evaluation", "running"),
+        ("optimization", "queued"),
+        ("optimization", "running"),
     ],
 )
 def test_work_in_progress_answers_project_busy(setup, storage, kind, status):
@@ -134,6 +136,21 @@ def test_idle_work_does_not_block(setup, design_status, job_status):
 
     assert response.status_code == 204, response.text
     assert not any(remaining(db, tree).values())
+
+
+@pytest.mark.parametrize("optimization_status", ["completed", "failed", "cancelled"])
+def test_finished_optimization_is_deleted_with_the_project(setup, optimization_status):
+    """BE-22: an optimization run points at the spec, its best candidate and
+    the evaluation run; it goes first, so the RESTRICT keys never fire."""
+    client, db = setup
+    owner, headers = make_user(db)
+    tree = build_project_tree(db, owner.id, optimization_status=optimization_status)
+    db.commit()
+
+    response = client.delete(f"{URL}/{tree.project_id}", headers=headers)
+
+    assert response.status_code == 204, response.text
+    assert not any(remaining(db, tree).values()), remaining(db, tree)
 
 
 def test_other_user_gets_404_and_nothing_is_deleted(setup):

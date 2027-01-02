@@ -16,5 +16,6 @@ class NoOpCompiler(BaseCompiler):
         *,
         autonomy_level: AutonomyLevel = "medium",
         descriptions: Mapping[str, str] | None = None,
+        reference_files: Mapping[str, str] | None = None,
     ) -> dict[str, str]:
         return {}

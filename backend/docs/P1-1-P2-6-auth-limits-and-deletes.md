@@ -36,12 +36,14 @@ the proxy chain hid the client, every user would share one per-IP bucket.
 Deletes the project and everything under it, in one transaction
 (`backend/app/services/project_deletion.py`):
 
-1. `evaluation_runs` on its spec versions or repositories (scores and artifacts cascade)
-2. `jobs`, 3. `artifacts`, 4. `compilation_packages`, 5. `compilations`
-6. `design_runs` (with `request_text`), 7. `spec_versions`, 8. `repositories`, 9. `projects`
+1. `optimization_runs` (BE-22) on its spec versions (the spec or the best candidate) or on its
+   evaluation runs
+2. `evaluation_runs` on its spec versions or repositories (scores and artifacts cascade)
+3. `jobs`, 4. `artifacts`, 5. `compilation_packages`, 6. `compilations`
+7. `design_runs` (with `request_text`), 8. `spec_versions`, 9. `repositories`, 10. `projects`
 
-It answers `409 project_busy` while a design run is queued, running or retry_later, or a job or
-evaluation run is queued or running. Jobs are never cancelled. The foreign keys stay RESTRICT;
+It answers `409 project_busy` while a design run is queued, running or retry_later, or a job,
+evaluation run or optimization run is queued or running. Jobs are never cancelled. The foreign keys stay RESTRICT;
 `test_project_deletion.py` fails when a new key into these tables is not covered.
 
 `safety_block_log` rows stay (ids only, P0-1).

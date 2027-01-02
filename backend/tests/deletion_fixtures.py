@@ -17,6 +17,7 @@ from backend.app.db.models import (
     EvaluationRun,
     EvaluationTask,
     Job,
+    OptimizationRun,
     Project,
     Repository,
     SafetyBlockLog,
@@ -82,6 +83,8 @@ class ProjectTree:
     design_run_id: UUID
     repository_id: UUID
     evaluation_run_id: UUID
+    candidate_spec_version_id: UUID
+    optimization_run_id: UUID
     safety_block_id: UUID
 
 
@@ -92,18 +95,23 @@ def build_project_tree(
     design_status: str = "completed",
     job_status: str = "completed",
     evaluation_status: str = "completed",
+    optimization_status: str = "completed",
 ) -> ProjectTree:
     project = Project(name=f"P2-6 {uuid4()}", owner_id=owner_id)
     db.add(project)
     db.flush()
 
     spec = SpecVersion(project_id=project.id, version_number=1, spec_data={"k": "v"})
+    # BE-22: the best candidate an optimization run found, a later spec version.
+    candidate = SpecVersion(
+        project_id=project.id, version_number=2, spec_data={"k": "v2"}
+    )
     repository = Repository(
         project_id=project.id,
         provider="github",
         repository_url="https://github.com/example/p2-6",
     )
-    db.add_all([spec, repository])
+    db.add_all([spec, candidate, repository])
     db.flush()
 
     compilation = Compilation(
@@ -152,6 +160,15 @@ def build_project_tree(
     db.add_all([job, artifact, package, evaluation, block])
     db.flush()
 
+    optimization = OptimizationRun(
+        spec_version_id=spec.id,
+        evaluation_run_id=evaluation.id,
+        best_spec_version_id=candidate.id,
+        status=optimization_status,
+    )
+    db.add(optimization)
+    db.flush()
+
     return ProjectTree(
         project_id=project.id,
         spec_version_id=spec.id,
@@ -163,6 +180,8 @@ def build_project_tree(
         design_run_id=design.id,
         repository_id=repository.id,
         evaluation_run_id=evaluation.id,
+        candidate_spec_version_id=candidate.id,
+        optimization_run_id=optimization.id,
         safety_block_id=block.id,
     )
 
@@ -181,4 +200,10 @@ def remaining(db: Session, tree: ProjectTree) -> dict[str, bool]:
         "design_run": db.get(DesignRun, tree.design_run_id) is not None,
         "repository": db.get(Repository, tree.repository_id) is not None,
         "evaluation_run": db.get(EvaluationRun, tree.evaluation_run_id) is not None,
+        "candidate_spec_version": (
+            db.get(SpecVersion, tree.candidate_spec_version_id) is not None
+        ),
+        "optimization_run": (
+            db.get(OptimizationRun, tree.optimization_run_id) is not None
+        ),
     }

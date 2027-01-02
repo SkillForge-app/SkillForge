@@ -8,6 +8,7 @@ from backend.app.compiler.compilers.claude_compiler import ClaudeCompiler
 from backend.app.compiler.compilers.codex_compiler import CodexCompiler
 from backend.app.compiler.compilers.chatgpt_compiler import ChatGPTCompiler
 from backend.app.compiler.compilers.generic_compiler import GenericMarkdownCompiler
+from backend.app.compiler.reference_files import reference_paths
 from backend.app.pipeline.spec_safety_adapter import ensure_manual_spec_safe
 from backend.app.services.package_builder import build_package
 from backend.app.spec.validator import load_spec
@@ -39,7 +40,15 @@ def compile_skill(
 
     ensure_manual_spec_safe(spec_data)
 
-    generated = compiler_class().compile(spec_data)
+    # Reference files are read next to the spec, at the path the spec gives each
+    # (references/<id>.md); the compiler refuses a package that lacks one.
+    reference_files = {
+        path: (source.parent / path).read_text(encoding="utf-8")
+        for path in reference_paths(spec_data)
+        if (source.parent / path).is_file()
+    }
+
+    generated = compiler_class().compile(spec_data, reference_files=reference_files)
 
     package = build_package({
         name: content.encode("utf-8")

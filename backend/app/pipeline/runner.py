@@ -46,6 +46,7 @@ class RunState:
     usage: dict[str, float] = field(default_factory=lambda: {key: 0 for key in USAGE_KEYS})
 
     descriptions: dict[str, str] = field(default_factory=dict)
+    reference_files: dict[str, str] = field(default_factory=dict)
 
     @property
     def questions(self) -> list[dict[str, Any]]:
@@ -365,6 +366,11 @@ def _finish_design(state: RunState, outcome: StepOutcome) -> None:
 
     state.spec = result.spec.model_dump(mode="json")
     state.descriptions = dict(outcome.descriptions)
+    # Only the spec's own reference files; the compilers refuse a package that lacks one.
+    listed = {reference.file for reference in result.spec.knowledge.references}
+    state.reference_files = {
+        path: text for path, text in outcome.reference_files.items() if path in listed
+    }
     state.status = "completed"
     state.user_message = None
     state.error_code = None

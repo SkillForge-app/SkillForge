@@ -21,6 +21,17 @@ def ensure_job_safe(
         raise ValueError("Job has no safety clearance.")
 
     require_screening_cost(screening_usage)
+    ensure_job_clearance(db, spec_data, conditions)
+
+
+def ensure_job_clearance(
+    db: Session,
+    spec_data: dict[str, Any],
+    conditions: list[str] | None,
+) -> None:
+    """Validate existing safety clearance without another AI call."""
+    if conditions is None:
+        raise ValueError("Job has no safety clearance.")
 
     allowed_conditions = {
         "authorized_use_only",

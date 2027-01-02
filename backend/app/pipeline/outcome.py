@@ -23,6 +23,8 @@ class StepOutcome:
     issues: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, Any] = field(default_factory=dict)
     descriptions: dict[str, str] = field(default_factory=dict)
+    # design, when ok: {"references/<id>.md": Markdown} for every reference of `value`.
+    reference_files: dict[str, str] = field(default_factory=dict)
 
 
 class DesignPipeline(Protocol):

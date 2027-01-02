@@ -8,11 +8,13 @@ a key is not covered by DELETE_ORDER.
 
 Order, inside the caller's transaction, after the busy check has locked the
 rows workers change:
-  1. evaluation_runs on the project's spec versions or repositories
+  1. optimization_runs (BE-22) on the project's spec versions (as the spec
+     or the best candidate) or on its evaluation runs
+  2. evaluation_runs on the project's spec versions or repositories
      (evaluation_scores and evaluation_artifacts cascade)
-  2. jobs, 3. artifacts, 4. compilation_packages, 5. compilations
-  6. design_runs (they point at spec_versions, and hold request_text)
-  7. spec_versions, 8. repositories, 9. the project
+  3. jobs, 4. artifacts, 5. compilation_packages, 6. compilations
+  7. design_runs (they point at spec_versions, and hold request_text)
+  8. spec_versions, 9. repositories, 10. the project
 Files are queued in storage_deletions in the same transaction: each package
 object key, each compilation's output folders and each evaluation run's
 benchmark folder. The caller purges them after the commit
@@ -38,6 +40,7 @@ from backend.app.db.models import (
     DesignRun,
     EvaluationRun,
     Job,
+    OptimizationRun,
     Project,
     Repository,
     SpecVersion,
@@ -49,6 +52,7 @@ from backend.app.db.models import (
 BUSY_DESIGN_STATUSES = frozenset({"queued", "running", "retry_later"})
 BUSY_JOB_STATUSES = frozenset({"queued", "running"})
 BUSY_EVALUATION_STATUSES = frozenset({"queued", "running"})
+BUSY_OPTIMIZATION_STATUSES = frozenset({"queued", "running"})
 
 # How long the delete waits for a row a worker holds, before answering busy.
 LOCK_TIMEOUT = "5s"
@@ -57,6 +61,7 @@ LOCK_TIMEOUT = "5s"
 # points at one of them comes from a table that is also in this list (or
 # cascades, or is one the account delete handles).
 DELETE_ORDER = (
+    "optimization_runs",
     "evaluation_runs",
     "jobs",
     "artifacts",
@@ -133,6 +138,12 @@ def ensure_not_busy(db: Session, project_id: UUID) -> None:
             .where(evaluation_filter(project_id))
             .with_for_update()
         ).scalars().all()
+
+        optimizations = db.execute(
+            select(OptimizationRun.status)
+            .where(optimization_filter(project_id))
+            .with_for_update()
+        ).scalars().all()
     except OperationalError as exc:
         if is_lock_timeout(exc):
             raise project_busy() from None
@@ -142,6 +153,7 @@ def ensure_not_busy(db: Session, project_id: UUID) -> None:
         BUSY_DESIGN_STATUSES.intersection(design)
         or BUSY_JOB_STATUSES.intersection(jobs)
         or BUSY_EVALUATION_STATUSES.intersection(evaluations)
+        or BUSY_OPTIMIZATION_STATUSES.intersection(optimizations)
     ):
         raise project_busy()
 
@@ -153,6 +165,17 @@ def evaluation_filter(project_id: UUID) -> ColumnElement[bool]:
     return or_(
         EvaluationRun.spec_version_id.in_(spec_ids),
         EvaluationRun.repository_id.in_(repo_ids),
+    )
+
+
+def optimization_filter(project_id: UUID) -> ColumnElement[bool]:
+    spec_ids = select(SpecVersion.id).where(SpecVersion.project_id == project_id)
+    evaluation_ids = select(EvaluationRun.id).where(evaluation_filter(project_id))
+
+    return or_(
+        OptimizationRun.spec_version_id.in_(spec_ids),
+        OptimizationRun.best_spec_version_id.in_(spec_ids),
+        OptimizationRun.evaluation_run_id.in_(evaluation_ids),
     )
 
 
@@ -233,6 +256,12 @@ def delete_project_rows(
     def remove(name: str, statement: Delete) -> None:
         outcome = cast(CursorResult[Any], db.execute(statement))
         result.counts[name] = outcome.rowcount or 0
+
+    # Before evaluation_runs: an optimization run points at its evaluation run.
+    remove(
+        "optimization_runs",
+        delete(OptimizationRun).where(optimization_filter(project_id)),
+    )
 
     if evaluation_ids:
         remove(
