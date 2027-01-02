@@ -161,12 +161,38 @@ def apply_state(run: DesignRun, state: RunState) -> None:
         run.completed_at = run.updated_at
 
 
+def carried_reference_files(
+    db: Session, project_id: UUID, spec: dict[str, Any]
+) -> dict[str, str]:
+    """For a spec version made by hand (an edit, or a gap-check choice): the project's latest
+    reference files at the paths this spec still lists. A reference without one makes its
+    package fail ("Missing reference file"), never a package that names a file it lacks."""
+    latest = (
+        db.query(SpecVersion)
+        .filter(SpecVersion.project_id == project_id)
+        .order_by(SpecVersion.version_number.desc())
+        .first()
+    )
+    if latest is None:
+        return {}
+    listed = {
+        reference.get("file")
+        for reference in (spec.get("knowledge") or {}).get("references") or []
+    }
+    return {
+        path: text
+        for path, text in (latest.reference_files or {}).items()
+        if path in listed
+    }
+
+
 def add_spec_version(
     db: Session,
     project_id: UUID,
     spec: dict[str, Any],
     *,
     descriptions: dict[str, str] | None = None,
+    reference_files: dict[str, str] | None = None,
 ) -> SpecVersion:
     # Serialize version allocation for the same project.
     db.query(Project).filter(
@@ -183,6 +209,7 @@ def add_spec_version(
         version_number=(latest or 0) + 1,
         spec_data=spec,
         descriptions=dict(descriptions or {}),
+        reference_files=dict(reference_files or {}),
     )
     db.add(version)
     db.flush()
@@ -200,6 +227,7 @@ def _saver(db: Session, run: DesignRun) -> Callable[[RunState], None]:
                 run.project_id,
                 state.spec,
                 descriptions=state.descriptions,
+                reference_files=state.reference_files,
             ).id
         db.commit()
 

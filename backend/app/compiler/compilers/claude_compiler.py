@@ -12,6 +12,7 @@ from backend.app.compiler.claude_artifacts import (
 )
 from backend.app.compiler.native_skill import render_native_skill
 from backend.app.compiler.package_validator import validate_package
+from backend.app.compiler.reference_files import add_reference_files
 from backend.app.compiler.platform_schema import CLAUDE_CODE_SCHEMA
 from backend.app.compiler.spec_adapter import (
     get_validated_spec,
@@ -28,6 +29,7 @@ class ClaudeCompiler(BaseCompiler):
         *,
         autonomy_level: AutonomyLevel = "medium",
         descriptions: Mapping[str, str] | None = None,
+        reference_files: Mapping[str, str] | None = None,
     ) -> dict[str, str]:
         spec = get_validated_spec(skill_spec)
 
@@ -79,6 +81,8 @@ class ClaudeCompiler(BaseCompiler):
             )
         )
 
-        validate_package(files, "claude_code")
+        add_reference_files(files, spec, "claude_code", reference_files)
+
+        validate_package(files, "claude_code", spec=spec)
 
         return files

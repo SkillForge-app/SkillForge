@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.app.compiler.reference_files import without_references
 from backend.app.db.models import Package, Skill, SkillVersion, User
 from backend.app.services.compilation_service import COMPILERS
 from backend.app.services.moderation_blocklist import (
@@ -111,7 +112,9 @@ def build_registry_package(
     ensure_spec_not_blocked(db, version.spec_data)
 
     try:
-        generated = COMPILERS[platform]().compile(version.spec_data)
+        # The registry stores a spec, not its reference files: its package lists none, so it
+        # never names a file it does not hold (compiler/reference_files.py).
+        generated = COMPILERS[platform]().compile(without_references(version.spec_data))
         package = build_package(
             {name: content.encode("utf-8") for name, content in generated.items()}
         )

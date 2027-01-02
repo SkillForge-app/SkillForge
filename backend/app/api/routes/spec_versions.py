@@ -20,7 +20,7 @@ from backend.app.schemas.spec_versions import (
     SpecVersionDiffResponse,
 )
 from backend.app.spec.validator import validate_spec
-from backend.app.services.design_runs import add_spec_version
+from backend.app.services.design_runs import add_spec_version, carried_reference_files
 
 
 router = APIRouter(
@@ -107,7 +107,12 @@ def create_spec_version(
     spec_data = result.spec.model_dump(mode="json")
 
     try:
-        version = add_spec_version(db, project_id, spec_data)
+        version = add_spec_version(
+            db,
+            project_id,
+            spec_data,
+            reference_files=carried_reference_files(db, project_id, spec_data),
+        )
         db.commit()
         db.refresh(version)
     except NoResultFound:

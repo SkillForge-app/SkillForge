@@ -138,7 +138,22 @@ def create_benchmark_run(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     _admin: User = Depends(require_admin),
-):
+) -> EvaluationRun:
+    return queue_benchmark_run(payload, db, user)
+
+
+def queue_benchmark_run(
+    payload: BenchmarkRunCreate,
+    db: Session,
+    user: User,
+) -> EvaluationRun:
+    """Create and enqueue a benchmark run after route authorization."""
+    if payload.live and not settings.EVALUATION_LIVE_ENABLED:
+        raise HTTPException(
+            status_code=403,
+            detail="Live evaluation is disabled.",
+        )
+
     task = db.get(EvaluationTask, payload.task_id)
     if task is None:
         raise HTTPException(

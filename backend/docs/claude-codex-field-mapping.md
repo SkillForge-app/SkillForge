@@ -62,9 +62,15 @@ Commands carry no `allowed-tools`: that setting would grant tools without a prom
 override the `ask` rules in `settings.json`. Codex has no subagent or command equivalent
 (`research.md`), so it gets none.
 
-Not generated yet: `.claude/skills/<name>/SKILL.md` (the Agent Skills package), the output
-templates and reference files that `outputs[].template` and `knowledge.references[].file` name,
-and `evaluation.rubric`.
+Reference files: each `knowledge.references[].file` (`references/<id>.md`) holds the Markdown
+that AI's design step wrote for it (`StepResult.reference_files`, stored in
+`spec_versions.reference_files`). It is written at the package root and in the native skill's
+folder (`.claude/skills/<name>/`, `.agents/skills/<name>/`), and the package check refuses a
+package that lacks one (`compiler/reference_files.py`). AI drops a reference that got no file,
+so a design never lists one it lacks. Registry packages, which store no reference files, are
+compiled without references.
+
+Not generated yet: `evaluation.rubric`.
 
 ## 3. OpenAI Codex
 

@@ -3,7 +3,11 @@ import os
 
 from backend.app.schemas.design_runs import GapDecisionRequest
 from backend.app.pipeline.spec_safety_adapter import ensure_manual_spec_safe
-from backend.app.services.design_runs import add_spec_version, existing_skill_names
+from backend.app.services.design_runs import (
+    add_spec_version,
+    carried_reference_files,
+    existing_skill_names,
+)
 from backend.app.spec.validator import validate_spec
 
 from backend.app.services.gap_checks import prepare_gap_check
@@ -857,6 +861,7 @@ def submit_gap_decision(
         db,
         run.project_id,
         normalized,
+        reference_files=carried_reference_files(db, run.project_id, normalized),
     )
 
     run.spec_version_id = version.id

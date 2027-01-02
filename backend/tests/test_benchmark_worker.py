@@ -138,14 +138,16 @@ def worker_setup(monkeypatch, tmp_path):
         id=spec_id,
         spec_data={"name": "test-skill"},
         descriptions={"claude": "Test AI description."},
+        reference_files={"references/guide.md": "# Guide"},
     )
 
     db = FakeSession(run, task, spec)
     monkeypatch.setattr(worker, "SessionLocal", lambda: db)
 
     class FakeCompiler:
-        def compile(self, spec_data, *, descriptions=None):
+        def compile(self, spec_data, *, descriptions=None, reference_files=None):
             assert descriptions == spec.descriptions
+            assert reference_files == spec.reference_files
             return {"CLAUDE.md": "# Test instructions"}
 
     schema = SimpleNamespace(instruction_file="CLAUDE.md")
@@ -245,6 +247,9 @@ def test_worker_completes_run_and_saves_artifacts(worker_setup):
 def test_worker_selects_litellm_for_live_run(worker_setup, monkeypatch):
     worker, db, run, run_id, gateway_resets = worker_setup
     run.live = True
+    monkeypatch.setattr(
+        worker.settings, "EVALUATION_LIVE_ENABLED", True
+    )
     monkeypatch.setenv("TEST_AI_BACKEND", "fake")
 
     worker.run_benchmark_job(str(run_id))
@@ -746,3 +751,89 @@ def test_be14_exhausted_budget_prevents_all_preparation(
     benchmark.assert_not_called()
 
     assert not (tmp_path / "benchmark_runs").exists()
+
+
+def test_be22_worker_rejects_disabled_live_run(
+    worker_setup, monkeypatch
+):
+    from unittest.mock import Mock
+
+    worker, db, run, run_id, gateway_resets = worker_setup
+
+    run.live = True
+
+    monkeypatch.setattr(
+        worker.settings, "EVALUATION_LIVE_ENABLED", False
+    )
+
+    benchmark = Mock()
+    loader = Mock()
+
+    monkeypatch.setattr(worker, "run_benchmark", benchmark)
+    monkeypatch.setattr(worker, "load_skill", loader)
+    monkeypatch.setenv("TEST_AI_BACKEND", "fake")
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "failed"
+    assert run.completed_at is not None
+    assert run.started_at is None
+    assert db.closed
+
+    benchmark.assert_not_called()
+    loader.assert_not_called()
+
+    assert gateway_resets == []
+    assert os.environ["TEST_AI_BACKEND"] == "fake"
+
+
+@pytest.mark.parametrize("passed", [False, True])
+def test_be22_worker_preserves_hybrid_calibration(
+    worker_setup, monkeypatch, passed
+):
+    worker, db, run, run_id, _ = worker_setup
+
+    @dataclass
+    class HybridReport(FakeReport):
+        calibration: dict = None
+
+        def __post_init__(self):
+            super().__post_init__()
+            self.calibration = {
+                "status": "hybrid_labels",
+                "passed": passed,
+            }
+
+    async def hybrid_benchmark(*args, **kwargs):
+        return HybridReport(), []
+
+    monkeypatch.setattr(
+        worker,
+        "run_benchmark",
+        hybrid_benchmark,
+    )
+
+    worker.run_benchmark_job(str(run_id))
+
+    assert run.status == "completed"
+    assert run.report_data["calibration"]["status"] == "hybrid_labels"
+
+    assert run.summary["calibration_status"] == "hybrid_labels"
+    assert run.gates["calibration_status"] == "hybrid_labels"
+
+    assert run.summary["ai18_decision"] == "needs_review"
+    assert run.gates["ai18_decision"] == "needs_review"
+
+    scores = [
+        item for item in db.added
+        if isinstance(item, EvaluationScore)
+    ]
+
+    assert scores
+
+    assert all(
+        item.details["calibration_status"] == "hybrid_labels"
+        for item in scores
+    )
+
+    assert db.closed
