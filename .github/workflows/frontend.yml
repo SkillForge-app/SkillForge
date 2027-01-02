@@ -100,6 +100,9 @@ jobs:
       - name: Build
         if: steps.project.outputs.present == 'true'
         working-directory: frontend
+        env:
+          # Frontend's production build needs the site's origin (P0-8); CI serves nothing, so localhost.
+          NEXT_PUBLIC_SITE_URL: http://localhost:3000
         run: npm run build
       # Browser smoke against the production build; every API call is mocked in the browser.
       - name: Install Playwright Chromium

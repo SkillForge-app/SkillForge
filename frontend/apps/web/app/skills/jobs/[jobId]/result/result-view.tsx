@@ -26,6 +26,7 @@ import {
 } from "@/lib/api/errors";
 import { downloadRunZip, runsApi } from "@/lib/api/runs";
 import type { components } from "@/lib/api/schema";
+import { compilationRunsKey, readReviewedSpecVersion } from "@/lib/skill-session";
 
 type TargetPlatform = components["schemas"]["RunCreate"]["target_platform"];
 type CompilationStatus = components["schemas"]["RunResponse"]["status"];
@@ -36,7 +37,6 @@ type PackageState = {
 };
 
 const targetsKey = (designRunId: string) => `skillforge_design_targets:${designRunId}`;
-const compilationRunsKey = (designRunId: string) => `skillforge_compilation_runs:${designRunId}`;
 const targetInfo: Record<TargetPlatform, { title: string; icon: typeof Sparkles }> = {
   claude_code: { title: "Claude Code", icon: Sparkles },
   codex: { title: "Codex", icon: Boxes },
@@ -141,6 +141,8 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
         }
 
         const targets = readTargets(jobId);
+        // A version saved on the review page replaces the one the design run produced.
+        const specVersionId = readReviewedSpecVersion(jobId) ?? designRun.spec_version_id;
         const runIds = readCachedRunIds(jobId);
         setPackages(
           targets.map((target) => ({ target, runId: runIds[target] ?? null, status: "starting" })),
@@ -151,7 +153,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
           const created = await compilationRuns.create(
             {
               project_id: designRun.project_id,
-              spec_version_id: designRun.spec_version_id,
+              spec_version_id: specVersionId,
               target_platform: target,
             },
             controller.signal,
@@ -344,6 +346,22 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                     )}
                     <span>{downloading === target ? "جاري التنزيل…" : "تنزيل ZIP"}</span>
                   </button>
+                  {ready && runId && (
+                    <>
+                      <Link
+                        className="skill-result-secondary-action"
+                        href={`/skills/${encodeURIComponent(runId)}/preview`}
+                      >
+                        معاينة الملفات
+                      </Link>
+                      <Link
+                        className="skill-result-secondary-action"
+                        href={`/skills/${encodeURIComponent(runId)}/install`}
+                      >
+                        تعليمات التثبيت
+                      </Link>
+                    </>
+                  )}
                 </article>
               );
             })}
@@ -360,6 +378,12 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
             </p>
           )}
           <div className="skill-result-actions">
+            <Link
+              className="skill-result-secondary-action"
+              href={`/skills/${encodeURIComponent(jobId)}/review`}
+            >
+              مراجعة المواصفات
+            </Link>
             <Link className="skill-result-secondary-action" href="/skills/new">
               إنشاء طلب جديد
             </Link>

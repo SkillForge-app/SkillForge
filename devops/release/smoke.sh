@@ -111,4 +111,16 @@ asset="$(printf '%s' "${page}" | grep -oE '/_next/static/[^"]+\.(js|css)' | head
 curl -fsS -o /dev/null --max-time 20 -w "HTTP %{http_code} ${asset}\n" "${WEB}${asset}" \
   || fail "${asset} did not load"
 
+# P0-8 (F-11): the release stack and staging must never be indexed. Frontend makes a build noindex unless it is
+# built with NEXT_PUBLIC_INDEXABLE=true, which nothing in devops/ sets. Here-strings, not `printf | grep -q`: under
+# pipefail an early grep exit can fail the printf (SIGPIPE).
+step "the web app asks not to be indexed: a noindex robots meta tag, and robots.txt disallows /"
+meta="$(grep -oiE '<meta name="robots" content="[^"]*"' <<< "${page}" | head -n 1 || true)"
+[ -n "${meta}" ] || fail "${WEB}/ has no robots meta tag (a Frontend from before P0-8?)"
+echo "${meta}"
+grep -qi 'noindex' <<< "${meta}" || fail "${WEB}/ is indexable: ${meta}"
+robots="$(curl -fsS --max-time 10 "${WEB}/robots.txt" | tr -d '\r')" || fail "${WEB}/robots.txt did not answer"
+grep -qxE 'Disallow: /' <<< "${robots}" || fail "${WEB}/robots.txt does not disallow /: $(tr '\n' ' ' <<< "${robots}")"
+echo "robots.txt: Disallow: /"
+
 printf '\nsmoke: passed (%s)\n' "${TAG}"

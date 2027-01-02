@@ -142,7 +142,8 @@ if [ "$kind" = seeded ]; then
   bk_psql "$source_project" isolated "$BK_DB" -c \
     "INSERT INTO users (id, email, role) VALUES ('$drill_admin_after', 'drill-admin-2@example.test', 'admin')" >> "$log" 2>&1 ||
     bk_die "adding the second admin failed (log: $log)"
-  bk_dc "$source_project" isolated run --rm --no-deps -T \
+  # OPENROUTER_API_KEY empty: the api's compose secret needs the variable set, and the takedown calls no model.
+  OPENROUTER_API_KEY='' bk_dc "$source_project" isolated run --rm --no-deps -T \
     -v "$BK_ROOT/devops/backup/drill_takedown.py:/opt/drill_takedown.py:ro" --entrypoint python api \
     /opt/drill_takedown.py "$drill_skill" "$drill_admin_after" "$drill_reason" > "$dir/takedown.out" 2>> "$log" ||
     bk_die "Backend's takedown in the source failed (log: $log)"

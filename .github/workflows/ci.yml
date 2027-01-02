@@ -6,8 +6,10 @@ name: CI
 
 on:
   pull_request:
-    # Department branches too, so PRs between branches get CI. ci-ok is required only on main
-    # (the main-ci ruleset); on department branches it is feedback.
+    # Department branches too, so PRs between branches get CI. ci-ok is required on main (main-ci,
+    # no bypass) and on AI, DevOps and Frontend (ai-ci, devops-ci, frontend-ci; org owners may bypass
+    # on PRs). Backend requires its own `test` instead, and Data-Engineering nothing yet
+    # (devops/github/ruleset-*-ci.json).
     branches: [main, AI, Backend, Frontend, Data-Engineering, DevOps]
   push:
     branches: [main]

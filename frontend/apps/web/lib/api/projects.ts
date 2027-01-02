@@ -11,7 +11,7 @@ type ProjectUpdateInput = Omit<ProjectUpdateContractInput, "name"> & {
 };
 
 export const projectsApi = (client: ApiClient) => ({
-  list: () => client.GET("/api/v1/projects"),
+  list: (init?: Pick<RequestInit, "signal">) => client.GET("/api/v1/projects", { ...init }),
 
   get: (projectId: string) =>
     client.GET("/api/v1/projects/{project_id}", {

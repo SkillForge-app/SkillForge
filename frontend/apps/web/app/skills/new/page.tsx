@@ -28,6 +28,7 @@ import {
   type ErrorText,
 } from "@/lib/api/errors";
 import { projectsApi } from "@/lib/api/projects";
+import { takeDraftRequest } from "@/lib/skill-session";
 
 const client = createApiClient();
 const projectApi = projectsApi(client);
@@ -37,10 +38,45 @@ const designTargetsKey = (runId: string) => `skillforge_design_targets:${runId}`
 type SkillKind = "role" | "task" | "workflow";
 type Platform = "claude_code" | "codex";
 
-const skillKinds: { id: SkillKind; title: string; detail: string; icon: typeof UserRound }[] = [
-  { id: "role", title: "دور وظيفي", detail: "زي مهندس بيانات أو كاتب محتوى", icon: UserRound },
-  { id: "task", title: "مهمة", detail: "شغل متكرر عايز تنفذه بسهولة", icon: Code2 },
-  { id: "workflow", title: "سير عمل", detail: "مجموعة خطوات مترابطة", icon: Workflow },
+// Every user-facing string of this page, so it can move to an en/ar file later.
+const text = {
+  home: "SkillForge — الرئيسية",
+  back: "العودة للرئيسية",
+  stepNumber: "١",
+  step: "وصف المهارة",
+  title: "إيه المهارة اللي محتاجها؟",
+  intro: "ابدأ بوصف النتيجة اللي عايز الوكيل يساعدك توصل لها.",
+  descriptionLabel: "احكي لنا عن الدور أو المهمة",
+  required: "مطلوب",
+  descriptionPlaceholder:
+    "مثال: عايز مساعد يراجع كود React، يكتشف المشاكل، ويشرحلي اقتراحات الإصلاح خطوة بخطوة.",
+  descriptionHint: "اكتب بطريقتك، ومش لازم تستخدم مصطلحات تقنية.",
+  characters: (count: number) => `${count} حرف`,
+  descriptionError: "اكتب وصفًا بسيطًا للمهارة عشان نكمل.",
+  kindLegend: "نوع المهارة",
+  kindError: "اختار النوع الأقرب لفكرتك.",
+  kinds: {
+    role: { title: "دور وظيفي", detail: "زي مهندس بيانات أو كاتب محتوى" },
+    task: { title: "مهمة", detail: "شغل متكرر عايز تنفذه بسهولة" },
+    workflow: { title: "سير عمل", detail: "مجموعة خطوات مترابطة" },
+  } satisfies Record<SkillKind, { title: string; detail: string }>,
+  platformLegend: "هتستخدم المهارة فين؟",
+  platformHint: "تقدر تختار منصة واحدة أو الاتنين.",
+  platformError: "اختار منصة واحدة على الأقل.",
+  platforms: {
+    claude_code: "تتثبت كمهارة داخل Claude Code",
+    codex: "تتثبت كمهارة داخل Codex",
+  } satisfies Record<Platform, string>,
+  reviewNote: "هتراجع المهارة قبل ما تستخدمها.",
+  submitting: "بنراجع طلبك…",
+  submit: "متابعة",
+  targetsNotSaved: "الطلب بدأ، لكن المتصفح مش قادر يحفظ المنصات المختارة. افتح التقدم للمتابعة.",
+};
+
+const skillKinds: { id: SkillKind; icon: typeof UserRound }[] = [
+  { id: "role", icon: UserRound },
+  { id: "task", icon: Code2 },
+  { id: "workflow", icon: Workflow },
 ];
 
 type SubmitFailure = { block: true; text: ErrorText } | { block: false; message: string };
@@ -55,9 +91,10 @@ function useHydrated() {
   );
 }
 
-const platforms: { id: Platform; title: string; detail: string }[] = [
-  { id: "claude_code", title: "Claude Code", detail: "تتثبت كمهارة داخل Claude Code" },
-  { id: "codex", title: "Codex", detail: "تتثبت كمهارة داخل Codex" },
+// Product names: not translated.
+const platforms: { id: Platform; title: string }[] = [
+  { id: "claude_code", title: "Claude Code" },
+  { id: "codex", title: "Codex" },
 ];
 
 export default function NewSkillPage() {
@@ -85,9 +122,11 @@ export default function NewSkillPage() {
       router.replace("/auth/sign-in");
       return;
     }
-    const request = new URLSearchParams(window.location.search).get("request");
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads ?request= once, after hydration
-    if (request) setDescription(request);
+    // The home composer's text (P0-7): read once from sessionStorage and removed as it is read.
+    // It never travels in the URL, so an old ?request= link is ignored.
+    const request = takeDraftRequest();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the draft once, after hydration
+    if (request) setDescription(request.slice(0, 3900));
   }, [router]);
 
   const hasDescription = description.trim().length > 0;
@@ -116,7 +155,8 @@ export default function NewSkillPage() {
     if (!isValid || submitting) return;
 
     setSubmitting(true);
-    const selectedKind = skillKinds.find((item) => item.id === kind)?.title ?? "مهارة";
+    // Part of the request sent for analysis, not page text: it stays Arabic in every locale.
+    const selectedKind = kind ? text.kinds[kind].title : "مهارة";
     const cleanDescription = description.trim();
     const request = `نوع المهارة: ${selectedKind}\n\n${cleanDescription}`;
     const projectName =
@@ -148,6 +188,9 @@ export default function NewSkillPage() {
         targets: selectedPlatforms.map((platform) =>
           platform === "claude_code" ? "claude" : platform,
         ),
+        // Look for a matching library skill first (P0-6). The job page shows the match step only
+        // when the library has real candidates; otherwise it continues with a new skill.
+        gap_check_enabled: true,
       });
       if (designRunResult.response.status === 401) {
         clearAccessToken();
@@ -178,7 +221,7 @@ export default function NewSkillPage() {
       } catch {
         showFailure({
           block: false,
-          message: "الطلب بدأ، لكن المتصفح مش قادر يحفظ المنصات المختارة. افتح التقدم للمتابعة.",
+          message: text.targetsNotSaved,
         });
       }
       router.push(`/skills/jobs/${encodeURIComponent(designRunResult.data.id)}`);
@@ -200,7 +243,7 @@ export default function NewSkillPage() {
   return (
     <main className="skill-create-page" dir="rtl">
       <header className="skill-create-topbar">
-        <Link className="skill-create-brand" href="/" aria-label="SkillForge — الرئيسية">
+        <Link className="skill-create-brand" href="/" aria-label={text.home}>
           <span className="skill-create-brand-mark">
             <Sparkles size={18} strokeWidth={1.8} />
           </span>
@@ -210,22 +253,22 @@ export default function NewSkillPage() {
         </Link>
         <Link className="skill-create-back" href="/">
           <ArrowRight size={17} />
-          <span>العودة للرئيسية</span>
+          <span>{text.back}</span>
         </Link>
       </header>
 
       <div className="skill-create-main">
         <div className="skill-create-step">
-          <span className="skill-create-step-number">١</span>
-          <span>وصف المهارة</span>
+          <span className="skill-create-step-number">{text.stepNumber}</span>
+          <span>{text.step}</span>
         </div>
 
         <div className="skill-create-heading">
           <div className="skill-create-symbol">
             <Sparkles size={21} strokeWidth={1.7} />
           </div>
-          <h1>إيه المهارة اللي محتاجها؟</h1>
-          <p>ابدأ بوصف النتيجة اللي عايز الوكيل يساعدك توصل لها.</p>
+          <h1>{text.title}</h1>
+          <p>{text.intro}</p>
         </div>
 
         {/* method/action: if a click ever lands before React attaches onSubmit, the browser posts
@@ -241,8 +284,8 @@ export default function NewSkillPage() {
         >
           <section className="skill-create-section">
             <label className="skill-create-label" htmlFor="skill-description">
-              احكي لنا عن الدور أو المهمة
-              <span className="skill-create-required">مطلوب</span>
+              {text.descriptionLabel}
+              <span className="skill-create-required">{text.required}</span>
             </label>
             <textarea
               id="skill-description"
@@ -253,7 +296,7 @@ export default function NewSkillPage() {
                 clearFailure();
               }}
               maxLength={3900}
-              placeholder="مثال: عايز مساعد يراجع كود React، يكتشف المشاكل، ويشرحلي اقتراحات الإصلاح خطوة بخطوة."
+              placeholder={text.descriptionPlaceholder}
               rows={5}
               aria-invalid={attempted && !hasDescription}
               aria-describedby={
@@ -263,12 +306,12 @@ export default function NewSkillPage() {
               }
             />
             <div className="skill-create-field-footer">
-              <span id="skill-description-hint">اكتب بطريقتك، ومش لازم تستخدم مصطلحات تقنية.</span>
-              <span>{description.length} حرف</span>
+              <span id="skill-description-hint">{text.descriptionHint}</span>
+              <span>{text.characters(description.length)}</span>
             </div>
             {attempted && !hasDescription && (
               <p className="skill-create-field-error" id="skill-description-error" role="alert">
-                اكتب وصفًا بسيطًا للمهارة عشان نكمل.
+                {text.descriptionError}
               </p>
             )}
           </section>
@@ -277,9 +320,9 @@ export default function NewSkillPage() {
             className="skill-create-section skill-create-fieldset"
             aria-describedby={attempted && !kind ? "skill-kind-error" : undefined}
           >
-            <legend className="skill-create-label">نوع المهارة</legend>
+            <legend className="skill-create-label">{text.kindLegend}</legend>
             <div className="skill-kind-grid">
-              {skillKinds.map(({ id, title, detail, icon: Icon }) => (
+              {skillKinds.map(({ id, icon: Icon }) => (
                 <button
                   className={`skill-choice ${kind === id ? "skill-choice-selected" : ""}`}
                   key={id}
@@ -294,8 +337,8 @@ export default function NewSkillPage() {
                     <Icon size={19} strokeWidth={1.8} />
                   </span>
                   <span className="skill-choice-copy">
-                    <strong>{title}</strong>
-                    <small>{detail}</small>
+                    <strong>{text.kinds[id].title}</strong>
+                    <small>{text.kinds[id].detail}</small>
                   </span>
                   <span className="skill-choice-check" aria-hidden="true">
                     {kind === id && <Check size={14} />}
@@ -305,7 +348,7 @@ export default function NewSkillPage() {
             </div>
             {attempted && !kind && (
               <p className="skill-create-field-error" id="skill-kind-error" role="alert">
-                اختار النوع الأقرب لفكرتك.
+                {text.kindError}
               </p>
             )}
           </fieldset>
@@ -318,12 +361,12 @@ export default function NewSkillPage() {
                 : "skill-platform-hint"
             }
           >
-            <legend className="skill-create-label">هتستخدم المهارة فين؟</legend>
+            <legend className="skill-create-label">{text.platformLegend}</legend>
             <p className="skill-create-section-hint" id="skill-platform-hint">
-              تقدر تختار منصة واحدة أو الاتنين.
+              {text.platformHint}
             </p>
             <div className="platform-choice-grid">
-              {platforms.map(({ id, title, detail }) => {
+              {platforms.map(({ id, title }) => {
                 const selected = selectedPlatforms.includes(id);
                 return (
                   <button
@@ -338,7 +381,7 @@ export default function NewSkillPage() {
                     </span>
                     <span className="platform-choice-copy">
                       <strong>{title}</strong>
-                      <small>{detail}</small>
+                      <small>{text.platforms[id]}</small>
                     </span>
                     <span className="platform-choice-check" aria-hidden="true">
                       {selected && <Check size={14} />}
@@ -349,7 +392,7 @@ export default function NewSkillPage() {
             </div>
             {attempted && !hasPlatform && (
               <p className="skill-create-field-error" id="skill-platform-error" role="alert">
-                اختار منصة واحدة على الأقل.
+                {text.platformError}
               </p>
             )}
           </fieldset>
@@ -357,7 +400,7 @@ export default function NewSkillPage() {
           <div className="skill-create-submit-row">
             <p className="skill-create-privacy">
               <BookOpenCheck size={16} />
-              هتراجع المهارة قبل ما تستخدمها.
+              {text.reviewNote}
             </p>
             <button
               className="skill-create-submit"
@@ -365,7 +408,7 @@ export default function NewSkillPage() {
               disabled={!hydrated || submitting}
               aria-busy={submitting}
             >
-              <span>{submitting ? "بنراجع طلبك…" : "متابعة"}</span>
+              <span>{submitting ? text.submitting : text.submit}</span>
               {submitting ? (
                 <LoaderCircle size={17} className="job-progress-spinner" aria-hidden="true" />
               ) : (
@@ -375,7 +418,7 @@ export default function NewSkillPage() {
           </div>
           {submitting && (
             <p className="sr-only" role="status">
-              بنراجع طلبك…
+              {text.submitting}
             </p>
           )}
           {failure?.block ? (

@@ -114,6 +114,9 @@ jobs:
     env:
       SKILLFORGE_IMAGE_TAG: ${{ needs.meta.outputs.version }}
       DEMO_LLM_MODE: fake
+      # The web image is built for staging's origin (P0-8: Next.js inlines it; canonical links, robots.txt).
+      # Nothing here calls that origin: the stack runs on this runner, and smoke.sh checks it is noindex.
+      NEXT_PUBLIC_SITE_URL: ${{ vars.STAGING_WEB_URL || 'https://56-228-58-27.sslip.io' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

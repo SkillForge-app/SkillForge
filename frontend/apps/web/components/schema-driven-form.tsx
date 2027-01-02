@@ -1,6 +1,7 @@
 "use client";
 
 import { useId } from "react";
+import AutoDir from "@/components/auto-dir";
 
 /** JSON Schema subset used by the AI-01 SkillSpec contract. */
 export type JsonSchema = {
@@ -377,7 +378,7 @@ function IssueList({ issues, id }: { issues: SchemaValidationIssue[]; id: string
           className={`schema-form-issue schema-form-issue-${issue.severity}`}
           key={`${issue.code}-${index}`}
         >
-          <span>{issue.message}</span>
+          <AutoDir>{issue.message}</AutoDir>
           <code dir="ltr">{issue.code}</code>
         </li>
       ))}

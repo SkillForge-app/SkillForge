@@ -38,6 +38,7 @@ export type ApiErrorKind =
   | "unauthorized" // 401
   | "not_found" // 404
   | "conflict" // 409
+  | "gone" // 410
   | "rate_limited" // 429
   | "unavailable" // 503
   | "server" // any other 5xx
@@ -54,7 +55,21 @@ export type ErrorContext =
   | "load_result"
   | "package"
   | "check_package"
-  | "download";
+  | "download"
+  | "download_skill"
+  | "load_spec"
+  | "validate_spec"
+  | "save_spec"
+  | "load_preview"
+  | "load_install"
+  | "load_library"
+  | "load_skill"
+  | "load_my_skills"
+  | "load_my_projects"
+  | "load_gap_check"
+  | "decision";
+
+type GeneralKind = Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">;
 
 export type ApiErrorInfo = {
   kind: ApiErrorKind;
@@ -156,6 +171,7 @@ export function classifyApiError(
   if (status === 401) return { ...info, kind: "unauthorized" };
   if (status === 404) return { ...info, kind: "not_found" };
   if (status === 409) return { ...info, kind: "conflict" };
+  if (status === 410) return { ...info, kind: "gone" };
   if (status === 429)
     return {
       ...info,
@@ -201,7 +217,9 @@ type Catalogue = {
   /** What failed, per action. No advice here: the kind line says why and what to do. */
   context: Record<ErrorContext, (target?: string) => string>;
   /** Why it failed and what to do, per kind of failure. */
-  kind: Record<Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">, string>;
+  kind: Record<GeneralKind, string>;
+  /** A kind line that reads better for one action (a 404 on a skill is not a missing request). */
+  kindByContext: Partial<Record<ErrorContext, Partial<Record<GeneralKind, string>>>>;
   rateLimited: string;
   retryAfter: (seconds: number) => string;
   retryAfterUnknown: string;
@@ -250,12 +268,49 @@ const ar: Catalogue = {
     package: (target) => `ماقدرناش نجهّز حزمة ${target ?? "المهارة"}.`,
     check_package: (target) => `ماقدرناش نتحقق من حزمة ${target ?? "المهارة"}.`,
     download: () => "ماقدرناش ننزّل الحزمة.",
+    download_skill: (target) => `ماقدرناش ننزّل حزمة ${target ?? "المهارة"}.`,
+    load_spec: () => "ماقدرناش نحمّل مواصفات المهارة.",
+    validate_spec: () => "ماقدرناش نتحقق من المواصفات.",
+    save_spec: () => "ماقدرناش نحفظ نسخة المواصفات.",
+    load_preview: () => "ماقدرناش نحمّل ملفات الحزمة.",
+    load_install: () => "ماقدرناش نحمّل تعليمات التثبيت.",
+    load_library: () => "ماقدرناش نحمّل مكتبة المهارات.",
+    load_skill: () => "ماقدرناش نحمّل تفاصيل المهارة.",
+    load_my_skills: () => "ماقدرناش نحمّل مهاراتك.",
+    load_my_projects: () => "ماقدرناش نحمّل طلباتك.",
+    load_gap_check: () => "ماقدرناش ندوّر في المكتبة على مهارة مشابهة.",
+    decision: () => "ماقدرناش نسجّل اختيارك.",
+  },
+  kindByContext: {
+    decision: {
+      conflict:
+        "الطلب ده اتحدد اختياره خلاص، أو المهارة اللي اخترتها ماعادتش متاحة. حدّث الصفحة وشوف آخر حالة.",
+      invalid: "الاسم أو الوصف مش مقبولين. راجعهم وحاول تاني.",
+      unavailable: "استخدام مهارة من المكتبة مش متاح دلوقتي. تقدر تنشئ مهارة جديدة بدلها.",
+    },
+    load_preview: {
+      not_found: "مش لاقيين الحزمة دي. ممكن تكون اتمسحت أو مش متاحة لحسابك.",
+      conflict: "الحزمة لسه بتتجهّز أو ما اكتملتش، فالمعاينة مش متاحة دلوقتي.",
+    },
+    load_install: {
+      not_found: "مش لاقيين الحزمة دي. ممكن تكون اتمسحت أو مش متاحة لحسابك.",
+      conflict: "الحزمة لسه بتتجهّز أو ما اكتملتش، فالتعليمات مش متاحة دلوقتي.",
+    },
+    load_skill: { not_found: "المهارة دي مش موجودة أو مش متاحة لحسابك." },
+    download_skill: {
+      unauthorized: "لازم تسجّل الدخول عشان تنزّل الحزمة.",
+      not_found: "مش لاقيين الإصدار ده أو حزمة المنصة دي.",
+      conflict: "المهارة دي تحت المراجعة أو حزمتها مش متاحة دلوقتي، فالتنزيل متوقف.",
+      gone: "الحزمة دي اتمسحت حسب سياسة الاحتفاظ بالملفات، ومش هتكون متاحة تاني.",
+      invalid: "رقم الإصدار أو المنصة مش صالحين. حدّث الصفحة واختار منصة من القائمة.",
+    },
   },
   kind: {
     invalid: "في بيانات في الطلب مش مظبوطة. راجعها وحاول تاني.",
     unauthorized: "انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى.",
     not_found: "مش لاقيين الطلب ده. ممكن يكون اتمسح أو مش متاح لحسابك.",
     conflict: "حالة الطلب اتغيرت. حدّث الصفحة وشوف آخر حالة.",
+    gone: "الملف ده اتمسح ومش متاح تاني.",
     unavailable: "الخدمة مش متاحة دلوقتي. حاول تاني بعد شوية.",
     network: "مش قادرين نوصل للخدمة. راجع اتصالك بالإنترنت وحاول تاني.",
     server: "حاول تاني.",
@@ -366,7 +421,11 @@ export function describeApiError(
         : text.retryAfterUnknown;
     return { title: text.errorTitle, message: what, hint: `${text.rateLimited} ${wait}` };
   }
-  return { title: text.errorTitle, message: what, hint: text.kind[info.kind] };
+  return {
+    title: text.errorTitle,
+    message: what,
+    hint: text.kindByContext[context]?.[info.kind] ?? text.kind[info.kind],
+  };
 }
 
 /** Codes a stopped design run can carry that mean a safety refusal. */

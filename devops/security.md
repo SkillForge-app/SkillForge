@@ -19,8 +19,9 @@ OPS-11 is done when no critical finding is open. The evidence, as of 6 Dec 2026,
 | Dependabot alerts | Known vulnerabilities in dependencies | When an advisory is published | No |
 | Dependabot updates (`.github/dependabot.yml`) | Version updates (Mondays, grouped, at most 3 open PRs per ecosystem, releases ≥ 14 days old) and security updates (when an alert opens), for `/`, `/ai`, `/backend`, `/data`, `/frontend` | Weekly / on alert | Their PRs need `ci-ok` and a review, like any PR |
 
-`ci-ok` is the only required check. CodeQL and Trivy on `main` report and never block, so a new finding doesn't
-stop the team. CodeQL scans only the languages present on `main`: today `actions` and Python;
+`ci-ok` is the only required check (on `main`, `AI`, `DevOps` and `Frontend`; `Backend`, whose PRs run only
+`backend-tests.yml`, requires its `test` job instead). CodeQL and Trivy report and never block, so a new finding
+doesn't stop the team. CodeQL scans only the languages present on `main`: today `actions` and Python;
 JavaScript/TypeScript joins when `frontend/` reaches `main`.
 
 Why the department-branch scan exists: Dependabot, CodeQL and `trivy.yml` only see `main`, and `backend/`,

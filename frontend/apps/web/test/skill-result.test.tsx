@@ -104,6 +104,21 @@ describe("skill result compilation and download", () => {
     fireEvent.click(download);
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/auth/sign-in"));
   });
+
+  it("compiles the spec version saved on the review page, and links to review, preview and install", async () => {
+    window.sessionStorage.setItem("skillforge_reviewed_spec_version:design-1", "spec-2");
+    render(<SkillResultView jobId="design-1" />);
+
+    const download = await screen.findByRole("button", { name: "تنزيل حزمة Claude Code بصيغة ZIP" });
+    await waitFor(() => expect(download).toBeEnabled());
+    expect(createRun).toHaveBeenCalledWith(
+      expect.objectContaining({ spec_version_id: "spec-2" }),
+      expect.any(AbortSignal),
+    );
+    expect(screen.getByRole("link", { name: "مراجعة المواصفات" })).toHaveAttribute("href", "/skills/design-1/review");
+    expect(screen.getByRole("link", { name: "معاينة الملفات" })).toHaveAttribute("href", "/skills/compile-1/preview");
+    expect(screen.getByRole("link", { name: "تعليمات التثبيت" })).toHaveAttribute("href", "/skills/compile-1/install");
+  });
   it("shows a failure state when one of multiple platform packages fails", async () => {
     window.sessionStorage.setItem(
       "skillforge_design_targets:design-1",
@@ -127,4 +142,3 @@ describe("skill result compilation and download", () => {
   });
 
 });
-
