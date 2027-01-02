@@ -19,14 +19,17 @@ locals {
   images = ["skillforge-api", "skillforge-worker", "skillforge-web", "skillforge-s3tools"]
 
   # The secrets secrets.sh makes, which production.env.example leaves empty. Listed for the outputs and the check.
+  # CRAWLER_DB_PASSWORD too (skillforge_crawler's, for kb-ingest only): production.env.example has it commented out,
+  # so a deploy does not need it.
   secret_names = [
     "POSTGRES_PASSWORD", "JWT_SECRET_KEY", "SESSION_SECRET_KEY", "AI_READER_PASSWORD",
-    "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_LEDGER_ACCESS_KEY", "S3_LEDGER_SECRET_KEY",
+    "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_LEDGER_ACCESS_KEY", "S3_LEDGER_SECRET_KEY", "CRAWLER_DB_PASSWORD",
   ]
 
   # bootstrap.sh's names: change them there too.
-  deploy_role_name = "skillforge-staging-deploy"
-  deploy_document  = "skillforge-staging-deploy"
+  deploy_role_name   = "skillforge-staging-deploy"
+  deploy_document    = "skillforge-staging-deploy"
+  kb_ingest_document = "skillforge-staging-kb-ingest"
 
   registry = "${var.account_id}.dkr.ecr.${var.region}.amazonaws.com"
 }

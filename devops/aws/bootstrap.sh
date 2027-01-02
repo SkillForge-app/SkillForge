@@ -16,8 +16,10 @@
 #
 # The role may do only what a staging deploy needs: push the skillforge-* images to ECR, find the staging instance,
 # run the SSM document skillforge-staging-deploy on instances tagged skillforge-deploy=staging, and read that
-# command's result. Those names are Terraform's too (terraform/ecr.tf, terraform/ssm.tf, terraform/instance.tf):
-# change them in both places.
+# command's result. And one more document, skillforge-staging-kb-ingest (the kb-ingest workflow: the knowledge-base
+# ingest and the crawler's database role, README.md "Knowledge-base ingest"), on the same instances. Those names
+# are Terraform's too (terraform/ecr.tf, terraform/ssm.tf, terraform/locals.tf, terraform/instance.tf): change them
+# in both places.
 #
 # The trust names the repository by its immutable IDs (GitHub's subject format for repositories created after
 # 15 July 2026) and needs the repository's OIDC subject to include the ref (README.md, "GitHub settings"):
@@ -29,6 +31,7 @@ set -euo pipefail
 REGION=eu-north-1
 ROLE=skillforge-staging-deploy
 DOCUMENT=skillforge-staging-deploy
+KB_INGEST_DOCUMENT=skillforge-staging-kb-ingest
 HOST_TAG_KEY=skillforge-deploy
 HOST_TAG_VALUE=staging
 OIDC_HOST=token.actions.githubusercontent.com
@@ -166,8 +169,9 @@ cat > "${WORK}/permissions.json" << EOF
    "Resource": "arn:aws:ecr:${REGION}:${ACCOUNT}:repository/skillforge-*"},
   {"Sid": "FindStagingInstance", "Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*",
    "Condition": {"StringEquals": {"aws:RequestedRegion": "${REGION}"}}},
-  {"Sid": "RunOnlyTheDeployDocument", "Effect": "Allow", "Action": "ssm:SendCommand",
-   "Resource": "arn:aws:ssm:${REGION}:${ACCOUNT}:document/${DOCUMENT}"},
+  {"Sid": "RunOnlyTheDeployDocuments", "Effect": "Allow", "Action": "ssm:SendCommand",
+   "Resource": ["arn:aws:ssm:${REGION}:${ACCOUNT}:document/${DOCUMENT}",
+                "arn:aws:ssm:${REGION}:${ACCOUNT}:document/${KB_INGEST_DOCUMENT}"]},
   {"Sid": "OnlyOnTheStagingInstance", "Effect": "Allow", "Action": "ssm:SendCommand",
    "Resource": "arn:aws:ec2:${REGION}:${ACCOUNT}:instance/*",
    "Condition": {"StringEquals": {"ssm:resourceTag/${HOST_TAG_KEY}": "${HOST_TAG_VALUE}"}}},
@@ -186,7 +190,7 @@ else
   say "role ${ROLE}: created"
 fi
 aws iam put-role-policy --role-name "${ROLE}" --policy-name staging-deploy --policy-document "file://${WORK}/permissions.json"
-say "role ${ROLE}: permissions set (ECR push to skillforge-*, SendCommand ${DOCUMENT} on ${HOST_TAG_KEY}=${HOST_TAG_VALUE})"
+say "role ${ROLE}: permissions set (ECR push to skillforge-*, SendCommand ${DOCUMENT} and ${KB_INGEST_DOCUMENT} on ${HOST_TAG_KEY}=${HOST_TAG_VALUE})"
 
 ROLE_ARN="$(aws iam get-role --role-name "${ROLE}" --query Role.Arn --output text)"
 cat << EOF

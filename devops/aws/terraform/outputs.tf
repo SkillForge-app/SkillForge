@@ -46,7 +46,12 @@ output "deploy_document" {
   value = aws_ssm_document.deploy.name
 }
 
+output "kb_ingest_document" {
+  description = "The SSM document the kb-ingest workflow runs (README.md, Knowledge-base ingest)"
+  value       = aws_ssm_document.kb_ingest.name
+}
+
 output "secret_parameters" {
-  description = "SecureString parameters secrets.sh creates; a deploy refuses while one is missing"
+  description = "SecureString parameters secrets.sh creates; a deploy refuses while one is missing (CRAWLER_DB_PASSWORD aside: only kb-ingest reads it)"
   value       = concat([for n in local.secret_names : "${local.env_path}/${n}"], [local.tunnel_token_param])
 }

@@ -164,7 +164,7 @@ variable "settings" {
     condition = length(setintersection(keys(var.settings), [
       "POSTGRES_PASSWORD", "JWT_SECRET_KEY", "SESSION_SECRET_KEY", "AI_READER_PASSWORD", "S3_ACCESS_KEY",
       "S3_SECRET_KEY", "S3_LEDGER_ACCESS_KEY", "S3_LEDGER_SECRET_KEY", "OPENROUTER_API_KEY", "S3_PUBLIC_ENDPOINT",
-      "PUBLIC_BASE_URL",
+      "PUBLIC_BASE_URL", "CRAWLER_DB_PASSWORD",
     ])) == 0
     error_message = "A secret is never a Terraform setting (it would be in git and in the state): use secrets.sh. S3_PUBLIC_ENDPOINT and PUBLIC_BASE_URL come from the ingress (locals.tf)."
   }

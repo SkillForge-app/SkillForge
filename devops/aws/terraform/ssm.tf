@@ -138,3 +138,84 @@ resource "aws_ssm_document" "deploy" {
     ]
   })
 }
+
+# The second thing GitHub Actions may run on the instance (bootstrap.sh's role; .github/workflows/kb-ingest.yml): load
+# the knowledge base with Data Engineering's ingest, or create the crawler's database role (README.md,
+# "Knowledge-base ingest"). Three values, each checked by SSM against its allowedPattern before anything runs and
+# passed to the script as arguments, never as code; `command` names one of two fixed runs, so no shell or command
+# line can be sent. The script (files/kb-ingest-command.sh) runs as root, then as skillforge under deploy.sh's lock.
+# The container's steps (files/kb-ingest-steps.py) are installed as /usr/local/lib/skillforge/kb-ingest-steps.py.
+resource "aws_ssm_document" "kb_ingest" {
+  name            = local.kb_ingest_document
+  document_type   = "Command"
+  document_format = "YAML"
+  target_type     = "/AWS::EC2::Instance"
+
+  lifecycle {
+    precondition {
+      # SSM would read "{{" in a script as a parameter (and "{{ssm:...}}" as a parameter lookup).
+      condition = alltrue([
+        for f in ["kb-ingest-command.sh", "kb-ingest-steps.py"] : !strcontains(file("${path.module}/files/${f}"), "{{")
+      ])
+      error_message = "files/kb-ingest-command.sh and files/kb-ingest-steps.py must not contain \"{{\": SSM substitutes it."
+    }
+  }
+
+  content = yamlencode({
+    schemaVersion = "2.2"
+    description   = "SkillForge staging: load the knowledge base with DE's ingest (kb-sources), or create the crawler's database role (crawler-role); a dry run unless apply is true (devops/aws/README.md)"
+    parameters = {
+      command = {
+        type           = "String"
+        description    = "kb-sources (DE's ingest of data/seed/kb-sources.tsv, after removing the starter seed) or crawler-role (skillforge_crawler, devops/scraping/init/db-init.sh)"
+        default        = "kb-sources"
+        allowedPattern = "^(kb-sources|crawler-role)$"
+      }
+      limit = {
+        type           = "String"
+        description    = "kb-sources: only the first N lines of the manifest (1-999)"
+        default        = "5"
+        allowedPattern = "^[1-9][0-9]{0,2}$"
+      }
+      apply = {
+        type           = "String"
+        description    = "true writes; false is a dry run that writes nothing to the database"
+        default        = "false"
+        allowedPattern = "^(true|false)$"
+      }
+    }
+    mainSteps = [
+      {
+        action = "aws:runShellScript"
+        name   = "kbIngest"
+        inputs = {
+          timeoutSeconds = "3600"
+          runCommand = concat(
+            [
+              "set -eu",
+              "install -d -m 0755 /usr/local/lib/skillforge",
+              "steps=\"$(mktemp /root/kb-ingest-steps.XXXXXX)\"",
+              "cat > \"$steps\" <<'SKILLFORGE_KB_STEPS'",
+            ],
+            split("\n", trimsuffix(file("${path.module}/files/kb-ingest-steps.py"), "\n")),
+            [
+              "SKILLFORGE_KB_STEPS",
+              "install -m 0644 \"$steps\" /usr/local/lib/skillforge/kb-ingest-steps.py",
+              "rm -f \"$steps\"",
+              "script=\"$(mktemp /root/kb-ingest.XXXXXX)\"",
+              "cat > \"$script\" <<'SKILLFORGE_KB_COMMAND'",
+            ],
+            split("\n", trimsuffix(file("${path.module}/files/kb-ingest-command.sh"), "\n")),
+            [
+              "SKILLFORGE_KB_COMMAND",
+              "rc=0",
+              "/bin/bash \"$script\" '{{ command }}' '{{ limit }}' '{{ apply }}' || rc=$?",
+              "rm -f \"$script\"",
+              "exit \"$rc\"",
+            ],
+          )
+        }
+      },
+    ]
+  })
+}
