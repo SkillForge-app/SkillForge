@@ -12,6 +12,7 @@
 #           Backend's 8 AI integration tests inside the image (and its benchmark worker tests once
 #           ai/evaluation/harness/ exists), integration day again with codespace-style download
 #           links (GitHub's forwarder simulated), and the model cache's offline / empty-cache behaviour.
+#           The api loads the embedding model from the read-only models volume, offline, as the worker does.
 # backend/ and frontend/ come from this checkout when it has them, else from the commits releases pin
 # (devops/release/sources.env); devops/compose/ci-sources.sh. Run it by hand with `backend-ref`,
 # `frontend-ref`, `ai-ref` or `data-ref` to test another branch's folder instead.
@@ -373,6 +374,25 @@ jobs:
             echo "${service}: ${config}"
             [ "${config}" = "json-file 10m 3" ]
           done
+      - name: The api loads the embedding model offline, from the models volume
+        # The registry gap check, search and publishing embed text in the api's request (real LLM mode). Fake
+        # mode never does, so this calls AI's local embedder inside the api container directly: no provider, no
+        # key. The image's own /models is empty, so the vectors can only come from the volume model-init filled.
+        run: |
+          # shellcheck disable=SC2016 # the variables expand inside the container, on purpose
+          ${DC} exec -T api sh -c '[ "${HF_HUB_OFFLINE}" = 1 ] && [ "${SKILLFORGE_MODEL_CACHE}" = /models ]'
+          ${DC} exec -T api python -c '
+          from core.llm.config import load_config
+          from core.llm.local_embed import embed_local
+          role = load_config().role("embedding")
+          [vector] = embed_local(role.model, role.local, ["a skill that plans a small business budget"])
+          assert len(vector) == role.dimensions, len(vector)
+          print(f"api: {role.model} from the models volume, {len(vector)} dimensions")'
+          if ${DC} exec -T api touch /models/written-by-api 2> /dev/null; then
+            echo "::error::the api can write to the models volume"
+            exit 1
+          fi
+          echo "api: HF_HUB_OFFLINE=1, /models read-only"
       - name: Kill each worker mid-job (the design run fails cleanly; the compile job is retried)
         run: bash devops/compose/integration-day.sh check --kill
       - name: Backend's AI integration tests, inside the worker's environment

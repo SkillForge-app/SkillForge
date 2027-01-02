@@ -16,7 +16,10 @@
 #     Docker Desktop's daemon can't reach it, so it is skipped there);
 #   - SkillForge's compose.yaml renders with the production overlay, with the expected services (no containers);
 #   - in real LLM mode, the OpenRouter key goes to exactly the services that call models (api and worker), as a
-#     compose secret, and to no service's environment (rc.3's staging: the api had none, 503 MissingApiKey).
+#     compose secret, and to no service's environment (rc.3's staging: the api had none, 503 MissingApiKey);
+#   - the services that embed (api and worker) mount the model volume read-only, offline, after model-init (the
+#     demo: the api had no model, so the gap check answered 503);
+#   - deploy.sh prints the host's memory and swap, and warns when a small host has no swap.
 #
 #   bash devops/deploy/test-deploy.sh            # about 3 minutes; Docker must be running
 #   KEEP=1 bash devops/deploy/test-deploy.sh     # leave the project, images and folders to look at
@@ -269,6 +272,26 @@ import json, sys
 services = json.load(sys.stdin)["services"]
 print(" ".join(sorted(n for n, s in services.items() if "OPENROUTER_API_KEY" in (s.get("environment") or {}))))')"
 if [ -z "${in_env}" ]; then ok "real LLM mode: no service has the key in its environment"; else bad "the key is in the environment of: ${in_env}"; fi
+# The services that embed in real LLM mode (api: the registry gap check, search and publishing, in the request;
+# worker: retrieval and the design runs) read the pinned model from the `models` volume: read-only, offline, and
+# only after model-init. The demo's bug: the api had no model, so GET /design-runs/{id}/gap-check answered 503.
+got="$(printf '%s' "${rendered}" | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+def reads_model(s):
+    mounts = [v for v in s.get("volumes") or [] if v.get("target") == "/models"]
+    after = (s.get("depends_on") or {}).get("model-init") or {}
+    return (
+        len(mounts) == 1 and mounts[0].get("source") == "models" and mounts[0].get("read_only") is True
+        and (s.get("environment") or {}).get("HF_HUB_OFFLINE") == "1"
+        and after.get("condition") == "service_completed_successfully"
+    )
+print(" ".join(sorted(n for n, s in services.items() if reads_model(s))))')"
+if [ "${got}" = "api worker" ]; then
+  ok "real LLM mode: the model volume, read-only and offline, after model-init: ${got}"
+else
+  bad "real LLM mode: the services that read the model as the api and worker must: '${got}', expected 'api worker'"
+fi
 
 deploy 1 v0.0.1
 expect_log "needs a value for: POSTGRES_PASSWORD"
@@ -304,6 +327,7 @@ deploy 0 v0.0.1
 expect_state v0.0.1 ""
 expect_serving one 0.0.1
 expect_log "backup: no running release"
+expect_log "deploy: memory: "
 
 deploy 0 v0.0.2
 expect_state v0.0.2 v0.0.1
@@ -347,6 +371,17 @@ expect_log "migrations: skipped"
 expect_state v0.0.1 v0.0.2
 expect_serving one 0.0.1
 expect_migrations "one two three four five"
+
+# The memory check only reads (here a fake /proc/meminfo): a 2 GiB host without swap gets the warning, the same host
+# with the 2 GiB swap file of AWS staging's first boot doesn't, and neither changes status's exit code.
+printf 'MemTotal:        2010000 kB\nSwapTotal:             0 kB\n' > "${WORK}/meminfo-noswap"
+printf 'MemTotal:        2010000 kB\nSwapTotal:       2097148 kB\n' > "${WORK}/meminfo-swap"
+SKILLFORGE_DEPLOY_MEMINFO="${WORK}/meminfo-noswap" deploy 0 status
+expect_log "memory: 1962 MiB, swap: 0 MiB"
+expect_log "WARNING: no swap on a host with under 4 GiB of memory"
+SKILLFORGE_DEPLOY_MEMINFO="${WORK}/meminfo-swap" deploy 0 status
+expect_log "memory: 1962 MiB, swap: 2047 MiB"
+if grep -qF "WARNING: no swap" "${LAST}"; then bad "a host with swap got the no-swap warning"; else ok "a host with swap: no warning"; fi
 
 # As the workflow runs it: the script on stdin.
 STEP=$((STEP + 1))

@@ -160,6 +160,11 @@ services:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       # Signs the OAuth login session (at least 32 bytes, not JWT_SECRET_KEY's value).
       SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:-}
+      # The registry gap check (POST /design-runs and answers), registry search and publishing embed text in the
+      # request, with AI's local model (core.llm.local_embed). As for the worker: the pinned files come from the
+      # `models` volume (below; SKILLFORGE_MODEL_CACHE=/models is set in the image), and a missing model fails at
+      # once instead of being downloaded inside a request.
+      HF_HUB_OFFLINE: "1"
     # The provider key, as for the worker: a compose secret, NOT in `environment:`, exported by the image's
     # entrypoint (devops/docker/worker-entrypoint.sh) to the API process only. Empty (fake mode): no key (at most an
     # empty file, which the entrypoint ignores).
@@ -170,6 +175,8 @@ services:
     volumes:
       # The compile worker's output, served by GET /api/v1/runs/{id}/files. Read-only here.
       - artifacts:/artifacts:ro
+      # The pinned embedding model, written only by model-init. Read-only here.
+      - models:/models:ro
     healthcheck:
       # The slim image has no curl; Python's urllib does the same. /health, not /openapi.json:
       # Backend turns the docs and the schema off outside dev (devops/security.md, OPS-11).
@@ -189,6 +196,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # The model is in the volume before the first request. Only when model-init is on (--profile worker, or
+      # production): --profile api alone still starts without it (in fake mode Backend embeds nothing).
+      model-init:
+        condition: service_completed_successfully
+        required: false
 
   # One-shot: downloads the pinned embedding model (ai/core/llm/models.yaml: repo, revision, file,
   # sha256) into the `models` volume. Idempotent: when the file is already there and its sha256
@@ -423,8 +435,8 @@ services:
 volumes:
   pgdata:
   redisdata:
-  # The pinned embedding model (about 66 MB). Written only by model-init; every worker (AI's and
-  # DE's) mounts it read-only with HF_HUB_OFFLINE=1.
+  # The pinned embedding model (about 66 MB). Written only by model-init; the api and every worker
+  # (AI's and DE's) mount it read-only with HF_HUB_OFFLINE=1.
   models:
   # The object store's data (profile objectstore).
   objectdata:

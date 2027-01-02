@@ -42,6 +42,7 @@
 #   SKILLFORGE_DEPLOY_CHECKS    HTTP checks, "service:port/path ..." (default "api:8000/health web:3000/");
 #                               the port is the container's, the address is the one compose publishes
 #   SKILLFORGE_DEPLOY_SKIP_BACKUP=1   no pg_dump before the migrations
+#   SKILLFORGE_DEPLOY_MEMINFO   where memory and swap are read from (default /proc/meminfo; test-deploy.sh's fakes)
 #
 # No value from production.env is ever printed: this script reads only its variable NAMES, and never runs
 # `set -x` or `docker compose config` without --quiet, --services or --images.
@@ -61,6 +62,7 @@ PROJECT="${SKILLFORGE_DEPLOY_PROJECT:-skillforge}"
 REGISTRY="${SKILLFORGE_DEPLOY_REGISTRY:-}"
 TIMEOUT="${SKILLFORGE_DEPLOY_TIMEOUT:-600}"
 CHECKS="${SKILLFORGE_DEPLOY_CHECKS-api:8000/health web:3000/}"
+MEMINFO="${SKILLFORGE_DEPLOY_MEMINFO:-/proc/meminfo}"
 KEEP_BACKUPS=5
 # Compose secrets read these from the environment, and compose refuses to create their service while one is
 # UNSET. A missing one is set to empty (no key) only when neither this shell nor production.env has it: an
@@ -224,6 +226,28 @@ check_env() {
     fi
   done
   dc config --quiet || die "the compose files don't validate with production.env"
+}
+
+# The host's memory and swap, printed on every deploy and by `status`. Only read: nothing here changes the host. In
+# real LLM mode the api and the worker each load the embedding model, and on a 2 GiB host (AWS staging's t3.small)
+# that fits only with the swap file its first boot makes (devops/aws/terraform/files/user-data.sh, swap_gb). So a
+# host under 4 GiB without swap gets a warning. Never a refusal: the deploy goes on, as it does without backups.
+check_memory() {
+  local mem swap
+  if [ ! -r "${MEMINFO}" ]; then
+    say "memory: unknown (no ${MEMINFO})"
+    return 0
+  fi
+  mem="$(awk '$1 == "MemTotal:" { print int($2 / 1024) }' "${MEMINFO}")"
+  swap="$(awk '$1 == "SwapTotal:" { print int($2 / 1024) }' "${MEMINFO}")"
+  if ! [[ "${mem}" =~ ^[0-9]+$ && "${swap}" =~ ^[0-9]+$ ]]; then
+    say "memory: unknown (${MEMINFO} has no MemTotal or SwapTotal line)"
+    return 0
+  fi
+  say "memory: ${mem} MiB, swap: ${swap} MiB"
+  if [ "${swap}" = 0 ] && [ "${mem}" -lt 4096 ]; then
+    say "WARNING: no swap on a host with under 4 GiB of memory: in real LLM mode the api and the worker each load the embedding model, and a peak can get a container killed. Add a swap file (devops/aws/README.md, Troubleshooting: Memory)"
+  fi
 }
 
 # Builds the release's skillforge-* images, or pulls them; pulls the pinned third-party images that are missing.
@@ -394,6 +418,7 @@ cmd_deploy() {
   use_release "${tag}"
   fetch_sources
   check_env
+  check_memory
   images
   backup "${running}" "${tag}"
 
@@ -443,6 +468,8 @@ cmd_status() {
   current="$(state_get current)"
   printf 'current:  %s\nprevious: %s\n\nlast deploys:\n' "${current:-none}" "$(state_get previous)"
   tail -n 10 "${STATE}/history.tsv" 2> /dev/null || echo "  none"
+  echo
+  check_memory
   if [ -n "${current}" ] && [ -d "${RELEASES}/${current}" ]; then
     use_release "${current}"
     echo
@@ -458,7 +485,7 @@ main() {
   [[ "${TIMEOUT}" =~ ^[1-9][0-9]*$ ]] || die "SKILLFORGE_DEPLOY_TIMEOUT must be a number of seconds"
   case "${1:-}" in
     "" | -h | --help | help)
-      sed -n '2,47p' "${BASH_SOURCE[0]:-}" 2> /dev/null || echo "usage: deploy.sh <tag> | rollback | status"
+      sed -n '2,48p' "${BASH_SOURCE[0]:-}" 2> /dev/null || echo "usage: deploy.sh <tag> | rollback | status"
       return 0
       ;;
   esac
