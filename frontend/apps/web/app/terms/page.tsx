@@ -4,6 +4,7 @@ import LegalPage from "@/components/legal-page";
 export const metadata: Metadata = {
   title: "شروط الاستخدام",
   description: "شروط استخدام منصة SkillForge.",
+  alternates: { canonical: "/terms" },
 };
 
 export default function TermsPage() {
