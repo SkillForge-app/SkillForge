@@ -78,6 +78,11 @@ class PackageStorage:
             },
         )
 
+    def delete(self, key: str) -> None:
+        """P2-6: remove one package object. S3 answers success for a key
+        that is already gone, so a retry is safe."""
+        self.client.delete_object(Bucket=BUCKET_PACKAGES, Key=key)
+
     def download_url(
         self,
         key: str,

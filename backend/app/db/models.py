@@ -644,11 +644,21 @@ class Skill(Base):
         PGUUID(as_uuid=True), primary_key=True,
         server_default=text("gen_random_uuid()"),
     )
-    user_id: Mapped[UUID] = mapped_column(
-        ForeignKey("users.id"), nullable=False, index=True,
+    # P2-6: NULL once the author deleted the account; the skill stays in the
+    # registry with author_deleted_at set (chk_skill_author_deleted).
+    user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True, index=True,
     )
     request_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("skill_requests.id"), index=True,
+        ForeignKey(
+            "skill_requests.id",
+            name="fk_skills_request",
+            ondelete="SET NULL",
+        ),
+        index=True,
+    )
+    author_deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
@@ -690,7 +700,15 @@ class Skill(Base):
             "AND length(trim(takedown_reason)) BETWEEN 1 AND 1000)",
             name="chk_skill_takedown_metadata",
         ),
+        CheckConstraint(
+            "(user_id IS NULL) = (author_deleted_at IS NOT NULL)",
+            name="chk_skill_author_deleted",
+        ),
     )
+
+    @property
+    def author_deleted(self) -> bool:
+        return self.author_deleted_at is not None
 
 
 class SkillVersion(Base):
@@ -1115,4 +1133,54 @@ class SafetyBlockLog(Base):
         ),
         Index("idx_safety_block_user_created", "user_id", "created_at"),
         Index("idx_safety_block_project", "project_id"),
+    )
+
+
+class StorageDeletion(Base):
+    """P2-6: a file a project or account delete left to remove.
+
+    kind s3_package: an object key in the packages bucket. kind artifact_dir: a
+    compilation id whose folders under ARTIFACTS_DIR go (output_cleanup.py).
+    The API tries right after the commit; a failure stays here, with attempts
+    and a short error, for `python -m backend.app.services.storage_purge`.
+    """
+
+    __tablename__ = "storage_deletions"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    target: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str] = mapped_column(String(20), nullable=False)
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"),
+    )
+    last_error: Mapped[str | None] = mapped_column(String(200))
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (
+        UniqueConstraint("kind", "target", name="uq_storage_deletion_target"),
+        CheckConstraint(
+            "kind IN ('s3_package', 'artifact_dir')",
+            name="chk_storage_deletion_kind",
+        ),
+        CheckConstraint(
+            "reason IN ('project_deleted', 'account_deleted')",
+            name="chk_storage_deletion_reason",
+        ),
+        CheckConstraint("attempts >= 0", name="chk_storage_deletion_attempts"),
+        CheckConstraint(
+            "length(target) BETWEEN 1 AND 1024",
+            name="chk_storage_deletion_target",
+        ),
+        Index("idx_storage_deletions_due", "next_attempt_at"),
     )

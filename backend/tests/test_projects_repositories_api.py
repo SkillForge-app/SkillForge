@@ -178,14 +178,18 @@ def test_invalid_repository_returns_422(client):
     assert response.status_code == 422
 
 
-def test_project_with_repository_cannot_be_deleted(client):
+def test_project_with_repository_is_deleted_with_it(client):
+    # P2-6: a project delete removes its repositories instead of answering 409.
     project = create_project(client)
-    create_repository(client, project["id"])
+    repository = create_repository(client, project["id"])
 
     response = client.delete(
         f"/api/v1/projects/{project['id']}"
     )
-    assert response.status_code == 409, response.text
+    assert response.status_code == 204, response.text
+
+    response = client.get(f"/api/v1/repositories/{repository['id']}")
+    assert response.status_code == 404
 
 
 
