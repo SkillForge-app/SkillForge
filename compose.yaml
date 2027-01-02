@@ -29,7 +29,7 @@ x-backend-env: &backend-env
   # it: Backend's own is APP_ENV, which only the api gets (below).
   SKILLFORGE_ENV: ${SKILLFORGE_ENV:-dev}
   # fake (the default here): AI's FakePipeline, the canned examples in ai/examples/, no model calls.
-  # real: RealPipeline, which needs the OpenRouter key (only the worker gets it, as a secret).
+  # real: RealPipeline, which needs the OpenRouter key (api and worker get it, as a secret).
   SKILLFORGE_PIPELINE: ${SKILLFORGE_PIPELINE:-fake}
   # Package upload to the object store (BE-10). true only with the objectstore profile on.
   PACKAGE_STORAGE_ENABLED: ${PACKAGE_STORAGE_ENABLED:-false}
@@ -139,10 +139,11 @@ services:
     logging: *json-logs
     environment:
       <<: *backend-env
-      # The LLM backend for what the API asks of AI itself: Backend screens a spec at compile time
-      # (POST /runs -> AI-06 core.analysis.screen_spec). Same source and default as the worker (fake:
-      # no model calls). The api gets NO provider key (OPS-05: only the worker holds it), so a
-      # live-mode compile screen has no key here until that is decided.
+      # The LLM backend for what the API asks of AI itself, synchronously, in the request: the request's
+      # analysis and safety screening on POST /design-runs and on answers (core.analysis), and the spec
+      # screening on POST /runs (AI-06 core.analysis.screen_spec). Same source and default as the worker
+      # (fake: no model calls). In real mode these need the provider key, so the api gets the same
+      # secret as the worker (below).
       SKILLFORGE_LLM_BACKEND: ${SKILLFORGE_LLM_BACKEND:-fake}
       # Signs the login tokens (Backend refuses one under 32 bytes). Local placeholder in .env.example.
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
@@ -159,6 +160,11 @@ services:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       # Signs the OAuth login session (at least 32 bytes, not JWT_SECRET_KEY's value).
       SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:-}
+    # The provider key, as for the worker: a compose secret, NOT in `environment:`, exported by the image's
+    # entrypoint (devops/docker/worker-entrypoint.sh) to the API process only. Empty (fake mode): no key (at most an
+    # empty file, which the entrypoint ignores).
+    # Like the worker, compose refuses to create the api while OPENROUTER_API_KEY is UNSET: export it empty.
+    secrets: [openrouter_api_key]
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
@@ -238,7 +244,8 @@ services:
     # The provider key, as a secret and NOT in `environment:`: compose copies it into the container's
     # /run/secrets/openrouter_api_key (no host file, no mount), and the image's entrypoint
     # (devops/docker/worker-entrypoint.sh) exports it to the worker process only, so `docker inspect`
-    # and the monitoring socket proxy can't see it. Only this service gets it: nothing else calls a model.
+    # and the monitoring socket proxy can't see it. The api gets it too (it calls models in the request);
+    # compile-worker doesn't (it makes no model calls), and neither does any other service.
     secrets: [openrouter_api_key]
     volumes:
       - models:/models:ro
@@ -316,6 +323,10 @@ services:
         # Empty, always: the browser calls /api on its own origin, the only one the CSP allows
         # (connect-src 'self'). Not read from .env, so an old .env line can't break it.
         NEXT_PUBLIC_API_BASE_URL: ""
+        # The site's own origin (canonical links, robots.txt, sitemap), inlined at BUILD time; Frontend's
+        # production build fails without it. Local stacks and CI: localhost. Staging and production set it in
+        # devops/deploy/compose.production.yaml; the release workflow sets the staging origin.
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
     image: skillforge-web:${SKILLFORGE_IMAGE_TAG:-local}
     init: true
     logging: *json-logs
@@ -423,8 +434,8 @@ volumes:
 
 secrets:
   # The OpenRouter key, from the shell's OPENROUTER_API_KEY (the Codespaces secret), never from a
-  # file. Compose refuses to create the `worker` service while the variable is UNSET; an EMPTY value
-  # gives it no key (fake mode). devops/compose/integration-day.sh and devops/demo/demo.sh export
-  # it, empty unless live mode is chosen.
+  # file. Compose refuses to create the `api` or `worker` service while the variable is UNSET; an EMPTY
+  # value gives them no key (fake mode). devops/compose/integration-day.sh, devops/demo/demo.sh and
+  # devops/deploy/deploy.sh export it, empty unless live mode is chosen.
   openrouter_api_key:
     environment: OPENROUTER_API_KEY

@@ -86,6 +86,9 @@ thrown away at the end. It is checked in two ways:
     does: Backend keeps projects to their owner), then a project goes through a full round trip on the API (create,
     read, delete, then a 404). The account stays, owning nothing;
   - the web app serves its page and its static assets;
+  - the web app asks not to be indexed (P0-8): the page has a `noindex` robots meta tag and `/robots.txt` has
+    `Disallow: /`. The image is built for staging's origin (`NEXT_PUBLIC_SITE_URL`) and never with
+    `NEXT_PUBLIC_INDEXABLE=true`. A release that pins a Frontend from before P0-8 fails here;
   - every SkillForge container runs the image tagged with the version under test. `migrate`'s exited container is
     checked when it is there: `demo.sh` leaves it, `devops/deploy/deploy.sh` runs it with `run --rm` and leaves none.
 

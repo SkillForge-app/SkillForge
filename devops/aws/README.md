@@ -165,7 +165,8 @@ refresh about three times a day, so an alert can be hours late.
 - **Secrets** are SecureString parameters under `/skillforge/staging/`, created by [secrets.sh](secrets.sh) in
   CloudShell. They are never in git, never in Terraform's state, never printed. The host writes `production.env`
   (mode 600) from them at each deploy. The tunnel token is only ever in cloudflared's environment. The OpenRouter key
-  is written into `production.env` only in real LLM mode, and then only the worker gets it ([LLM mode](#llm-mode)).
+  is written into `production.env` only in real LLM mode, and then only the api and the worker get it, as a compose
+  secret ([LLM mode](#llm-mode)).
 - **Encryption:** the root volume (and, as an account setting, every new EBS volume in the region), the
   parameters, ECR, the state bucket and the backup bucket. All use AWS managed keys, which have no monthly fee.
 - **Terraform runs only from CloudShell**, as a person: GitHub has no permission to change infrastructure.
