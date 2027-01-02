@@ -41,7 +41,17 @@ health check. When the new release is not healthy, it starts the release that wa
    healthy where it has a health check, one-shots exited 0, every `skillforge-*` container on this version's
    image, and the HTTP checks (`api:8000/health` and `web:3000/` on the ports compose publishes) answering 2xx.
    An unhealthy container or a failed one-shot fails at once.
-10. **Record:** `state/previous` becomes the tag that was running, `state/current` the new one, and a line goes
+10. **Knowledge base (real pipeline mode only, `SKILLFORGE_PIPELINE=real`):** without chunks, every design has no
+   passages, so no references and no sources. So deploy.sh loads Data Engineering's starter set, AI's 71 reviewed
+   fixture passages with their vectors (no model, no network), **only if the knowledge base shows no chunk**:
+   `python -m skillforge_data.seed_knowledge --apply --if-empty`, in a one-off container of the worker image, with
+   the release's `data/` mounted read-only and the worker's own `DATABASE_URL`. A knowledge base with chunks (an
+   earlier deploy's seed, a crawl) is left as it is, so nobody runs it by hand. Then the running worker checks
+   what retrieval sees (`worker_check.py --require-knowledge`: the read-only role and the view). If the check
+   fails, the deploy fails and rolls back, like a failed health check. Fake mode skips this step, and so does a
+   release from before it (with a warning). Before the first crawl into that database, remove the seed
+   (`data/docs/runbook.md`, "Starter knowledge base").
+11. **Record:** `state/previous` becomes the tag that was running, `state/current` the new one, and a line goes
    into `state/history.tsv`. Releases other than current and previous are removed, with their images.
 
 Nothing on the running stack changes before step 7. Exit codes: **0** deployed and healthy; **1** refused or failed
@@ -144,7 +154,10 @@ To turn it off again, delete `PRODUCTION_SSH_HOST`.
 SkillForge's shape (postgres, a one-shot `migrate`, an HTTP app with a health check, `skillforge-*` images per
 version) in a scratch git repository, tags six releases (two good, three broken in different ways, one more good),
 and deploys them with this `deploy.sh` into a scratch folder: refusals, upgrade, the three rollbacks, a manual
-rollback, the stdin form the workflow uses, pruning, and pulling from a registry. It also checks that SkillForge's
+rollback, the stdin form the workflow uses, pruning, and pulling from a registry. Two more releases test the
+real-mode knowledge step, with a fake `python` in the toy image: a seed that leaves the knowledge base empty rolls
+back, an empty one is seeded once, and fake mode or an older release skips the step. The `worker` job of
+`compose.yml` runs the real seed and check against the full stack. It also checks that SkillForge's
 `compose.yaml` renders with the production overlay. It removes everything it made.
 
 Recorded on 14 Dec 2026 on Windows 11 with Docker Desktop (Engine 29.9.3, Compose v5.7.0) and Git Bash: all
