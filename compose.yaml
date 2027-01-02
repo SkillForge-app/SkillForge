@@ -323,6 +323,10 @@ services:
         # Empty, always: the browser calls /api on its own origin, the only one the CSP allows
         # (connect-src 'self'). Not read from .env, so an old .env line can't break it.
         NEXT_PUBLIC_API_BASE_URL: ""
+        # The site's own origin (canonical links, robots.txt, sitemap), inlined at BUILD time; Frontend's
+        # production build fails without it. Local stacks and CI: localhost. Staging and production set it in
+        # devops/deploy/compose.production.yaml; the release workflow sets the staging origin.
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
     image: skillforge-web:${SKILLFORGE_IMAGE_TAG:-local}
     init: true
     logging: *json-logs

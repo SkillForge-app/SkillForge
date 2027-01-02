@@ -146,6 +146,10 @@ jobs:
 
       - name: Build and push the release images
         if: inputs.action != 'rollback' && inputs.action != 'status'
+        env:
+          # web's build arg (P0-8: Next.js inlines it). compose.production.yaml has the same default; setting it
+          # here keeps the origin explicit.
+          NEXT_PUBLIC_SITE_URL: ${{ vars.STAGING_WEB_URL || 'https://56-228-58-27.sslip.io' }}
         run: |
           account="$(cut -d: -f5 <<< "${ROLE_ARN}")"
           registry="${account}.dkr.ecr.${AWS_REGION}.amazonaws.com"

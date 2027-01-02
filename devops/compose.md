@@ -145,6 +145,11 @@ docker compose --profile web logs -f web
     `.env` line (`http://localhost:8000`, the earlier default) would have broken every call.
   - The `compose` workflow checks both: `/api/:path*` goes to `http://api:8000/api/:path*`, and the browser
     code holds no API origin (`devops/compose/web-rewrite-check.js`).
+- **The site's own origin** (`NEXT_PUBLIC_SITE_URL`, P0-8): canonical links, `robots.txt` and the sitemap use it.
+  Next.js inlines it at build time, so it is a build arg too, and Frontend's production build fails without it.
+  compose gives `http://localhost:3000` (set `NEXT_PUBLIC_SITE_URL` in your shell or `.env` to change it);
+  `devops/deploy/compose.production.yaml` gives the host's `PUBLIC_BASE_URL`, else the staging origin. Every build
+  is `noindex` unless it is built with `NEXT_PUBLIC_INDEXABLE=true`, which nothing in `devops/` sets.
 - **The image** (`skillforge-web:local`):
   - three stages: dependencies, build, runtime;
   - it runs Frontend's standalone Next.js server as the non-root `node` user, on port 3000;
