@@ -7,7 +7,11 @@
 # API_INTERNAL_URL (Frontend's next.config.ts; devops/security.md, OPS-11). A standalone build fixes
 # its rewrites when it is built, so API_INTERNAL_URL is a build arg: a compose service name
 # (http://api:8000), since the server, not the browser, calls it. NEXT_PUBLIC_API_BASE_URL stays
-# empty (same origin; the CSP allows nothing else). Changing either means rebuilding the image.
+# empty (same origin; the CSP allows nothing else). NEXT_PUBLIC_SITE_URL is the site's own origin
+# (canonical links, robots.txt, sitemap): Next.js inlines NEXT_PUBLIC_* at build time, and Frontend's
+# production build fails without it (P0-8, F-11). compose.yaml gives http://localhost:3000,
+# devops/deploy/compose.production.yaml the host's PUBLIC_BASE_URL or the staging origin. Changing any of them
+# means rebuilding the image.
 
 # Node 24.21.0 (frontend/.nvmrc), Debian slim, pinned by digest (multi-arch index) to an image at
 # least two weeks old. Keep it in step with frontend/.nvmrc.
@@ -24,8 +28,11 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 FROM deps AS build
 ARG API_INTERNAL_URL=http://api:8000
 ARG NEXT_PUBLIC_API_BASE_URL=
+# No default: a build that forgets it fails in Frontend's next.config.ts instead of using a wrong origin.
+ARG NEXT_PUBLIC_SITE_URL=
 ENV API_INTERNAL_URL=${API_INTERNAL_URL} \
     NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL} \
+    NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL} \
     NEXT_TELEMETRY_DISABLED=1
 COPY . .
 RUN npm run build && rm -rf apps/web/.next/cache
