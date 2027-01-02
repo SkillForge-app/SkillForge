@@ -17,7 +17,11 @@ from backend.app.schemas.admin import (
     AdminUserItem,
     AdminUserPage,
 )
-from backend.app.schemas.common import ErrorResponse, ValidationErrorResponse
+from backend.app.schemas.common import (
+    CodedErrorResponse,
+    ErrorResponse,
+    ValidationErrorResponse,
+)
 from backend.app.services.admin import (
     list_blocked_attempts,
     list_skills,
@@ -61,10 +65,11 @@ def admin_users(
     responses={
         404: {"model": ErrorResponse, "description": "User not found"},
         409: {
-            "model": ErrorResponse,
+            "model": CodedErrorResponse,
             "description": (
-                "You cannot change your own role, or the change would "
-                "leave no active administrator"
+                "error_code cannot_change_own_role (you cannot change your "
+                "own role) or last_admin_required (the change would leave no "
+                "active administrator)"
             ),
         },
     },

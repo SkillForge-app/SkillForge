@@ -29,6 +29,8 @@ CodedErrorCode = Literal[
     "confirmation_mismatch",
     "project_busy",
     "last_admin",
+    "cannot_change_own_role",
+    "last_admin_required",
 ]
 
 CODED_ERROR_DESCRIPTION = (
@@ -37,7 +39,9 @@ CODED_ERROR_DESCRIPTION = (
     "password_incorrect: the confirmation password is wrong. "
     "confirmation_mismatch: the typed email is not the account's. "
     "project_busy: work is queued or running. "
-    "last_admin: the only administrator cannot delete the account."
+    "last_admin: the only administrator cannot delete the account. "
+    "cannot_change_own_role: an administrator cannot change their own role. "
+    "last_admin_required: the role change would leave no active administrator."
 )
 
 
