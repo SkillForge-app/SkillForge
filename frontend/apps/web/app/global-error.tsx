@@ -1,5 +1,15 @@
 "use client";
 
+import { directionOf, localeCookie, parseLocale } from "@/lib/i18n/config";
+import { createTranslator } from "@/lib/i18n/translate";
+
+// Replaces the root layout, so there is no LocaleProvider here: read the cookie directly.
+function documentLocale() {
+  if (typeof document === "undefined") return parseLocale(null);
+  const match = document.cookie.match(new RegExp(`(?:^|; )${localeCookie}=([^;]*)`));
+  return parseLocale(match?.[1]);
+}
+
 export default function GlobalError({
   error,
   reset,
@@ -7,8 +17,10 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const locale = documentLocale();
+  const { t } = createTranslator(locale);
   return (
-    <html lang="ar" dir="rtl">
+    <html lang={locale} dir={directionOf(locale)}>
       <body>
         <main
           style={{
@@ -49,13 +61,15 @@ export default function GlobalError({
             >
               !
             </span>
-            <h1 style={{ margin: "0 0 10px", fontSize: 22 }}>حصلت مشكلة في تحميل SkillForge</h1>
+            <h1 style={{ margin: "0 0 10px", fontSize: 22 }}>
+              {t("routeStates.globalError.title")}
+            </h1>
             <p style={{ margin: "0 0 22px", color: "#77756c", lineHeight: 1.8 }}>
-              حاول تحميل التطبيق مرة تانية. لو المشكلة مستمرة، ارجع بعد شوية.
+              {t("routeStates.globalError.description")}
             </p>
             {error.digest && (
               <p style={{ margin: "-10px 0 18px", color: "#68675f", fontSize: 12 }}>
-                رمز الخطأ: <code>{error.digest}</code>
+                {t("routeStates.globalError.reference")} <code>{error.digest}</code>
               </p>
             )}
             <button
@@ -72,7 +86,7 @@ export default function GlobalError({
                 cursor: "pointer",
               }}
             >
-              إعادة المحاولة
+              {t("routeStates.globalError.retry")}
             </button>
           </section>
         </main>

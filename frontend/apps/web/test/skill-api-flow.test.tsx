@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "./render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { createProject, deleteProject, createDesignRun, getDesignRun, answerDesignRun, router } = vi.hoisted(() => ({
@@ -328,7 +328,8 @@ describe("P0-2 and P0-3 questions wizard", () => {
 
     const heading = await screen.findByRole("heading", { level: 2, name: "Who is the target audience?" });
     expect(heading).toHaveAttribute("dir", "auto");
-    expect(heading.closest("main")).toHaveAttribute("dir", "rtl");
+    // The page takes its direction from <html dir> (P0-i18n), not from a dir of its own.
+    expect(heading.closest("main")).not.toHaveAttribute("dir");
     expect(screen.getByText("الجمهور")).toHaveAttribute("dir", "auto");
   });
 });

@@ -1,6 +1,12 @@
 // P0-4 / P0-5 browser smoke: My Skills keeps the chosen theme on a hard load and lists wizard work.
 // Production build, every /api/v1 call mocked in the browser (see playwright.config.ts).
 import { expect, test, type Page } from "@playwright/test";
+import { setLocaleCookie } from "./locale";
+
+// P0-i18n: these checks read the Arabic text, so they run with the Arabic locale cookie.
+test.beforeEach(async ({ context, baseURL }) => {
+  await setLocaleCookie(context, baseURL, "ar");
+});
 
 const darkCanvas = "rgb(28, 27, 25)"; // --background of .dark
 const now = "2026-12-20T00:00:00Z";

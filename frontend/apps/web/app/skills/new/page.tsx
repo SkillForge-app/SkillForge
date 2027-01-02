@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpenCheck,
   Boxes,
@@ -15,6 +16,7 @@ import {
   UserRound,
   Workflow,
 } from "lucide-react";
+import LanguageToggle from "@/components/language-toggle";
 import SafetyBlockPanel, { useFocusWhenShown } from "@/components/safety-block-panel";
 import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
 import { designRunsApi } from "@/lib/api/design-runs";
@@ -24,10 +26,11 @@ import {
   describeApiError,
   errorLine,
   isBlock,
+  type ApiErrorInfo,
   type ErrorContext,
-  type ErrorText,
 } from "@/lib/api/errors";
 import { projectsApi } from "@/lib/api/projects";
+import { useI18n } from "@/lib/i18n/client";
 import { takeDraftRequest } from "@/lib/skill-session";
 
 const client = createApiClient();
@@ -38,39 +41,12 @@ const designTargetsKey = (runId: string) => `skillforge_design_targets:${runId}`
 type SkillKind = "role" | "task" | "workflow";
 type Platform = "claude_code" | "codex";
 
-// Every user-facing string of this page, so it can move to an en/ar file later.
-const text = {
-  home: "SkillForge — الرئيسية",
-  back: "العودة للرئيسية",
-  stepNumber: "١",
-  step: "وصف المهارة",
-  title: "إيه المهارة اللي محتاجها؟",
-  intro: "ابدأ بوصف النتيجة اللي عايز الوكيل يساعدك توصل لها.",
-  descriptionLabel: "احكي لنا عن الدور أو المهمة",
-  required: "مطلوب",
-  descriptionPlaceholder:
-    "مثال: عايز مساعد يراجع كود React، يكتشف المشاكل، ويشرحلي اقتراحات الإصلاح خطوة بخطوة.",
-  descriptionHint: "اكتب بطريقتك، ومش لازم تستخدم مصطلحات تقنية.",
-  characters: (count: number) => `${count} حرف`,
-  descriptionError: "اكتب وصفًا بسيطًا للمهارة عشان نكمل.",
-  kindLegend: "نوع المهارة",
-  kindError: "اختار النوع الأقرب لفكرتك.",
-  kinds: {
-    role: { title: "دور وظيفي", detail: "زي مهندس بيانات أو كاتب محتوى" },
-    task: { title: "مهمة", detail: "شغل متكرر عايز تنفذه بسهولة" },
-    workflow: { title: "سير عمل", detail: "مجموعة خطوات مترابطة" },
-  } satisfies Record<SkillKind, { title: string; detail: string }>,
-  platformLegend: "هتستخدم المهارة فين؟",
-  platformHint: "تقدر تختار منصة واحدة أو الاتنين.",
-  platformError: "اختار منصة واحدة على الأقل.",
-  platforms: {
-    claude_code: "تتثبت كمهارة داخل Claude Code",
-    codex: "تتثبت كمهارة داخل Codex",
-  } satisfies Record<Platform, string>,
-  reviewNote: "هتراجع المهارة قبل ما تستخدمها.",
-  submitting: "بنراجع طلبك…",
-  submit: "متابعة",
-  targetsNotSaved: "الطلب بدأ، لكن المتصفح مش قادر يحفظ المنصات المختارة. افتح التقدم للمتابعة.",
+// The skill type as it goes into the request text sent for analysis. Not page text: the analysis
+// prompts were measured on these Arabic words, so they stay the same in every locale.
+const requestKindLabels: Record<SkillKind, string> = {
+  role: "دور وظيفي",
+  task: "مهمة",
+  workflow: "سير عمل",
 };
 
 const skillKinds: { id: SkillKind; icon: typeof UserRound }[] = [
@@ -79,7 +55,9 @@ const skillKinds: { id: SkillKind; icon: typeof UserRound }[] = [
   { id: "workflow", icon: Workflow },
 ];
 
-type SubmitFailure = { block: true; text: ErrorText } | { block: false; message: string };
+// Kept as what failed, not as text, so the message follows a language switch. Only a refused
+// request (stage create_request) shows the safety panel; every other failure is one line.
+type SubmitFailure = { info: ApiErrorInfo; stage: ErrorContext } | { targetsNotSaved: true };
 
 // true once React has hydrated this page; false in the server HTML.
 const subscribeNever = () => () => {};
@@ -99,6 +77,7 @@ const platforms: { id: Platform; title: string }[] = [
 
 export default function NewSkillPage() {
   const router = useRouter();
+  const { locale, t, plural } = useI18n();
   const [description, setDescription] = useState("");
   const [kind, setKind] = useState<SkillKind | null>(null);
   const [selectedPlatforms, setSelectedPlatforms] = useState<Platform[]>([]);
@@ -156,7 +135,7 @@ export default function NewSkillPage() {
 
     setSubmitting(true);
     // Part of the request sent for analysis, not page text: it stays Arabic in every locale.
-    const selectedKind = kind ? text.kinds[kind].title : "مهارة";
+    const selectedKind = kind ? requestKindLabels[kind] : "مهارة";
     const cleanDescription = description.trim();
     const request = `نوع المهارة: ${selectedKind}\n\n${cleanDescription}`;
     const projectName =
@@ -176,7 +155,7 @@ export default function NewSkillPage() {
       }
       if (projectResult.error || !projectResult.response.ok || !projectResult.data?.id) {
         const info = classifyApiError(projectResult.response, projectResult.error, stage);
-        showFailure({ block: false, message: errorLine(info, stage) });
+        showFailure({ info, stage });
         return;
       }
       projectId = projectResult.data.id;
@@ -205,11 +184,7 @@ export default function NewSkillPage() {
         if (isBlock(info) || info.kind === "invalid") {
           await removeProject(projectId);
         }
-        showFailure(
-          isBlock(info)
-            ? { block: true, text: describeApiError(info, stage) }
-            : { block: false, message: errorLine(info, stage) },
-        );
+        showFailure({ info, stage });
         return;
       }
 
@@ -219,14 +194,11 @@ export default function NewSkillPage() {
           JSON.stringify(selectedPlatforms),
         );
       } catch {
-        showFailure({
-          block: false,
-          message: text.targetsNotSaved,
-        });
+        showFailure({ targetsNotSaved: true });
       }
       router.push(`/skills/jobs/${encodeURIComponent(designRunResult.data.id)}`);
     } catch (error) {
-      showFailure({ block: false, message: errorLine(classifyThrown(error, stage), stage) });
+      showFailure({ info: classifyThrown(error, stage), stage });
     } finally {
       setSubmitting(false);
     }
@@ -241,9 +213,9 @@ export default function NewSkillPage() {
   }
 
   return (
-    <main className="skill-create-page" dir="rtl">
+    <main className="skill-create-page">
       <header className="skill-create-topbar">
-        <Link className="skill-create-brand" href="/" aria-label={text.home}>
+        <Link className="skill-create-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="skill-create-brand-mark">
             <Sparkles size={18} strokeWidth={1.8} />
           </span>
@@ -251,24 +223,27 @@ export default function NewSkillPage() {
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
-        <Link className="skill-create-back" href="/">
-          <ArrowRight size={17} />
-          <span>{text.back}</span>
-        </Link>
+        <div className="topbar-actions">
+          <LanguageToggle />
+          <Link className="skill-create-back" href="/">
+            <ArrowLeft size={17} className="flip-rtl" />
+            <span>{t("newSkill.back")}</span>
+          </Link>
+        </div>
       </header>
 
       <div className="skill-create-main">
         <div className="skill-create-step">
-          <span className="skill-create-step-number">{text.stepNumber}</span>
-          <span>{text.step}</span>
+          <span className="skill-create-step-number">{t("newSkill.stepNumber")}</span>
+          <span>{t("newSkill.step")}</span>
         </div>
 
         <div className="skill-create-heading">
           <div className="skill-create-symbol">
             <Sparkles size={21} strokeWidth={1.7} />
           </div>
-          <h1>{text.title}</h1>
-          <p>{text.intro}</p>
+          <h1>{t("newSkill.title")}</h1>
+          <p>{t("newSkill.intro")}</p>
         </div>
 
         {/* method/action: if a click ever lands before React attaches onSubmit, the browser posts
@@ -284,8 +259,8 @@ export default function NewSkillPage() {
         >
           <section className="skill-create-section">
             <label className="skill-create-label" htmlFor="skill-description">
-              {text.descriptionLabel}
-              <span className="skill-create-required">{text.required}</span>
+              {t("newSkill.descriptionLabel")}
+              <span className="skill-create-required">{t("newSkill.required")}</span>
             </label>
             <textarea
               id="skill-description"
@@ -296,7 +271,7 @@ export default function NewSkillPage() {
                 clearFailure();
               }}
               maxLength={3900}
-              placeholder={text.descriptionPlaceholder}
+              placeholder={t("newSkill.descriptionPlaceholder")}
               rows={5}
               aria-invalid={attempted && !hasDescription}
               aria-describedby={
@@ -306,12 +281,12 @@ export default function NewSkillPage() {
               }
             />
             <div className="skill-create-field-footer">
-              <span id="skill-description-hint">{text.descriptionHint}</span>
-              <span>{text.characters(description.length)}</span>
+              <span id="skill-description-hint">{t("newSkill.descriptionHint")}</span>
+              <span>{plural("newSkill.characters", description.length)}</span>
             </div>
             {attempted && !hasDescription && (
               <p className="skill-create-field-error" id="skill-description-error" role="alert">
-                {text.descriptionError}
+                {t("newSkill.descriptionError")}
               </p>
             )}
           </section>
@@ -320,7 +295,7 @@ export default function NewSkillPage() {
             className="skill-create-section skill-create-fieldset"
             aria-describedby={attempted && !kind ? "skill-kind-error" : undefined}
           >
-            <legend className="skill-create-label">{text.kindLegend}</legend>
+            <legend className="skill-create-label">{t("newSkill.kindLegend")}</legend>
             <div className="skill-kind-grid">
               {skillKinds.map(({ id, icon: Icon }) => (
                 <button
@@ -337,8 +312,8 @@ export default function NewSkillPage() {
                     <Icon size={19} strokeWidth={1.8} />
                   </span>
                   <span className="skill-choice-copy">
-                    <strong>{text.kinds[id].title}</strong>
-                    <small>{text.kinds[id].detail}</small>
+                    <strong>{t(`newSkill.kinds.${id}.title`)}</strong>
+                    <small>{t(`newSkill.kinds.${id}.detail`)}</small>
                   </span>
                   <span className="skill-choice-check" aria-hidden="true">
                     {kind === id && <Check size={14} />}
@@ -348,7 +323,7 @@ export default function NewSkillPage() {
             </div>
             {attempted && !kind && (
               <p className="skill-create-field-error" id="skill-kind-error" role="alert">
-                {text.kindError}
+                {t("newSkill.kindError")}
               </p>
             )}
           </fieldset>
@@ -361,9 +336,9 @@ export default function NewSkillPage() {
                 : "skill-platform-hint"
             }
           >
-            <legend className="skill-create-label">{text.platformLegend}</legend>
+            <legend className="skill-create-label">{t("newSkill.platformLegend")}</legend>
             <p className="skill-create-section-hint" id="skill-platform-hint">
-              {text.platformHint}
+              {t("newSkill.platformHint")}
             </p>
             <div className="platform-choice-grid">
               {platforms.map(({ id, title }) => {
@@ -381,7 +356,7 @@ export default function NewSkillPage() {
                     </span>
                     <span className="platform-choice-copy">
                       <strong>{title}</strong>
-                      <small>{text.platforms[id]}</small>
+                      <small>{t(`newSkill.platforms.${id}`)}</small>
                     </span>
                     <span className="platform-choice-check" aria-hidden="true">
                       {selected && <Check size={14} />}
@@ -392,7 +367,7 @@ export default function NewSkillPage() {
             </div>
             {attempted && !hasPlatform && (
               <p className="skill-create-field-error" id="skill-platform-error" role="alert">
-                {text.platformError}
+                {t("newSkill.platformError")}
               </p>
             )}
           </fieldset>
@@ -400,7 +375,7 @@ export default function NewSkillPage() {
           <div className="skill-create-submit-row">
             <p className="skill-create-privacy">
               <BookOpenCheck size={16} />
-              {text.reviewNote}
+              {t("newSkill.reviewNote")}
             </p>
             <button
               className="skill-create-submit"
@@ -408,21 +383,27 @@ export default function NewSkillPage() {
               disabled={!hydrated || submitting}
               aria-busy={submitting}
             >
-              <span>{submitting ? text.submitting : text.submit}</span>
+              <span>{submitting ? t("newSkill.submitting") : t("newSkill.submit")}</span>
               {submitting ? (
                 <LoaderCircle size={17} className="job-progress-spinner" aria-hidden="true" />
               ) : (
-                <ArrowRight size={17} aria-hidden="true" />
+                <ArrowRight size={17} className="flip-rtl" aria-hidden="true" />
               )}
             </button>
           </div>
           {submitting && (
             <p className="sr-only" role="status">
-              {text.submitting}
+              {t("newSkill.submitting")}
             </p>
           )}
-          {failure?.block ? (
-            <SafetyBlockPanel text={failure.text} panelRef={failureRef} />
+          {failure &&
+          "info" in failure &&
+          failure.stage === "create_request" &&
+          isBlock(failure.info) ? (
+            <SafetyBlockPanel
+              text={describeApiError(failure.info, failure.stage, { locale })}
+              panelRef={failureRef}
+            />
           ) : failure ? (
             <div
               className="skill-create-field-error skill-create-submit-error"
@@ -430,7 +411,9 @@ export default function NewSkillPage() {
               tabIndex={-1}
               ref={failureRef}
             >
-              {failure.message}
+              {"info" in failure
+                ? errorLine(failure.info, failure.stage, { locale })
+                : t("newSkill.targetsNotSaved")}
             </div>
           ) : null}
         </form>

@@ -1,6 +1,12 @@
 // P0-0 browser smoke: the library, skill detail and package preview pages load real API data.
 // Production build, every /api/v1 call mocked in the browser (see playwright.config.ts).
 import { expect, test, type Page } from "@playwright/test";
+import { setLocaleCookie } from "./locale";
+
+// P0-i18n: these checks read the Arabic text, so they run with the Arabic locale cookie.
+test.beforeEach(async ({ context, baseURL }) => {
+  await setLocaleCookie(context, baseURL, "ar");
+});
 
 const skill = {
   id: "skill-e2e",

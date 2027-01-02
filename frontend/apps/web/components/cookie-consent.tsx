@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
+import { useI18n } from "@/lib/i18n/client";
 
 const cookieChoiceKey = "skillforge-cookie-choice";
 const listeners = new Set<() => void>();
@@ -49,26 +50,25 @@ function chooseCookiePreference(choice: "accepted" | "rejected") {
 
 export default function CookieConsent() {
   const visible = useSyncExternalStore(subscribe, getVisibleSnapshot, () => false);
+  const { t } = useI18n();
 
   if (!visible) return null;
 
   return (
-    <aside className="cookie-consent" role="region" aria-label="اختيار ملفات الارتباط">
+    <aside className="cookie-consent" role="region" aria-label={t("cookies.label")}>
       <p>
-        لا تُحمّل الواجهة حاليًا أدوات تحليلات اختيارية. نحفظ تفضيلك في مساحة تخزين المتصفح، أما
-        ملفات ارتباط الحساب فتحتاج تأكيدًا من Backend.{" "}
-        <Link href="/privacy">اقرأ سياسة الخصوصية</Link>
+        {t("cookies.message")} <Link href="/privacy">{t("cookies.privacyLink")}</Link>
       </p>
       <div className="cookie-consent-actions">
         <button type="button" onClick={() => chooseCookiePreference("rejected")}>
-          رفض الاختيارية
+          {t("cookies.reject")}
         </button>
         <button
           type="button"
           className="cookie-consent-primary"
           onClick={() => chooseCookiePreference("accepted")}
         >
-          موافقة
+          {t("cookies.accept")}
         </button>
       </div>
     </aside>
@@ -76,9 +76,10 @@ export default function CookieConsent() {
 }
 
 export function CookiePreferencesButton() {
+  const { t } = useI18n();
   return (
     <button className="cookie-preferences-button" type="button" onClick={openCookieSettings}>
-      مراجعة تفضيلات ملفات الارتباط
+      {t("cookies.reopen")}
     </button>
   );
 }

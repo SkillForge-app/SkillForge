@@ -1,8 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The root layout reads the locale cookie (P0-i18n). No cookie: English.
+const requestCookies = vi.hoisted(() => new Map<string, string>());
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) =>
+      requestCookies.has(name) ? { name, value: requestCookies.get(name)! } : undefined,
+  }),
+}));
+
 import robots from "@/app/robots";
 import { isIndexable, requireSiteUrl, rootRobots, siteUrl, skillCanonical } from "@/lib/site";
 
 afterEach(() => {
+  requestCookies.clear();
   vi.unstubAllEnvs();
   vi.resetModules();
 });
@@ -85,7 +96,7 @@ describe("P0-8 page metadata", () => {
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://staging.example.org");
     vi.stubEnv("NEXT_PUBLIC_INDEXABLE", undefined);
     expect(rootRobots()).toEqual({ index: false, follow: false });
-    const { metadata } = await import("@/app/layout");
+    const metadata = await (await import("@/app/layout")).generateMetadata();
     expect(metadata.robots).toEqual({ index: false, follow: false });
     expect(metadata.alternates).toBeUndefined();
     expect(metadata.metadataBase?.toString()).toBe("https://staging.example.org/");
@@ -94,14 +105,35 @@ describe("P0-8 page metadata", () => {
   it("the root layout is index, follow when indexable", async () => {
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://skillforge.example.org");
     vi.stubEnv("NEXT_PUBLIC_INDEXABLE", "true");
-    const { metadata } = await import("@/app/layout");
+    const metadata = await (await import("@/app/layout")).generateMetadata();
     expect(metadata.robots).toEqual({ index: true, follow: true });
   });
 
   it("the root layout has no metadataBase, and no fallback domain, without a site URL", async () => {
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", undefined);
-    const { metadata } = await import("@/app/layout");
+    const metadata = await (await import("@/app/layout")).generateMetadata();
     expect(metadata.metadataBase).toBeUndefined();
+  });
+
+  it("the root layout's text is English without a locale cookie", async () => {
+    const metadata = await (await import("@/app/layout")).generateMetadata();
+    expect(metadata.title).toEqual({
+      default: "SkillForge — Build your AI skills",
+      template: "%s | SkillForge",
+    });
+    expect(metadata.description).toBe("Turn your ideas into AI skills, step by step.");
+    expect(metadata.openGraph).toMatchObject({ locale: "en_US" });
+  });
+
+  it("the root layout's text is Arabic with the ar locale cookie", async () => {
+    requestCookies.set("skillforge-locale", "ar");
+    const metadata = await (await import("@/app/layout")).generateMetadata();
+    expect(metadata.title).toEqual({
+      default: "SkillForge — ابنِ مهاراتك الذكية",
+      template: "%s | SkillForge",
+    });
+    expect(metadata.openGraph).toMatchObject({ locale: "ar_EG" });
+    expect(metadata.twitter).toMatchObject({ title: "SkillForge — ابنِ مهاراتك الذكية" });
   });
 
   it("the library and each skill page have their own canonical", async () => {
