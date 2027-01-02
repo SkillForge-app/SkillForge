@@ -65,7 +65,9 @@ export type ErrorContext =
   | "load_library"
   | "load_skill"
   | "load_my_skills"
-  | "load_my_projects";
+  | "load_my_projects"
+  | "load_gap_check"
+  | "decision";
 
 type GeneralKind = Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">;
 
@@ -276,8 +278,16 @@ const ar: Catalogue = {
     load_skill: () => "ماقدرناش نحمّل تفاصيل المهارة.",
     load_my_skills: () => "ماقدرناش نحمّل مهاراتك.",
     load_my_projects: () => "ماقدرناش نحمّل طلباتك.",
+    load_gap_check: () => "ماقدرناش ندوّر في المكتبة على مهارة مشابهة.",
+    decision: () => "ماقدرناش نسجّل اختيارك.",
   },
   kindByContext: {
+    decision: {
+      conflict:
+        "الطلب ده اتحدد اختياره خلاص، أو المهارة اللي اخترتها ماعادتش متاحة. حدّث الصفحة وشوف آخر حالة.",
+      invalid: "الاسم أو الوصف مش مقبولين. راجعهم وحاول تاني.",
+      unavailable: "استخدام مهارة من المكتبة مش متاح دلوقتي. تقدر تنشئ مهارة جديدة بدلها.",
+    },
     load_preview: {
       not_found: "مش لاقيين الحزمة دي. ممكن تكون اتمسحت أو مش متاحة لحسابك.",
       conflict: "الحزمة لسه بتتجهّز أو ما اكتملتش، فالمعاينة مش متاحة دلوقتي.",

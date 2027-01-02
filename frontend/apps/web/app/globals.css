@@ -1877,36 +1877,28 @@
   margin: 0 0 27px;
   font-size: 14px;
 }
-.match-state-picker {
-  margin: 0 0 27px;
-  padding: 13px 15px 14px;
-  border: 1px dashed var(--border);
-  border-radius: 13px;
+/* Customize form (P0-6): layout only, fields reuse .question-textarea. */
+.match-customize {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
 }
-.match-state-picker legend {
-  padding: 0 6px;
+.match-customize > p {
+  margin: 0;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: 13px;
 }
-.match-state-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.match-customize label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
 }
-.match-state-button {
-  padding: 7px 11px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--background);
-  color: var(--muted-foreground);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+.match-customize input.question-textarea {
+  min-height: 0;
+  resize: none;
 }
-.match-state-button-active {
-  border-color: var(--accent-soft-border);
-  background: var(--accent-soft);
-  color: var(--accent);
+.match-customize .match-preview-notice {
+  margin: 0;
 }
 .match-results-heading h2,
 .match-empty-card h2 {
@@ -2010,9 +2002,13 @@
   background: var(--background);
   color: var(--foreground);
 }
+.match-primary-action:disabled,
+.match-secondary-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
 .match-primary-action:focus-visible,
-.match-secondary-action:focus-visible,
-.match-state-button:focus-visible {
+.match-secondary-action:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
