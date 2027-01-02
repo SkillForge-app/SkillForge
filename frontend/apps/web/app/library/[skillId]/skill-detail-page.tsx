@@ -16,12 +16,13 @@ import AutoDir from "@/components/auto-dir";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
 import { classifyApiError, classifyThrown, errorLine, type ApiErrorInfo } from "@/lib/api/errors";
 import {
+  downloadRegistryPackage,
   registryApi,
   type RegistryRatingSummary,
   type RegistrySkill,
   type RegistrySkillVersion,
 } from "@/lib/api/registry";
-import { platformLabel } from "@/lib/platforms";
+import { packagePlatforms, platformLabel, type RegistryPackagePlatform } from "@/lib/platforms";
 import { safeHttpUrl } from "@/lib/safe-url";
 
 const registry = registryApi(createApiClient());
@@ -53,8 +54,13 @@ const text = {
   published: "تاريخ النشر:",
   use: "استخدم المهارة",
   download: "تنزيل الحزمة",
+  downloadFor: (platform: string) => `تنزيل حزمة ${platform}`,
+  downloading: "جارٍ تنزيل الحزمة…",
+  downloadPlatform: "منصة الحزمة",
+  noDownloadPlatforms: "الإصدار ده مالوش منصة نقدر نجهّز لها حزمة.",
+  signIn: "تسجيل الدخول",
   comingSoon: "متاح قريبًا",
-  actionsNote: "تقدر تستعرض بيانات النشر والإصدارات والمصادر والتقييمات.",
+  actionsNote: "نزّل حزمة الإصدار الحالي للمنصة اللي تختارها.",
   about: "عن المهارة",
   facts: {
     domain: "التصنيف",
@@ -69,7 +75,8 @@ const text = {
   source: "مصدر",
   licence: "الترخيص:",
   filesTitle: "ملفات الحزمة غير متاحة هنا",
-  filesHint: "معاينة الملفات والتنزيل متاحين للحزم اللي بتجهّزها من صفحة إنشاء المهارة.",
+  filesHint:
+    "معاينة الملفات متاحة للحزم اللي بتجهّزها من صفحة إنشاء المهارة. تقدر تنزّل حزمة الإصدار الحالي من زرار التنزيل.",
   noAverage: "لا يوجد متوسط تقييم",
   average: (score: number) => `${score.toFixed(1)} / 5`,
   ratingCount: (count: number) => (count === 1 ? "تقييم واحد" : `${count} تقييمات`),
@@ -122,6 +129,12 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ message: string; notFound: boolean } | null>(null);
+  const [chosenPlatform, setChosenPlatform] = useState<RegistryPackagePlatform | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<{
+    message: string;
+    signIn: boolean;
+  } | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
@@ -195,6 +208,29 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
   const domain = nonEmpty(spec.meta.domain);
   const kind = nonEmpty(spec.meta.kind) ?? "—";
   const platforms = spec.targets.map(platformLabel);
+  const downloadPlatforms = packagePlatforms(spec.targets);
+  const platform =
+    chosenPlatform && downloadPlatforms.includes(chosenPlatform)
+      ? chosenPlatform
+      : (downloadPlatforms[0] ?? null);
+
+  async function handleDownload() {
+    if (!currentVersion || !platform || downloading) return;
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      await downloadRegistryPackage(skillId, currentVersion.version_number, platform);
+    } catch (caught) {
+      const info = classifyThrown(caught, "download_skill");
+      if (info.kind === "unauthorized") clearAccessToken();
+      setDownloadError({
+        message: errorLine(info, "download_skill", { target: platformLabel(platform) }),
+        signIn: info.kind === "unauthorized",
+      });
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const isRtl = event.currentTarget.closest("[dir]")?.getAttribute("dir") === "rtl";
@@ -292,15 +328,46 @@ export default function SkillDetailPage({ skillId }: { skillId: string }) {
             <button type="button" disabled title={text.comingSoon}>
               {text.use}
             </button>
+            {downloadPlatforms.length > 1 && (
+              <label className="skill-detail-platform-picker">
+                <span>{text.downloadPlatform}</span>
+                <select
+                  value={platform ?? ""}
+                  onChange={(event) =>
+                    setChosenPlatform(event.target.value as RegistryPackagePlatform)
+                  }
+                >
+                  {downloadPlatforms.map((value) => (
+                    <option key={value} value={value}>
+                      {platformLabel(value)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <button
               className="skill-detail-download"
               type="button"
-              disabled
-              title={text.comingSoon}
+              disabled={!currentVersion || !platform || downloading}
+              aria-busy={downloading}
+              onClick={() => void handleDownload()}
             >
-              {text.download}
+              {downloading
+                ? text.downloading
+                : downloadPlatforms.length === 1 && platform
+                  ? text.downloadFor(platformLabel(platform))
+                  : text.download}
             </button>
-            <span>{text.actionsNote}</span>
+            {downloadError ? (
+              <p className="skill-detail-download-error" role="alert">
+                {downloadError.message}{" "}
+                {downloadError.signIn && <Link href="/auth/sign-in">{text.signIn}</Link>}
+              </p>
+            ) : (
+              <span>
+                {currentVersion && !platform ? text.noDownloadPlatforms : text.actionsNote}
+              </span>
+            )}
           </div>
         </div>
 

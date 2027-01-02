@@ -86,3 +86,69 @@ test("the package preview lists the files from GET /runs/{id}/files", async ({ p
   await expect(page.getByText("# Code reviewer")).toBeVisible();
   await expect(page.getByText("ملف واحد · Claude Code")).toBeVisible();
 });
+
+async function mockDetail(page: Page, targets: string[]) {
+  await mockPath(page, "/api/v1/registry/skills/skill-e2e", skill);
+  await mockPath(page, "/api/v1/registry/skills/skill-e2e/versions", [
+    {
+      id: "version-e2e",
+      skill_id: "skill-e2e",
+      version_number: 2,
+      created_at: "2026-12-02T00:00:00Z",
+      spec_data: {
+        skill: { title: "Code reviewer", summary: "Reviews pull requests.", domain: "technology" },
+        targets,
+        sources: [],
+      },
+    },
+  ]);
+  await mockPath(page, "/api/v1/registry/skills/skill-e2e/versions/version-e2e/ratings/summary", {
+    skill_version_id: "version-e2e",
+    rating_count: 0,
+    average_score: null,
+  });
+}
+
+test("the detail page downloads the picked platform's package", async ({ page }) => {
+  await page.addInitScript(() => window.sessionStorage.setItem("skillforge_access_token", "e2e"));
+  await mockDetail(page, ["claude", "codex"]);
+  const asked: URL[] = [];
+  await page.route(
+    (url) => url.pathname === "/api/v1/registry/skills/skill-e2e/versions/2/package",
+    (route) => {
+      asked.push(new URL(route.request().url()));
+      return route.fulfill({
+        status: 200,
+        contentType: "application/zip",
+        headers: { "content-disposition": 'attachment; filename="code-reviewer-v2-codex.zip"' },
+        body: "zip-bytes",
+      });
+    },
+  );
+  await page.goto("/library/skill-e2e");
+
+  await page.getByLabel("منصة الحزمة").selectOption("codex");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "تنزيل الحزمة" }).click();
+  expect((await download).suggestedFilename()).toBe("code-reviewer-v2-codex.zip");
+  expect(asked.map((url) => url.searchParams.get("platform"))).toEqual(["codex"]);
+});
+
+test("a retention-removed package shows the Arabic 410 text", async ({ page }) => {
+  await page.addInitScript(() => window.sessionStorage.setItem("skillforge_access_token", "e2e"));
+  await mockDetail(page, ["claude"]);
+  await mockPath(
+    page,
+    "/api/v1/registry/skills/skill-e2e/versions/2/package",
+    { detail: "Package removed by retention" },
+    410,
+  );
+  await page.goto("/library/skill-e2e");
+
+  await page.getByRole("button", { name: "تنزيل حزمة Claude Code" }).click();
+  // Next's route announcer is also role="alert", so pick ours by its text.
+  await expect(
+    page.getByRole("alert").filter({ hasText: "ماقدرناش ننزّل حزمة Claude Code." }),
+  ).toContainText("الحزمة دي اتمسحت حسب سياسة الاحتفاظ");
+  await expect(page.getByText("Package removed by retention")).toHaveCount(0);
+});

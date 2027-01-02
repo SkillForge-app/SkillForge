@@ -38,6 +38,7 @@ export type ApiErrorKind =
   | "unauthorized" // 401
   | "not_found" // 404
   | "conflict" // 409
+  | "gone" // 410
   | "rate_limited" // 429
   | "unavailable" // 503
   | "server" // any other 5xx
@@ -55,6 +56,7 @@ export type ErrorContext =
   | "package"
   | "check_package"
   | "download"
+  | "download_skill"
   | "load_spec"
   | "validate_spec"
   | "save_spec"
@@ -167,6 +169,7 @@ export function classifyApiError(
   if (status === 401) return { ...info, kind: "unauthorized" };
   if (status === 404) return { ...info, kind: "not_found" };
   if (status === 409) return { ...info, kind: "conflict" };
+  if (status === 410) return { ...info, kind: "gone" };
   if (status === 429)
     return {
       ...info,
@@ -263,6 +266,7 @@ const ar: Catalogue = {
     package: (target) => `ماقدرناش نجهّز حزمة ${target ?? "المهارة"}.`,
     check_package: (target) => `ماقدرناش نتحقق من حزمة ${target ?? "المهارة"}.`,
     download: () => "ماقدرناش ننزّل الحزمة.",
+    download_skill: (target) => `ماقدرناش ننزّل حزمة ${target ?? "المهارة"}.`,
     load_spec: () => "ماقدرناش نحمّل مواصفات المهارة.",
     validate_spec: () => "ماقدرناش نتحقق من المواصفات.",
     save_spec: () => "ماقدرناش نحفظ نسخة المواصفات.",
@@ -283,12 +287,20 @@ const ar: Catalogue = {
       conflict: "الحزمة لسه بتتجهّز أو ما اكتملتش، فالتعليمات مش متاحة دلوقتي.",
     },
     load_skill: { not_found: "المهارة دي مش موجودة أو مش متاحة لحسابك." },
+    download_skill: {
+      unauthorized: "لازم تسجّل الدخول عشان تنزّل الحزمة.",
+      not_found: "مش لاقيين الإصدار ده أو حزمة المنصة دي.",
+      conflict: "المهارة دي تحت المراجعة أو حزمتها مش متاحة دلوقتي، فالتنزيل متوقف.",
+      gone: "الحزمة دي اتمسحت حسب سياسة الاحتفاظ بالملفات، ومش هتكون متاحة تاني.",
+      invalid: "رقم الإصدار أو المنصة مش صالحين. حدّث الصفحة واختار منصة من القائمة.",
+    },
   },
   kind: {
     invalid: "في بيانات في الطلب مش مظبوطة. راجعها وحاول تاني.",
     unauthorized: "انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى.",
     not_found: "مش لاقيين الطلب ده. ممكن يكون اتمسح أو مش متاح لحسابك.",
     conflict: "حالة الطلب اتغيرت. حدّث الصفحة وشوف آخر حالة.",
+    gone: "الملف ده اتمسح ومش متاح تاني.",
     unavailable: "الخدمة مش متاحة دلوقتي. حاول تاني بعد شوية.",
     network: "مش قادرين نوصل للخدمة. راجع اتصالك بالإنترنت وحاول تاني.",
     server: "حاول تاني.",
