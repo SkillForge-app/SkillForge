@@ -19,7 +19,10 @@
 #     compose secret, and to no service's environment (rc.3's staging: the api had none, 503 MissingApiKey);
 #   - the services that embed (api and worker) mount the model volume read-only, offline, after model-init (the
 #     demo: the api had no model, so the gap check answered 503);
-#   - deploy.sh prints the host's memory and swap, and warns when a small host has no swap.
+#   - deploy.sh prints the host's memory and swap, and warns when a small host has no swap;
+#   - in real pipeline mode, the starter knowledge base is loaded when empty (once: --if-empty) and the worker's
+#     knowledge check gates the deploy: a release whose seed leaves it empty rolls back (exit 2); fake mode and a
+#     release from before the step skip it. A fake `python` in the toy image plays the seed and the check.
 #
 #   bash devops/deploy/test-deploy.sh            # about 3 minutes; Docker must be running
 #   KEEP=1 bash devops/deploy/test-deploy.sh     # leave the project, images and folders to look at
@@ -70,7 +73,7 @@ trap cleanup EXIT
 
 # ---------------------------------------------------------------- the toy repository
 
-mkdir -p "${SRC}/app/www" "${SRC}/app/flags" "${SRC}/devops/deploy"
+mkdir -p "${SRC}/app/www" "${SRC}/app/flags" "${SRC}/app/bin" "${SRC}/devops/deploy"
 git init --quiet --bare -b main "${ORIGIN}"
 git -C "${SRC}" init --quiet -b main
 git -C "${SRC}" config core.autocrlf false
@@ -124,6 +127,17 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+  # The toy worker: deploy.sh's knowledge step runs its seed in a one-off of this service and its check in it.
+  worker:
+    profiles: [api]
+    image: skillforge-${P}:\${SKILLFORGE_IMAGE_TAG:-local}
+    pull_policy: never
+    command: ["sleep", "2147483647"]
+    volumes:
+      - data:/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 volumes:
   pgdata:
   data:
@@ -134,16 +148,44 @@ services:
     profiles: [production]
   app:
     profiles: [production]
+  worker:
+    profiles: [production]
 EOF
 printf 'POSTGRES_PASSWORD=\n' > "${SRC}/devops/deploy/production.env.example"
-printf 'FROM %s\nCOPY www /www\nCOPY flags /flags\n' "${BUSYBOX}" > "${SRC}/app/Dockerfile"
+printf 'FROM %s\nCOPY www /www\nCOPY flags /flags\nCOPY --chmod=0755 bin/python /bin/python\n' "${BUSYBOX}" \
+  > "${SRC}/app/Dockerfile"
 touch "${SRC}/app/flags/.keep"
+# No line-end conversion in any checkout (a Windows clone with core.autocrlf=true would give the script a CRLF
+# shebang, which the container can't run).
+printf '* -text\n' > "${SRC}/.gitattributes"
+# The toy's python: the two commands of deploy.sh's knowledge step, with the knowledge base as /data/knowledge.
+cat > "${SRC}/app/bin/python" << 'EOF'
+#!/bin/sh
+echo "python $*" >> /data/python-calls
+case "$*" in
+  "-m skillforge_data.seed_knowledge --apply --if-empty")
+    if [ -s /data/knowledge ]; then echo "toy seed: skip, the knowledge base has chunks"; exit 0; fi
+    [ -f /seed/data/skillforge_data/seed_knowledge.py ] || { echo "toy seed: no data/ mounted"; exit 1; }
+    [ "$(pwd)" = /seed/data ] || { echo "toy seed: not run from data/"; exit 1; }
+    if [ -f /flags/seed-writes-nothing ]; then echo "toy seed: wrote nothing"; exit 0; fi
+    echo 71 > /data/knowledge
+    echo "toy seed: 71 chunks"
+    ;;
+  "/app/devops/worker_check.py --require-knowledge")
+    if [ -s /data/knowledge ]; then echo "worker: knowledge ok ($(cat /data/knowledge) chunks)"; exit 0; fi
+    echo "worker: knowledge base EMPTY"
+    exit 1
+    ;;
+  *) echo "toy python: unexpected arguments: $*"; exit 2 ;;
+esac
+EOF
 
-# release <tag> <content> [flag]: one commit and its annotated tag. The flag (unhealthy, fail-migrate, no-index)
+# release <tag> <content> [flag]: one commit and its annotated tag. The flag (unhealthy, fail-migrate, no-index,
+# seed-writes-nothing)
 # breaks that release; the next release is clean again.
 release() {
   local tag="$1" content="$2" flag="${3:-}"
-  rm -f "${SRC}/app/flags/unhealthy" "${SRC}/app/flags/fail-migrate"
+  rm -f "${SRC}/app/flags/unhealthy" "${SRC}/app/flags/fail-migrate" "${SRC}/app/flags/seed-writes-nothing"
   printf '%s\n' "${content}" > "${SRC}/app/www/version"
   if [ "${flag}" = no-index ]; then
     rm -f "${SRC}/app/www/index.html"
@@ -399,6 +441,56 @@ if [ "${left}" = "0.0.1 0.0.6" ]; then ok "images kept: ${left}"; else bad "imag
 lines="$(wc -l < "${SKILLFORGE_DEPLOY_DIR}/state/history.tsv" | tr -d ' ')"
 if [ "${lines}" = 7 ]; then ok "history.tsv has the 7 deploys that got past the checks"; else bad "history.tsv has ${lines} lines, expected 7"; cat "${SKILLFORGE_DEPLOY_DIR}/state/history.tsv"; fi
 
+# ---------------------------------------------------------------- the knowledge step (real pipeline mode)
+
+python_calls() {
+  MSYS_NO_PATHCONV=1 docker exec "$(app)" cat /data/python-calls 2> /dev/null | tr -d '\r' || true
+}
+
+# The releases so far predate the step (no data/skillforge_data/seed_knowledge.py, no --require-knowledge): a real-
+# mode deploy of one warns and skips it.
+printf 'SKILLFORGE_PIPELINE=real\nOPENROUTER_API_KEY=test-deploy-dummy\n' >> "${ENV_FILE}"
+deploy 0 v0.0.6
+expect_log "WARNING: knowledge: v0.0.6 has no knowledge seed or check (it predates them); skipped"
+if [ -z "$(python_calls)" ]; then ok "knowledge: nothing run for a release from before the step"; else bad "knowledge: ran for v0.0.6: $(python_calls)"; fi
+
+# From here on the releases have the loader and the check.
+mkdir -p "${SRC}/data/skillforge_data" "${SRC}/devops/docker"
+printf '# the toy loader (the real one is Data Engineering'"'"'s)\n' > "${SRC}/data/skillforge_data/seed_knowledge.py"
+printf '# the toy check: --require-knowledge\n' > "${SRC}/devops/docker/worker_check.py"
+release v0.0.8 eight seed-writes-nothing
+release v0.0.9 nine
+git -C "${SRC}" push --quiet origin main --tags
+
+# A seed that leaves the knowledge base empty fails the check: a failed deploy, rolled back.
+deploy 2 v0.0.8
+expect_log "toy seed: wrote nothing"
+expect_log "worker: knowledge base EMPTY"
+expect_log "knowledge: the worker sees no usable knowledge base"
+expect_log "rolled back to v0.0.6"
+expect_state v0.0.6 v0.0.1
+expect_serving six 0.0.6
+
+# An empty knowledge base is seeded once, with the release's data/ mounted; then the check passes.
+deploy 0 v0.0.9
+expect_log "toy seed: 71 chunks"
+expect_log "worker: knowledge ok (71 chunks)"
+expect_state v0.0.9 v0.0.6
+expect_serving nine 0.0.9
+# Idempotent: the next deploy leaves a knowledge base with chunks as it is.
+deploy 0 v0.0.9
+expect_log "toy seed: skip, the knowledge base has chunks"
+expect_log "worker: knowledge ok (71 chunks)"
+seeds="$(python_calls | grep -c -- '-m skillforge_data.seed_knowledge --apply --if-empty' || true)"
+if [ "${seeds}" = 3 ]; then ok "knowledge: the seed ran once per real-mode deploy, always with --apply --if-empty"; else bad "knowledge: ${seeds} seed runs, expected 3"; fi
+
+# Fake pipeline mode (the shell wins over production.env, as in compose): no knowledge step.
+before="$(python_calls | wc -l | tr -d ' ')"
+SKILLFORGE_PIPELINE=fake deploy 0 v0.0.9
+expect_log "knowledge: not needed (SKILLFORGE_PIPELINE is not real)"
+after="$(python_calls | wc -l | tr -d ' ')"
+if [ "${before}" = "${after}" ]; then ok "knowledge: nothing run in fake mode"; else bad "knowledge: ran in fake mode"; fi
+
 # Pull mode: v0.0.2's image only in a local registry, then deployed from there.
 # Docker Desktop's daemon runs in a VM: it can't reach a port published on the host's 127.0.0.1, and it allows
 # plain-HTTP registries only there. A Linux daemon (the CI runner's) can.
@@ -422,7 +514,7 @@ else
   fi
   SKILLFORGE_DEPLOY_REGISTRY="${reg}" deploy 0 v0.0.2
   expect_log "pull ${reg}/skillforge-${P}:0.0.2"
-  expect_state v0.0.2 v0.0.6
+  expect_state v0.0.2 v0.0.9   # after the knowledge step's deploys; a real-mode deploy of a release from before it
   expect_serving two 0.0.2
 fi
 
@@ -433,3 +525,4 @@ else
   say "${FAILS} check(s) FAILED"
   exit 1
 fi
+

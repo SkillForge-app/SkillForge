@@ -22,7 +22,8 @@
 # The steps: fetch the tag (annotated; v* tags are immutable) -> check out its release -> backend/ and
 # frontend/ at the commits the release pins (devops/release/sources.env) -> check production.env -> build the
 # images (or pull them from SKILLFORGE_DEPLOY_REGISTRY) -> pg_dump -> migrations -> compose up with the
-# production profile -> wait for every container and the HTTP checks -> record the tag.
+# production profile -> wait for every container and the HTTP checks -> in real pipeline mode, load the starter
+# knowledge base if it is empty and check that the worker sees it -> record the tag.
 # The running stack is not touched before the migrations. When anything fails from there on, the tag that was
 # running is started again from its own checkout and images, WITHOUT its migrate service (an older Alembic
 # refuses a schema it doesn't know), and checked the same way. Migrations are not undone: each release must
@@ -176,6 +177,25 @@ fetch_sources() {
   (cd "${REL}" && env "${refs[@]}" bash devops/demo/fetch-sources.sh) || die "could not fetch backend/ and frontend/"
 }
 
+# env_value <NAME>: the value compose uses for a setting that is not a secret: this shell's when it has the variable
+# (even empty; compose lets it win over production.env), else production.env's last NAME= line, with the quotes
+# compose would remove. Only for APP_ENV and SKILLFORGE_PIPELINE; never printed.
+env_value() {
+  local name="$1" value
+  if [ -n "${!name+set}" ]; then
+    printf '%s\n' "${!name}"
+    return 0
+  fi
+  value="$(tr -d '\r' < "${ENV_FILE}" | sed -n -E "s/^${name}=(.*)\$/\\1/p" | tail -n 1)"
+  case "${value}" in
+    \"*\" | \'*\')
+      value="${value:1}"
+      value="${value%?}"
+      ;;
+  esac
+  printf '%s\n' "${value}"
+}
+
 # check_app_env: APP_ENV must be exactly staging or production. Backend runs its deployment checks only then
 # (development, the compose default, checks nothing), so a host refuses anything else. compose lets a variable set in
 # this shell win over production.env, so when the shell has APP_ENV (even empty), that is the value checked; otherwise
@@ -183,18 +203,8 @@ fetch_sources() {
 # secret), and it is never printed.
 check_app_env() {
   local value where="${ENV_FILE}"
-  if [ -n "${APP_ENV+set}" ]; then
-    value="${APP_ENV}"
-    where="this shell's APP_ENV"
-  else
-    value="$(tr -d '\r' < "${ENV_FILE}" | sed -n -E 's/^APP_ENV=(.*)$/\1/p' | tail -n 1)"
-    case "${value}" in
-      \"*\" | \'*\')
-        value="${value:1}"
-        value="${value%?}"
-        ;;
-    esac
-  fi
+  [ -z "${APP_ENV+set}" ] || where="this shell's APP_ENV"
+  value="$(env_value APP_ENV)"
   case "${value}" in
     staging | production) ;;
     *) die "APP_ENV must be exactly staging or production on a deploy host (${where}: another value, or none). Backend skips its deployment checks otherwise (devops/deploy/production.env.example)" ;;
@@ -385,6 +395,38 @@ migrate_up() {
   dc up --detach --remove-orphans --no-build --scale migrate=0 && healthy migrate
 }
 
+# knowledge: in real pipeline mode, the knowledge base the worker's retrieval reads must have chunks, or every
+# design has no passages, so no references and no sources ("grounded skills"). It loads Data Engineering's starter
+# set (data/skillforge_data/seed_knowledge.py: AI's 71 reviewed fixture passages, vectors included, no model or
+# network) with --apply --if-empty, so a knowledge base that shows any chunk (an earlier seed, a crawl) is left as
+# it is; then the running worker checks what it sees (worker_check.py --require-knowledge: the read-only role and
+# the view, as retrieval reads them). The seed runs in a one-off container of the worker image, with the release's
+# data/ mounted read-only and the worker's own DATABASE_URL (no value passes through this script), and without the
+# image's entrypoint, so the provider key is not read. A failure here is a failed deploy: it rolls back.
+# Fake mode (compose's default) reads no knowledge base. A release from before this step is skipped, with a warning.
+knowledge() {
+  if [ "$(env_value SKILLFORGE_PIPELINE)" != real ]; then
+    say "knowledge: not needed (SKILLFORGE_PIPELINE is not real)"
+    return 0
+  fi
+  if [ ! -f "${REL}/data/skillforge_data/seed_knowledge.py" ] \
+    || ! grep -qF -- '--require-knowledge' "${REL}/devops/docker/worker_check.py" 2> /dev/null; then
+    say "WARNING: knowledge: ${REL_TAG} has no knowledge seed or check (it predates them); skipped"
+    return 0
+  fi
+  say "knowledge: load the starter set if the knowledge base is empty (skillforge_data.seed_knowledge --apply --if-empty)"
+  # MSYS_NO_PATHCONV: Git Bash would turn the container paths into Windows ones (DEPLOY_ROOT is native already).
+  if ! MSYS_NO_PATHCONV=1 dc run --rm --no-deps --no-TTY -e PYTHONDONTWRITEBYTECODE=1 -v "${DEPLOY_ROOT}/data:/seed/data:ro" \
+    -w /seed/data --entrypoint python worker -m skillforge_data.seed_knowledge --apply --if-empty; then
+    say "knowledge: the seed failed (data/docs/runbook.md, Starter knowledge base)"
+    return 1
+  fi
+  if ! MSYS_NO_PATHCONV=1 dc exec -T worker python /app/devops/worker_check.py --require-knowledge; then
+    say "knowledge: the worker sees no usable knowledge base"
+    return 1
+  fi
+}
+
 # The worktrees and images of releases that are neither current nor previous.
 prune() {
   local current previous rel tag img
@@ -424,7 +466,7 @@ cmd_deploy() {
 
   # From here on the running stack changes.
   use_release "${tag}"
-  if migrate_up "${migrate}"; then
+  if migrate_up "${migrate}" && knowledge; then
     if [ "${running}" != "${tag}" ]; then
       [ -n "${running}" ] && state_set previous "${running}"
       state_set current "${tag}"

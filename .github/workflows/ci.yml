@@ -77,6 +77,8 @@ jobs:
         run: bash devops/backup/test-restore-guards.sh
       - name: The package retention plan passes its unit tests (no containers)
         run: python3 -m unittest discover -s devops/package-retention -p 'test_*.py' -v
+      - name: The worker's knowledge check passes its unit tests (stand-ins for ai/, no database)
+        run: python3 -m unittest discover -s devops/docker -p 'test_*.py' -v
       - name: CODEOWNERS has no errors
         env:
           GH_TOKEN: ${{ github.token }}

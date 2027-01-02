@@ -489,6 +489,34 @@ jobs:
           docker volume rm skillforge_models_empty > /dev/null
           [ "${code}" = 1 ]
           grep -q 'model-init service downloads it' /tmp/empty.log
+      - name: Real mode's knowledge check fails on an empty knowledge base, and deploy.sh's seed fills it
+        # The two commands deploy.sh runs after a real-mode deploy (devops/deploy/deploy.sh, knowledge).
+        # SKILLFORGE_PIPELINE=real only for the check's exec: the stack stays in fake mode, and the
+        # check only reads (the reader role and the view; no model load, no LLM call).
+        run: |
+          check() {
+            ${DC} exec -T -e SKILLFORGE_PIPELINE=real worker \
+              python /app/devops/worker_check.py --require-knowledge < /dev/null > /tmp/knowledge.log 2>&1
+          }
+          code=0
+          check || code=$?
+          cat /tmp/knowledge.log
+          [ "${code}" = 1 ]
+          grep -q 'knowledge base EMPTY' /tmp/knowledge.log
+          if [ ! -f data/skillforge_data/seed_knowledge.py ]; then
+            echo "::notice::data/ has no seed_knowledge.py yet (the Data-Engineering loader): seed part skipped"
+            exit 0
+          fi
+          for run in 1 2; do
+            ${DC} run --rm --no-deps -T -e PYTHONDONTWRITEBYTECODE=1 -v "${PWD}/data:/seed/data:ro" \
+              -w /seed/data --entrypoint python worker \
+              -m skillforge_data.seed_knowledge --apply --if-empty < /dev/null 2>&1 | tee "/tmp/seed-${run}.log"
+          done
+          grep -q '"pages_written": 31' /tmp/seed-1.log
+          grep -q '"action": "skip"' /tmp/seed-2.log
+          check
+          cat /tmp/knowledge.log
+          grep -q 'knowledge ok (knowledge.knowledge_chunks: 71 chunks' /tmp/knowledge.log
       - name: Logs
         if: failure()
         run: ${DC} logs --no-color --tail 300
