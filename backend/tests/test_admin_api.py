@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text, update
 from sqlalchemy.orm import Session
 
+from backend.app.api.coded_errors import CodedHTTPException
 from backend.app.db.models import Project, SafetyBlockLog, Skill, User
 from backend.app.db.session import engine, get_db
 from backend.app.main import app
@@ -385,7 +386,11 @@ def test_admin_cannot_demote_self(setup):
     aid = user_id(admin)
     response = set_role(client, admin, aid, "user")
     assert response.status_code == 409
-    assert response.json()["detail"] == admin_service.CANNOT_CHANGE_OWN_ROLE
+    # The detail is unchanged; the code is added for clients.
+    assert response.json() == {
+        "detail": admin_service.CANNOT_CHANGE_OWN_ROLE,
+        "error_code": "cannot_change_own_role",
+    }
     assert db.get(User, aid).role == "admin"
 
 
@@ -417,6 +422,8 @@ def test_last_active_admin_cannot_be_demoted(setup):
         admin_service.ensure_another_active_admin(db, db.get(User, aid))
     assert refused.value.status_code == 409
     assert refused.value.detail == admin_service.LAST_ADMIN_REQUIRED
+    assert isinstance(refused.value, CodedHTTPException)
+    assert refused.value.error_code == "last_admin_required"
 
     db.execute(update(User).where(User.id == inactive).values(is_active=True))
     db.commit()

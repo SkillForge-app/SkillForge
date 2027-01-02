@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import Select, func, or_, select, text
 from sqlalchemy.orm import Session
 
+from backend.app.api.coded_errors import CodedHTTPException
 from backend.app.db.models import Project, SafetyBlockLog, Skill, User
 from backend.app.schemas.admin import (
     AdminBlockedAttemptItem,
@@ -183,7 +184,11 @@ def ensure_another_active_admin(db: Session, target: User) -> None:
     ) or 0
 
     if others == 0:
-        raise HTTPException(status_code=409, detail=LAST_ADMIN_REQUIRED)
+        raise CodedHTTPException(
+            status_code=409,
+            detail=LAST_ADMIN_REQUIRED,
+            error_code="last_admin_required",
+        )
 
 
 def set_user_role(
@@ -218,7 +223,11 @@ def set_user_role(
 
     if target.id == actor.id:
         db.rollback()
-        raise HTTPException(status_code=409, detail=CANNOT_CHANGE_OWN_ROLE)
+        raise CodedHTTPException(
+            status_code=409,
+            detail=CANNOT_CHANGE_OWN_ROLE,
+            error_code="cannot_change_own_role",
+        )
 
     if target.role == "admin":
         try:
