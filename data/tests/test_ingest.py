@@ -131,6 +131,44 @@ def test_the_limit_takes_the_first_pages_of_the_file_only(db, tmp_path, capsys):
     assert web.asked == [GUIDE, SECOND] and report["urls_given"] == 2 and report["limit"] == 2
 
 
+# ---------------------------------------------------------------------------------------- the manifest, with PostgreSQL
+def manifest(tmp_path, *lines):
+    path = tmp_path / "manifest.tsv"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return str(path)
+
+
+def manifest_args(tmp_path, *lines, extra=()):
+    return ["--manifest", manifest(tmp_path, *lines), "--pipeline-version", "p1", *extra]
+
+
+def test_a_manifest_crawls_each_domain_with_its_own_domain_and_reports_the_totals_and_each_domain(db, tmp_path, capsys):
+    lines = ("# a comment", "", f"{GUIDE}\ttechnology/ai", f"{SECOND}\tlegal/contracts\tcc-by-sa-4.0", f"{SPAM}\tlegal/contracts")
+    assert ingest_main(manifest_args(tmp_path, *lines), conn=db) == 0
+    report = report_of(capsys)
+    assert (report["pages_fetched"], report["pages_processed"], report["pages_rejected"]) == (3, 2, 1)
+    assert (report["documents"], report["chunks"], report["embeddings"]) == (3, 5, 5)
+    assert report["per_domain"] == {"technology/ai": {"documents": 1, "chunks": 3, "embeddings": 3},
+                                    "legal/contracts": {"documents": 2, "chunks": 2, "embeddings": 2}}
+    assert len(report["run_ids"]) == 2, "one crawl for each domain"
+    assert db.execute("SELECT skill_domain FROM knowledge.crawl_runs ORDER BY started_at").fetchall() == [("technology/ai",), ("legal/contracts",)]
+    assert db.execute("SELECT license FROM knowledge.sources WHERE url = %s", (SECOND,)).fetchone()[0] == "CC-BY-SA-4.0"
+    assert db.execute("SELECT license FROM knowledge.sources WHERE url = %s", (GUIDE,)).fetchone()[0] == "unknown"
+
+
+def test_the_pages_of_a_manifest_carry_only_the_domain_of_their_line(db, tmp_path, capsys):
+    assert ingest_main(manifest_args(tmp_path, f"{GUIDE}\ttechnology/ai", f"{SECOND}\tlegal/contracts"), conn=db) == 0
+    rows = db.execute("SELECT s.url, sd.skill_domain FROM knowledge.sources s JOIN knowledge.source_domains sd ON sd.source_id = s.id ORDER BY s.url").fetchall()
+    assert rows == [(GUIDE, "technology/ai"), (SECOND, "legal/contracts")]
+
+
+def test_the_limit_of_a_manifest_takes_its_first_lines(db, tmp_path, capsys):
+    web = FakeWeb()
+    lines = (f"{GUIDE}\ttechnology/ai", f"{SECOND}\tlegal/contracts", f"{SPAM}\tlegal/contracts")
+    assert ingest_main(manifest_args(tmp_path, *lines, extra=["--limit", "2"]), conn=db, web=web) == 0
+    assert web.asked == [GUIDE, SECOND]
+
+
 # ---------------------------------------------------------------------------------------- without a database
 class NoRows:
     """A connection that knows nothing: no active config. The one row the crawler asks for (the licence of a source) is `unknown`."""
@@ -186,3 +224,56 @@ def writes_stub(monkeypatch):
     monkeypatch.setattr("skillforge_data.crawler.run.bump_crawl_run", lambda *a, **kw: None)
     monkeypatch.setattr("skillforge_data.crawler.run.finish_crawl_run", lambda *a, **kw: None)
     monkeypatch.setattr("skillforge_data.crawler.run.upsert_source", lambda *a, **kw: "source-1")
+
+
+# ---------------------------------------------------------------------------------------- the manifest, without a database
+@pytest.mark.parametrize("extra", [["--urls", "x.txt"], ["--domain", "technology/ai"], ["--urls", "x.txt", "--domain", "technology/ai"]])
+def test_a_manifest_cannot_be_given_with_urls_or_domain(tmp_path, extra):
+    with pytest.raises(SystemExit) as stop:
+        ingest_main(manifest_args(tmp_path, f"{GUIDE}\ttechnology/ai", extra=extra), conn=NoRows())
+    assert stop.value.code == 2
+
+
+@pytest.mark.parametrize("extra", [[], ["--urls", "x.txt"], ["--domain", "technology/ai"]])
+def test_without_a_manifest_both_urls_and_domain_are_needed(extra):
+    with pytest.raises(SystemExit) as stop:
+        ingest_main([*extra, "--pipeline-version", "p1"], conn=NoRows())
+    assert stop.value.code == 2
+
+
+@pytest.mark.parametrize("line, why", [
+    (f"{GUIDE}", "line 2: 1 column"),
+    (f"{GUIDE}\t", "line 2: the domain is empty"),
+    (f"{GUIDE}\t   ", "line 2: the domain is empty"),
+    ("ftp://docs.example.org/x\ttechnology/ai", "line 2: not an http(s) URL"),
+    (f"{GUIDE}\ttechnology/ai\tcc-by-4.0\textra", "line 2: 4 column"),
+])
+def test_a_bad_line_stops_the_manifest_before_anything_is_fetched_and_says_which_line(tmp_path, caplog, line, why):
+    web = FakeWeb()
+    caplog.set_level("INFO")
+    assert ingest_main(manifest_args(tmp_path, f"{SECOND}\tlegal/contracts", line), conn=NoRows(), web=web) == 1
+    assert web.asked == [], "one bad line stops the whole manifest"
+    assert why in caplog.text
+
+
+def test_the_domains_of_a_manifest_are_each_the_domain_of_a_separate_crawl(tmp_path, monkeypatch, writes_stub):
+    runs, seen = [], []
+    monkeypatch.setattr("skillforge_data.crawler.run.start_crawl_run", lambda *a, **kw: runs.append(kw["skill_domain"]) or f"run-{len(runs)}")
+
+    def fake_process(conn, page, **kw):
+        seen.append((page.url, tuple(page.domains)))
+        return ProcessResult(status="unchanged")
+
+    monkeypatch.setattr(ingest, "process_document", fake_process)
+    monkeypatch.setattr(ingest, "_counts", lambda *a, **k: {"documents": 0, "chunks": 0, "embeddings": 0, "per_domain": {}})
+    lines = (f"{GUIDE}\ttechnology/ai", f"{SECOND}\tlegal/contracts", f"{SPAM}\ttechnology/ai")
+    assert ingest_main(manifest_args(tmp_path, *lines), conn=NoRows()) == 0
+    assert runs == ["technology/ai", "legal/contracts"], "one crawl for each domain, in the order of the first line of each"
+    assert seen == [(GUIDE, ("technology/ai",)), (SPAM, ("technology/ai",)), (SECOND, ("legal/contracts",))]
+
+
+def test_without_the_deny_list_a_manifest_fetches_nothing_either(tmp_path, monkeypatch):
+    monkeypatch.delenv(DENY_LIST_ENV, raising=False)
+    web = FakeWeb()
+    assert ingest_main(manifest_args(tmp_path, f"{GUIDE}\ttechnology/ai"), conn=NoRows(), web=web) == 1
+    assert web.asked == []
