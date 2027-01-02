@@ -236,11 +236,15 @@ WHERE event_name IN ('skill_request_completed', 'skill_request_failed') AND occu
 GROUP BY 1 ORDER BY 1 DESC;
 
 -- Tried (test_analytics_sql.py). Rating distribution, 1 to 5, per week. A rating is of a skill version, not of a platform, so there is no platform here.
-SELECT date_trunc('week', occurred_at) AS week, (properties ->> 'rating')::int AS rating, count(*) AS n,
-       round(avg((properties ->> 'rating')::numeric) OVER (PARTITION BY date_trunc('week', occurred_at)), 2) AS avg_rating
-FROM analytics.events
-WHERE event_name = 'skill_rated' AND occurred_at >= now() - interval '12 weeks'
-GROUP BY 1, 2 ORDER BY 1 DESC, 2;
+WITH rated AS (
+    SELECT date_trunc('week', occurred_at) AS week, (properties ->> 'rating')::int AS rating
+    FROM analytics.events
+    WHERE event_name = 'skill_rated' AND occurred_at >= now() - interval '12 weeks'
+)
+SELECT week, rating, count(*) AS n,
+       round(sum(rating * count(*)) OVER (PARTITION BY week) / sum(count(*)) OVER (PARTITION BY week), 2) AS avg_rating   -- the average of the week, from the grouped rows
+FROM rated
+GROUP BY week, rating ORDER BY week DESC, rating;
 ```
 
 An event with a wrong clock lands in the default partition, so a real dashboard filters `occurred_at` and alerts when the default partition is not empty. The average cost counts only the completed requests that have a `cost_usd` (an unknown price leaves the field out). The dashboard tool is still open (plain SQL views, Metabase, Grafana).
