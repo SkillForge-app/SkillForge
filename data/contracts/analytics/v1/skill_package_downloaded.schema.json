@@ -39,14 +39,25 @@
     "properties": {
       "type": "object",
       "properties": {
+        "skill_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "The skill that was downloaded or rated (Backend, 2 January 2027)."
+        },
+        "skill_version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The version of that skill, from 1."
+        },
         "request_id": {
-          "$comment": "one id per request, random, not derived from user data",
+          "$comment": "optional: the skill_requests.id of the request that made this skill version, when there is one; random, not derived from user data",
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         }
       },
       "required": [
-        "request_id"
+        "skill_id",
+        "skill_version"
       ],
       "additionalProperties": false
     },

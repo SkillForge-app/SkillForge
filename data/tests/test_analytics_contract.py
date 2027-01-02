@@ -13,6 +13,7 @@ from jsonschema import Draft202012Validator
 CONTRACTS = Path(__file__).resolve().parents[1] / "contracts" / "analytics" / "v1"
 EVENTS = ("skill_request_started", "skill_request_completed", "skill_request_failed", "skill_package_downloaded", "skill_rated")
 ID = "0b9f3a52-6c1e-4d77-9a35-1f2e8c4d7a10"
+SKILL = "5d1c2a9e-7b34-4f0a-8e61-2c9d4b7a1f30"
 
 
 def load(name: str) -> dict:
@@ -32,8 +33,8 @@ GOOD = {
                                       "input_tokens": 10, "output_tokens": 5, "model": "openrouter/x-1"}, actor_key="a" * 64),
     "skill_request_failed": event("skill_request_failed", "worker", "worker",
                                   {"request_id": ID, "platforms": ["generic"], "failure_code": "budget_exceeded", "cost_usd": "1.5"}),
-    "skill_package_downloaded": event("skill_package_downloaded", "frontend", "api", {"request_id": ID}, platform="codex"),
-    "skill_rated": event("skill_rated", "backend", "api", {"request_id": ID, "rating": 5}, platform="generic", actor_key=None),
+    "skill_package_downloaded": event("skill_package_downloaded", "frontend", "api", {"request_id": ID, "skill_id": SKILL, "skill_version": 3}, platform="codex"),
+    "skill_rated": event("skill_rated", "backend", "api", {"request_id": ID, "skill_id": SKILL, "skill_version": 3, "rating": 5}, platform="generic", actor_key=None),
 }
 
 
@@ -107,6 +108,13 @@ WRONG = {
     "failed event from the data producer": ("skill_request_failed", lambda e: e.update(producer="data", source="worker")),
     "failed event from backend with source worker": ("skill_request_failed", lambda e: e.update(producer="backend", source="worker")),
     "failed event from worker with source api": ("skill_request_failed", lambda e: e.update(producer="worker", source="api")),
+    "download without skill_id": ("skill_package_downloaded", lambda e: e["properties"].pop("skill_id")),
+    "rating without skill_id": ("skill_rated", lambda e: e["properties"].pop("skill_id")),
+    "download without skill_version": ("skill_package_downloaded", lambda e: e["properties"].pop("skill_version")),
+    "skill_version 0": ("skill_rated", lambda e: e["properties"].update(skill_version=0)),
+    "skill_version not whole": ("skill_package_downloaded", lambda e: e["properties"].update(skill_version=1.5)),
+    "skill_id not a uuid": ("skill_rated", lambda e: e["properties"].update(skill_id="abc")),
+    "request_id given but not a uuid (it is optional, not free)": ("skill_package_downloaded", lambda e: e["properties"].update(request_id="abc")),
     "domain empty": ("skill_request_started", lambda e: e["properties"].update(domain="")),
     "domain only spaces": ("skill_request_started", lambda e: e["properties"].update(domain="   ")),
 }
@@ -183,3 +191,19 @@ def test_a_third_producer_or_a_wrong_pair_is_refused_on_a_failed_event(producer,
 def test_the_other_request_events_keep_their_own_producer():
     assert refused("skill_request_completed", a("skill_request_completed", lambda e: e.update(producer="backend", source="api")))
     assert refused("skill_request_started", a("skill_request_started", lambda e: e.update(producer="worker", source="worker")))
+
+
+def test_a_rating_without_a_platform_is_accepted_but_a_download_without_one_is_not():
+    assert not refused("skill_rated", a("skill_rated", lambda e: e.pop("platform")))
+    assert refused("skill_package_downloaded", a("skill_package_downloaded", lambda e: e.pop("platform")))
+
+
+@pytest.mark.parametrize("name", ["skill_package_downloaded", "skill_rated"])
+def test_request_id_is_optional_on_a_download_and_on_a_rating(name):
+    assert not refused(name, a(name, lambda e: e["properties"].pop("request_id")))
+
+
+@pytest.mark.parametrize("name", ["skill_package_downloaded", "skill_rated"])
+def test_skill_id_and_skill_version_are_required_on_a_download_and_on_a_rating(name):
+    for field in ("skill_id", "skill_version"):
+        assert refused(name, a(name, lambda e, field=field: e["properties"].pop(field)))

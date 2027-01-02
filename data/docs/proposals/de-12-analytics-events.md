@@ -18,7 +18,7 @@ DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboar
 | 1 | **Five events:** `skill_request_started`, `skill_request_completed`, `skill_request_failed`, `skill_package_downloaded`, `skill_rated`. There is **no** `skill_taken_down`. | Frontend, 8 December |
 | 2 | **Platforms:** `claude_code`, `codex`, `chatgpt`, `generic`. | Backend agreed (BE-23) |
 | 3 | **`platforms[]`** (an array) is in the `skill_request_*` events **only**: at least one element, none twice. | **Agreed:** Backend (Abdo), 21 December, review on #153 (platforms) |
-| 4 | **The `platform` column** of the table is **nullable**; it is **required** for `skill_package_downloaded` and `skill_rated` only (a `CHECK`). *DE's addition:* for the three `skill_request_*` events it must be **empty** (their platforms are in `platforms[]`), so a request is never counted twice. | **Agreed:** Backend (Abdo), 21 December, review on #153 (platforms) |
+| 4 | **The `platform` column** of the table is **nullable**; it is **required** for `skill_package_downloaded` only (a `CHECK`); for `skill_rated` it is **optional** (decision 16). *DE's addition:* for the three `skill_request_*` events it must be **empty** (their platforms are in `platforms[]`), so a request is never counted twice. | **Agreed:** Backend (Abdo), 21 December, review on #153 (platforms) |
 | 5 | **Counting:** requests, completed and failed are counted **per platform with `unnest`** of `platforms[]`: a request for two platforms counts once for each. **The cost is the total of the request**, not a cost per platform; the dashboard does not split cost by platform. | **Agreed:** Backend (Abdo), 21 December, review on #153 (platforms, cost) |
 | 6 | **Who writes:** `skill_request_started` is written by the **API** (`source = 'api'`). `skill_request_completed` and `skill_request_failed` are written by the **execution side (the worker)**, through **Backend's writer**, with `source = 'worker'`. **One exception, decision 15:** a failure that happens before the worker starts is written by the API. | **Agreed:** Backend (Abdo), 21 December, review on #153 (event ownership) |
 | 7 | **`budget_exceeded`** is a `skill_request_failed` with `failure_code = 'budget_exceeded'`. It may carry `cost_usd`: what was spent until the stop. **`cost_usd` is allowed on a failed event only for this code** (the schema refuses it for any other code). | AI agreed, 19 December. **Agreed:** Backend (Abdo), 21 December, review on #153 (failure codes, cost) |
@@ -30,8 +30,9 @@ DE-12 in the task plan: *event schema and dashboards*. **Done when: the dashboar
 | 13 | **`cost_usd` is a decimal string** (`"0.123456"`), not a JSON number: a number loses exactness for money (the dashboard casts it with `::numeric`). **At most 6 decimals, not negative** (no sign), LLM model calls only, **left out when the price of the model is not known**. Frontend keeps it as a **string**: no conversion to `Number`, no floating point arithmetic. | **Agreed:** Frontend (14 December), AI (Zaid, 15 December), Backend (Abdo, 18 December) |
 | 14 | **`failure_code` is an open code with the pattern `^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63})?$`**: a name, or a name, **one dot** and a category (`blocked.<category>`); never an error text. **The list is not closed in the schema** (a pattern, not an enum; a new code needs no new `schema_version`). The **known codes** (worker, compiler, AI) are listed in "The five events". Frontend shows a **general message** for any code it does not know. | Worker codes: Backend (Abdo), 17 December. AI's codes: Zaid, 15 December. Frontend: 14 December. **The compiler's codes are proposed by Backend and not yet tied to the execution** |
 | 15 | **A failure before the worker starts** (for example `budget_exceeded` or `invalid_request` found by the API) is a `skill_request_failed` written by **Backend's API**: `producer = 'backend'`, `source = 'api'`. Otherwise it stays `producer = 'worker'`, `source = 'worker'`. No other pair is accepted (the schema pairs them: worker with worker, backend with api). Only for `budget_exceeded` may it carry `cost_usd` (decision 7). | **Backend decision (Abdo), 21 December**, review on #153 |
+| 16 | **A download and a rating are about a skill version.** `skill_package_downloaded` and `skill_rated` carry **`skill_id` (uuid) and `skill_version` (integer, from 1), both required** in `properties`. **`request_id` is optional** on both, and is the `skill_requests.id` (not `design_runs.id`). **On `skill_rated` the `platform` column is optional** (a rating is of the skill version as a whole); on `skill_package_downloaded` it stays required. **This changes v1 before anything is applied, so `schema_version` stays 1.** | **Backend decision (Abdo), 2 January 2027** |
 
-Decisions 13 and 14 were first choices of DE, inside the decisions of 13 December. Decision 15 is Backend's (21 December). Decisions 9, 10 and 12 were agreed by Backend on 2 January 2027. Decision 11 (`schema_version`) stays proposed.
+Decisions 13 and 14 were first choices of DE, inside the decisions of 13 December. Decision 15 is Backend's (21 December) and decision 16 too (2 January 2027). Decisions 9, 10 and 12 were agreed by Backend on 2 January 2027. Decision 11 (`schema_version`) stays proposed.
 
 ## Design
 
@@ -53,15 +54,15 @@ Decisions 13 and 14 were first choices of DE, inside the decisions of 13 Decembe
 ## The five events (v1)
 
 `uuid`, `int` and `text` are JSON strings or numbers; `cost_usd` is a decimal string (decision 13). **req** = required. Every event also has the envelope: `event_id`, `event_name`, `schema_version`, `occurred_at`, `producer`, `source`, `actor_key` (optional, or null), `properties`.
-`request_id` is one random uuid that ties the events of one request together; it is not the user's id.
+`request_id` is one random uuid that ties the events of one request together (it is the `skill_requests.id`); it is not the user's id. On a download and a rating it is **optional**: those two events are about a skill version (`skill_id`, `skill_version`), not only about a request.
 
 | Event | `producer` / `source` | `platform` column | Properties |
 |---|---|---|---|
 | `skill_request_started` | `backend` / `api` | empty | `request_id` uuid **req**; `platforms` array **req** (1 to 4 of the four values, no duplicate); `domain` text (one value, optional; its rule is copied from the database, see below) |
 | `skill_request_completed` | `worker` / `worker` | empty | `request_id` **req**; `platforms` **req**; `duration_ms` int ≥ 0; `cost_usd` (decimal string, at most 6 decimals, not negative; the whole request, LLM only; left out if the price is unknown); `input_tokens` int ≥ 0; `output_tokens` int ≥ 0; `model` text |
 | `skill_request_failed` | `worker` / `worker`, **or `backend` / `api`** for a failure before the worker starts (decision 15) | empty | `request_id` **req**; `platforms` **req**; `failure_code` code **req** (pattern of decision 14); `duration_ms` int ≥ 0; `cost_usd` (**allowed only when `failure_code` is `budget_exceeded`**: what was spent until the stop; same form, left out if the price is unknown) |
-| `skill_package_downloaded` | **`backend` / `api`** (the schema also accepts `frontend`; see below) | **required** | `request_id` **req** |
-| `skill_rated` | **`backend` / `api`** (the schema also accepts `frontend`; see below) | **required** | `request_id` **req**; `rating` int **req**, a whole number from 1 to 5 |
+| `skill_package_downloaded` | **`backend` / `api`** (the schema also accepts `frontend`; see below) | **required** | `skill_id` uuid **req**; `skill_version` int ≥ 1 **req**; `request_id` uuid (optional: the `skill_requests.id`) |
+| `skill_rated` | **`backend` / `api`** (the schema also accepts `frontend`; see below) | optional | `skill_id` uuid **req**; `skill_version` int ≥ 1 **req**; `rating` int **req**, a whole number from 1 to 5; `request_id` uuid (optional) |
 
 - **`failure_code`: the known codes (Backend, Abdo, 17 December; AI, Zaid, 15 December).** A list of what is known, **not a closed list**: the JSON Schema checks the **pattern**, so a new code needs no new `schema_version`, and Frontend shows a general message for a code it does not know. A code that two sides send is written once.
   - **Worker** (Backend, 17 December; the five marked * are also AI's): `queue_unavailable`, `worker_failure`, `pipeline_initialization_failed`, `internal_error`, `gap_check_unavailable`, `clarification_loop`, `missing_safety_clearance`, `safety_clearance_mismatch`, `missing_analysis`, `open_questions`*, `empty_result`, `invalid_spec`*, `description_refused`, `provider_unavailable`*, `budget_exceeded`*, `deadline_exceeded`*, `job_timeout`.
@@ -103,13 +104,13 @@ CREATE TABLE analytics.events (
     received_at    timestamptz NOT NULL DEFAULT now(),
     producer       text        NOT NULL CHECK (producer IN ('frontend', 'backend', 'worker', 'data')),
     source         text        NOT NULL CHECK (source IN ('api', 'worker')),               -- which side wrote the row: user events from the API, execution events from the worker
-    platform       text        CHECK (platform IN ('claude_code', 'codex', 'chatgpt', 'generic')),   -- the column of a download or a rating; a request event has its platforms in properties
+    platform       text        CHECK (platform IN ('claude_code', 'codex', 'chatgpt', 'generic')),   -- the column of a download (and of a rating, when it is known); a request event has its platforms in properties
     actor_key      text,                                        -- anonymous account or session key, or NULL (system events)
     properties     jsonb       NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(properties) = 'object'),
     PRIMARY KEY (event_id, occurred_at),     -- a partitioned table cannot have a unique key without the partition column, so uniqueness of event_id is (event_id, occurred_at);
                                               -- the producer must send the same occurred_at when it retries
-    -- the platform is required for a download and a rating, and must be empty for a request event (its platforms are in properties->'platforms')
-    CHECK (event_name NOT IN ('skill_package_downloaded', 'skill_rated') OR platform IS NOT NULL),
+    -- the platform is required for a download, optional for a rating (a rating is of the skill version), and must be empty for a request event (its platforms are in properties->'platforms')
+    CHECK (event_name <> 'skill_package_downloaded' OR platform IS NOT NULL),
     CHECK (event_name NOT LIKE 'skill_request\_%' OR platform IS NULL),
     -- a request event has a non-empty list of platforms, each of the four, none twice (the JSON Schema checks the same; this is the safety net)
     CHECK (event_name NOT LIKE 'skill_request\_%' OR analytics.valid_platforms(properties -> 'platforms')),
@@ -193,7 +194,7 @@ Indicators are per `platform` and per week, except the cost. `finished = complet
 | Success rate / failure rate | `completed / finished` and `failed / finished`, per platform (requests still running are not in the rate) |
 | Downloads and download rate | count of `skill_package_downloaded`; downloads / `completed`, per platform |
 | Cost | **all platforms together**: `sum(cost_usd)` of completed requests, the average per completed request, and the spend of `budget_exceeded` failures |
-| Ratings | count of `skill_rated`; average of `rating`; distribution of 1 to 5, per platform |
+| Ratings | count of `skill_rated`; distribution of 1 to 5 and the average, **per week** (a rating is of a skill version, so not per platform); per skill version when one is looked at: `properties ->> 'skill_id'` and `'skill_version'` |
 
 ```sql
 -- Tried (test_analytics_sql.py). Weekly review, per platform. A request event counts once for each of its platforms.
@@ -206,7 +207,7 @@ WITH per_platform AS (
   UNION ALL
     SELECT date_trunc('week', occurred_at), event_name, platform, properties
     FROM analytics.events
-    WHERE event_name IN ('skill_package_downloaded', 'skill_rated') AND occurred_at >= now() - interval '12 weeks'
+    WHERE event_name = 'skill_package_downloaded' AND occurred_at >= now() - interval '12 weeks'
 )
 SELECT week, platform,
        count(*) FILTER (WHERE event_name = 'skill_request_started')                                   AS requests,
@@ -218,9 +219,7 @@ SELECT week, platform,
              / NULLIF(count(*) FILTER (WHERE event_name IN ('skill_request_completed', 'skill_request_failed')), 0), 1) AS failure_pct,
        count(*) FILTER (WHERE event_name = 'skill_package_downloaded')                                AS downloads,
        round(100.0 * count(*) FILTER (WHERE event_name = 'skill_package_downloaded')
-             / NULLIF(count(*) FILTER (WHERE event_name = 'skill_request_completed'), 0), 1)          AS download_pct,
-       count(*) FILTER (WHERE event_name = 'skill_rated')                                             AS ratings,
-       round(avg((properties ->> 'rating')::numeric) FILTER (WHERE event_name = 'skill_rated'), 2)   AS avg_rating
+             / NULLIF(count(*) FILTER (WHERE event_name = 'skill_request_completed'), 0), 1)          AS download_pct
 FROM per_platform
 GROUP BY 1, 2 ORDER BY 1 DESC, 2;
 
@@ -236,11 +235,12 @@ FROM analytics.events
 WHERE event_name IN ('skill_request_completed', 'skill_request_failed') AND occurred_at >= now() - interval '12 weeks'
 GROUP BY 1 ORDER BY 1 DESC;
 
--- Tried (test_analytics_sql.py). Rating distribution, 1 to 5, per platform and week.
-SELECT date_trunc('week', occurred_at) AS week, platform, (properties ->> 'rating')::int AS rating, count(*) AS n
+-- Tried (test_analytics_sql.py). Rating distribution, 1 to 5, per week. A rating is of a skill version, not of a platform, so there is no platform here.
+SELECT date_trunc('week', occurred_at) AS week, (properties ->> 'rating')::int AS rating, count(*) AS n,
+       round(avg((properties ->> 'rating')::numeric) OVER (PARTITION BY date_trunc('week', occurred_at)), 2) AS avg_rating
 FROM analytics.events
 WHERE event_name = 'skill_rated' AND occurred_at >= now() - interval '12 weeks'
-GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2, 3;
+GROUP BY 1, 2 ORDER BY 1 DESC, 2;
 ```
 
 An event with a wrong clock lands in the default partition, so a real dashboard filters `occurred_at` and alerts when the default partition is not empty. The average cost counts only the completed requests that have a `cost_usd` (an unknown price leaves the field out). The dashboard tool is still open (plain SQL views, Metabase, Grafana).
@@ -256,11 +256,9 @@ An event with a wrong clock lands in the default partition, so a real dashboard 
 6. Do you already log requests and costs somewhere? Two sources give two answers to the same question.
 7. **Integration tests of the writer and its idempotency** (the same `event_id` and `occurred_at` sent twice writes one row; a wrong `producer`/`source` pair or a `cost_usd` on another code is refused) are **Backend's**: please add them to the writer's tests. DE's `test_analytics_contract.py` and `test_analytics_sql.py` test the schemas and the table, not Backend's writer.
 
-8. **`request_id` = `design_runs.id` (a UUID)?** We propose that the `request_id` of the five events is the id of the design run (one id, already in the database, random, not derived from user data), so an event can be joined to its run. Please confirm or say what it is instead.
-
 **Frontend:**
-9. Which questions should the weekly review answer? Please write them as sentences ("how many requests per platform", "at which step do users leave"); the dashboards follow the questions.
-10. Confirm a rating is of one request (`request_id`), not of a skill version, and how you identify a visitor before login (a consent banner?).
+8. Which questions should the weekly review answer? Please write them as sentences ("how many requests per platform", "at which step do users leave"); the dashboards follow the questions.
+9. How do you identify a visitor before login (a consent banner?). (A rating is of a skill version: decision 16.)
 
 **AI:** answered (Zaid, 19 December): the gateway computes the cost (`total_usd` in the usage tracker), so `cost_usd` is available to Backend; it is left out only when a model has no price (decision 8).
 
