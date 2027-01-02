@@ -1,7 +1,8 @@
 """P2-6: delete a user and everything they own.
 
 Order, in one transaction, after the user row is locked:
-  1. the last active administrator is refused (409 last_admin)
+  1. the last active administrator is refused (409 last_admin), under the
+     P1-8 admin role lock
   2. every project the user owns is locked and checked for queued or running
      work (409 project_busy: nothing is deleted), then deleted with
      project_deletion.delete_project_rows
@@ -27,7 +28,7 @@ from datetime import datetime, timezone
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import CursorResult, Delete, delete, exists, func, or_, select, update
+from sqlalchemy import CursorResult, Delete, delete, exists, func, or_, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -42,6 +43,7 @@ from backend.app.db.models import (
     SkillVersion,
     User,
 )
+from backend.app.services.admin import ADMIN_ROLE_LOCK_KEY
 from backend.app.services.project_deletion import (
     delete_project_rows,
     ensure_not_busy,
@@ -71,6 +73,16 @@ class AccountDeletion:
     storage_ids: list[UUID] = field(default_factory=list)
 
 
+def account_busy() -> CodedHTTPException:
+    """Another change to this account (or to the admin roles) holds a lock:
+    the same 409 as busy work, so clients say "try again shortly"."""
+    return CodedHTTPException(
+        status_code=409,
+        detail="The account is being changed; try again shortly",
+        error_code="project_busy",
+    )
+
+
 def last_admin() -> CodedHTTPException:
     return CodedHTTPException(
         status_code=409,
@@ -92,15 +104,23 @@ def delete_account(db: Session, user_id: UUID) -> AccountDeletion:
         raise
 
     if user is None:
-        raise CodedHTTPException(
-            status_code=409,
-            detail="Account is already being deleted",
-            error_code="project_busy",
-        )
+        raise account_busy()
 
     if user.role == "admin":
-        # Lock the other admin rows too, so two admins deleting themselves at
-        # the same time cannot both pass this check.
+        # The lock the P1-8 role switch and the first-admin bootstrap take, so
+        # a demotion and this delete never count administrators at the same
+        # time. The other admin rows are locked too: two admins deleting
+        # themselves at once cannot both pass.
+        try:
+            db.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"),
+                {"key": ADMIN_ROLE_LOCK_KEY},
+            )
+        except OperationalError as exc:
+            if is_lock_timeout(exc):
+                raise account_busy() from None
+            raise
+
         others = db.scalar(
             select(func.count())
             .select_from(

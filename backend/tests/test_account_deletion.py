@@ -297,6 +297,34 @@ def test_admin_with_another_admin_can_delete(setup):
     assert db.get(User, admin_id) is None
 
 
+def test_admin_delete_takes_the_admin_role_lock(setup):
+    """While the P1-8 role switch holds its lock, an admin's delete waits
+    (5 s lock timeout) and then answers busy, instead of counting admins
+    beside it."""
+    from sqlalchemy import text
+
+    from backend.app.services.admin import ADMIN_ROLE_LOCK_KEY
+
+    client, db = setup
+    admin, headers = make_user(db, role="admin")
+    make_user(db, role="admin")
+    db.commit()
+    admin_id = admin.id
+
+    with engine.connect() as other:
+        other.execute(text("SELECT pg_advisory_lock(:key)"), {"key": ADMIN_ROLE_LOCK_KEY})
+        try:
+            response = delete_me(client, headers, password=TEST_PASSWORD)
+        finally:
+            other.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": ADMIN_ROLE_LOCK_KEY})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error_code"] == "project_busy"
+
+    db.expire_all()
+    assert db.get(User, admin_id) is not None
+
+
 def test_projects_of_other_users_are_untouched(setup):
     client, db = setup
     user, headers = make_user(db)
