@@ -98,6 +98,13 @@ class SpecVersion(Base):
         nullable=False,
         server_default=text("'{}'::jsonb"),
     )
+    # {"references/<id>.md": Markdown} for every knowledge.references[].file of spec_data
+    # (the AI design step's StepResult.reference_files).
+    reference_files: Mapped[dict[str, str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False,
         server_default=text("CURRENT_TIMESTAMP"),

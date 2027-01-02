@@ -145,6 +145,7 @@ def compile_job(db: Session, job_id: UUID) -> None:
         generated_files = compiler_class().compile(
             spec_version.spec_data,
             descriptions=spec_version.descriptions,
+            reference_files=spec_version.reference_files,
         )
 
         if not generated_files:

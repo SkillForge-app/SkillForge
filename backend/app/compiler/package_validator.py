@@ -2,6 +2,7 @@ import json
 import re
 import tomllib
 from collections.abc import Mapping
+from typing import Any
 from pathlib import PurePosixPath, PureWindowsPath
 
 import yaml
@@ -10,6 +11,7 @@ from backend.app.compiler.native_skill import (
     SKILL_DIRECTORIES,
     SKILL_NAME_PATTERN,
 )
+from backend.app.compiler.reference_files import expected_reference_files
 from backend.app.compiler.schema_loader import load_platform_schema
 
 
@@ -141,10 +143,27 @@ def validate_skill_file(
         )
 
 
+def validate_reference_files(
+    files: Mapping[str, str],
+    spec: Mapping[str, Any],
+    platform: str,
+) -> None:
+    """Every reference file the spec lists is in the package, and not empty."""
+    for path in expected_reference_files(spec, platform):
+        content = files.get(path)
+        if not isinstance(content, str) or not content.strip():
+            raise PackageValidationError(
+                f"Missing reference file: {path}"
+            )
+
+
 def validate_package(
     files: Mapping[str, str],
     platform: str,
+    *,
+    spec: Mapping[str, Any] | None = None,
 ) -> None:
+    """With `spec`, also checks that every reference file it lists is in the package."""
     if platform not in SKILL_DIRECTORIES and platform not in {"chatgpt", "generic"}:
         raise PackageValidationError(
             f"Unsupported platform: {platform}"
@@ -156,6 +175,9 @@ def validate_package(
         )
 
     validate_file_paths(files)
+
+    if spec is not None:
+        validate_reference_files(files, spec, platform)
 
     schema = load_platform_schema(platform)
 
