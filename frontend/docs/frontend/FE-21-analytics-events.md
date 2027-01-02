@@ -1,32 +1,25 @@
 # FE-21 — Analytics events
 
-**Status:** Frontend preparation only. DE-12 v5 is proposed but not merged or applied; Frontend and Backend review approvals are required.
+**Status:** The DE-12 v1 contract is final and merged in #153, #170, and #231. The Frontend does not send analytics events. Backend writes the request lifecycle, download, and rating events through the business API and worker.
 
-## Proposed DE-12 v5 contract
+## Final contract relevant to Frontend
 
-- v5 is intended to replace earlier drafts. It will include JSON Schemas for the five events: `skill_request_started`, `skill_request_completed`, `skill_request_failed`, `skill_package_downloaded`, and `skill_rated`.
-- `skill_taken_down` is not part of the contract.
-- `schema_version` starts at `1` for every event. Within a version, only optional fields may be added; renaming, removing, or changing a field's type requires a new version. Keep sending the old version until all consumers migrate.
-- `skill_request_*` events carry a non-empty, duplicate-free `platforms[]`; download and rating events carry one `platform`. Supported values are `claude_code`, `codex`, `chatgpt`, and `generic`.
-- `skill_request_started` is written by the API. The execution worker writes `skill_request_completed` and `skill_request_failed` through Backend's shared writer with `source = worker`.
-- `budget_exceeded` is `skill_request_failed` with `failure_code = budget_exceeded`. It may include `cost_usd` for spend up to the stop point when known.
-- `cost_usd` is LLM cost only, in USD to six decimal places. Include it once on `skill_request_completed`, omit it if the price is unknown, and report it as the total request cost rather than splitting it by platform.
-- `actor_key` is HMAC-SHA256 of `internal_user_id`; the secret stays with Backend. Retries reuse both `event_id` and `occurred_at`.
-- Proposed retention is 13 months for raw events and 24 months for aggregates without `actor_key`. On account deletion, Backend computes the actor key and removes matching events within 30 days. Secret rotation makes old events un-linkable.
-- These are contract and retention decisions, not confirmation that event writing, retention, or deletion is implemented. Do not make user-facing retention or deletion promises until the operational behavior is verified.
+- The five event names are `skill_request_started`, `skill_request_completed`, `skill_request_failed`, `skill_package_downloaded`, and `skill_rated`. There is no `skill_taken_down` event.
+- Request lifecycle events use `platforms[]`; download and rating events refer to a skill version.
+- `skill_package_downloaded` properties require `skill_id` (UUID) and `skill_version` (integer, starting at 1). Its `request_id` is optional and, when present, is `skill_requests.id` (not `design_runs.id`). The event's `platform` is required.
+- `skill_rated` properties require `skill_id`, `skill_version`, and an integer `rating` from 1 to 5. Its `request_id` is optional and has the same meaning. The rating is for the skill version as a whole, so the event's `platform` is optional.
+- Event payloads do not contain request text, comments, or other free text. `cost_usd` is only relevant to request lifecycle events and remains a decimal string.
 
-## Frontend preparation
+## Event ownership and Frontend behavior
 
-- Typed command builders exist for `skill_package_downloaded` and `skill_rated`; they create allowlisted commands only. They do not send, persist, or log events.
-- The builders accept a UUID `request_id` and one `platform` (`claude_code`, `codex`, `chatgpt`, or `generic`); the rating builder also accepts an integer from 1 to 5. They do not create request-lifecycle events, whose `platforms[]` are owned by the Backend API.
-- The API event writer owns envelope fields such as `event_id`, `schema_version`, `occurred_at`, `source`, and `actor_key`.
-- Builders do not accept request text, personal data, file contents, or written feedback.
-- Do not send events or connect analytics calls until the v5 contract PR is merged and Backend publishes the relevant successful download/rating business API operations.
+- Backend writes `skill_package_downloaded` and `skill_rated` from the successful download and rating business endpoints. The API and worker own their event envelope and fields, including `event_id`, `occurred_at`, `producer`, `source`, and `actor_key`.
+- The event writer is a `SECURITY DEFINER` function. Backend and worker roles can execute it; application roles do not get direct table `INSERT`.
+- If event recording fails, the business operation still succeeds. Backend owns retries and must reuse the same `event_id` and `occurred_at`.
+- The browser must not emit or retry these events independently. The Frontend calls the business operation and displays its result; it does not call an analytics event endpoint or write event rows.
+- No generated Frontend analytics event types or client event builders are needed for this contract. If the ownership model changes, update this document and review a contract change first.
 
-## Remaining integration gates
+## Retention and deletion
 
-- Review the v5 PR and its five JSON Schemas; Frontend and Backend approval are required before application.
-- Confirm Backend download/rating operations and that each event is written only after its business operation succeeds.
-- Validate the final contract against the generated/contract-verified event types before wiring the commands.
-
-After the contract is merged, replace draft types with generated or contract-verified types, connect the commands to the business operations, and verify event timing against successful responses.
+- The agreed policy is 13 months for raw events and 24 months for aggregates without `actor_key`.
+- On account deletion, the policy is to delete the user's raw events within 30 days. The policy is agreed; this does not claim the deletion mechanism is implemented or verified.
+- The DE-12 document says the analytics table is not applied yet and its migration belongs to Backend. Do not describe retention or deletion as operational, or make public-facing promises, until Backend confirms the deployed behavior.
