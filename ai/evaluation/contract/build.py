@@ -19,6 +19,7 @@ from typing import Any, TypeVar, get_args
 
 from pydantic import BaseModel
 
+from core.agents.writers.references import PROMPT as REFERENCES_PROMPT
 from core.analysis import AnalyzedRequest, gap_checker
 from core.analysis import types as analysis_types
 from core.analysis.gap_checker import (
@@ -244,10 +245,32 @@ async def pipeline_examples() -> Files:
         gateway.register_error("architect/generate", LLMRefused("refused"))
         _with_events(files, "design-blocked", await _design(review, gateway))
         _with_events(files, "design-needs-input-no-value", await _design(first_pass, FakeGateway()))
-    # design with web knowledge (AI-12): the fixture passages, so sources[] is filled.
+    # design with web knowledge (AI-12): the fixture passages, so sources[] is filled, and the
+    # reference writer (AI-13) cites each reference's own passages, so reference_files is too.
     with _retriever(FakeRetriever()):
-        _with_events(files, "design-ok-with-sources", await _design(review, FakeGateway()))
+        _with_events(files, "design-ok-with-sources", await _design(review, _CitingWriter()))
     return files
+
+
+class _CitingWriter(FakeGateway):
+    """The canned answers, except the reference writer's: one claim per reference, citing the
+    first passage of that reference's own evidence (the writer's `chunk_ids` input)."""
+
+    async def complete(
+        self,
+        prompt_id: str,
+        inputs: Mapping[str, Any],
+        output_model: type[T],
+        *,
+        model_role: str | None = None,
+    ) -> T:
+        if prompt_id == REFERENCES_PROMPT:
+            claim = {
+                "text": f"Example claim for {inputs['reference_title']}, from its cited page.",
+                "cite": list(inputs["chunk_ids"][:1]),
+            }
+            self.register(prompt_id, {"sections": [{"heading": "Key points", "claims": [claim]}]})
+        return await super().complete(prompt_id, inputs, output_model, model_role=model_role)
 
 
 # ------------------------------------------------------------------ AI-16 examples

@@ -46,7 +46,8 @@ Every step **returns** a `StepResult`; it never raises for an expected outcome. 
 | `error_code` | For logs and metrics, e.g. `blocked.fraud_scams`, `provider_unavailable`, `deadline_exceeded`, `invalid_request`, `invalid_spec`, `not_screened`. Decide what to do from `status`, not from this |
 | `issues` | Validation issues (`path`, `code`, `message`, `severity`). For a failed design they say why; for an ok design they are warnings |
 | `usage` | `calls`, `input_tokens`, `output_tokens`, `cost_usd` for this step |
-| `pipeline_version` | `"0.1"` |
+| `pipeline_version` | `"0.2"` (0.2: `reference_files`) |
+| `reference_files` | `design`, when `ok`: `{"references/<id>.md": Markdown}`, one file for **every** reference of `value` (`knowledge.references[].file`), and no other key. Put each in the package at that path. Empty for every other result |
 
 | Status | What the worker does |
 |---|---|

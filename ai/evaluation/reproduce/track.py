@@ -114,6 +114,7 @@ ARCHITECT_CODES = frozenset(
         "copied_text",
         "knowledge_unavailable",
         "knowledge_unused",
+        "knowledge_not_found",  # a warning: no passage for the domain or its area
         "injection-url",
         "injection-secret",
         "injection-override",

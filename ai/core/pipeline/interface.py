@@ -43,6 +43,7 @@ from core.agents import (
     NotScreened,
     build_spec,
 )
+from core.agents.writers import WriterUnavailable
 from core.analysis import (
     AnalyzedRequest,
     Answer,
@@ -61,12 +62,14 @@ from core.llm import (
     current_skill_run,
     get_limits,
     skill_run,
+    step_deadline,
     track_usage,
 )
 from core.ops.events import QualitySampleEvent, StepEvent, log_event, sample_rate, should_sample
+from core.pipeline.references import ReferencesInvalid, WrittenReferences, write_reference_files
 from core.spec import Issue, SkillSpec, Target
 
-PIPELINE_VERSION = "0.1"
+PIPELINE_VERSION = "0.2"  # 0.2: design returns reference_files
 
 StepName = Literal["analyze", "clarify", "design"]
 StepStatus = Literal["ok", "needs_input", "blocked", "retry_later", "failed"]
@@ -114,6 +117,10 @@ class StepResult(_Model, Generic[V]):
     issues: list[IssueRecord] = Field(default_factory=list)
     usage: Usage = Field(default_factory=Usage)
     pipeline_version: str = PIPELINE_VERSION
+    # design, when ok: the package file of every reference of `value`, keyed by its
+    # `knowledge.references[].file` (references/<id>.md), in Markdown. Exactly those keys: a
+    # reference that got no file is not in `value` either. Empty for the other steps.
+    reference_files: dict[str, str] = Field(default_factory=dict)
 
 
 OnProgress = Callable[[ProgressEvent], None]
@@ -250,28 +257,35 @@ class RealPipeline:
         def from_architect(stage: str, attempt: int) -> None:
             nonlocal last_attempt
             last_attempt = attempt
+            if stage in ("done", "failed"):
+                # The reference files are written after the Architect, and can still fail: the
+                # closing event comes from the step's outcome (closing_event, below).
+                return
             messages = {
                 "attempt": f"Designing the skill (attempt {attempt})",
                 "repairing": f"Fixing problems in the design (attempt {attempt})",
-                "done": DESIGN_READY_MESSAGE,
-                "failed": DESIGN_INVALID_MESSAGE,
             }
             emit(stage, attempt, messages.get(stage, stage))  # type: ignore[arg-type]
 
         emit("started", None, "Starting the skill design")
         start = time.perf_counter()
+        written: WrittenReferences | None = None
         with _step_budget("design"), track_usage() as usage:
             try:
-                result = await build_spec(
-                    analyzed, existing_names=existing_names, on_progress=from_architect
-                )
+                # One deadline for the Architect and the reference writer together.
+                async with step_deadline("design"):
+                    result = await build_spec(
+                        analyzed, existing_names=existing_names, on_progress=from_architect
+                    )
+                    if result.ok:
+                        written = await write_reference_files(result, existing_names=existing_names)
             except NotScreened:
                 outcome = _result(
                     "design", "failed", error_code="not_screened", user_message=FAILED_MESSAGE
                 )
             except NotReady:
                 outcome = _result("design", "needs_input", error_code="open_questions")
-            except ArchitectUnavailable as exc:
+            except (ArchitectUnavailable, WriterUnavailable, DeadlineExceeded) as exc:
                 outcome = _result(
                     "design",
                     "retry_later",
@@ -287,13 +301,22 @@ class RealPipeline:
                     error_code="blocked.other",
                     user_message=refusal_message("other"),
                 )
+            except ReferencesInvalid as exc:  # never expected: dropping references broke it
+                outcome = _result(
+                    "design",
+                    "failed",
+                    error_code="invalid_spec",
+                    user_message=FAILED_MESSAGE,
+                    issues=[IssueRecord.of(i) for i in exc.issues],
+                )
             else:
-                if result.ok:
+                if result.ok and written is not None:
                     outcome = _result(
                         "design",
                         "ok",
-                        value=result.spec,
-                        issues=[IssueRecord.of(i) for i in result.issues],
+                        value=written.spec,
+                        issues=[IssueRecord.of(i) for i in (*result.issues, *written.issues)],
+                        reference_files=written.files,
                     )
                 else:
                     outcome = _result(

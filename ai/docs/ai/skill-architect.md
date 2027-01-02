@@ -48,9 +48,10 @@ START → research → write → enforce → check ─(valid)──────�
 ### `research`: no model call
 - **Queries:** up to 3, from the request alone. They are its summary, its domain as words, and its expected outputs.
 - **Retrieval:** each query is `retrieve(query, domain, k=5)`. The first 8 distinct chunks are kept, in order.
+- **Area fallback:** when the request's own domain finds nothing, research searches again at each parent up to the area (`search_domains`: `medical/discharge-instructions`, then `medical`), and stops at the first that finds passages. A passage matches only an equal domain or a path prefix, so before this a sibling sub-area of the stored passages found nothing (E17 Run A: 7 of the 10 seed skills). `Research.domains` lists the domains searched.
 - **Numbering:** each page the chunks come from becomes one source, numbered `src-1`, `src-2`, and so on.
 - **Licence (interim):** each source's `licence` comes from the AI-09 registry's host rule (`core.knowledge.licence_for_url`), as the SPDX id DE stores. A licence the page declares itself should win, but it can't reach a passage yet: review finding **F14**, an A4 change to agree with DE.
-- **No passages** (a domain with nothing in the store), or an **empty index** (`EmptyIndexError`): the Architect designs without web knowledge. An empty index adds a `knowledge_unavailable` warning.
+- **No passages** (nothing in the domain or its area), or an **empty index** (`EmptyIndexError`): the Architect designs without web knowledge. An empty index adds a `knowledge_unavailable` warning; nothing found on a filled index adds a `knowledge_not_found` warning.
 
 ### `write`
 - **Prompts:** attempt 1 generates, attempts 2 and 3 repair, with the previous draft and the issues as `path  code  message`. There are two pairs:
