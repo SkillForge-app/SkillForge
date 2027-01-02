@@ -40,7 +40,7 @@ Browsers reach staging one of two ways, chosen by one Terraform variable, `ingre
 | [terraform/files/skillforge-ingress.sh](terraform/files/skillforge-ingress.sh) | On the host, every minute: runs Caddy (sslip) or cloudflared (tunnel), as Parameter Store's `MODE` says |
 | [terraform/files/deploy-command.sh](terraform/files/deploy-command.sh) | What the deploy document runs on the host |
 | [terraform/files/skillforge-aws.py](terraform/files/skillforge-aws.py) | The host's three AWS calls (parameters, ECR password), on Ubuntu's boto3 |
-| [terraform/files/skillforge-backup.sh](terraform/files/skillforge-backup.sh) | On the host: the daily backup to S3, and the restore's helper ([Backups](#backups)) |
+| [terraform/files/skillforge-backup.sh](terraform/files/skillforge-backup.sh) | On the host: the daily backup to S3, the restore's helper ([Backups](#backups)), and the hourly storage purge ([Storage purge](#storage-purge)) |
 | [build-images.sh](build-images.sh) | Builds a tag's images the way deploy.sh would, and pushes them to ECR (in the workflow) |
 | [../../.github/workflows/deploy-staging.yml](../../.github/workflows/deploy-staging.yml) | Deploy, roll back or check staging, by hand, from main. **Off** until `AWS_STAGING_ROLE_ARN` exists. A tag is deployed only after main's `devops/release/verify_tag.py` trusts it (annotated, on main, signature if signed, created by an org owner; needs the repository secret `RULESET_READ_TOKEN`: [../release.md](../release.md#tag-trust)) |
 | [../../.github/workflows/aws.yml](../../.github/workflows/aws.yml) | PR check: terraform fmt, validate and test (security group descriptions, mock provider), shellcheck. No AWS credentials |
@@ -497,6 +497,7 @@ deploy: Caddy is up, the web container isn't yet). The certificate takes up to a
 | Change a setting | edit `settings` in staging.tfvars, `terraform apply`, then deploy (production.env is written at each deploy) |
 | Switch the LLM mode | `bash devops/aws/llm-mode.sh real` before a planned session, `... fake` right after ([LLM mode](#llm-mode)). That money is OpenRouter's, not AWS's |
 | Back up now | `sudo systemctl start skillforge-backup` in a session, then `journalctl -u skillforge-backup -n 30` ([Backups](#backups)) |
+| Retry queued file deletes now | `sudo systemctl start skillforge-storage-purge` in a session, then `journalctl -u skillforge-storage-purge -n 20` ([Storage purge](#storage-purge)) |
 | Restore from a backup | [staging-restore.md](../runbooks/staging-restore.md) |
 | Save credits | **EC2 → Stop instance** when nobody uses staging (compute stops; the volume and the Elastic IP are still billed, about $6/month). Start it again before a deploy; the address and the URLs stay the same |
 | Change the ingress mode | [Switching to tunnel mode](#switching-to-tunnel-mode-once-there-is-a-domain) |
@@ -566,6 +567,34 @@ sudo systemctl start skillforge-backup         # one now, for example before a r
 > **No alert.** A failed backup is visible in `status` and the journal, but nobody is told. Run `status` before you
 > rely on a backup. OPS-12's "scheduled backups and alerts" is still open
 > ([backup-restore.md](../runbooks/backup-restore.md#open-for-production)).
+
+### Storage purge
+
+When someone deletes a project or an account (Backend P2-6), the API deletes the rows at once and removes the
+project's files right after: the compilation packages in the packages bucket and the artifact folders. A file it
+could not remove (the object store was down, say) stays queued in the database table `storage_deletions`, and is
+retried later with a growing wait (2, 4, 8 ... minutes, at most a day).
+
+| | |
+|---|---|
+| When | every hour (plus up to 5 minutes), the systemd timer `skillforge-storage-purge.timer`, `Persistent` like the backup |
+| What | `skillforge-backup purge`: Backend's `python -m backend.app.services.storage_purge` in the running `api` container. Exit 0: every due file removed; 1: some failed and stay queued (the unit then shows failed) |
+| Skipped | while deploy.sh's lock is held (a deploy or a backup is running): the purge never takes that lock, so it can't make a deploy refuse. Also when the running release's Backend predates P2-6 (no purge module): nothing to do, exit 0 |
+| Installed | by `skillforge-backup install`, in the same deploy document run as the backup timer. No AWS resource, permission or cost of its own: it runs in the api container with the credentials the api already has |
+
+`status` (Actions → deploy-staging, action = `status`) ends with the purge's lines:
+
+```text
+purge: timer enabled, next run Mon 2027-01-04 11:03:12 UTC
+purge: last run 2027-01-04 10:02:40 UTC (31 min ago): ok
+```
+
+In a session:
+
+```bash
+sudo systemctl start skillforge-storage-purge    # one now
+journalctl -u skillforge-storage-purge -n 20     # "Storage purge completed: removed=N failed=M"
+```
 
 ### Tearing it down (after about six weeks)
 
