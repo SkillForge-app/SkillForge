@@ -58,10 +58,16 @@ COMPILERS = {
     "claude_code": (ClaudeCompiler, CLAUDE_CODE_SCHEMA),
     "codex": (CodexCompiler, CODEX_SCHEMA),
 }
-def get_ai_budget_limit() -> float:
+def get_ai_budget_limit() -> float | None:
+    """AI's budget per skill from its environment profile (production: 0.50), or None when no
+    profile is in force (then Backend's USER_SKILL_BUDGET_USD alone caps the run)."""
+    from backend.app.pipeline.ai_environment import apply_ai_environment
+
+    apply_ai_environment()
     from core.llm import get_limits
 
-    return float(get_limits().skill_budget_usd)
+    value = get_limits().skill_budget_usd
+    return None if value is None else float(value)
 
 
 def _flatten_metrics(value, prefix=""):

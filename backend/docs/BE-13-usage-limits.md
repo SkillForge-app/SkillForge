@@ -21,6 +21,14 @@ Default values are proposed deployment settings.
 - AI-02 skill budget integration.
 - Persistent cumulative reported skill request cost.
 - Benchmark worker budget capped by backend and AI limits.
+- AI's environment profile (`ai/core/ops/environments.yaml`, for `SKILLFORGE_ENV`) is applied in
+  the RQ jobs that call AI (design runs, benchmark runs), once per process, in real pipeline mode
+  (`backend/app/pipeline/ai_environment.py`). It puts AI's own limits in force: the budget per
+  skill (production $0.50; the run's budget is the lower of it and `USER_SKILL_BUDGET_USD`), the
+  budget and deadline per step (production: analyze $0.10, clarify $0.10, design $0.30; 120, 120,
+  600 s), per-role rate limits and the input and output caps. A run over budget fails with
+  `budget_exceeded`. Fake mode applies nothing. Without it all of AI's limits were unset, and
+  `get_ai_budget_limit()` raised TypeError (`float(None)`) in a process without a profile.
 - OpenAPI contracts updated.
 
 ## Integration Notes

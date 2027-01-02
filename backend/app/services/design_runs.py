@@ -8,6 +8,7 @@ They block the event loop for the few milliseconds of each database write; the p
 network calls are awaited as normal.
 """
 import asyncio
+from backend.app.pipeline.ai_environment import apply_ai_environment
 from backend.app.pipeline.core_adapter import get_pipeline
 from backend.app.services.initialization_retry import retry_initialization
 import copy
@@ -418,6 +419,8 @@ def _execute_start_job_locked(run_id: str) -> None:
                 if job is not None and job.meta.get("load_test") is True:
                     require_fake_ai()
 
+                # AI's budgets, deadlines and rate limits for SKILLFORGE_ENV (real mode only).
+                apply_ai_environment()
                 pipeline = retry_initialization(get_pipeline)
             except JobTimeoutException:
                 raise
@@ -470,6 +473,8 @@ def _execute_answers_job_locked(
                 if job is not None and job.meta.get("load_test") is True:
                     require_fake_ai()
 
+                # AI's budgets, deadlines and rate limits for SKILLFORGE_ENV (real mode only).
+                apply_ai_environment()
                 pipeline = retry_initialization(get_pipeline)
             except JobTimeoutException:
                 raise
