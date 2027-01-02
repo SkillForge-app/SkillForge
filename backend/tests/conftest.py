@@ -57,3 +57,61 @@ def be14_external_ledger_test_storage(monkeypatch):
     )
 
     return storage
+
+
+@pytest.fixture(autouse=True)
+def p1_auth_rate_limit_isolation(monkeypatch):
+    """P1-1: each test starts with empty sign-in counters.
+
+    With real Redis (CI sets BE13_REDIS_INTEGRATION=1) only the auth limit keys
+    are cleared, before and after the test. Without it, the check-and-count
+    runs in memory with the same semantics, so tests that register accounts
+    do not need Redis (the limiter fails closed when Redis is down).
+    """
+    import os
+    import time
+
+    from backend.app.services import auth_rate_limit
+
+    if os.getenv("BE13_REDIS_INTEGRATION") == "1":
+        def clear():
+            keys = list(
+                auth_rate_limit.redis_connection.scan_iter(
+                    match=f"{auth_rate_limit.KEY_PREFIX}:*", count=500
+                )
+            )
+            if keys:
+                auth_rate_limit.redis_connection.delete(*keys)
+
+        clear()
+        yield
+        clear()
+        return
+
+    counters: dict[str, tuple[int, float]] = {}
+
+    def run_quota(keys, limit):
+        now = time.monotonic()
+        windows = (
+            (keys[0], limit.per_minute, auth_rate_limit.MINUTE),
+            (keys[1], limit.per_day, auth_rate_limit.DAY),
+        )
+        live = {}
+        for key, _, window in windows:
+            count, expires = counters.get(key, (0, now + window))
+            if expires <= now:
+                count, expires = 0, now + window
+            live[key] = (count, expires)
+
+        for key, maximum, _ in reversed(windows):
+            count, expires = live[key]
+            if count >= maximum:
+                return False, max(1, int(expires - now))
+
+        for key, _, _ in windows:
+            count, expires = live[key]
+            counters[key] = (count + 1, expires)
+        return True, 0
+
+    monkeypatch.setattr(auth_rate_limit, "run_quota", run_quota)
+    yield

@@ -1,5 +1,21 @@
+import logging
 import re
+from typing import Any
+
+from redis.exceptions import RedisError
+
+from backend.app.api.coded_errors import CodedHTTPException
 from backend.app.core.auth_redirect import safe_return_to
+from backend.app.core.browser_session import COOKIE_NAME, revoke_session
+from backend.app.core.security import verify_password
+from backend.app.schemas.common import CodedErrorResponse
+from backend.app.services.account_deletion import delete_account
+from backend.app.services.auth_rate_limit import (
+    enforce_account_delete,
+    enforce_login,
+    enforce_register,
+)
+from backend.app.services.storage_purge import purge_storage
 from backend.app.core.session_dependencies import (
     issue_browser_session,
     load_browser_session,
@@ -18,6 +34,7 @@ from backend.app.core.auth_dependencies import (
 from backend.app.db.models import User
 from backend.app.db.session import get_db
 from backend.app.schemas.auth import (
+    AccountDeleteRequest,
     AuthResponse,
     BrowserAuthResponse,
     UserLoginRequest,
@@ -44,6 +61,8 @@ from backend.app.services.oauth_service import (
     parse_github_user,
 )
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/v1/auth",
@@ -261,19 +280,45 @@ async def oauth_callback(
     return result
 
 
-@router.post("/register", response_model=AuthResponse, status_code=201)
+# P1-1: 429 (rate_limited, Retry-After) and 503 (auth_limiter_unavailable).
+RATE_LIMIT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    429: {
+        "model": CodedErrorResponse,
+        "description": "error_code rate_limited; wait Retry-After seconds",
+    },
+    503: {
+        "model": CodedErrorResponse,
+        "description": "error_code auth_limiter_unavailable: the limit service is down",
+    },
+}
+
+
+@router.post(
+    "/register",
+    response_model=AuthResponse,
+    status_code=201,
+    responses=RATE_LIMIT_RESPONSES,
+)
 def register(
     payload: UserRegisterRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
+    enforce_register(request, payload.email)
     return register_user(db, payload)
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post(
+    "/login",
+    response_model=AuthResponse,
+    responses=RATE_LIMIT_RESPONSES,
+)
 def login(
     payload: UserLoginRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
+    enforce_login(request, payload.email)
     return login_user(db, payload)
 
 
@@ -282,6 +327,114 @@ def me(
     user: User = Depends(get_current_user),
 ) -> UserResponse:
     return UserResponse.model_validate(user)
+
+
+@router.delete(
+    "/me",
+    status_code=204,
+    responses={
+        403: {
+            "model": CodedErrorResponse,
+            "description": (
+                "error_code password_incorrect (accounts with a password) or "
+                "confirmation_mismatch (GitHub or Google only: confirm_email "
+                "is not the account's email); or an invalid request origin"
+            ),
+        },
+        409: {
+            "model": CodedErrorResponse,
+            "description": (
+                "error_code project_busy (a project has work queued or "
+                "running) or last_admin"
+            ),
+        },
+        429: {
+            "model": CodedErrorResponse,
+            "description": "error_code rate_limited; wait Retry-After seconds",
+        },
+        503: {
+            "model": CodedErrorResponse,
+            "description": "error_code auth_limiter_unavailable",
+        },
+    },
+)
+def delete_me(
+    payload: AccountDeleteRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """P2-6: delete the account and everything it owns.
+
+    Projects go with their design runs (and request text), spec versions,
+    compilations, packages and evaluation runs; skill requests, ratings and
+    sign-in identities go too. Published skills stay in the registry with the
+    owner detached (author_deleted). Confirm with `password`, or with
+    `confirm_email` for an account that has no password.
+    """
+    cookie_session = request.headers.get("Authorization") is None
+
+    if cookie_session:
+        require_browser_origin(request)
+
+    enforce_account_delete(user.id)
+
+    user_id = user.id
+
+    if user.password_hash:
+        if payload.password is None or not verify_password(
+            payload.password, user.password_hash
+        ):
+            raise CodedHTTPException(
+                status_code=403,
+                detail="Password is incorrect",
+                error_code="password_incorrect",
+            )
+    elif (
+        payload.confirm_email is None
+        or payload.confirm_email.strip().lower() != user.email.strip().lower()
+    ):
+        raise CodedHTTPException(
+            status_code=403,
+            detail="Confirmation email does not match the account",
+            error_code="confirmation_mismatch",
+        )
+
+    try:
+        deletion = delete_account(db, user_id)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    logger.info(
+        "Account deleted: user_id=%s counts=%s",
+        user_id,
+        deletion.counts,
+    )
+
+    purge_storage(db, deletion.storage_ids)
+
+    response = Response(status_code=204)
+    response.headers["Cache-Control"] = "no-store"
+
+    if cookie_session:
+        # The session dies anyway (no user behind it); revoking it is tidy,
+        # not required, so a Redis error here does not turn 204 into 503.
+        try:
+            revoke_session(redis_connection, request.cookies.get(COOKIE_NAME))
+        except RedisError:
+            logger.warning("Session revoke after account delete failed")
+
+        response.delete_cookie(
+            key=COOKIE_NAME,
+            path="/",
+            secure=not browser_local_http(),
+            httponly=True,
+            samesite="lax",
+        )
+
+    return response
 
 
 @router.get("/admin/check", response_model=UserResponse)
@@ -356,6 +509,7 @@ def browser_auth_response(
     "/browser/register",
     response_model=BrowserAuthResponse,
     status_code=201,
+    responses=RATE_LIMIT_RESPONSES,
 )
 def browser_register(
     payload: UserRegisterRequest,
@@ -365,6 +519,7 @@ def browser_register(
     db: Session = Depends(get_db),
 ) -> BrowserAuthResponse:
     require_browser_origin(request)
+    enforce_register(request, payload.email)
 
     return browser_auth_response(
         request,
@@ -377,6 +532,7 @@ def browser_register(
 @router.post(
     "/browser/login",
     response_model=BrowserAuthResponse,
+    responses=RATE_LIMIT_RESPONSES,
 )
 def browser_login(
     payload: UserLoginRequest,
@@ -386,6 +542,7 @@ def browser_login(
     db: Session = Depends(get_db),
 ) -> BrowserAuthResponse:
     require_browser_origin(request)
+    enforce_login(request, payload.email)
 
     return browser_auth_response(
         request,

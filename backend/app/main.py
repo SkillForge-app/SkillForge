@@ -22,6 +22,10 @@ from backend.app.core.config import settings
 from backend.app.core.readiness import check_readiness
 from backend.app.core.observability_middleware import observe_request
 from backend.app.core.logging_config import setup_logging
+from backend.app.api.coded_errors import (
+    CodedHTTPException,
+    coded_http_exception_handler,
+)
 from backend.app.api.safety_errors import screening_rejected_handler
 from backend.app.pipeline.safety_adapter import ScreeningRejected
 
@@ -47,6 +51,8 @@ app = FastAPI(
 
 # P0-1: safety rejections get {"detail", "error_code", "category"}.
 app.add_exception_handler(ScreeningRejected, screening_rejected_handler)
+# P1-1, P2-6: rate limits, account and project deletes get {"detail", "error_code"}.
+app.add_exception_handler(CodedHTTPException, coded_http_exception_handler)
 
 
 DOCS_PATHS = {

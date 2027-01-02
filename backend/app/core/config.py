@@ -136,6 +136,46 @@ class Settings:
         os.getenv("USER_SKILL_BUDGET_USD", "0.50")
     )
 
+    # P1-1: sign-in and sign-up limits, per client IP and per email, counted
+    # in Redis (services/auth_rate_limit.py). Fails closed: Redis down = 503.
+    # production_config.py refuses AUTH_RATE_LIMIT_ENABLED=false in staging
+    # and production.
+    AUTH_RATE_LIMIT_ENABLED = os.getenv(
+        "AUTH_RATE_LIMIT_ENABLED", "true"
+    ).strip().lower() != "false"
+
+    AUTH_LOGIN_PER_IP_PER_MINUTE = int(
+        os.getenv("AUTH_LOGIN_PER_IP_PER_MINUTE", "30")
+    )
+    AUTH_LOGIN_PER_IP_PER_DAY = int(
+        os.getenv("AUTH_LOGIN_PER_IP_PER_DAY", "1000")
+    )
+    AUTH_LOGIN_PER_EMAIL_PER_MINUTE = int(
+        os.getenv("AUTH_LOGIN_PER_EMAIL_PER_MINUTE", "10")
+    )
+    AUTH_LOGIN_PER_EMAIL_PER_DAY = int(
+        os.getenv("AUTH_LOGIN_PER_EMAIL_PER_DAY", "100")
+    )
+    AUTH_REGISTER_PER_IP_PER_MINUTE = int(
+        os.getenv("AUTH_REGISTER_PER_IP_PER_MINUTE", "20")
+    )
+    AUTH_REGISTER_PER_IP_PER_DAY = int(
+        os.getenv("AUTH_REGISTER_PER_IP_PER_DAY", "200")
+    )
+    AUTH_REGISTER_PER_EMAIL_PER_MINUTE = int(
+        os.getenv("AUTH_REGISTER_PER_EMAIL_PER_MINUTE", "5")
+    )
+    AUTH_REGISTER_PER_EMAIL_PER_DAY = int(
+        os.getenv("AUTH_REGISTER_PER_EMAIL_PER_DAY", "20")
+    )
+    # P2-6: password (or email) confirmation tries of DELETE /auth/me, per user.
+    AUTH_DELETE_PER_USER_PER_MINUTE = int(
+        os.getenv("AUTH_DELETE_PER_USER_PER_MINUTE", "5")
+    )
+    AUTH_DELETE_PER_USER_PER_DAY = int(
+        os.getenv("AUTH_DELETE_PER_USER_PER_DAY", "20")
+    )
+
     # Retention marking is opt-in.
     RETENTION_MARKING_ENABLED = os.getenv(
         "RETENTION_MARKING_ENABLED", "false"
