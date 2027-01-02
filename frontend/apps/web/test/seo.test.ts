@@ -35,7 +35,7 @@ describe("P0-8 robots()", () => {
     vi.stubEnv("NEXT_PUBLIC_INDEXABLE", "true");
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://skillforge.example.org/");
     expect(robots()).toEqual({
-      rules: { userAgent: "*", allow: "/", disallow: ["/auth/", "/my/", "/skills/"] },
+      rules: { userAgent: "*", allow: "/", disallow: ["/account", "/auth/", "/my/", "/skills/"] },
       sitemap: "https://skillforge.example.org/sitemap.xml",
     });
   });
