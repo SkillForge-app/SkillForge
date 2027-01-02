@@ -1,8 +1,8 @@
+import logging
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.core.auth_dependencies import get_current_user
@@ -10,6 +10,7 @@ from backend.app.core.authorization import require_project_access
 from backend.app.db.models import Project, User
 from backend.app.db.session import get_db
 from backend.app.schemas.common import (
+    CodedErrorResponse,
     ErrorResponse,
     ValidationErrorResponse,
 )
@@ -18,6 +19,15 @@ from backend.app.schemas.projects import (
     ProjectResponse,
     ProjectUpdate,
 )
+from backend.app.services.project_deletion import (
+    delete_project_rows,
+    ensure_not_busy,
+    lock_project,
+    set_lock_timeout,
+)
+from backend.app.services.storage_purge import purge_storage
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/v1/projects",
@@ -169,8 +179,11 @@ def update_project(
             "description": "Project not found",
         },
         409: {
-            "model": ErrorResponse,
-            "description": "Project has related records",
+            "model": CodedErrorResponse,
+            "description": (
+                "error_code project_busy: a design run, compilation job or "
+                "evaluation run is queued or running"
+            ),
         },
     },
 )
@@ -179,15 +192,33 @@ def delete_project(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> None:
-    project = require_project_access(db, project_id, user)
+    """P2-6: delete the project with its design runs, spec versions,
+    compilations, packages, repositories and evaluation runs.
 
-    db.delete(project)
+    Files (package objects, artifact folders) are removed right after the
+    commit; any that fail stay queued for the storage purge command.
+    """
+    require_project_access(db, project_id, user)
 
     try:
+        set_lock_timeout(db)
+        project = lock_project(db, project_id)
+
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        ensure_not_busy(db, project_id)
+        deletion = delete_project_rows(db, project)
         db.commit()
-    except IntegrityError:
+    except Exception:
         db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="Cannot delete project with related records",
-        ) from None
+        raise
+
+    logger.info(
+        "Project deleted: project_id=%s by=%s counts=%s",
+        project_id,
+        user.id,
+        deletion.counts,
+    )
+
+    purge_storage(db, deletion.storage_ids)

@@ -1,5 +1,9 @@
 from collections.abc import Awaitable, Callable
 
+from backend.app.api.coded_errors import (
+    CodedHTTPException,
+    coded_http_exception_handler,
+)
 from backend.app.api.routes.admin import router as admin_router
 from backend.app.api.routes.auth import router as auth_router
 from backend.app.api.routes.benchmark import router as benchmark_router
@@ -48,6 +52,8 @@ app = FastAPI(
 
 # P0-1: safety rejections get {"detail", "error_code", "category"}.
 app.add_exception_handler(ScreeningRejected, screening_rejected_handler)
+# P1-1, P2-6: rate limits, account and project deletes get {"detail", "error_code"}.
+app.add_exception_handler(CodedHTTPException, coded_http_exception_handler)
 
 
 DOCS_PATHS = {

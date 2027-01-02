@@ -11,12 +11,16 @@ from backend.app.core.config import settings
 from backend.app.queues import redis_connection
 
 
+# KEYS: short window, long window. ARGV: their limits, then (optional, P1-1)
+# their lengths in seconds, 60 and 86400 when left out (BE-13 passes none).
 QUOTA_SCRIPT = """
 local minute = tonumber(redis.call('GET', KEYS[1]) or '0')
 local day = tonumber(redis.call('GET', KEYS[2]) or '0')
 
 local minute_limit = tonumber(ARGV[1])
 local day_limit = tonumber(ARGV[2])
+local minute_window = tonumber(ARGV[3] or '60')
+local day_window = tonumber(ARGV[4] or '86400')
 
 if day >= day_limit then
     return {0, 2, math.max(1, redis.call('TTL', KEYS[2]))}
@@ -30,11 +34,11 @@ local m = redis.call('INCR', KEYS[1])
 local d = redis.call('INCR', KEYS[2])
 
 if m == 1 then
-    redis.call('EXPIRE', KEYS[1], 60)
+    redis.call('EXPIRE', KEYS[1], minute_window)
 end
 
 if d == 1 then
-    redis.call('EXPIRE', KEYS[2], 86400)
+    redis.call('EXPIRE', KEYS[2], day_window)
 end
 
 return {1, 0, 0}

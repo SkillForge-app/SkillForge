@@ -59,3 +59,17 @@ class BrowserAuthResponse(BaseModel):
     csrf_token: str
     expires_in: int = Field(gt=0)
     return_to: str = "/skills/new"
+
+
+class AccountDeleteRequest(BaseModel):
+    """P2-6: confirmation for DELETE /auth/me.
+
+    An account with a password sends `password`. An account that signs in only
+    with GitHub or Google has none, and sends `confirm_email`: the account's
+    email, typed again.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    password: str | None = Field(default=None, min_length=1, max_length=128)
+    confirm_email: str | None = Field(default=None, min_length=3, max_length=320)

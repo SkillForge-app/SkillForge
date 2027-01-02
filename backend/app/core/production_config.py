@@ -55,6 +55,10 @@ def validate_production_configuration(
     if env.get("DEBUG", "false").strip().lower() != "false":
         errors.append("DEBUG must be false")
 
+    # P1-1: sign-in limits stay on where real users sign in.
+    if env.get("AUTH_RATE_LIMIT_ENABLED", "true").strip().lower() == "false":
+        errors.append("AUTH_RATE_LIMIT_ENABLED must not be false")
+
     for name in (
         "DATABASE_URL",
         "REDIS_URL",
@@ -182,6 +186,16 @@ def validate_production_configuration(
             )
 
     integer_settings = {
+        "AUTH_LOGIN_PER_IP_PER_MINUTE": 30,
+        "AUTH_LOGIN_PER_IP_PER_DAY": 1000,
+        "AUTH_LOGIN_PER_EMAIL_PER_MINUTE": 10,
+        "AUTH_LOGIN_PER_EMAIL_PER_DAY": 100,
+        "AUTH_REGISTER_PER_IP_PER_MINUTE": 20,
+        "AUTH_REGISTER_PER_IP_PER_DAY": 200,
+        "AUTH_REGISTER_PER_EMAIL_PER_MINUTE": 5,
+        "AUTH_REGISTER_PER_EMAIL_PER_DAY": 20,
+        "AUTH_DELETE_PER_USER_PER_MINUTE": 5,
+        "AUTH_DELETE_PER_USER_PER_DAY": 20,
         "JWT_ACCESS_TOKEN_EXPIRE_MINUTES": 30,
         "JOB_MAX_ATTEMPTS": 3,
         "JOB_TIMEOUT_SECONDS": 300,

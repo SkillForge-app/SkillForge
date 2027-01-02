@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.app.spec.models import SkillSpec
 
@@ -36,7 +36,12 @@ class SkillResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    user_id: UUID
+    # P2-6: null once the author deleted the account (author_deleted is true).
+    user_id: UUID | None
+    author_deleted: bool = Field(
+        default=False,
+        description="The author deleted the account; the skill stays in the registry.",
+    )
     name: str
     description: str | None
     is_public: bool
