@@ -5,7 +5,7 @@
 See docs/ai/pipeline-interface.md.
 """
 
-from core.pipeline.fake import FakePipeline, example_request, example_spec
+from core.pipeline.fake import FakePipeline, example_reference_files, example_request, example_spec
 from core.pipeline.interface import (
     PIPELINE_VERSION,
     AIPipeline,
@@ -29,6 +29,7 @@ __all__ = [
     "StepResult",
     "StepStatus",
     "Usage",
+    "example_reference_files",
     "example_request",
     "example_spec",
 ]

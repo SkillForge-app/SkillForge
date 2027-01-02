@@ -53,7 +53,7 @@ await pipeline.design(analyzed: AnalyzedRequest, *, existing_names: Collection[s
 
 | `status` | `error_code` | What the worker does |
 |---|---|---|
-| `ok` | none | `analyze`/`clarify`: store `value` (an `AnalyzedRequest`) and enqueue `design`. `design`: `value` is the `SkillSpec`; hand it to the compilers (section 5) |
+| `ok` | none | `analyze`/`clarify`: store `value` (an `AnalyzedRequest`) and enqueue `design`. `design`: `value` is the `SkillSpec`, and `reference_files` holds the Markdown of every reference it lists (by `knowledge.references[].file`); store both and hand them to the compilers (section 5) |
 | `needs_input` | none (`analyze`, `clarify`) | Store `value` and show `value.questions` (3 to 5). When the user answers, enqueue `clarify` |
 | `needs_input` | `open_questions` (`design`) | `value` is `None`: the request still has open questions. Run `clarify` first |
 | `blocked` | `blocked.<category>`, e.g. `blocked.fraud_scams`; `blocked.other` from `design` | Show `user_message`. **No retry, no package** (BE-14) |

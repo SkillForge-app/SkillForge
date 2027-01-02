@@ -199,10 +199,14 @@
   "error_code": null,
   "issues": [],
   "usage": {
-    "calls": 1,
+    "calls": 3,
     "input_tokens": 0,
     "output_tokens": 0,
     "cost_usd": 0.0
   },
-  "pipeline_version": "0.1"
+  "pipeline_version": "0.2",
+  "reference_files": {
+    "references/confidentiality-basics.md": "# Trade secrets and confidentiality basics\n\n## Key points\n\n- Example claim for Trade secrets and confidentiality basics, from its cited page. [1]\n\n## Sources\n\n1. non-disclosure agreement (NDA) | Legal Information Institute. <https://www.law.cornell.edu/wex/non-disclosure_agreement_(nda)> Retrieved 2026-11-19.\n",
+    "references/whistleblower-carve-outs.md": "# Required whistleblower carve-outs in US confidentiality agreements\n\n## Key points\n\n- Example claim for Required whistleblower carve-outs in US confidentiality agreements, from its cited page. [1]\n\n## Sources\n\n1. contract | Wex | US Law | LII / Legal Information Institute. <https://www.law.cornell.edu/wex/contract> Retrieved 2026-11-19.\n"
+  }
 }

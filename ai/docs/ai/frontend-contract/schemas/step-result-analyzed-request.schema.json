@@ -405,9 +405,16 @@
       "$ref": "#/$defs/Usage"
     },
     "pipeline_version": {
-      "default": "0.1",
+      "default": "0.2",
       "title": "Pipeline Version",
       "type": "string"
+    },
+    "reference_files": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Reference Files",
+      "type": "object"
     }
   },
   "required": [

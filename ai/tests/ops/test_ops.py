@@ -231,9 +231,14 @@ async def test_the_documented_skill_run_gets_the_environment_budget(fake: FakeGa
     assert run.budget_usd == 0.50
     assert (stopped.status, stopped.error_code) == ("failed", "budget_exceeded")
     assert stopped.usage.calls == 0
+    # The design step writes the reference files too (the Architect, then the writers), so
+    # every call of the step counts against the same budget.
+    fake.cost_usd = 0.05
     with skill_run("job-2", spent_usd=0.10) as run:
         allowed = await RealPipeline().design(screened())
-    assert allowed.status == "ok" and run.total_usd == pytest.approx(0.50)
+    assert allowed.status == "ok" and allowed.usage.calls > 1
+    assert run.total_usd == pytest.approx(0.10 + 0.05 * allowed.usage.calls)
+    assert run.total_usd <= 0.50
 
 
 class SlowGateway(FakeGateway):
@@ -283,8 +288,10 @@ async def test_step_events_carry_cost_and_the_skill_run(fake: FakeGateway, log_l
     assert result.status == "ok"
     [step] = events(log_lines(), "skillforge.pipeline")
     assert StepEvent.model_validate(step).step == "design"
-    assert step["skill_run"] == "job-7" and step["skill_cost_usd"] == pytest.approx(0.30)
-    assert step["cost_usd"] == pytest.approx(0.10) and step["status"] == "ok"
+    n = result.usage.calls  # the Architect and the reference writers
+    assert step["skill_run"] == "job-7"
+    assert step["skill_cost_usd"] == pytest.approx(0.20 + 0.10 * n)
+    assert step["cost_usd"] == pytest.approx(0.10 * n) and step["status"] == "ok"
     calls = events(log_lines(), "skillforge.llm")
     assert calls and all(c["skill_run"] == "job-7" for c in calls)
 
@@ -455,9 +462,11 @@ async def test_a_budget_stop_crosses_the_budget_alert(fake: FakeGateway, log_lin
 async def test_skill_cost_histogram_from_the_design_step(fake: FakeGateway, log_lines: Any) -> None:
     fake.cost_usd = 0.25
     pipeline = RealPipeline()
+    step_costs = []
     for i in range(3):
         with skill_run(f"job-{i}", spent_usd=0.5 * i):
-            await pipeline.design(screened())
+            result = await pipeline.design(screened())
+        step_costs.append(0.5 * i + result.usage.cost_usd)
     values = aggregate(log_lines()).values("skillforge_skill_cost_usd")
-    assert sorted(values) == pytest.approx([0.25, 0.75, 1.25])
+    assert sorted(values) == pytest.approx(step_costs)
     assert quantile(values, 0.95) > threshold("AISkillCostHigh")

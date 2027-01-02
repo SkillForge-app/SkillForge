@@ -385,4 +385,4 @@ async def test_results_round_trip_through_json(fake: FakeGateway) -> None:
     assert analyzed.value is not None
     designed = await pipeline.design(analyzed.value)
     back = StepResult[SkillSpec].model_validate_json(designed.model_dump_json())
-    assert back == designed and back.pipeline_version == "0.1"
+    assert back == designed and back.pipeline_version == "0.2"

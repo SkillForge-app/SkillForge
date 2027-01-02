@@ -212,7 +212,8 @@ Until Backend calls it, FE-09 has no data. **Not available yet: owner Backend (B
 | `error_code` | For logic and logs; **never show it** |
 | `issues[]` | Validation problems (below) |
 | `usage` | `calls`, tokens, `cost_usd`. Not for users |
-| `pipeline_version` | `"0.1"` |
+| `pipeline_version` | `"0.2"` |
+| `reference_files` | `design` on `ok`: the Markdown of each reference file, by its path in the package. For Backend's compiler; not shown as such |
 
 **Generation errors**: every `error_code` the pipeline returns. Read from the code, with lines, in `tables.json` → `pipeline.error_codes`.
 
