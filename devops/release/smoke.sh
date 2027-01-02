@@ -13,8 +13,11 @@
 # container like devops/compose/integration-check.sh does, as its own account, smoke-...@example.com, with a random
 # password that is never stored or printed. The token travels in a header file (mode 600), never on a command line.
 #
-# It changes nothing it doesn't undo, except that account: the one project it creates, it deletes; the account,
-# which then owns nothing and has no privileges, stays (its password is gone).
+# It changes nothing it doesn't undo: the one project it creates, it deletes, and at exit (an EXIT trap, so also
+# after a failure) it deletes its account through DELETE /auth/me (Backend #223), with the password from a mode-600
+# body file. A Backend from before #223 (the release pin ff14b2e) answers 405: the account then stays, owning
+# nothing, with no privileges (devops/aws/cleanup-test-accounts.sql removes such leftovers on staging). Any other
+# answer fails a smoke test that had passed.
 set -euo pipefail
 
 TAG="${SKILLFORGE_IMAGE_TAG:-local}"
@@ -31,15 +34,36 @@ SEED="$(cd "$(dirname "${BASH_SOURCE[0]}")/../demo" && pwd)/seed.py"
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'smoke: FAIL: %s\n' "$*" >&2; exit 1; }
 
-# The smoke account's "Authorization: Bearer ..." header (empty until it signs in).
+# The smoke account's "Authorization: Bearer ..." header (empty until it signs in), and the account delete's body.
 AUTH_HEADERS="$(mktemp)"
-chmod 600 "${AUTH_HEADERS}"
+DELETE_BODY="$(mktemp)"
+chmod 600 "${AUTH_HEADERS}" "${DELETE_BODY}"
 created=""
+email=""
+password=""
+# delete_account: DELETE /auth/me for the smoke account. Prints the HTTP code ("" when it never signed in).
+delete_account() {
+  [ -n "${email}" ] && [ -s "${AUTH_HEADERS}" ] || return 0
+  printf '{"password": "%s"}' "${password}" > "${DELETE_BODY}"
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -X DELETE -H "@${AUTH_HEADERS}" \
+    -H 'Content-Type: application/json' --data "@${DELETE_BODY}" "${API}/api/v1/auth/me" 2> /dev/null || true
+}
 cleanup() {
+  local status=$? code
   if [ -n "${created}" ]; then
     curl -sS -o /dev/null --max-time 10 -H "@${AUTH_HEADERS}" -X DELETE "${API}/api/v1/projects/${created}" || true
   fi
-  rm -f "${AUTH_HEADERS}"
+  code="$(delete_account)"
+  rm -f "${AUTH_HEADERS}" "${DELETE_BODY}"
+  case "${code}" in
+    "") ;;
+    204) echo "smoke: deleted the account ${email} (DELETE /auth/me)" ;;
+    405) echo "smoke: left ${email}: this Backend has no DELETE /auth/me (before Backend #223)" ;;
+    *)
+      printf 'smoke: FAIL: DELETE /auth/me answered %s, not 204: %s is left\n' "${code}" "${email}" >&2
+      [ "${status}" != 0 ] || exit 1
+      ;;
+  esac
 }
 trap cleanup EXIT
 
@@ -75,8 +99,10 @@ api_container="$(docker ps --filter "label=com.docker.compose.project=${PROJECT}
 [ -n "${api_container}" ] || fail "no running api container in project ${PROJECT}"
 [ -f "${SEED}" ] || fail "no ${SEED}"
 email="smoke-$(date +%s)-$$@example.com"
-# The password reaches seed.py through the environment (-e NAME, no value on the command line).
-token="$(SEED_DEMO_EMAIL="${email}" SEED_DEMO_PASSWORD="smoke-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" \
+# The password reaches seed.py through the environment (-e NAME, no value on the command line). It stays in this
+# shell for the account delete at exit, and is never printed.
+password="smoke-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+token="$(SEED_DEMO_EMAIL="${email}" SEED_DEMO_PASSWORD="${password}" \
   docker exec -i -e SEED_DEMO_EMAIL -e SEED_DEMO_PASSWORD "${api_container}" python - token < "${SEED}" | tr -d '\r')" \
   || fail "devops/demo/seed.py token failed in the api container (is register/login answering?)"
 [ -n "${token}" ] || fail "devops/demo/seed.py token printed no token"

@@ -397,7 +397,7 @@ jobs:
         run: bash devops/compose/integration-day.sh check --kill
       - name: Backend's AI integration tests, inside the worker's environment
         # Backend ran these only locally (#73). They call pytest.importorskip("core.pipeline"), so a
-        # broken ai/ install would SKIP them: the step needs "8 passed" and no skip.
+        # broken ai/ install would SKIP them: the step needs "8 passed" (16 with test_ai_environment.py), no skip.
         run: |
           set -o pipefail
           docker buildx build --load -f devops/docker/python.Dockerfile --target backend-tests \
@@ -414,10 +414,20 @@ jobs:
               -v "$(realpath "${SKILLFORGE_BACKEND_SRC}")/tests:/app/backend/tests:ro" -w /app \
               skillforge-backend-tests:local python -m pytest -p no:cacheprovider -rs "$@"
           }
-          tests backend/tests/test_ai_pipeline_integration.py backend/tests/test_pipeline_budget.py \
-            backend/tests/test_real_pipeline_integration.py | tee /tmp/ai-tests.log
-          tail -n 1 /tmp/ai-tests.log | grep -qE '^=+ 8 passed(, [0-9]+ warnings?)? in ' \
-            || { echo "::error::expected exactly 8 passed, nothing skipped"; exit 1; }
+          # test_ai_environment.py (Backend #233: the worker applies AI's environment profile) adds 8 tests: 6 with
+          # stand-ins, and 2 that need the real ai/ package, which only this environment has. The release pin
+          # ff14b2e predates it, so it is in the list only when this backend/ has it: 16 then, else 8.
+          # The rc.5 pin bump can drop the 8 case.
+          ai_tests=(backend/tests/test_ai_pipeline_integration.py backend/tests/test_pipeline_budget.py
+            backend/tests/test_real_pipeline_integration.py)
+          expected=8
+          if [ -f "${SKILLFORGE_BACKEND_SRC}/tests/test_ai_environment.py" ]; then
+            ai_tests+=(backend/tests/test_ai_environment.py)
+            expected=16
+          fi
+          tests "${ai_tests[@]}" | tee /tmp/ai-tests.log
+          tail -n 1 /tmp/ai-tests.log | grep -qE "^=+ ${expected} passed(, [0-9]+ warnings?)? in " \
+            || { echo "::error::expected exactly ${expected} passed, nothing skipped"; exit 1; }
           if [ -d ai/evaluation/harness ]; then
             # Backend's tests/database_guard.py accepts a test database on localhost only (it skips the whole
             # module otherwise, and pytest exits 5), so these run inside postgres's network namespace: there
