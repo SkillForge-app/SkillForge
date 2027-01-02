@@ -23,10 +23,10 @@ describe("registry SEO metadata", () => {
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://demo.example");
     getI18n.mockResolvedValue({
       t: (key: string) =>
-        key === "meta.title"
-          ? "SkillForge — Build your AI skills"
-          : key === "meta.description"
-            ? "Turn your ideas into AI skills, step by step."
+        key === "skillDetail.notFoundTitle"
+          ? "This skill doesn't exist"
+          : key === "skillDetail.metaDescription"
+            ? "Details of the skills published on SkillForge."
             : key,
     });
   });
@@ -87,8 +87,8 @@ describe("registry SEO metadata", () => {
     });
 
     expect(metadata.robots).toEqual({ index: false, follow: false });
-    expect(metadata.title).toBe("SkillForge — Build your AI skills");
-    expect(metadata.description).toBe("Turn your ideas into AI skills, step by step.");
+    expect(metadata.title).toBe("This skill doesn't exist");
+    expect(metadata.description).toBe("Details of the skills published on SkillForge.");
   });
 
   it("keeps the page route component available", () => {

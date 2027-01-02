@@ -219,7 +219,7 @@ export default function NewSkillPage() {
           <span className="skill-create-brand-mark">
             <Sparkles size={18} strokeWidth={1.8} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>

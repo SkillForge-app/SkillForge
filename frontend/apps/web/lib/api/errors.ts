@@ -30,9 +30,6 @@ export const specRejectionCodes = ["invalid_spec", "spec_injection", "spec_too_l
 export type SpecRejectionCode = (typeof specRejectionCodes)[number];
 
 export type { Locale };
-// Pages not yet moved to the dictionaries (P0-i18n part b) still render Arabic and call these
-// helpers without a locale, so the fallback stays Arabic until they pass one.
-const fallbackLocale: Locale = "ar";
 
 export type ApiErrorKind =
   | "blocked" // the safety screen refused the request or the answers
@@ -526,9 +523,9 @@ export function isBlock(info: ApiErrorInfo) {
 export function describeApiError(
   info: ApiErrorInfo,
   context: ErrorContext,
-  options: { locale?: Locale; target?: string } = {},
+  options: { locale: Locale; target?: string },
 ): ErrorText {
-  const text = catalogue(options.locale ?? fallbackLocale);
+  const text = catalogue(options.locale);
 
   if (info.kind === "blocked") {
     const category = info.category ? text.block.categories[info.category] : null;
@@ -579,9 +576,9 @@ const blockedRunCodes = new Set(["request_blocked", "description_refused"]);
 export function describeStoppedRun(
   status: "blocked" | "failed" | "retry_later",
   errorCode: string | null | undefined,
-  options: { locale?: Locale } = {},
+  options: { locale: Locale },
 ): ErrorText & { block: boolean } {
-  const text = catalogue(options.locale ?? fallbackLocale);
+  const text = catalogue(options.locale);
   if (status === "blocked" || (errorCode && blockedRunCodes.has(errorCode))) {
     return {
       block: true,
@@ -603,7 +600,7 @@ export function describeStoppedRun(
 export function errorLine(
   info: ApiErrorInfo,
   context: ErrorContext,
-  options?: { locale?: Locale; target?: string },
+  options: { locale: Locale; target?: string },
 ) {
   const text = describeApiError(info, context, options);
   return text.hint ? `${text.message} ${text.hint}` : text.message;

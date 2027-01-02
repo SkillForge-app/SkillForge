@@ -6,13 +6,19 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { GitBranch, LockKeyhole, Mail, Sparkles } from "lucide-react";
 import AutoDir from "@/components/auto-dir";
+import LanguageToggle from "@/components/language-toggle";
 import { createApiClient, saveAccessToken } from "@/lib/api/client";
 import { authApi } from "@/lib/api/auth";
+import { useI18n } from "@/lib/i18n/client";
 
 type AuthMode = "sign-in" | "sign-up";
 const api = authApi(createApiClient());
 
-function errorMessage(error: unknown) {
+/** What went wrong, not its text, so the message follows a language switch. */
+type Notice = { kind: "badCredentials" | "failed" | "network" } | { kind: "detail"; text: string };
+
+/** A Backend detail we recognise becomes our own text; another string detail is shown as is. */
+function errorNotice(error: unknown): Notice {
   if (error && typeof error === "object" && "detail" in error) {
     const detail = (error as { detail?: unknown }).detail;
     if (typeof detail === "string") {
@@ -23,9 +29,9 @@ function errorMessage(error: unknown) {
         normalized.includes("invalid email or password") ||
         normalized === "unauthorized"
       ) {
-        return "البريد الإلكتروني أو كلمة المرور غير صحيحة.";
+        return { kind: "badCredentials" };
       }
-      return detail;
+      return { kind: "detail", text: detail };
     }
     if (Array.isArray(detail)) {
       const messages = detail.flatMap((item) =>
@@ -33,16 +39,22 @@ function errorMessage(error: unknown) {
           ? [item.msg]
           : [],
       );
-      if (messages.length) return messages.join(". ");
+      if (messages.length) return { kind: "detail", text: messages.join(". ") };
     }
   }
-  return "تعذر إكمال العملية. راجع البيانات وحاول مرة أخرى.";
+  return { kind: "failed" };
 }
 
 export default function AuthForm({ mode }: { mode: AuthMode }) {
   const router = useRouter();
+  const { t } = useI18n();
   const [showPassword, setShowPassword] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [failure, setFailure] = useState<Notice | null>(null);
+  const notice = !failure
+    ? ""
+    : failure.kind === "detail"
+      ? failure.text
+      : t(`auth.${failure.kind}`);
   const [submitting, setSubmitting] = useState(false);
   const isSignUp = mode === "sign-up";
 
@@ -54,7 +66,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
     const email = String(form.get("email") ?? "").trim();
     const password = String(form.get("password") ?? "");
     setSubmitting(true);
-    setNotice("");
+    setFailure(null);
 
     try {
       const result = isSignUp
@@ -66,7 +78,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
         : await api.login({ email, password });
 
       if (result.error || !result.data || !result.response.ok) {
-        setNotice(errorMessage(result.error));
+        setFailure(errorNotice(result.error));
         return;
       }
 
@@ -74,26 +86,29 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
       router.replace("/skills/new");
       router.refresh();
     } catch {
-      setNotice("تعذر الاتصال بالخدمة. تحقق من الاتصال وحاول مرة أخرى.");
+      setFailure({ kind: "network" });
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div className="auth-page" dir="rtl">
+    <div className="auth-page">
       <header className="auth-topbar">
-        <Link className="auth-brand" href="/" aria-label="SkillForge — الرئيسية">
+        <Link className="auth-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="auth-brand-mark">
             <Sparkles size={18} strokeWidth={1.8} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
-        <Link className="auth-home-link" href="/">
-          العودة للرئيسية
-        </Link>
+        <div className="topbar-actions">
+          <LanguageToggle />
+          <Link className="auth-home-link" href="/">
+            {t("auth.back")}
+          </Link>
+        </div>
       </header>
 
       <main className="auth-layout">
@@ -101,40 +116,38 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
           <div className="auth-mobile-symbol" aria-hidden="true">
             <Sparkles size={20} />
           </div>
-          <span className="auth-eyebrow">مساحة عملك في SkillForge</span>
-          <h1 id="auth-title">{isSignUp ? "أنشئ حسابك" : "أهلًا بعودتك"}</h1>
-          <p className="auth-intro">
-            {isSignUp
-              ? "أنشئ حسابًا عشان تحفظ مهاراتك وتتابع شغلك."
-              : "سجّل دخولك عشان تكمل بناء مهاراتك."}
-          </p>
+          <span className="auth-eyebrow">{t("auth.eyebrow")}</span>
+          <h1 id="auth-title">{isSignUp ? t("auth.signUpTitle") : t("auth.signInTitle")}</h1>
+          <p className="auth-intro">{isSignUp ? t("auth.signUpIntro") : t("auth.signInIntro")}</p>
 
-          <div className="auth-oauth-list" aria-label="خيارات تسجيل الدخول الاجتماعي">
+          <div className="auth-oauth-list" aria-label={t("auth.oauthLabel")}>
             <button className="auth-oauth-button" type="button" disabled>
               <GitBranch size={18} />
-              <span>{isSignUp ? "المتابعة" : "تسجيل الدخول"} باستخدام GitHub</span>
+              <span>
+                {t(isSignUp ? "auth.oauthSignUp" : "auth.oauthSignIn", { provider: "GitHub" })}
+              </span>
             </button>
             <button className="auth-oauth-button" type="button" disabled>
               <span className="auth-google-mark" aria-hidden="true">
                 G
               </span>
-              <span>{isSignUp ? "المتابعة" : "تسجيل الدخول"} باستخدام Google</span>
+              <span>
+                {t(isSignUp ? "auth.oauthSignUp" : "auth.oauthSignIn", { provider: "Google" })}
+              </span>
             </button>
           </div>
 
-          <p className="auth-provider-note">
-            تسجيل الدخول عبر GitHub وGoogle هيتفعّل بعد ربط خدمة الحسابات.
-          </p>
+          <p className="auth-provider-note">{t("auth.providerNote")}</p>
 
           <div className="auth-divider">
-            <span>أو باستخدام البريد الإلكتروني</span>
+            <span>{t("auth.divider")}</span>
           </div>
 
           <form className="auth-form" onSubmit={handleSubmit}>
             {isSignUp && (
               <>
                 <label className="auth-label" htmlFor="auth-full-name">
-                  الاسم الكامل
+                  {t("auth.fullName")}
                 </label>
                 <span className="auth-input-wrap">
                   <input
@@ -150,7 +163,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
               </>
             )}
             <label className="auth-label" htmlFor="auth-email">
-              البريد الإلكتروني
+              {t("auth.email")}
             </label>
             <span className="auth-input-wrap">
               <Mail size={17} aria-hidden="true" />
@@ -166,9 +179,9 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
 
             <div className="auth-password-heading">
               <label className="auth-label" htmlFor="auth-password">
-                كلمة المرور
+                {t("auth.password")}
               </label>
-              {isSignUp && <span>استخدم كلمة مرور يسهل عليك تذكرها</span>}
+              {isSignUp && <span>{t("auth.passwordHint")}</span>}
             </div>
             <span className="auth-input-wrap">
               <LockKeyhole size={17} aria-hidden="true" />
@@ -185,16 +198,22 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
               <button
                 className="auth-password-toggle"
                 type="button"
-                aria-label={showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}
+                aria-label={
+                  showPassword ? t("auth.hidePasswordLabel") : t("auth.showPasswordLabel")
+                }
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword((value) => !value)}
               >
-                {showPassword ? "إخفاء" : "إظهار"}
+                {showPassword ? t("auth.hide") : t("auth.show")}
               </button>
             </span>
 
             <button className="auth-submit" type="submit" disabled={submitting}>
-              {submitting ? "جارٍ الإرسال…" : isSignUp ? "إنشاء حساب" : "تسجيل الدخول"}
+              {submitting
+                ? t("auth.submitting")
+                : isSignUp
+                  ? t("auth.signUpSubmit")
+                  : t("auth.signInSubmit")}
             </button>
           </form>
 
@@ -205,12 +224,12 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
           )}
 
           <p className="auth-switch">
-            {isSignUp ? "عندك حساب بالفعل؟" : "لسه ماعندكش حساب؟"}{" "}
+            {isSignUp ? t("auth.haveAccount") : t("auth.noAccount")}{" "}
             <Link href={isSignUp ? "/auth/sign-in" : "/auth/sign-up"}>
-              {isSignUp ? "سجّل دخولك" : "أنشئ حسابًا"}
+              {isSignUp ? t("auth.toSignIn") : t("auth.toSignUp")}
             </Link>
           </p>
-          <p className="auth-terms">بالمتابعة، أنت توافق على شروط الاستخدام وسياسة الخصوصية.</p>
+          <p className="auth-terms">{t("auth.terms")}</p>
         </section>
 
         <aside className="auth-aside">
@@ -218,16 +237,16 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
             <Sparkles size={24} strokeWidth={1.7} />
           </div>
           <p className="auth-aside-kicker">SkillForge</p>
-          <h2>خبرتك تتحول لمهارات تساعدك كل يوم.</h2>
-          <p>ابنِ مهارات قابلة لإعادة الاستخدام، وراجعها قبل ما تستخدمها مع أدواتك المفضلة.</p>
+          <h2>{t("auth.asideTitle")}</h2>
+          <p>{t("auth.asideText")}</p>
           <div className="auth-aside-rule" />
-          <span>مساحة واحدة لمهارات Claude Code وCodex.</span>
+          <span>{t("auth.asideNote")}</span>
         </aside>
       </main>
 
       <footer className="auth-footer">
         <span>SkillForge</span>
-        <span>مهارات واضحة. استخدام أسهل.</span>
+        <span>{t("auth.footer")}</span>
       </footer>
     </div>
   );

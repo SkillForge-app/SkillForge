@@ -12,8 +12,8 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const [{ skillId }, { t }] = await Promise.all([params, getI18n()]);
   const skill = await getPublicRegistrySkill(skillId);
-  const fallbackTitle = t("meta.title");
-  const fallbackDescription = t("meta.description");
+  const fallbackTitle = t("skillDetail.notFoundTitle");
+  const fallbackDescription = t("skillDetail.metaDescription");
 
   if (!skill) {
     return {

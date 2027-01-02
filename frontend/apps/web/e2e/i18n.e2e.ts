@@ -90,6 +90,26 @@ test("the toggle switches to Arabic; after a reload the page is still Arabic and
   await expect(page).toHaveTitle("SkillForge — ابنِ مهاراتك الذكية");
 });
 
+test("a server-rendered page (privacy) follows the toggle too, with its title and brand", async ({
+  page,
+}) => {
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Privacy policy");
+  await expect(page).toHaveTitle("Privacy policy draft | SkillForge");
+
+  await page.getByRole("button", { name: "عربي" }).click();
+
+  // The page text comes from the server: the toggle's router refresh renders it again in Arabic.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("سياسة الخصوصية");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(page).toHaveTitle("مسودة سياسة الخصوصية | SkillForge");
+  // The brand keeps its period at the end in right-to-left pages.
+  await expect(page.locator(".legal-header a").first()).toHaveText("skillforge.");
+  const brand = page.locator(".legal-header a span[dir='ltr']");
+  await expect(brand).toHaveCSS("direction", "ltr");
+  expect((await serverHtml(page, "/privacy")).html).toContain("سياسة الخصوصية");
+});
+
 test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 

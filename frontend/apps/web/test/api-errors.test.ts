@@ -22,7 +22,7 @@ describe("P0-2 API error catalogue", () => {
       "create_request",
     );
     expect(info).toMatchObject({ kind: "blocked", errorCode: "request_blocked", category: "cyber_attack" });
-    const text = describeApiError(info, "create_request");
+    const text = describeApiError(info, "create_request", { locale: "ar" });
     expect(text.message).toBe("الطلب ممكن يساعد في الهجوم على أنظمة كمبيوتر.");
     expect(text.helpWith).toContain("حماية الأنظمة");
   });
@@ -32,6 +32,7 @@ describe("P0-2 API error catalogue", () => {
       const text = describeApiError(
         classifyApiError(response(422), { detail: "x", error_code: "request_blocked", category }),
         "create_request",
+        { locale: "ar" },
       );
       expect(text.message).toMatch(/[؀-ۿ]/);
       expect(`${text.message} ${text.hint} ${text.helpWith ?? ""}`).not.toContain("حاول تاني");
@@ -50,7 +51,7 @@ describe("P0-2 API error catalogue", () => {
       detail: { code: "spec_injection", message: "English", issues: [] },
     });
     expect(info.kind).toBe("spec_rejected");
-    expect(describeApiError(info, "package").message).toContain("نص مش مقبول");
+    expect(describeApiError(info, "package", { locale: "ar" }).message).toContain("نص مش مقبول");
   });
 
   it("uses the category for a harmful spec rejected by POST /runs (Backend #205 shape)", () => {
@@ -60,7 +61,7 @@ describe("P0-2 API error catalogue", () => {
       category: "privacy_surveillance",
     });
     expect(info).toMatchObject({ kind: "spec_rejected", category: "privacy_surveillance" });
-    const text = describeApiError(info, "package");
+    const text = describeApiError(info, "package", { locale: "ar" });
     expect(text.message).toBe("الطلب ممكن يتتبع ناس أو يجمع معلومات عنهم من غير موافقتهم.");
     expect(text.helpWith).toContain("حماية الخصوصية");
   });
@@ -72,10 +73,10 @@ describe("P0-2 API error catalogue", () => {
     [503, "الخدمة مش متاحة دلوقتي"],
     [500, "حاول تاني."],
   ])("gives Arabic text for HTTP %i", (status, expected) => {
-    expect(errorLine(classifyApiError(response(status), { detail: "x" }), "load_result")).toBe(
-      `ماقدرناش نحمّل نتيجة إنشاء المهارة. ${describeApiError(classifyApiError(response(status)), "load_result").hint}`,
+    expect(errorLine(classifyApiError(response(status), { detail: "x" }), "load_result", { locale: "ar" })).toBe(
+      `ماقدرناش نحمّل نتيجة إنشاء المهارة. ${describeApiError(classifyApiError(response(status)), "load_result", { locale: "ar" }).hint}`,
     );
-    expect(errorLine(classifyApiError(response(status)), "load_result")).toContain(expected);
+    expect(errorLine(classifyApiError(response(status)), "load_result", { locale: "ar" })).toContain(expected);
   });
 
   it("reads Retry-After in seconds and as a date", () => {
@@ -83,10 +84,10 @@ describe("P0-2 API error catalogue", () => {
     const inTwoMinutes = new Date(Date.now() + 120_000).toUTCString();
     const fromDate = classifyApiError(response(429, { "Retry-After": inTwoMinutes })).retryAfterSeconds!;
     expect(fromDate).toBeGreaterThan(100);
-    expect(errorLine(classifyApiError(response(429, { "Retry-After": "30" })), "answers")).toContain(
+    expect(errorLine(classifyApiError(response(429, { "Retry-After": "30" })), "answers", { locale: "ar" })).toContain(
       "استنى 30 ثانية",
     );
-    expect(errorLine(classifyApiError(response(429)), "answers")).toContain("استنى شوية");
+    expect(errorLine(classifyApiError(response(429)), "answers", { locale: "ar" })).toContain("استنى شوية");
   });
 
   it("classifies thrown errors: network, ApiRequestError, other", () => {
@@ -145,17 +146,12 @@ describe("P0-2 API error catalogue", () => {
     expect(wait("150")).toContain("Wait 3 minutes,");
   });
 
-  it("still gives Arabic when no locale is passed (pages not yet moved, P0-i18n part b)", () => {
-    const info = classifyApiError(response(503));
-    expect(describeApiError(info, "download")).toEqual(describeApiError(info, "download", { locale: "ar" }));
-  });
-
   it("describes stopped runs without their English user_message", () => {
-    expect(describeStoppedRun("blocked", null)).toMatchObject({ block: true, title: "ماقدرناش نكمّل الطلب ده" });
-    expect(describeStoppedRun("failed", "description_refused").block).toBe(true);
-    expect(describeStoppedRun("failed", "budget_exceeded").message).toContain("للحد المسموح من التكلفة");
-    expect(describeStoppedRun("retry_later", null).message).toContain("الخدمة كانت مشغولة");
-    expect(describeStoppedRun("failed", "something_new").message).toBe(
+    expect(describeStoppedRun("blocked", null, { locale: "ar" })).toMatchObject({ block: true, title: "ماقدرناش نكمّل الطلب ده" });
+    expect(describeStoppedRun("failed", "description_refused", { locale: "ar" }).block).toBe(true);
+    expect(describeStoppedRun("failed", "budget_exceeded", { locale: "ar" }).message).toContain("للحد المسموح من التكلفة");
+    expect(describeStoppedRun("retry_later", null, { locale: "ar" }).message).toContain("الخدمة كانت مشغولة");
+    expect(describeStoppedRun("failed", "something_new", { locale: "ar" }).message).toBe(
       "ارجع لصفحة الطلب لمراجعته أو ابدأ طلبًا جديدًا.",
     );
   });

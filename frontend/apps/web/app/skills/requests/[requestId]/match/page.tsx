@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Translated from "@/components/translated";
 import MatchPage from "./match-page";
 
 type MatchRouteProps = {
@@ -20,9 +21,9 @@ async function ResolvedMatchRoute({ params }: MatchRouteProps) {
 
 function MatchPageFallback() {
   return (
-    <main className="match-page" dir="rtl">
+    <main className="match-page">
       <div className="match-loading" role="status" aria-live="polite">
-        بنحمّل نتيجة البحث...
+        <Translated k="match.loadingFallback" />
       </div>
     </main>
   );

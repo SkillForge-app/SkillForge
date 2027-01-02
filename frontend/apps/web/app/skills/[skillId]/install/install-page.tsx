@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  ArrowRight,
+  ArrowLeft,
   BookOpen,
   Check,
   Clipboard,
@@ -17,49 +17,35 @@ import {
   Terminal,
 } from "lucide-react";
 import AutoDir from "@/components/auto-dir";
+import LanguageToggle from "@/components/language-toggle";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
-import { classifyApiError, classifyThrown, errorLine } from "@/lib/api/errors";
+import { classifyApiError, classifyThrown, errorLine, type ApiErrorInfo } from "@/lib/api/errors";
 import { downloadRunZip, runsApi, type InstallationGuide } from "@/lib/api/runs";
+import { useI18n } from "@/lib/i18n/client";
 import { platformLabel } from "@/lib/platforms";
 
 const client = createApiClient();
 const runs = runsApi(client);
 
-// Every user-facing string of this page, so it can move to an en/ar file later.
-const text = {
-  home: "SkillForge — الرئيسية",
-  back: "معاينة الحزمة",
-  eyebrow: "تثبيت المهارة",
-  title: "ثبّت المهارة في مشروعك",
-  lead: (platform: string) => `تعليمات التثبيت لـ ${platform}.`,
-  leadEmpty: "خطوات التثبيت الخاصة بالحزمة.",
-  platform: "المنصة",
-  loading: "جارٍ تحميل التعليمات…",
-  unavailable: "تعذر تحميل تعليمات التثبيت",
-  destination: "مجلد التثبيت",
-  destinationNote: "انسخ المجلد ده وحط فيه ملفات الحزمة.",
-  noDestination: "مفيش مسار تثبيت محدد للمنصة دي.",
-  copy: "انسخ المسار",
-  copied: "اتنسخ",
-  copyFailed: "تعذر النسخ تلقائيًا. حدّد المسار وانسخه يدويًا.",
-  command: "أمر التثبيت",
-  steps: "الخطوات",
-  noSteps: "لا توجد خطوات إضافية لهذه الحزمة.",
-  preview: "معاينة الملفات",
-  download: "تنزيل الحزمة",
-};
-
-/** An error whose message is already the text to show. */
-class ShownError extends Error {}
+/** A failed install-guide call, classified. */
+class FailedLoad extends Error {
+  constructor(readonly info: ApiErrorInfo) {
+    super("install guide load failed");
+  }
+}
 
 export default function InstallPage({ skillId }: { skillId: string }) {
   const router = useRouter();
+  const { locale, t } = useI18n();
   const [guide, setGuide] = useState<InstallationGuide | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
-  const [loadError, setLoadError] = useState("");
-  const [error, setError] = useState("");
+  // Failures are kept as what failed, not as text, so their message follows a language switch.
+  const [loadFailure, setLoadError] = useState<ApiErrorInfo | null>(null);
+  const [failure, setError] = useState<ApiErrorInfo | null>(null);
+  const loadError = loadFailure ? errorLine(loadFailure, "load_install", { locale }) : "";
+  const error = failure ? errorLine(failure, "download", { locale }) : "";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,18 +60,12 @@ export default function InstallPage({ skillId }: { skillId: string }) {
             router.replace("/auth/sign-in");
             return;
           }
-          throw new ShownError(
-            errorLine(classifyApiError(result.response, result.error), "load_install"),
-          );
+          throw new FailedLoad(classifyApiError(result.response, result.error));
         }
         if (active) setGuide(result.data);
       } catch (caught) {
         if (!active || (caught instanceof DOMException && caught.name === "AbortError")) return;
-        setLoadError(
-          caught instanceof ShownError
-            ? caught.message
-            : errorLine(classifyThrown(caught), "load_install"),
-        );
+        setLoadError(caught instanceof FailedLoad ? caught.info : classifyThrown(caught));
       } finally {
         if (active) setLoading(false);
       }
@@ -110,7 +90,7 @@ export default function InstallPage({ skillId }: { skillId: string }) {
 
   async function downloadPackage() {
     setDownloading(true);
-    setError("");
+    setError(null);
     try {
       await downloadRunZip(skillId);
     } catch (caught) {
@@ -119,7 +99,7 @@ export default function InstallPage({ skillId }: { skillId: string }) {
         clearAccessToken();
         router.replace("/auth/sign-in");
       } else {
-        setError(errorLine(info, "download"));
+        setError(info);
       }
     } finally {
       setDownloading(false);
@@ -129,35 +109,38 @@ export default function InstallPage({ skillId }: { skillId: string }) {
   const platform = guide ? platformLabel(guide.target_platform) : null;
 
   return (
-    <main className="skill-install-page" dir="rtl" aria-busy={loading}>
+    <main className="skill-install-page" aria-busy={loading}>
       <header className="skill-install-topbar">
-        <Link className="skill-install-brand" href="/" aria-label={text.home}>
+        <Link className="skill-install-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="skill-install-brand-mark">
             <Sparkles size={18} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
-        <Link
-          className="skill-install-back"
-          href={`/skills/${encodeURIComponent(skillId)}/preview`}
-        >
-          <ArrowRight size={17} /> {text.back}
-        </Link>
+        <div className="topbar-actions">
+          <LanguageToggle />
+          <Link
+            className="skill-install-back"
+            href={`/skills/${encodeURIComponent(skillId)}/preview`}
+          >
+            <ArrowLeft size={17} className="flip-rtl" /> {t("install.back")}
+          </Link>
+        </div>
       </header>
 
       <section className="skill-install-main" aria-labelledby="install-title">
         <div className="skill-install-eyebrow">
-          <BookOpen size={15} /> {text.eyebrow}
+          <BookOpen size={15} /> {t("install.eyebrow")}
         </div>
         <div className="skill-install-heading-row">
           <div>
-            <h1 id="install-title">{text.title}</h1>
-            <p>{platform ? text.lead(platform) : text.leadEmpty}</p>
+            <h1 id="install-title">{t("install.title")}</h1>
+            <p>{platform ? t("install.lead", { platform }) : t("install.leadEmpty")}</p>
           </div>
           {platform && (
-            <div className="skill-install-platform-picker" aria-label={text.platform}>
+            <div className="skill-install-platform-picker" aria-label={t("install.platform")}>
               <span className="skill-install-platform-active">{platform}</span>
             </div>
           )}
@@ -165,7 +148,7 @@ export default function InstallPage({ skillId }: { skillId: string }) {
 
         {loading ? (
           <p className="skill-install-loading" role="status">
-            <LoaderCircle size={17} className="job-progress-spinner" /> {text.loading}
+            <LoaderCircle size={17} className="job-progress-spinner" /> {t("install.loading")}
           </p>
         ) : loadError ? (
           <section className="skill-install-unavailable" role="alert">
@@ -173,7 +156,7 @@ export default function InstallPage({ skillId }: { skillId: string }) {
               <Info size={20} />
             </span>
             <div>
-              <h2>{text.unavailable}</h2>
+              <h2>{t("install.unavailable")}</h2>
               <p>{loadError}</p>
             </div>
           </section>
@@ -188,8 +171,8 @@ export default function InstallPage({ skillId }: { skillId: string }) {
                   <Folder size={18} />
                 </span>
                 <div>
-                  <h2 id="install-destination-title">{text.destination}</h2>
-                  <p>{text.destinationNote}</p>
+                  <h2 id="install-destination-title">{t("install.destination")}</h2>
+                  <p>{t("install.destinationNote")}</p>
                 </div>
               </div>
               {guide.destination_path ? (
@@ -197,21 +180,21 @@ export default function InstallPage({ skillId }: { skillId: string }) {
                   <code dir="ltr">{guide.destination_path}</code>
                   <button type="button" onClick={() => void copyDestination()} aria-live="polite">
                     {copyStatus === "copied" ? <Check size={16} /> : <Clipboard size={16} />}
-                    {copyStatus === "copied" ? text.copied : text.copy}
+                    {copyStatus === "copied" ? t("install.copied") : t("install.copy")}
                   </button>
                 </div>
               ) : (
-                <p>{text.noDestination}</p>
+                <p>{t("install.noDestination")}</p>
               )}
               {copyStatus === "failed" && (
                 <p className="skill-install-copy-error" role="alert">
-                  {text.copyFailed}
+                  {t("install.copyFailed")}
                 </p>
               )}
               {guide.command && (
                 <div className="skill-install-command">
                   <span>
-                    <Terminal size={15} /> {text.command}
+                    <Terminal size={15} /> {t("install.command")}
                   </span>
                   <code dir="ltr">{guide.command}</code>
                 </div>
@@ -219,7 +202,7 @@ export default function InstallPage({ skillId }: { skillId: string }) {
             </section>
 
             <section className="skill-install-steps" aria-labelledby="install-steps-title">
-              <h2 id="install-steps-title">{text.steps}</h2>
+              <h2 id="install-steps-title">{t("install.steps")}</h2>
               {guide.steps.length ? (
                 <ol>
                   {guide.steps.map((step, index) => (
@@ -230,7 +213,7 @@ export default function InstallPage({ skillId }: { skillId: string }) {
                   ))}
                 </ol>
               ) : (
-                <p>{text.noSteps}</p>
+                <p>{t("install.noSteps")}</p>
               )}
             </section>
 
@@ -244,7 +227,7 @@ export default function InstallPage({ skillId }: { skillId: string }) {
                 className="skill-install-secondary-action"
                 href={`/skills/${encodeURIComponent(skillId)}/preview`}
               >
-                <ExternalLink size={16} /> {text.preview}
+                <ExternalLink size={16} /> {t("install.preview")}
               </Link>
               <button
                 className="skill-install-primary-action"
@@ -258,7 +241,7 @@ export default function InstallPage({ skillId }: { skillId: string }) {
                 ) : (
                   <Download size={16} />
                 )}
-                {text.download}
+                {t("install.download")}
               </button>
             </div>
           </>

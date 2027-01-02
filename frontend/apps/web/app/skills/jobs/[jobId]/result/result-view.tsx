@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   AlertCircle,
-  ArrowRight,
+  ArrowLeft,
   Boxes,
   Check,
   Download,
@@ -13,6 +13,7 @@ import {
   LoaderCircle,
   Sparkles,
 } from "lucide-react";
+import LanguageToggle from "@/components/language-toggle";
 import SafetyBlockPanel from "@/components/safety-block-panel";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
 import { designRunsApi } from "@/lib/api/design-runs";
@@ -22,10 +23,12 @@ import {
   describeApiError,
   errorLine,
   isBlock,
-  type ErrorText,
+  type ApiErrorInfo,
+  type ErrorContext,
 } from "@/lib/api/errors";
 import { downloadRunZip, runsApi } from "@/lib/api/runs";
 import type { components } from "@/lib/api/schema";
+import { useI18n } from "@/lib/i18n/client";
 import { compilationRunsKey, readReviewedSpecVersion } from "@/lib/skill-session";
 
 type TargetPlatform = components["schemas"]["RunCreate"]["target_platform"];
@@ -90,8 +93,18 @@ function saveCachedRunIds(designRunId: string, runIds: Partial<Record<TargetPlat
   }
 }
 
-/** An error whose message is already the Arabic text to show. */
-class ShownError extends Error {}
+/** What stopped the page, kept as data so its text follows a language switch. */
+type Failure =
+  | { kind: "api"; info: ApiErrorInfo; context: ErrorContext; target?: string }
+  | { kind: "notReady" }
+  | { kind: "slow" };
+
+/** An error that carries the failure to show. */
+class ShownError extends Error {
+  constructor(readonly failure: Failure) {
+    super(failure.kind);
+  }
+}
 
 function delay(milliseconds: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
@@ -107,10 +120,17 @@ function delay(milliseconds: number, signal: AbortSignal) {
 
 export default function SkillResultView({ jobId }: { jobId: string }) {
   const router = useRouter();
+  const { locale, t } = useI18n();
   const [packages, setPackages] = useState<PackageState[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [blocked, setBlocked] = useState<ErrorText | null>(null);
+  const [failure, setError] = useState<Failure | null>(null);
+  const [blockedInfo, setBlocked] = useState<ApiErrorInfo | null>(null);
+  const error = !failure
+    ? ""
+    : failure.kind === "api"
+      ? errorLine(failure.info, failure.context, { locale, target: failure.target })
+      : t(failure.kind === "slow" ? "result.slow" : "result.notReady");
+  const blocked = blockedInfo ? describeApiError(blockedInfo, "package", { locale }) : null;
   const [downloading, setDownloading] = useState<TargetPlatform | null>(null);
 
   useEffect(() => {
@@ -126,9 +146,11 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
             router.replace("/auth/sign-in");
             return;
           }
-          throw new ShownError(
-            errorLine(classifyApiError(designResult.response, designResult.error), "load_result"),
-          );
+          throw new ShownError({
+            kind: "api",
+            info: classifyApiError(designResult.response, designResult.error),
+            context: "load_result",
+          });
         }
 
         const designRun = designResult.data;
@@ -137,7 +159,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
           return;
         }
         if (designRun.status !== "completed" || !designRun.spec_version_id) {
-          throw new ShownError("الطلب لسه ما اكتملش أو مفيش نسخة جاهزة للبناء.");
+          throw new ShownError({ kind: "notReady" });
         }
 
         const targets = readTargets(jobId);
@@ -166,10 +188,15 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
             }
             const info = classifyApiError(created.response, created.error, "package");
             if (isBlock(info)) {
-              if (active) setBlocked(describeApiError(info, "package"));
+              if (active) setBlocked(info);
               return;
             }
-            throw new ShownError(errorLine(info, "package", { target: targetInfo[target].title }));
+            throw new ShownError({
+              kind: "api",
+              info,
+              context: "package",
+              target: targetInfo[target].title,
+            });
           }
           runIds[target] = created.data.id;
           saveCachedRunIds(jobId, runIds);
@@ -197,15 +224,18 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                 if (result.response.status === 401) {
                   clearAccessToken();
                   router.replace("/auth/sign-in");
-                  throw new ShownError(
-                    errorLine(classifyApiError(result.response), "check_package"),
-                  );
+                  throw new ShownError({
+                    kind: "api",
+                    info: classifyApiError(result.response),
+                    context: "check_package",
+                  });
                 }
-                throw new ShownError(
-                  errorLine(classifyApiError(result.response, result.error), "check_package", {
-                    target: targetInfo[target].title,
-                  }),
-                );
+                throw new ShownError({
+                  kind: "api",
+                  info: classifyApiError(result.response, result.error),
+                  context: "check_package",
+                  target: targetInfo[target].title,
+                });
               }
               return { target, runId, status: result.data.status };
             }),
@@ -216,14 +246,14 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
             return;
           await delay(1500, controller.signal);
         }
-        if (active) setError("تجهيز الملفات بياخد وقت أطول من المعتاد. ارجع للصفحة بعد شوية.");
+        if (active) setError({ kind: "slow" });
       } catch (loadError) {
         if (!active || (loadError instanceof DOMException && loadError.name === "AbortError"))
           return;
         setError(
           loadError instanceof ShownError
-            ? loadError.message
-            : errorLine(classifyThrown(loadError), "load_result"),
+            ? loadError.failure
+            : { kind: "api", info: classifyThrown(loadError), context: "load_result" },
         );
       } finally {
         if (active) setLoading(false);
@@ -240,7 +270,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
   async function handleDownload(target: TargetPlatform, runId: string) {
     if (downloading) return;
     setDownloading(target);
-    setError("");
+    setError(null);
     try {
       await downloadRunZip(runId);
     } catch (downloadError) {
@@ -249,7 +279,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
         clearAccessToken();
         router.replace("/auth/sign-in");
       } else {
-        setError(errorLine(info, "download"));
+        setError({ kind: "api", info, context: "download" });
       }
     } finally {
       setDownloading(null);
@@ -261,20 +291,23 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
   const showFailed = hasFailed || Boolean(blocked) || (Boolean(error) && !loading);
 
   return (
-    <main className="skill-result-page" dir="rtl">
+    <main className="skill-result-page">
       <header className="skill-result-topbar">
-        <Link className="skill-result-brand" href="/" aria-label="SkillForge — الرئيسية">
+        <Link className="skill-result-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="skill-result-brand-mark">
             <Sparkles size={18} strokeWidth={1.8} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
-        <Link className="skill-result-back" href={`/skills/jobs/${encodeURIComponent(jobId)}`}>
-          <ArrowRight size={17} />
-          <span>العودة للتقدم</span>
-        </Link>
+        <div className="topbar-actions">
+          <LanguageToggle />
+          <Link className="skill-result-back" href={`/skills/jobs/${encodeURIComponent(jobId)}`}>
+            <ArrowLeft size={17} className="flip-rtl" />
+            <span>{t("result.back")}</span>
+          </Link>
+        </div>
       </header>
 
       <section className="skill-result-main" aria-live="polite" aria-busy={loading}>
@@ -290,23 +323,31 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
               <Check size={23} />
             )}
           </div>
-          <span className="skill-result-eyebrow">طلب إنشاء المهارة</span>
+          <span className="skill-result-eyebrow">{t("result.eyebrow")}</span>
           <h1>
-            {showFailed ? "ماقدرناش نجهّز الحزم" : loading ? "بنجهّز حزم المهارة" : "الحزم جاهزة"}
+            {t(
+              showFailed
+                ? "result.titleFailed"
+                : loading
+                  ? "result.titleLoading"
+                  : "result.titleReady",
+            )}
           </h1>
           <p className="skill-result-description">
-            {loading
-              ? "بنحوّل نسخة المهارة إلى ملفات قابلة للتنزيل. تقدر تسيب الصفحة وترجع لها."
-              : showFailed
-                ? "حصلت مشكلة أثناء البناء. جرّب تاني بعد ما تراجع حالة الطلب."
-                : "نزّل ملف ZIP للمنصة اللي اخترتها وقت إنشاء الطلب."}
+            {t(
+              loading
+                ? "result.leadLoading"
+                : showFailed
+                  ? "result.leadFailed"
+                  : "result.leadReady",
+            )}
           </p>
           <div className="skill-result-job-card">
             <span className="skill-result-job-icon">
               <FileCode2 size={18} />
             </span>
             <span>
-              <strong>معرّف الطلب</strong>
+              <strong>{t("result.requestId")}</strong>
               <small dir="ltr">{jobId}</small>
             </span>
           </div>
@@ -323,11 +364,13 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                   <span className="skill-result-package-copy">
                     <strong>{title}</strong>
                     <small>
-                      {status === "completed"
-                        ? "جاهزة للتنزيل"
-                        : status === "failed"
-                          ? "تعذر تجهيزها"
-                          : "جاري تجهيز الملفات"}
+                      {t(
+                        status === "completed"
+                          ? "result.statusReady"
+                          : status === "failed"
+                            ? "result.statusFailed"
+                            : "result.statusPreparing",
+                      )}
                     </small>
                   </span>
                   <button
@@ -337,14 +380,16 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                     type="button"
                     disabled={!ready || downloading !== null}
                     onClick={() => runId && void handleDownload(target, runId)}
-                    aria-label={`تنزيل حزمة ${title} بصيغة ZIP`}
+                    aria-label={t("result.downloadLabel", { platform: title })}
                   >
                     {downloading === target ? (
                       <LoaderCircle size={16} className="job-progress-spinner" />
                     ) : (
                       <Download size={16} />
                     )}
-                    <span>{downloading === target ? "جاري التنزيل…" : "تنزيل ZIP"}</span>
+                    <span>
+                      {t(downloading === target ? "result.downloading" : "result.download")}
+                    </span>
                   </button>
                   {ready && runId && (
                     <>
@@ -352,13 +397,13 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
                         className="skill-result-secondary-action"
                         href={`/skills/${encodeURIComponent(runId)}/preview`}
                       >
-                        معاينة الملفات
+                        {t("result.preview")}
                       </Link>
                       <Link
                         className="skill-result-secondary-action"
                         href={`/skills/${encodeURIComponent(runId)}/install`}
                       >
-                        تعليمات التثبيت
+                        {t("result.install")}
                       </Link>
                     </>
                   )}
@@ -374,7 +419,7 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
           )}
           {loading && packages.length === 0 && (
             <p className="skill-result-preview-note" role="status">
-              جاري قراءة نتيجة الطلب…
+              {t("result.reading")}
             </p>
           )}
           <div className="skill-result-actions">
@@ -382,10 +427,10 @@ export default function SkillResultView({ jobId }: { jobId: string }) {
               className="skill-result-secondary-action"
               href={`/skills/${encodeURIComponent(jobId)}/review`}
             >
-              مراجعة المواصفات
+              {t("result.review")}
             </Link>
             <Link className="skill-result-secondary-action" href="/skills/new">
-              إنشاء طلب جديد
+              {t("result.newRequest")}
             </Link>
           </div>
         </div>

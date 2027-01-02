@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "./render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { listMine, listProjects, listForProject, router } = vi.hoisted(() => ({
@@ -293,5 +293,24 @@ describe("My Skills page", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("مش قادرين نوصل للخدمة");
     expect(alert).not.toHaveTextContent("Failed to fetch");
+  });
+
+  it("renders in English when the locale is English (P0-i18n)", async () => {
+    showWork(["needs_input"]);
+    render(<MySkillsPage />, { locale: "en" });
+
+    await screen.findByRole("heading", { level: 3, name: "Code reviewer" });
+    expect(screen.getByRole("heading", { level: 1, name: "My skills" })).toBeVisible();
+    const work = screen.getByRole("region", { name: "Your requests" });
+    expect(await within(work).findByText("Waiting for your answers")).toBeInTheDocument();
+    expect(within(work).getByRole("link", { name: /Answer the questions/ })).toBeInTheDocument();
+    const library = screen.getByRole("region", { name: "Your skills in the library" });
+    expect(within(library).getAllByRole("link", { name: "View details" })[0]).toHaveAttribute(
+      "href",
+      "/library/s1",
+    );
+    // The toggle's label and the user's own Arabic skill name are the only Arabic on the page.
+    const text = document.body.textContent?.replace("عربي", "").replace("ملخص الاجتماعات", "");
+    expect(text).not.toMatch(/[\u0600-\u06FF]/);
   });
 });

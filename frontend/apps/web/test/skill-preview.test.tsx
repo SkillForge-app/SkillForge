@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "./render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/lib/api/errors";
 
@@ -51,7 +51,7 @@ describe("package preview page", () => {
 
     expect(await screen.findByText("# Demo skill")).toBeInTheDocument();
     expect(preview).toHaveBeenCalledWith("compile-1", expect.any(AbortSignal));
-    expect(screen.getByText("2 ملفات · Claude Code")).toBeInTheDocument();
+    expect(screen.getByText("ملفان · Claude Code")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "scripts/run.py" }));
     expect(screen.getByText(/غير متاح للمعاينة/)).toBeInTheDocument();
