@@ -1,16 +1,29 @@
 # FE-16 — My skills
 
-**Status:** Searchable, filterable responsive preview page implemented; Registry contract available, authenticated integration pending
+**Status:** Connected to the API: the user's wizard work and their Registry skills
 **Route:** `/my/skills`
 
-## Frontend work completed
+## What the page shows
 
-- Added a workspace list for created skills with ready/draft badges, version, platform, and updated date.
-- Added local search and status/platform filters, including a recoverable no-results state.
-- Added links to create a skill, open a skill, and discover the public library.
-- Kept rating disabled until the feedback contract exists.
-- Marked all records as preview data; no user-owned data is implied.
+- **Requests:** `GET /projects`, then `GET /projects/{id}/design-runs` for the newest 20 projects. Each project with a design run is a card with its latest run's status and next step:
 
-## Contract boundary
+  | Run status                         | Next step      |
+  | ---------------------------------- | -------------- |
+  | `queued`, `running`                | Progress page  |
+  | `needs_input`                      | Questions page |
+  | `completed`                        | Result page    |
+  | `blocked`, `failed`, `retry_later` | Progress page  |
+  | `awaiting_decision`                | No action yet  |
 
-Backend confirms Registry, Search, Versions, and Ratings contracts are available. Updates and publishing are restricted to the owner or an Admin; takedown is Admin-only. Replace preview records and filters with the authenticated API response, and apply the ownership rules. Feedback-to-analytics event behavior remains pending DE-12 approval.
+  Projects without a design run are hidden. They still count toward the 20.
+
+- **Library skills:** `GET /registry/skills/mine`, with local search and a visibility filter. The section is hidden when the user has none.
+- Each list has its own loading, error and retry state. A 401 goes to sign-in. With nothing in either list, the page shows one empty state that links to `/skills/new`.
+- The page uses the shared colour tokens and follows the saved theme (`components/theme-script.tsx`).
+
+## Open items
+
+- **Backend:** `GET /projects` returns every user's projects to an admin, and the response has no owner. The page needs it to return only the caller's own projects by default.
+- **Backend:** one request per project stays until `GET /projects` can return each project's latest run.
+- The result page keeps the chosen platforms only in the tab that created the request. Opened from here in a new tab, it builds the Claude Code package.
+- `awaiting_decision` needs the reuse decision page to be connected.

@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getPublicRegistrySkill, listPublicRegistrySkills } = vi.hoisted(() => ({
+const { getI18n, getPublicRegistrySkill, listPublicRegistrySkills } = vi.hoisted(() => ({
+  getI18n: vi.fn(),
   getPublicRegistrySkill: vi.fn(),
   listPublicRegistrySkills: vi.fn(),
 }));
 
+vi.mock("@/lib/i18n/server", () => ({ getI18n }));
 vi.mock("@/lib/server-registry", () => ({
   getPublicRegistrySkill,
   listPublicRegistrySkills,
@@ -15,15 +17,24 @@ import sitemap from "@/app/sitemap";
 
 describe("registry SEO metadata", () => {
   beforeEach(() => {
+    getI18n.mockReset();
     getPublicRegistrySkill.mockReset();
     listPublicRegistrySkills.mockReset();
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://demo.example");
+    getI18n.mockResolvedValue({
+      t: (key: string) =>
+        key === "meta.title"
+          ? "SkillForge — Build your AI skills"
+          : key === "meta.description"
+            ? "Turn your ideas into AI skills, step by step."
+            : key,
+    });
   });
 
-  it("builds sitemap entries from public registry skills", async () => {
+  it("builds sitemap entries from public registry skills using the configured origin", async () => {
     listPublicRegistrySkills.mockResolvedValue([
       {
-        id: "public-skill",
+        id: "public skill",
         name: "Public skill",
         description: "Public summary",
         is_public: true,
@@ -36,8 +47,15 @@ describe("registry SEO metadata", () => {
     expect(entries.map((entry) => entry.url)).toEqual([
       "https://demo.example",
       "https://demo.example/library",
-      "https://demo.example/library/public-skill",
+      "https://demo.example/library/public%20skill",
     ]);
+  });
+
+  it("does not invent a sitemap domain when the site origin is unset", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "");
+
+    await expect(sitemap()).resolves.toEqual([]);
+    expect(listPublicRegistrySkills).not.toHaveBeenCalled();
   });
 
   it("uses the registry skill name and description for page metadata", async () => {
@@ -61,7 +79,7 @@ describe("registry SEO metadata", () => {
     });
   });
 
-  it("marks unavailable or private skills as noindex", async () => {
+  it("uses localized fallback metadata and marks unavailable skills noindex", async () => {
     getPublicRegistrySkill.mockResolvedValue(null);
 
     const metadata = await generateMetadata({
@@ -69,7 +87,8 @@ describe("registry SEO metadata", () => {
     });
 
     expect(metadata.robots).toEqual({ index: false, follow: false });
-    expect(metadata.title).toBe("المهارة غير متاحة");
+    expect(metadata.title).toBe("SkillForge — Build your AI skills");
+    expect(metadata.description).toBe("Turn your ideas into AI skills, step by step.");
   });
 
   it("keeps the page route component available", () => {

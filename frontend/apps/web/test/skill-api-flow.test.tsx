@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "./render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { createProject, deleteProject, createDesignRun, getDesignRun, answerDesignRun, router } = vi.hoisted(() => ({
@@ -72,6 +72,7 @@ describe("skill creation API flow", () => {
       project_id: "project-real",
       request: expect.stringContaining("TypeScript"),
       targets: ["claude"],
+      gap_check_enabled: true,
     }));
     expect(window.sessionStorage.getItem("skillforge_design_targets:run-real")).toBe('["claude_code"]');
   });
@@ -101,6 +102,20 @@ describe("skill creation API flow", () => {
       ],
     }));
     expect(router.replace).toHaveBeenCalledWith("/skills/jobs/run-questions");
+  });
+
+  it("P0-6: answers that lead to the library check go to the job page, which decides the match step", async () => {
+    getDesignRun.mockResolvedValue(apiResult({
+      id: "run-gap",
+      status: "needs_input",
+      questions: [{ id: "q1", text: "مين الجمهور المستهدف؟", about: "audience" }],
+    }, 200));
+    answerDesignRun.mockResolvedValue(apiResult({ id: "run-gap", status: "awaiting_decision" }, 200));
+    render(<QuestionsWizard requestId="run-gap" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /إرسال الإجابات/ }));
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/skills/jobs/run-gap"));
   });
 
   it("shows the signed-in user's name from the Backend profile", async () => {
@@ -313,7 +328,8 @@ describe("P0-2 and P0-3 questions wizard", () => {
 
     const heading = await screen.findByRole("heading", { level: 2, name: "Who is the target audience?" });
     expect(heading).toHaveAttribute("dir", "auto");
-    expect(heading.closest("main")).toHaveAttribute("dir", "rtl");
+    // The page takes its direction from <html dir> (P0-i18n), not from a dir of its own.
+    expect(heading.closest("main")).not.toHaveAttribute("dir");
     expect(screen.getByText("الجمهور")).toHaveAttribute("dir", "auto");
   });
 });

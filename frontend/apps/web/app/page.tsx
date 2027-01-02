@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowUp,
   BookOpen,
-  ChevronLeft,
+  ChevronRight,
   FilePlus2,
   FolderOpen,
   LogOut,
@@ -23,10 +24,13 @@ import {
 } from "lucide-react";
 import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
 import { authApi } from "@/lib/api/auth";
+import { saveDraftRequest } from "@/lib/skill-session";
+import LanguageToggle from "@/components/language-toggle";
+import { themeStorageKey } from "@/components/theme-script";
+import { useI18n } from "@/lib/i18n/client";
 
 const currentUserApi = authApi(createApiClient());
 
-type Message = { role: "user" | "assistant"; text: string };
 type Theme = "light" | "dark";
 
 const themeSubscribers = new Set<() => void>();
@@ -52,23 +56,18 @@ function applyTheme(theme: Theme) {
   themeSubscribers.forEach((subscriber) => subscriber());
 }
 
+// "Create" starts the composer's text; the other two open the pages they name.
 const suggestions = [
-  { icon: WandSparkles, title: "إنشاء مهارة جديدة", detail: "ابدأ من فكرتك" },
-  { icon: Search, title: "اكتشاف مهارة", detail: "تصفّح المكتبة" },
-  { icon: FilePlus2, title: "تحسين مهارة", detail: "طوّر ما لديك" },
-];
-
-const recent = [
-  "مهارة مراجعة الكود",
-  "وكيل دعم العملاء",
-  "مساعد كتابة المحتوى",
-  "أتمتة تقارير أسبوعية",
-];
+  { id: "create", icon: WandSparkles, href: null },
+  { id: "discover", icon: Search, href: "/library" },
+  { id: "improve", icon: FilePlus2, href: "/my/skills" },
+] as const;
 
 export default function Home() {
+  const router = useRouter();
+  const { t } = useI18n();
   const [displayName, setDisplayName] = useState("");
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -81,7 +80,7 @@ export default function Home() {
     clearAccessToken();
     setIsAuthenticated(false);
     setDisplayName("");
-    window.location.assign("/auth/sign-in");
+    router.push("/auth/sign-in");
   }
 
   useEffect(() => {
@@ -147,34 +146,18 @@ export default function Home() {
     return () => document.removeEventListener("keydown", handleDrawerKeyDown);
   }, [sidebarOpen]);
 
-  useEffect(() => {
-    let initialTheme: Theme = window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-
-    try {
-      const savedTheme = window.localStorage.getItem("skillforge-theme");
-      if (savedTheme === "light" || savedTheme === "dark") initialTheme = savedTheme;
-    } catch {
-      // Keep the system preference when browser storage is unavailable.
-    }
-
-    applyTheme(initialTheme);
-  }, []);
-
   function toggleTheme() {
     const nextTheme: Theme = theme === "light" ? "dark" : "light";
     applyTheme(nextTheme);
 
     try {
-      window.localStorage.setItem("skillforge-theme", nextTheme);
+      window.localStorage.setItem(themeStorageKey, nextTheme);
     } catch {
       // The selected theme remains active for the current page session.
     }
   }
 
   function startNewChat() {
-    setMessages([]);
     setDraft("");
     setSidebarOpen(false);
     inputRef.current?.focus();
@@ -185,31 +168,26 @@ export default function Home() {
     queueMicrotask(() => mobileMenuRef.current?.focus());
   }
 
+  // No canned chat (P0-7): the text goes to /skills/new through sessionStorage, never the URL.
   function sendMessage(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
-    const text = draft.trim();
-    if (!text) return;
-    setMessages((current) => [
-      ...current,
-      { role: "user", text },
-      {
-        role: "assistant",
-        text: "جميل، خلّينا نحوّل فكرتك إلى مهارة واضحة وسهلة الاستخدام. ما النتيجة التي تريد أن يحصل عليها المستخدم في نهاية هذه المهارة؟",
-      },
-    ]);
-    setDraft("");
+    const request = draft.trim();
+    if (!request) return;
+    // Without storage the new-skill page opens empty; the request never goes into the URL.
+    saveDraftRequest(request);
+    router.push("/skills/new");
   }
 
   return (
-    <main className="app-shell" dir="rtl">
+    <main className="app-shell">
       <a className="skip-link" href="#home">
-        انتقل إلى المحتوى الرئيسي
+        {t("home.skipLink")}
       </a>
       <div
         ref={sidebarRef}
         id="app-sidebar"
         className={`sidebar ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${sidebarOpen ? "sidebar-mobile-open" : ""}`}
-        aria-label="القائمة الرئيسية"
+        aria-label={t("home.sidebar")}
         role={sidebarOpen ? "dialog" : "complementary"}
         aria-modal={sidebarOpen || undefined}
       >
@@ -218,7 +196,7 @@ export default function Home() {
             className="brand"
             href="#home"
             onClick={startNewChat}
-            aria-label="SkillForge — الرئيسية"
+            aria-label={t("common.homeLabel")}
           >
             <span className="brand-mark">
               <Sparkles size={18} strokeWidth={1.8} />
@@ -230,15 +208,19 @@ export default function Home() {
           <button
             className="icon-button sidebar-toggle"
             onClick={() => setSidebarCollapsed((value) => !value)}
-            aria-label={sidebarCollapsed ? "توسيع القائمة" : "طي القائمة"}
+            aria-label={sidebarCollapsed ? t("home.expandSidebar") : t("home.collapseSidebar")}
             aria-expanded={!sidebarCollapsed}
           >
-            {sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+            {sidebarCollapsed ? (
+              <PanelLeftOpen size={18} className="flip-rtl" />
+            ) : (
+              <PanelLeftClose size={18} className="flip-rtl" />
+            )}
           </button>
           <button
             className="icon-button mobile-close"
             onClick={closeMobileMenu}
-            aria-label="إغلاق القائمة"
+            aria-label={t("home.closeMenu")}
           >
             <X size={19} />
           </button>
@@ -246,59 +228,47 @@ export default function Home() {
 
         <Link className="new-skill-button" href="/skills/new">
           <Plus size={17} strokeWidth={1.8} />
-          <span>إنشاء مهارة</span>
+          <span>{t("home.newSkill")}</span>
         </Link>
 
-        <nav className="primary-nav" id="primary-navigation" aria-label="التنقل">
+        <nav className="primary-nav" id="primary-navigation" aria-label={t("home.navigation")}>
           <Link className="nav-item" href="/skills/new">
             <WandSparkles size={17} />
-            <span>إنشاء مهارة</span>
+            <span>{t("home.newSkill")}</span>
           </Link>
           <Link className="nav-item" href="/my/skills">
             <FolderOpen size={17} />
-            <span>مهاراتي</span>
+            <span>{t("home.mySkills")}</span>
           </Link>
           <Link className="nav-item" href="/library">
             <BookOpen size={17} />
-            <span>مكتبة المهارات</span>
+            <span>{t("home.library")}</span>
           </Link>
         </nav>
-
-        <div className="history-section">
-          <div className="section-label">
-            <span>أحدث المهارات</span>
-          </div>
-          {recent.map((item, index) => (
-            <div className={`history-item ${index === 0 ? "history-current" : ""}`} key={item}>
-              <span className="history-dot" />
-              <span>{item}</span>
-            </div>
-          ))}
-        </div>
 
         <div className="sidebar-bottom">
           {isAuthenticated ? (
             <div className="sidebar-authenticated-profile">
               <Link className="profile-button" href="/my/skills">
-                <span className="avatar">{displayName?.[0] ?? "ع"}</span>
+                <span className="avatar">{displayName?.[0] ?? t("home.avatarFallback")}</span>
                 <span className="profile-copy">
-                  <strong>{displayName || "حسابك"}</strong>
-                  <small>مهاراتي</small>
+                  <strong>{displayName || t("home.account")}</strong>
+                  <small>{t("home.mySkills")}</small>
                 </span>
               </Link>
               <button className="profile-button" type="button" onClick={handleLogout}>
                 <LogOut size={17} />
                 <span className="profile-copy">
-                  <strong>تسجيل الخروج</strong>
+                  <strong>{t("home.signOut")}</strong>
                 </span>
               </button>
             </div>
           ) : (
             <Link className="profile-button" href="/auth/sign-in">
-              <span className="avatar">د</span>
+              <span className="avatar">{t("home.signedOutAvatar")}</span>
               <span className="profile-copy">
-                <strong>تسجيل الدخول</strong>
-                <small>حسابك الشخصي</small>
+                <strong>{t("home.signIn")}</strong>
+                <small>{t("home.personalAccount")}</small>
               </span>
             </Link>
           )}
@@ -321,134 +291,49 @@ export default function Home() {
               ref={mobileMenuRef}
               className="icon-button mobile-menu"
               onClick={() => setSidebarOpen(true)}
-              aria-label="فتح القائمة"
+              aria-label={t("home.openMenu")}
               aria-controls="app-sidebar"
               aria-expanded={sidebarOpen}
             >
               <Menu size={20} />
             </button>
-            <span className="workspace-label">مساحة المهارات</span>
+            <span className="workspace-label">{t("home.workspace")}</span>
           </div>
           <div className="topbar-end">
+            <LanguageToggle />
             <button
               className="icon-button theme-toggle"
               onClick={toggleTheme}
-              aria-label={theme === "light" ? "تفعيل الوضع الداكن" : "تفعيل الوضع الفاتح"}
+              aria-label={theme === "light" ? t("home.darkOn") : t("home.lightOn")}
               aria-pressed={theme === "dark"}
-              title={theme === "light" ? "الوضع الداكن" : "الوضع الفاتح"}
+              title={theme === "light" ? t("home.darkTitle") : t("home.lightTitle")}
             >
               {theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
             </button>
           </div>
         </header>
 
-        {messages.length === 0 ? (
-          <div className="welcome-view">
-            <div className="welcome-content">
-              <div className="welcome-symbol">
-                <Sparkles size={23} strokeWidth={1.5} />
-              </div>
-              <h1>
-                أهلًا {displayName || "بك"}،
-                <br />
-                <span>ما الذي تريد أن تصنعه؟</span>
-              </h1>
-              <p className="welcome-description">حوّل أفكارك إلى مهارات ذكية، خطوة بخطوة.</p>
+        <div className="welcome-view">
+          <div className="welcome-content">
+            <div className="welcome-symbol">
+              <Sparkles size={23} strokeWidth={1.5} />
+            </div>
+            <h1>
+              {displayName
+                ? t("home.greetingNamed", { name: displayName })
+                : t("home.greetingAnonymous")}
+              <br />
+              <span>{t("home.question")}</span>
+            </h1>
+            <p className="welcome-description">{t("home.description")}</p>
 
-              <form className="composer" onSubmit={sendMessage}>
-                <label className="sr-only" htmlFor="prompt">
-                  اكتب فكرتك
-                </label>
-                <textarea
-                  id="prompt"
-                  ref={inputRef}
-                  value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.shiftKey) {
-                      event.preventDefault();
-                      sendMessage();
-                    }
-                  }}
-                  placeholder="صف المهارة التي تريد إنشاءها..."
-                  rows={2}
-                />
-                <div className="composer-footer">
-                  <div className="composer-tools">
-                    <button type="button" className="composer-tool" aria-label="إضافة سياق">
-                      <Plus size={17} />
-                    </button>
-                    <span className="composer-hint">اكتب فكرتك بطريقتك</span>
-                  </div>
-                  <button
-                    className={`send-button ${draft.trim() ? "send-ready" : ""}`}
-                    type="submit"
-                    disabled={!draft.trim()}
-                    aria-label="إرسال الرسالة"
-                  >
-                    <ArrowUp size={19} />
-                  </button>
-                </div>
-              </form>
-              <div className="suggestion-grid">
-                {suggestions.map(({ icon: Icon, title, detail }) => (
-                  <button
-                    className="suggestion"
-                    key={title}
-                    onClick={() => {
-                      setDraft(
-                        title === "إنشاء مهارة جديدة"
-                          ? "أريد إنشاء مهارة جديدة تساعدني على "
-                          : title === "اكتشاف مهارة"
-                            ? "أبحث عن مهارة تساعدني على "
-                            : "أريد تحسين مهارتي في ",
-                      );
-                      inputRef.current?.focus();
-                    }}
-                  >
-                    <span className="suggestion-icon">
-                      <Icon size={17} strokeWidth={1.7} />
-                    </span>
-                    <span className="suggestion-copy">
-                      <strong>{title}</strong>
-                      <small>{detail}</small>
-                    </span>
-                    <ChevronLeft className="suggestion-arrow" size={15} />
-                  </button>
-                ))}
-              </div>
-              <p className="privacy-note">
-                <span className="privacy-dot" /> مساحتك خاصة. مهاراتك تبقى ملكك.
-              </p>
-            </div>
-            <div className="welcome-footer">
-              <span>SkillForge يساعدك على بناء مهاراتك الذكية</span>
-              <button>حول SkillForge</button>
-            </div>
-          </div>
-        ) : (
-          <div className="conversation-view">
-            <div className="conversation-messages" aria-live="polite">
-              {messages.map((message, index) => (
-                <article
-                  className={`message message-${message.role}`}
-                  key={`${index}-${message.role}`}
-                >
-                  {message.role === "assistant" && (
-                    <span className="message-mark">
-                      <Sparkles size={15} />
-                    </span>
-                  )}
-                  <p>{message.text}</p>
-                </article>
-              ))}
-            </div>
-            <form className="composer conversation-composer" onSubmit={sendMessage}>
-              <label className="sr-only" htmlFor="reply">
-                اكتب ردك
+            <form className="composer" onSubmit={sendMessage}>
+              <label className="sr-only" htmlFor="prompt">
+                {t("home.promptLabel")}
               </label>
               <textarea
-                id="reply"
+                id="prompt"
+                ref={inputRef}
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
@@ -457,28 +342,65 @@ export default function Home() {
                     sendMessage();
                   }
                 }}
-                placeholder="اكتب ردك..."
+                placeholder={t("home.promptPlaceholder")}
+                maxLength={3900}
                 rows={2}
               />
               <div className="composer-footer">
                 <div className="composer-tools">
-                  <button type="button" className="composer-tool" aria-label="إضافة سياق">
-                    <Plus size={17} />
-                  </button>
+                  <span className="composer-hint">{t("home.promptHint")}</span>
                 </div>
                 <button
                   className={`send-button ${draft.trim() ? "send-ready" : ""}`}
                   type="submit"
                   disabled={!draft.trim()}
-                  aria-label="إرسال الرسالة"
+                  aria-label={t("home.send")}
                 >
                   <ArrowUp size={19} />
                 </button>
               </div>
             </form>
-            <p className="conversation-note">قد تحتاج المهارات المنشأة إلى مراجعة قبل استخدامها.</p>
+            <div className="suggestion-grid">
+              {suggestions.map(({ id, icon: Icon, href }) => {
+                const content = (
+                  <>
+                    <span className="suggestion-icon">
+                      <Icon size={17} strokeWidth={1.7} />
+                    </span>
+                    <span className="suggestion-copy">
+                      <strong>{t(`home.suggestions.${id}.title`)}</strong>
+                      <small>{t(`home.suggestions.${id}.detail`)}</small>
+                    </span>
+                    <ChevronRight className="suggestion-arrow flip-rtl" size={15} />
+                  </>
+                );
+                return href ? (
+                  <Link className="suggestion" key={id} href={href}>
+                    {content}
+                  </Link>
+                ) : (
+                  <button
+                    className="suggestion"
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setDraft(t("home.createStarter"));
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    {content}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="privacy-note">
+              <span className="privacy-dot" /> {t("home.privacy")}
+            </p>
           </div>
-        )}
+          <div className="welcome-footer">
+            <span>{t("home.footer")}</span>
+          </div>
+        </div>
       </section>
     </main>
   );

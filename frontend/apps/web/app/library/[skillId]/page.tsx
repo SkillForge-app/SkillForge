@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
+import { getI18n } from "@/lib/i18n/server";
 import { getPublicRegistrySkill } from "@/lib/server-registry";
 import SkillDetailPage from "./skill-detail-page";
-
-const fallbackDescription = "تفاصيل المهارات العامة المنشورة على SkillForge.";
 
 export const dynamic = "force-dynamic";
 
@@ -11,12 +10,14 @@ export async function generateMetadata({
 }: {
   params: Promise<{ skillId: string }>;
 }): Promise<Metadata> {
-  const { skillId } = await params;
+  const [{ skillId }, { t }] = await Promise.all([params, getI18n()]);
   const skill = await getPublicRegistrySkill(skillId);
+  const fallbackTitle = t("meta.title");
+  const fallbackDescription = t("meta.description");
 
   if (!skill) {
     return {
-      title: "المهارة غير متاحة",
+      title: fallbackTitle,
       description: fallbackDescription,
       robots: { index: false, follow: false },
     };

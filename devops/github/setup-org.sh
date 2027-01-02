@@ -196,9 +196,14 @@ done
 
 echo "== Rulesets"
 # ruleset-main-ci.json has no bypass actors: CI is required for everyone, the owner included.
+# The department branches require the check that runs on their PRs (ruleset-<branch>-ci.json): ci-ok, or
+# Backend's `test` (Backend has only backend-tests.yml). Org owners may bypass those on PRs. Data-Engineering
+# has none yet: its team pushes directly, and a required check would block that.
 # Release tags v* (OPS-15): only org owners create them (release-tags-create), and nobody, owners
 # included, moves or deletes them (release-tags-immutable, no bypass; disable it on purpose if ever needed).
 for file in "$HERE/ruleset-main.json" "$HERE/ruleset-main-ci.json" "$HERE/ruleset-departments.json" \
+  "$HERE/ruleset-ai-ci.json" "$HERE/ruleset-backend-ci.json" "$HERE/ruleset-devops-ci.json" \
+  "$HERE/ruleset-frontend-ci.json" \
   "$HERE/ruleset-release-tags-create.json" "$HERE/ruleset-release-tags-immutable.json"; do
   name="$(sed -n 's/^  "name": "\(.*\)",$/\1/p' "$file")"
   id="$(gh api "repos/$ORG/$REPO/rulesets" --jq ".[] | select(.name == \"$name\") | .id")"

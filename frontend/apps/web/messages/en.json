@@ -1,0 +1,195 @@
+{
+  "meta": {
+    "title": "SkillForge — Build your AI skills",
+    "description": "Turn your ideas into AI skills, step by step."
+  },
+  "language": {
+    "toggle": "عربي",
+    "switchTitle": "Switch the site to Arabic"
+  },
+  "common": {
+    "homeLabel": "SkillForge — Home"
+  },
+  "home": {
+    "skipLink": "Skip to main content",
+    "sidebar": "Main menu",
+    "expandSidebar": "Expand the menu",
+    "collapseSidebar": "Collapse the menu",
+    "closeMenu": "Close the menu",
+    "openMenu": "Open the menu",
+    "newSkill": "Create a skill",
+    "navigation": "Navigation",
+    "mySkills": "My skills",
+    "library": "Skill library",
+    "account": "Your account",
+    "signOut": "Sign out",
+    "signIn": "Sign in",
+    "personalAccount": "Your personal account",
+    "avatarFallback": "U",
+    "signedOutAvatar": "S",
+    "workspace": "Skills workspace",
+    "darkOn": "Turn on dark mode",
+    "lightOn": "Turn on light mode",
+    "darkTitle": "Dark mode",
+    "lightTitle": "Light mode",
+    "greetingNamed": "Hi {name},",
+    "greetingAnonymous": "Welcome,",
+    "question": "What would you like to make?",
+    "description": "Turn your ideas into AI skills, step by step.",
+    "promptLabel": "Write your idea",
+    "promptPlaceholder": "Describe the skill you want to create...",
+    "promptHint": "We'll continue on the create-a-skill page",
+    "send": "Continue to create the skill",
+    "createStarter": "I want to create a new skill that helps me ",
+    "suggestions": {
+      "create": { "title": "Create a new skill", "detail": "Start from your idea" },
+      "discover": { "title": "Discover a skill", "detail": "Browse the library" },
+      "improve": { "title": "Improve a skill", "detail": "Build on what you have" }
+    },
+    "privacy": "Your space is private. Your skills stay yours.",
+    "footer": "SkillForge helps you build your AI skills"
+  },
+  "newSkill": {
+    "back": "Back to home",
+    "stepNumber": "1",
+    "step": "Describe the skill",
+    "title": "What skill do you need?",
+    "intro": "Start by describing the result you want the agent to help you reach.",
+    "descriptionLabel": "Tell us about the role or the task",
+    "required": "Required",
+    "descriptionPlaceholder": "Example: I want an assistant that reviews React code, finds the problems and explains the fixes step by step.",
+    "descriptionHint": "Write it your way. No technical terms needed.",
+    "characters": { "one": "{count} character", "other": "{count} characters" },
+    "descriptionError": "Write a short description of the skill so we can continue.",
+    "kindLegend": "Skill type",
+    "kindError": "Pick the type closest to your idea.",
+    "kinds": {
+      "role": { "title": "Job role", "detail": "Like a data engineer or a content writer" },
+      "task": { "title": "Task", "detail": "Repeated work you want done easily" },
+      "workflow": { "title": "Workflow", "detail": "A set of connected steps" }
+    },
+    "platformLegend": "Where will you use the skill?",
+    "platformHint": "You can pick one platform or both.",
+    "platformError": "Pick at least one platform.",
+    "platforms": {
+      "claude_code": "Installs as a skill in Claude Code",
+      "codex": "Installs as a skill in Codex"
+    },
+    "reviewNote": "You'll review the skill before you use it.",
+    "submitting": "Reviewing your request…",
+    "submit": "Continue",
+    "targetsNotSaved": "The request has started, but your browser couldn't save the platforms you picked. Open the progress page to follow it."
+  },
+  "questions": {
+    "back": "Back to the request status",
+    "label": "Questions about your request",
+    "loading": "Loading the questions from your request…",
+    "loadingFallback": "Loading the questions...",
+    "count": { "one": "1 question", "other": "{count} questions" },
+    "title": "Let's clear up a few details",
+    "intro": "These questions come from your request. Answer what you can, and leave a question empty to skip it.",
+    "answerLabel": "Your answer",
+    "answerPlaceholder": "Write your answer, or leave it empty to skip",
+    "backToStatus": "Request status",
+    "submitting": "Sending your answers…",
+    "submit": "Send answers",
+    "emptyTitle": "We can't show the questions",
+    "emptyIntro": "This request has no questions waiting for an answer right now.",
+    "backToProgress": "Back to progress",
+    "requestId": "Request ID:",
+    "about": {
+      "audience": "Audience",
+      "outputs": "Outputs",
+      "platforms": "Platforms",
+      "scope": "Scope",
+      "tone": "Tone",
+      "constraints": "Constraints",
+      "domain": "Domain"
+    }
+  },
+  "progress": {
+    "exit": "Back to create a skill",
+    "loadingFallback": "Loading the job status...",
+    "status": {
+      "queued": "Waiting to start",
+      "running": "Creating the skill",
+      "needs_input": "The job needs your answers",
+      "awaiting_decision": "Looking for a similar skill in the library",
+      "completed": "The skill is ready",
+      "blocked": "The job stopped and needs a review",
+      "retry_later": "The job ran out of time",
+      "failed": "The skill couldn't be created"
+    },
+    "steps": {
+      "analyze": "Understanding the request",
+      "clarify": "Clarifying the requirements",
+      "design": "Designing the skill"
+    },
+    "stages": {
+      "started": "Stage started",
+      "attempt": "Attempt",
+      "repairing": "Reviewing and improving",
+      "done": "Stage done",
+      "failed": "Stage stopped"
+    },
+    "loadFailedBadge": "Couldn't load the job status",
+    "loadingBadge": "Loading the job status",
+    "loadFailedTitle": "We can't show the job status",
+    "loadingTitle": "Preparing your skill",
+    "loadFailedIntro": "Check your connection and try loading the status again. Nothing changed on the server.",
+    "needsInputIntro": {
+      "one": "The job is waiting for your answer to 1 question.",
+      "other": "The job is waiting for your answers to {count} questions."
+    },
+    "needsInputEmptyIntro": "The job is waiting for more information, but no questions arrived that we can show. Go back to the request page and check its status.",
+    "awaitingDecisionIntro": "We're checking whether a published skill in the library fits your request. If none does, we'll go straight on to create a new skill.",
+    "retryLaterIntro": "This attempt ran out of time. Start a new request instead of reusing the same job ID.",
+    "failureIntro": "The job stopped. You can go back to the request or start a new attempt.",
+    "successIntro": "The skill is ready. Open the result to review it.",
+    "activeIntro": "The status updates on its own. You can leave this page and come back later.",
+    "reload": "Reload the status",
+    "retryGapCheck": "Try again",
+    "stagesTitle": "Stages",
+    "stepFallback": "Job stage",
+    "stageFallback": "Status update",
+    "viewResult": "View the result",
+    "answerQuestions": "Answer the questions",
+    "newRequest": "Start a new request",
+    "streamConnected": "Live updates are connected.",
+    "streamReconnecting": "The connection dropped; we're reconnecting.",
+    "streamConnecting": "Connecting to live updates.",
+    "streamNote": "The final result comes from the job status.",
+    "jobId": "Job ID:"
+  },
+  "routeStates": {
+    "loading": "Loading the page",
+    "notFound": {
+      "title": "This page doesn't exist",
+      "description": "The link is wrong or the page has moved. Go back home and carry on from there.",
+      "home": "Back to home",
+      "library": "Explore the skill library"
+    },
+    "error": {
+      "eyebrow": "Something went wrong",
+      "title": "The page couldn't finish loading",
+      "description": "Try again. If it keeps happening, go back home and open the page again.",
+      "reference": "Error code:",
+      "retry": "Try again",
+      "home": "Back to home"
+    },
+    "globalError": {
+      "title": "SkillForge couldn't load",
+      "description": "Try loading the app again. If it keeps happening, come back in a little while.",
+      "reference": "Error code:",
+      "retry": "Try again"
+    }
+  },
+  "cookies": {
+    "label": "Cookie choice",
+    "message": "The site doesn't load any optional analytics tools right now. We keep your choice in your browser's storage, and account cookies still need confirmation from the Backend.",
+    "privacyLink": "Read the privacy policy",
+    "reject": "Reject optional",
+    "accept": "Accept",
+    "reopen": "Review cookie preferences"
+  }
+}

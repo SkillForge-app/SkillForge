@@ -11,8 +11,10 @@
 - `openapi-typescript` generates `apps/web/lib/api/schema.d.ts` from the backend contract.
 - `openapi-fetch` creates a typed HTTP client from the generated paths and operations.
 - `projectsApi` and `repositoriesApi` expose typed calls for project and repository operations.
-- `designRunsApi` exposes create, read, and answer operations for Design Runs.
-- `evaluationsApi` and `optimizationsApi` expose typed create, list, and read operations.
+- `designRunsApi` exposes create, read, answer, gap-check and decision operations for Design Runs.
+- The snapshot in `frontend/openapi/openapi.json` is a copy of Backend's
+  `backend/contracts/openapi.v1.json`. The `/evaluations*` and `/optimizations*` paths and their
+  clients were removed in P0-6: Backend does not serve them.
 - Generated paths also include SkillSpec versions and diff, Compilation Runs and ZIP download,
   Benchmark tasks/runs, and scorecards.
 - `npm run api:generate` regenerates the types after an OpenAPI change.

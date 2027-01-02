@@ -47,3 +47,28 @@ export function findDesignRunForCompilationRun(runId: string): string | null {
   }
   return null;
 }
+
+// The home composer's text, on its way to /skills/new (P0-7). Kept in sessionStorage, never in
+// the URL: a request can be long or private, and a URL lands in history, logs and Referer.
+export const draftRequestKey = "skillforge_draft_request";
+
+/** Hand the composer's text to /skills/new. False when the browser refuses storage. */
+export function saveDraftRequest(text: string): boolean {
+  try {
+    window.sessionStorage.setItem(draftRequestKey, text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Read the composer's text once: it is removed as it is read, so a reload starts empty. */
+export function takeDraftRequest(): string | null {
+  try {
+    const text = window.sessionStorage.getItem(draftRequestKey);
+    window.sessionStorage.removeItem(draftRequestKey);
+    return text;
+  } catch {
+    return null;
+  }
+}

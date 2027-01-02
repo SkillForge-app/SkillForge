@@ -96,9 +96,58 @@ describe("P0-2 API error catalogue", () => {
     expect(classifyThrown(new Error("boom")).kind).toBe("unknown");
   });
 
-  it("falls back to Arabic for a locale that has no catalogue yet", () => {
+  it("has English text for every failure, block category and stopped run (P0-i18n)", () => {
+    const arabic = /[\u0600-\u06FF]/;
+    const contexts = [
+      "create_project", "create_request", "load_questions", "answers", "load_status", "load_result",
+      "package", "check_package", "download", "download_skill", "load_spec", "validate_spec",
+      "save_spec", "load_preview", "load_install", "load_library", "load_skill", "load_my_skills",
+      "load_my_projects", "load_gap_check", "decision",
+    ] as const;
+    const statuses = [401, 404, 409, 410, 422, 429, 500, 503];
+    for (const context of contexts) {
+      for (const status of statuses) {
+        const text = describeApiError(classifyApiError(response(status)), context, { locale: "en" });
+        expect(`${text.title} ${text.message} ${text.hint ?? ""}`).not.toMatch(arabic);
+      }
+      expect(errorLine(classifyApiError(null), context, { locale: "en" })).not.toMatch(arabic);
+    }
+    for (const category of harmCategories) {
+      const info = classifyApiError(response(422), { error_code: "request_blocked", category }, "create_request");
+      const en = describeApiError(info, "create_request", { locale: "en" });
+      const ar = describeApiError(info, "create_request", { locale: "ar" });
+      expect(en.title).toBe("We can't continue with this request");
+      expect(`${en.message} ${en.helpWith ?? ""} ${en.hint}`).not.toMatch(arabic);
+      expect(en.message).not.toBe(ar.message);
+      expect(Boolean(en.helpWith)).toBe(Boolean(ar.helpWith));
+    }
+    for (const code of ["invalid_spec", "spec_injection", "spec_too_long"]) {
+      const info = classifyApiError(response(422), { detail: { code } });
+      expect(describeApiError(info, "package", { locale: "en" }).message).not.toMatch(arabic);
+    }
+    for (const [status, code] of [["blocked", null], ["failed", "budget_exceeded"], ["failed", "x"], ["retry_later", null]] as const) {
+      const text = describeStoppedRun(status, code, { locale: "en" });
+      expect(`${text.title} ${text.message}`).not.toMatch(arabic);
+    }
+    expect(describeStoppedRun("blocked", null, { locale: "en" })).toMatchObject({
+      block: true,
+      title: "We can't continue with this request",
+      message: "The safety check stopped this request, so we won't make a skill from it.",
+    });
+  });
+
+  it("says singular or plural for the English Retry-After wait", () => {
+    const wait = (seconds: string) =>
+      describeApiError(classifyApiError(response(429, { "Retry-After": seconds })), "download", { locale: "en" }).hint;
+    expect(wait("1")).toBe("You sent a lot of requests in a short time. Wait 1 second, then try again.");
+    expect(wait("30")).toContain("Wait 30 seconds");
+    expect(wait("60")).toContain("Wait 1 minute,");
+    expect(wait("150")).toContain("Wait 3 minutes,");
+  });
+
+  it("still gives Arabic when no locale is passed (pages not yet moved, P0-i18n part b)", () => {
     const info = classifyApiError(response(503));
-    expect(describeApiError(info, "download", { locale: "en" })).toEqual(describeApiError(info, "download"));
+    expect(describeApiError(info, "download")).toEqual(describeApiError(info, "download", { locale: "ar" }));
   });
 
   it("describes stopped runs without their English user_message", () => {

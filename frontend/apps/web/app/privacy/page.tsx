@@ -5,6 +5,7 @@ import { CookiePreferencesButton } from "@/components/cookie-consent";
 export const metadata: Metadata = {
   title: "مسودة سياسة الخصوصية",
   description: "مسودة داخلية عن معالجة البيانات في SkillForge، بانتظار مراجعة الفرق.",
+  alternates: { canonical: "/privacy" },
 };
 
 export default function PrivacyPage() {

@@ -14,7 +14,9 @@
 #   - old releases pruned (checkouts and images), only current and previous kept;
 #   - images pulled from a registry (SKILLFORGE_DEPLOY_REGISTRY), with a local registry container (Linux only:
 #     Docker Desktop's daemon can't reach it, so it is skipped there);
-#   - SkillForge's compose.yaml renders with the production overlay, with the expected services (no containers).
+#   - SkillForge's compose.yaml renders with the production overlay, with the expected services (no containers);
+#   - in real LLM mode, the OpenRouter key goes to exactly the services that call models (api and worker), as a
+#     compose secret, and to no service's environment (rc.3's staging: the api had none, 503 MissingApiKey).
 #
 #   bash devops/deploy/test-deploy.sh            # about 3 minutes; Docker must be running
 #   KEEP=1 bash devops/deploy/test-deploy.sh     # leave the project, images and folders to look at
@@ -247,6 +249,26 @@ got="$(cd "${ROOT}" && DEPLOY_ROOT="${root}" OPENROUTER_API_KEY='' ONCALL_TELEGR
   -f devops/monitoring/compose.monitoring.yaml --profile production config --services | tr -d '\r' | sort | paste -sd ' ' -)"
 want="api compile-worker migrate model-init objectstore objectstore-init postgres redis web worker"
 if [ "${got}" = "${want}" ]; then ok "production profile: ${got}"; else bad "production profile: '${got}', expected '${want}'"; fi
+
+# Real LLM mode, as a real-mode deploy renders it: the key line in production.env. The services that call models
+# (api: the request's analysis and safety screening, the spec screening; worker: the design runs) get the key as
+# the compose secret openrouter_api_key, and only those; no service has it in its environment. compile-worker
+# makes no model calls. A dummy value: nothing starts.
+{ grep -v -E '^(SKILLFORGE_PIPELINE|SKILLFORGE_LLM_BACKEND|OPENROUTER_API_KEY)=' "${WORK}/real.env"
+  printf 'SKILLFORGE_PIPELINE=real\nSKILLFORGE_LLM_BACKEND=litellm\nOPENROUTER_API_KEY=test-deploy-dummy\n'; } > "${WORK}/real-llm.env"
+rendered="$(cd "${ROOT}" && DEPLOY_ROOT="${root}" ONCALL_TELEGRAM_BOT_TOKEN='' ONCALL_TELEGRAM_CHAT_ID='' \
+  docker compose -p "${P}" --env-file "${WORK}/real-llm.env" -f compose.yaml -f devops/deploy/compose.production.yaml \
+  -f devops/monitoring/compose.monitoring.yaml --profile production config --format json)"
+got="$(printf '%s' "${rendered}" | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+print(" ".join(sorted(n for n, s in services.items() if any(x.get("source") == "openrouter_api_key" for x in s.get("secrets") or []))))')"
+if [ "${got}" = "api worker" ]; then ok "real LLM mode: the key secret goes to ${got}"; else bad "real LLM mode: the key secret goes to '${got}', expected 'api worker'"; fi
+in_env="$(printf '%s' "${rendered}" | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+print(" ".join(sorted(n for n, s in services.items() if "OPENROUTER_API_KEY" in (s.get("environment") or {}))))')"
+if [ -z "${in_env}" ]; then ok "real LLM mode: no service has the key in its environment"; else bad "the key is in the environment of: ${in_env}"; fi
 
 deploy 1 v0.0.1
 expect_log "needs a value for: POSTGRES_PASSWORD"

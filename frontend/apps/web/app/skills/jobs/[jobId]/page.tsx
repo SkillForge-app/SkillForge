@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Translated from "@/components/translated";
 import JobProgressPage from "./progress-page";
 
 type JobRouteProps = {
@@ -20,9 +21,9 @@ async function ResolvedJobRoute({ params }: JobRouteProps) {
 
 function ProgressFallback() {
   return (
-    <main className="job-progress-page" dir="rtl">
+    <main className="job-progress-page">
       <div className="job-progress-loading" role="status" aria-live="polite">
-        بنحمّل حالة المهمة...
+        <Translated k="progress.loadingFallback" />
       </div>
     </main>
   );

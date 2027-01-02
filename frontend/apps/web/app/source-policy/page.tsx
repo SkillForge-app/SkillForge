@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import LegalPage from "@/components/legal-page";
 
 const removalRequestUrl =
-  "https://github.com/SkillForge-app/SkillForge/issues/new?template=content-removal-request.yml";
+  "https://github.com/SkillForge-app/SkillForge/issues/new?template=content-removal.yml";
 
 export const metadata: Metadata = {
   title: "المصادر وطلبات إزالة المحتوى",
   description:
     "كيف يستخدم SkillForge المصادر العامة وكيف يطلب مالك المحتوى مراجعتها أو إزالتها من فهرس المعرفة.",
+  alternates: { canonical: "/source-policy" },
 };
 
 export default function SourcePolicyPage() {

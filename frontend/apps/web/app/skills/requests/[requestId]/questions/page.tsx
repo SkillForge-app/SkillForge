@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Translated from "@/components/translated";
 import QuestionsWizard from "./questions-wizard";
 
 type QuestionsPageProps = {
@@ -20,9 +21,9 @@ async function ResolvedQuestionsPage({ params }: QuestionsPageProps) {
 
 function QuestionsPageFallback() {
   return (
-    <main className="questions-page" dir="rtl">
+    <main className="questions-page">
       <div className="questions-loading" role="status" aria-live="polite">
-        بنحمّل الأسئلة...
+        <Translated k="questions.loadingFallback" />
       </div>
     </main>
   );

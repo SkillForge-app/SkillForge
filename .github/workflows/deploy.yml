@@ -6,6 +6,8 @@
 # nothing waits for approval. Once it exists, a pushed v* tag (or Actions > deploy > Run workflow, with the TAG under
 # "Use workflow from") waits for the release workflow's `staging` job of that tag to pass, then for a reviewer to
 # approve `production`, then deploys. The SSH key and the host's public key are `production` environment secrets.
+# The host builds web itself, so this workflow's environment never reaches that build: the web image's
+# NEXT_PUBLIC_SITE_URL (P0-8) is the host's production.env PUBLIC_BASE_URL (devops/deploy/compose.production.yaml).
 name: deploy
 
 on:

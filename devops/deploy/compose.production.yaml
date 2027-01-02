@@ -35,6 +35,12 @@ services:
     build:
       context: ${DEPLOY_FRONTEND_CONTEXT:-./frontend}
       dockerfile: ${DEPLOY_ROOT:?run devops/deploy/deploy.sh}/devops/docker/web.Dockerfile
+      args:
+        # The site's public origin, inlined at build time (canonical links, robots.txt, sitemap; P0-8). The build's
+        # NEXT_PUBLIC_SITE_URL if set (the deploy workflows set it), else production.env's PUBLIC_BASE_URL (a host
+        # that builds with deploy.sh), else the AWS staging origin (devops/aws/build-images.sh reads
+        # production.env.example, where PUBLIC_BASE_URL is empty).
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-${PUBLIC_BASE_URL:-https://56-228-58-27.sslip.io}}
 
   objectstore:
     profiles: [production]

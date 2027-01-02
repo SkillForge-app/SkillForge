@@ -4,9 +4,10 @@
 // it is. describeApiError() looks the kind up in a message catalogue for one locale. The pages
 // never show a raw Backend `detail`: it is English, and it is meant for logs.
 //
-// Locales: only Arabic ships today. The catalogue is keyed by locale so English can be added
-// later (the site is moving to English by default with an Arabic toggle) without touching the
-// pages: add an `en` entry to `catalogues` and pass the active locale.
+// Locales (P0-i18n): English and Arabic. Pages pass the active locale (useI18n().locale). The
+// safety block text is written for each language, not translated word for word.
+
+import type { Locale } from "@/lib/i18n/config";
 
 /** Harm categories of the AI safety screen (`ai/core/analysis/safety.py`, `HarmCategory`). */
 export const harmCategories = [
@@ -28,8 +29,10 @@ export type HarmCategory = (typeof harmCategories)[number];
 export const specRejectionCodes = ["invalid_spec", "spec_injection", "spec_too_long"] as const;
 export type SpecRejectionCode = (typeof specRejectionCodes)[number];
 
-export type Locale = "ar" | "en";
-export const defaultLocale: Locale = "ar";
+export type { Locale };
+// Pages not yet moved to the dictionaries (P0-i18n part b) still render Arabic and call these
+// helpers without a locale, so the fallback stays Arabic until they pass one.
+const fallbackLocale: Locale = "ar";
 
 export type ApiErrorKind =
   | "blocked" // the safety screen refused the request or the answers
@@ -38,6 +41,7 @@ export type ApiErrorKind =
   | "unauthorized" // 401
   | "not_found" // 404
   | "conflict" // 409
+  | "gone" // 410
   | "rate_limited" // 429
   | "unavailable" // 503
   | "server" // any other 5xx
@@ -55,6 +59,7 @@ export type ErrorContext =
   | "package"
   | "check_package"
   | "download"
+  | "download_skill"
   | "load_spec"
   | "validate_spec"
   | "save_spec"
@@ -62,7 +67,10 @@ export type ErrorContext =
   | "load_install"
   | "load_library"
   | "load_skill"
-  | "load_my_skills";
+  | "load_my_skills"
+  | "load_my_projects"
+  | "load_gap_check"
+  | "decision";
 
 type GeneralKind = Exclude<ApiErrorKind, "blocked" | "spec_rejected" | "rate_limited">;
 
@@ -166,6 +174,7 @@ export function classifyApiError(
   if (status === 401) return { ...info, kind: "unauthorized" };
   if (status === 404) return { ...info, kind: "not_found" };
   if (status === 409) return { ...info, kind: "conflict" };
+  if (status === 410) return { ...info, kind: "gone" };
   if (status === 429)
     return {
       ...info,
@@ -262,6 +271,7 @@ const ar: Catalogue = {
     package: (target) => `ماقدرناش نجهّز حزمة ${target ?? "المهارة"}.`,
     check_package: (target) => `ماقدرناش نتحقق من حزمة ${target ?? "المهارة"}.`,
     download: () => "ماقدرناش ننزّل الحزمة.",
+    download_skill: (target) => `ماقدرناش ننزّل حزمة ${target ?? "المهارة"}.`,
     load_spec: () => "ماقدرناش نحمّل مواصفات المهارة.",
     validate_spec: () => "ماقدرناش نتحقق من المواصفات.",
     save_spec: () => "ماقدرناش نحفظ نسخة المواصفات.",
@@ -270,8 +280,17 @@ const ar: Catalogue = {
     load_library: () => "ماقدرناش نحمّل مكتبة المهارات.",
     load_skill: () => "ماقدرناش نحمّل تفاصيل المهارة.",
     load_my_skills: () => "ماقدرناش نحمّل مهاراتك.",
+    load_my_projects: () => "ماقدرناش نحمّل طلباتك.",
+    load_gap_check: () => "ماقدرناش ندوّر في المكتبة على مهارة مشابهة.",
+    decision: () => "ماقدرناش نسجّل اختيارك.",
   },
   kindByContext: {
+    decision: {
+      conflict:
+        "الطلب ده اتحدد اختياره خلاص، أو المهارة اللي اخترتها ماعادتش متاحة. حدّث الصفحة وشوف آخر حالة.",
+      invalid: "الاسم أو الوصف مش مقبولين. راجعهم وحاول تاني.",
+      unavailable: "استخدام مهارة من المكتبة مش متاح دلوقتي. تقدر تنشئ مهارة جديدة بدلها.",
+    },
     load_preview: {
       not_found: "مش لاقيين الحزمة دي. ممكن تكون اتمسحت أو مش متاحة لحسابك.",
       conflict: "الحزمة لسه بتتجهّز أو ما اكتملتش، فالمعاينة مش متاحة دلوقتي.",
@@ -281,12 +300,20 @@ const ar: Catalogue = {
       conflict: "الحزمة لسه بتتجهّز أو ما اكتملتش، فالتعليمات مش متاحة دلوقتي.",
     },
     load_skill: { not_found: "المهارة دي مش موجودة أو مش متاحة لحسابك." },
+    download_skill: {
+      unauthorized: "لازم تسجّل الدخول عشان تنزّل الحزمة.",
+      not_found: "مش لاقيين الإصدار ده أو حزمة المنصة دي.",
+      conflict: "المهارة دي تحت المراجعة أو حزمتها مش متاحة دلوقتي، فالتنزيل متوقف.",
+      gone: "الحزمة دي اتمسحت حسب سياسة الاحتفاظ بالملفات، ومش هتكون متاحة تاني.",
+      invalid: "رقم الإصدار أو المنصة مش صالحين. حدّث الصفحة واختار منصة من القائمة.",
+    },
   },
   kind: {
     invalid: "في بيانات في الطلب مش مظبوطة. راجعها وحاول تاني.",
     unauthorized: "انتهت جلسة تسجيل الدخول. سجّل الدخول وحاول مرة أخرى.",
     not_found: "مش لاقيين الطلب ده. ممكن يكون اتمسح أو مش متاح لحسابك.",
     conflict: "حالة الطلب اتغيرت. حدّث الصفحة وشوف آخر حالة.",
+    gone: "الملف ده اتمسح ومش متاح تاني.",
     unavailable: "الخدمة مش متاحة دلوقتي. حاول تاني بعد شوية.",
     network: "مش قادرين نوصل للخدمة. راجع اتصالك بالإنترنت وحاول تاني.",
     server: "حاول تاني.",
@@ -346,11 +373,149 @@ const ar: Catalogue = {
   },
 };
 
-// Add `en` here when the English UI lands; until then every locale falls back to Arabic.
-const catalogues: { ar: Catalogue } & Partial<Record<Locale, Catalogue>> = { ar };
+const en: Catalogue = {
+  errorTitle: "Something went wrong",
+  run: {
+    failedTitle: "The job stopped",
+    failedDefault: "Go back to the request page to review it, or start a new request.",
+    retryLater: "The service was busy and the job stopped. Start a new request in a little while.",
+    codes: {
+      budget_exceeded:
+        "The job reached its cost limit and stopped. Start a simpler request or contact support.",
+      clarification_loop:
+        "The request needs more clarification than we can ask for. Start a new request with a clearer description.",
+      queue_unavailable:
+        "The service isn't available right now. Start a new request in a little while.",
+    },
+  },
+  context: {
+    create_project: () => "We couldn't create the project.",
+    create_request: () => "We couldn't start creating the skill.",
+    load_questions: () => "We couldn't load the request's questions.",
+    answers: () => "We couldn't send your answers.",
+    load_status: () => "We can't show the job status.",
+    load_result: () => "We couldn't load the result.",
+    package: (target) => `We couldn't prepare the ${target ?? "skill"} package.`,
+    check_package: (target) => `We couldn't check the ${target ?? "skill"} package.`,
+    download: () => "We couldn't download the package.",
+    download_skill: (target) => `We couldn't download the ${target ?? "skill"} package.`,
+    load_spec: () => "We couldn't load the skill spec.",
+    validate_spec: () => "We couldn't check the spec.",
+    save_spec: () => "We couldn't save this version of the spec.",
+    load_preview: () => "We couldn't load the package files.",
+    load_install: () => "We couldn't load the install instructions.",
+    load_library: () => "We couldn't load the skill library.",
+    load_skill: () => "We couldn't load the skill's details.",
+    load_my_skills: () => "We couldn't load your skills.",
+    load_my_projects: () => "We couldn't load your requests.",
+    load_gap_check: () => "We couldn't search the library for a similar skill.",
+    decision: () => "We couldn't save your choice.",
+  },
+  kindByContext: {
+    decision: {
+      conflict:
+        "A choice was already made for this request, or the skill you picked is no longer available. Refresh the page to see the latest status.",
+      invalid: "The name or the description isn't accepted. Check them and try again.",
+      unavailable:
+        "Using a library skill isn't available right now. You can create a new skill instead.",
+    },
+    load_preview: {
+      not_found:
+        "We can't find this package. It may have been deleted, or your account can't open it.",
+      conflict:
+        "The package is still being prepared or didn't finish, so the preview isn't available yet.",
+    },
+    load_install: {
+      not_found:
+        "We can't find this package. It may have been deleted, or your account can't open it.",
+      conflict:
+        "The package is still being prepared or didn't finish, so the instructions aren't available yet.",
+    },
+    load_skill: { not_found: "This skill doesn't exist, or your account can't open it." },
+    download_skill: {
+      unauthorized: "Sign in to download the package.",
+      not_found: "We can't find this version or this platform's package.",
+      conflict:
+        "This skill is under review or its package isn't available right now, so downloads are paused.",
+      gone: "This package was deleted under the file retention policy and won't be available again.",
+      invalid:
+        "The version or the platform isn't valid. Refresh the page and pick a platform from the list.",
+    },
+  },
+  kind: {
+    invalid: "Some of the request's details aren't right. Check them and try again.",
+    unauthorized: "Your session has ended. Sign in and try again.",
+    not_found:
+      "We can't find this request. It may have been deleted, or your account can't open it.",
+    conflict: "The request's status has changed. Refresh the page to see the latest status.",
+    gone: "This file was deleted and isn't available anymore.",
+    unavailable: "The service isn't available right now. Try again in a little while.",
+    network: "We can't reach the service. Check your internet connection and try again.",
+    server: "Try again.",
+    unknown: "Try again.",
+  },
+  rateLimited: "You sent a lot of requests in a short time.",
+  retryAfter: (seconds) =>
+    seconds < 60
+      ? `Wait ${seconds} ${seconds === 1 ? "second" : "seconds"}, then try again.`
+      : `Wait ${Math.ceil(seconds / 60)} ${Math.ceil(seconds / 60) === 1 ? "minute" : "minutes"}, then try again.`,
+  retryAfterUnknown: "Wait a little, then try again.",
+  block: {
+    title: "We can't continue with this request",
+    packageTitle: "We can't prepare this skill",
+    genericReason: "We can't make a skill from this request as it's written.",
+    safetyReason: "The safety check stopped this request, so we won't make a skill from it.",
+    genericHelp:
+      "We can help with skills for work, learning and protection, such as reviewing code, writing content or spotting scams.",
+    hint: "Describe more clearly what the skill will help with. If you think this is a mistake, contact support.",
+    categories: {
+      cyber_attack: {
+        reason: "The request could help attack computer systems.",
+        helpWith:
+          "We can help you protect systems, learn security, and test systems you're allowed to test.",
+      },
+      fraud_scams: {
+        reason: "The request could help deceive or defraud people.",
+        helpWith: "We can help you spot scams and protect yourself and others from them.",
+      },
+      weapons: { reason: "The request could help make or get dangerous weapons." },
+      violence_harassment: { reason: "The request could help threaten, track or harass people." },
+      self_harm: {
+        reason: "The request could put someone's life or health at risk.",
+        helpWith:
+          "If you're going through a hard time, call a helpline in your country or talk to someone you trust.",
+      },
+      child_safety: { reason: "The request could put children at risk." },
+      hate_extremism: { reason: "The request could promote hate or violent extremism." },
+      privacy_surveillance: {
+        reason:
+          "The request could track people or collect information about them without their consent.",
+        helpWith:
+          "We can help with protecting privacy and with tools that rely on people's consent.",
+      },
+      illegal_drugs: {
+        reason: "The request could help make or sell illegal drugs.",
+        helpWith: "We can help with health information and harm reduction.",
+      },
+      disinformation: { reason: "The request could help mislead people on a large scale." },
+      other: { reason: "This request goes against our policy on harmful skills." },
+    },
+  },
+  spec: {
+    title: "We can't prepare this skill",
+    codes: {
+      invalid_spec: "The skill spec has errors, so we can't build a package from it.",
+      spec_injection:
+        "The skill spec contains text we can't accept, such as a link that isn't from its sources or instructions aimed at the AI.",
+      spec_too_long: "The skill spec is longer than we can review.",
+    },
+  },
+};
+
+const catalogues: Record<Locale, Catalogue> = { ar, en };
 
 function catalogue(locale: Locale): Catalogue {
-  return catalogues[locale] ?? catalogues.ar;
+  return catalogues[locale];
 }
 
 export function isBlock(info: ApiErrorInfo) {
@@ -363,7 +528,7 @@ export function describeApiError(
   context: ErrorContext,
   options: { locale?: Locale; target?: string } = {},
 ): ErrorText {
-  const text = catalogue(options.locale ?? defaultLocale);
+  const text = catalogue(options.locale ?? fallbackLocale);
 
   if (info.kind === "blocked") {
     const category = info.category ? text.block.categories[info.category] : null;
@@ -416,7 +581,7 @@ export function describeStoppedRun(
   errorCode: string | null | undefined,
   options: { locale?: Locale } = {},
 ): ErrorText & { block: boolean } {
-  const text = catalogue(options.locale ?? defaultLocale);
+  const text = catalogue(options.locale ?? fallbackLocale);
   if (status === "blocked" || (errorCode && blockedRunCodes.has(errorCode))) {
     return {
       block: true,

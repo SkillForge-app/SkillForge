@@ -145,6 +145,11 @@ docker compose --profile web logs -f web
     `.env` line (`http://localhost:8000`, the earlier default) would have broken every call.
   - The `compose` workflow checks both: `/api/:path*` goes to `http://api:8000/api/:path*`, and the browser
     code holds no API origin (`devops/compose/web-rewrite-check.js`).
+- **The site's own origin** (`NEXT_PUBLIC_SITE_URL`, P0-8): canonical links, `robots.txt` and the sitemap use it.
+  Next.js inlines it at build time, so it is a build arg too, and Frontend's production build fails without it.
+  compose gives `http://localhost:3000` (set `NEXT_PUBLIC_SITE_URL` in your shell or `.env` to change it);
+  `devops/deploy/compose.production.yaml` gives the host's `PUBLIC_BASE_URL`, else the staging origin. Every build
+  is `noindex` unless it is built with `NEXT_PUBLIC_INDEXABLE=true`, which nothing in `devops/` sets.
 - **The image** (`skillforge-web:local`):
   - three stages: dependencies, build, runtime;
   - it runs Frontend's standalone Next.js server as the non-root `node` user, on port 3000;
@@ -245,11 +250,13 @@ Shown by `integration-check.sh --kill` ([Evidence](#evidence)):
     minutes and loses nothing.
 
 ### Secrets
-- **The OpenRouter key** is the only secret, and only `worker` gets it. Compose copies it from the shell's
-  `OPENROUTER_API_KEY` (the Codespaces secret) into `/run/secrets/openrouter_api_key` inside that container.
-  The image's entrypoint (`devops/docker/worker-entrypoint.sh`) exports it to the worker process.
+- **The OpenRouter key** is the only secret, and only `worker` and `api` get it: both call models in live mode
+  (the api analyses and screens each request itself, in the request). `compile-worker` makes no model calls and
+  doesn't get it. Compose copies it from the shell's `OPENROUTER_API_KEY` (the Codespaces secret) into
+  `/run/secrets/openrouter_api_key` inside those containers. The images' entrypoint
+  (`devops/docker/worker-entrypoint.sh`) exports it to the container's main process.
   - It's never in `.env`, `compose.yaml`, a host file or `docker inspect`; `demo.sh` refuses an `.env` with it.
-  - **Unset**, compose refuses to create `worker`. **Empty** gives no secret file: fake mode. The scripts export
+  - **Unset**, compose refuses to create `worker` and `api`. **Empty** gives no secret file: fake mode. The scripts export
     it empty unless you choose live mode.
   - **That's why `worker`'s root filesystem is writable** (Alertmanager's too, in monitoring): compose refuses an
     environment secret in a read-only container ("`file` is the sole supported option"), and a `file:` source

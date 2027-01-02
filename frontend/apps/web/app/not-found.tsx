@@ -1,23 +1,25 @@
+"use client";
+
 import Link from "next/link";
-import { ArrowRight, Search } from "lucide-react";
+import { ArrowLeft, Search } from "lucide-react";
+import { useI18n } from "@/lib/i18n/client";
 
 export default function NotFound() {
+  const { t } = useI18n();
   return (
-    <main className="route-state-page" dir="rtl">
+    <main className="route-state-page">
       <section className="route-state-card">
         <span className="route-state-icon" aria-hidden="true">
           <Search size={20} />
         </span>
         <p className="route-state-eyebrow">404</p>
-        <h1>الصفحة مش موجودة</h1>
-        <p className="route-state-description">
-          الرابط ده مش موجود أو الصفحة اتحركت. تقدر ترجع للرئيسية وتكمل من هناك.
-        </p>
+        <h1>{t("routeStates.notFound.title")}</h1>
+        <p className="route-state-description">{t("routeStates.notFound.description")}</p>
         <div className="route-state-actions">
           <Link href="/" className="route-state-primary">
-            <ArrowRight size={16} /> العودة للرئيسية
+            <ArrowLeft size={16} className="flip-rtl" /> {t("routeStates.notFound.home")}
           </Link>
-          <Link href="/library">استكشف مكتبة المهارات</Link>
+          <Link href="/library">{t("routeStates.notFound.library")}</Link>
         </div>
       </section>
     </main>

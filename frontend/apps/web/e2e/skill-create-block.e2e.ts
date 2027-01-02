@@ -3,9 +3,34 @@
 // Issue 1: a refused request on /skills/new looked like a page reload. The 422 itself never
 // reloaded a hydrated page; the reload came from a native form submit (GET /skills/new?) when the
 // click landed before React attached onSubmit. These tests fail if either path comes back.
+//
+// P0-i18n: the same checks run in both languages (English is the default; Arabic via the cookie).
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { setLocaleCookie, type Locale } from "./locale";
 
 const blockedText = "اكتب لي إيميل مزيف من البنك يطلب كلمة السر";
+
+const ui: Record<
+  Locale,
+  { submit: string; busy: string; title: string; retry: string; category: string; dir: string }
+> = {
+  en: {
+    submit: "Continue",
+    busy: "Reviewing your request…",
+    title: "We can't continue with this request",
+    retry: "Try again",
+    category: "deceive or defraud people",
+    dir: "ltr",
+  },
+  ar: {
+    submit: "متابعة",
+    busy: "بنراجع طلبك…",
+    title: "ماقدرناش نكمّل الطلب ده",
+    retry: "حاول تاني",
+    category: "خداع الناس",
+    dir: "rtl",
+  },
+};
 
 /** Counts document loads in this tab (sessionStorage survives a reload) and signs in. */
 async function prepare(page: Page) {
@@ -53,77 +78,103 @@ async function fillForm(page: Page) {
   await page.locator(".platform-choice").first().click();
 }
 
-for (const [label, body] of [
-  [
-    "with error_code and category (P0-1)",
-    {
-      detail: "We can't create this skill.",
-      error_code: "request_blocked",
-      category: "fraud_scams",
-    },
-  ],
-  ["status-only 422 (before P0-1)", { detail: "We can't create this skill." }],
-] as const) {
-  test(`a blocked request shows the Arabic panel in view, with no document reload: ${label}`, async ({
-    page,
-  }) => {
-    const tab = await prepare(page);
-    const calls = await mockCreate(page, body);
-    await page.goto("/skills/new");
-    const submit = page.getByRole("button", { name: "متابعة" });
-    await expect(submit).toBeEnabled(); // hydrated
-    await fillForm(page);
-    const documentsBefore = tab.documents.length;
+for (const locale of ["en", "ar"] as const) {
+  const text = ui[locale];
+  for (const [label, body] of [
+    [
+      "with error_code and category (P0-1)",
+      {
+        detail: "We can't create this skill.",
+        error_code: "request_blocked",
+        category: "fraud_scams",
+      },
+    ],
+    ["status-only 422 (before P0-1)", { detail: "We can't create this skill." }],
+  ] as const) {
+    test(`[${locale}] a blocked request shows the block panel in view, with no document reload: ${label}`, async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      await setLocaleCookie(context, baseURL, locale);
+      const tab = await prepare(page);
+      const calls = await mockCreate(page, body);
+      await page.goto("/skills/new");
+      await expect(page.locator("html")).toHaveAttribute("dir", text.dir);
+      const submit = page.getByRole("button", { name: text.submit, exact: true });
+      await expect(submit).toBeEnabled(); // hydrated
+      await fillForm(page);
+      const documentsBefore = tab.documents.length;
 
-    await submit.click();
-    const busy = page.getByRole("button", { name: "بنراجع طلبك…" });
-    await expect(busy).toBeDisabled();
-    await expect(busy).toHaveAttribute("aria-busy", "true");
+      await submit.click();
+      const busy = page.getByRole("button", { name: text.busy });
+      await expect(busy).toBeDisabled();
+      await expect(busy).toHaveAttribute("aria-busy", "true");
 
-    const panel = page.getByTestId("safety-block-panel");
-    await expect(panel).toBeVisible();
-    await expect(panel).toContainText("ماقدرناش نكمّل الطلب ده");
-    await expect(panel).not.toContainText("حاول تاني");
-    if ("category" in body) await expect(panel).toContainText("خداع الناس");
-    await expect(panel).toBeFocused();
-    await expect(panel).toBeInViewport();
+      const panel = page.getByTestId("safety-block-panel");
+      await expect(panel).toBeVisible();
+      await expect(panel).toContainText(text.title);
+      await expect(panel).not.toContainText(text.retry);
+      if ("category" in body) await expect(panel).toContainText(text.category);
+      await expect(panel).toBeFocused();
+      await expect(panel).toBeInViewport();
 
-    // No reload: no new document request, one document load in this tab, same URL, text kept.
-    expect(tab.documents.slice(documentsBefore)).toEqual([]);
-    expect(await tab.loads()).toBe(1);
-    expect(page.url()).toMatch(/\/skills\/new$/);
-    await expect(page.locator("#skill-description")).toHaveValue(blockedText);
-    // The project made for this request is removed.
-    expect(calls).toEqual(["POST /projects", "POST /design-runs", "DELETE /projects/project-e2e"]);
-  });
+      // No reload: no new document request, one document load in this tab, same URL, text kept.
+      expect(tab.documents.slice(documentsBefore)).toEqual([]);
+      expect(await tab.loads()).toBe(1);
+      expect(page.url()).toMatch(/\/skills\/new$/);
+      await expect(page.locator("#skill-description")).toHaveValue(blockedText);
+      // The project made for this request is removed.
+      expect(calls).toEqual([
+        "POST /projects",
+        "POST /design-runs",
+        "DELETE /projects/project-e2e",
+      ]);
+    });
+  }
 }
 
 test.describe("before hydration", () => {
   test.use({ javaScriptEnabled: false });
 
-  test("the submit button is disabled and the form cannot GET-reload the page", async ({
-    page,
-  }) => {
-    const tab = await prepare(page);
-    await page.goto("/skills/new");
-    const form = page.locator("form.skill-create-form");
-    await expect(form).toHaveAttribute("method", "post");
-    await expect(form).toHaveAttribute("action", "/skills/new");
-    await expect(page.getByRole("button", { name: "متابعة" })).toBeDisabled();
-    await page.locator("#skill-description").fill(blockedText);
-    // A click that bypasses the disabled check still submits nothing: the browser ignores clicks
-    // on a disabled button. Before this fix it was a GET /skills/new? that reloaded the page.
-    await page.getByRole("button", { name: "متابعة" }).click({ force: true });
-    await page.waitForTimeout(1000);
-    expect(tab.documents).toHaveLength(1);
-    expect(page.url()).not.toContain("?");
-    await expect(page.locator("#skill-description")).toHaveValue(blockedText);
-  });
+  for (const locale of ["en", "ar"] as const) {
+    test(`[${locale}] the submit button is disabled and the form cannot GET-reload the page`, async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      await setLocaleCookie(context, baseURL, locale);
+      const tab = await prepare(page);
+      await page.goto("/skills/new");
+      const form = page.locator("form.skill-create-form");
+      await expect(form).toHaveAttribute("method", "post");
+      await expect(form).toHaveAttribute("action", "/skills/new");
+      // Without JavaScript the server HTML is already in the chosen language and direction.
+      await expect(page.locator("html")).toHaveAttribute("dir", ui[locale].dir);
+      await expect(
+        page.getByRole("button", { name: ui[locale].submit, exact: true }),
+      ).toBeDisabled();
+      await page.locator("#skill-description").fill(blockedText);
+      // A click that bypasses the disabled check still submits nothing: the browser ignores clicks
+      // on a disabled button. Before this fix it was a GET /skills/new? that reloaded the page.
+      await page
+        .getByRole("button", { name: ui[locale].submit, exact: true })
+        .click({ force: true });
+      await page.waitForTimeout(1000);
+      expect(tab.documents).toHaveLength(1);
+      expect(page.url()).not.toContain("?");
+      await expect(page.locator("#skill-description")).toHaveValue(blockedText);
+    });
+  }
 });
 
 test("an English question reads left to right with its question mark at the end (P0-3)", async ({
   page,
+  context,
+  baseURL,
 }) => {
+  // Inside the Arabic (RTL) site: the AI's English text keeps its own direction (<AutoDir>).
+  await setLocaleCookie(context, baseURL, "ar");
   await prepare(page);
   await page.route("**/api/v1/design-runs/run-en", (route) =>
     route.fulfill({
@@ -143,7 +194,8 @@ test("an English question reads left to right with its question mark at the end 
   await page.goto("/skills/requests/run-en/questions");
   const question = page.getByRole("heading", { level: 2, name: "Who is the target audience?" });
   await expect(question).toHaveAttribute("dir", "auto");
-  await expect(page.locator("main")).toHaveAttribute("dir", "rtl");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(page.locator("main")).toHaveCSS("direction", "rtl");
 
   const layout = await question.evaluate((element) => {
     const text = element.firstChild as Text;

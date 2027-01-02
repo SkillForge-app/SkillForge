@@ -13,8 +13,10 @@
 # Same build as on a host: the release's compose.yaml + devops/deploy/compose.production.yaml with the production
 # profile, backend/ and frontend/ from the release itself or from the commits it pins (devops/release/sources.env,
 # fetched by devops/demo/fetch-sources.sh), and SKILLFORGE_IMAGE_TAG = the version. Build arguments come from the
-# compose files' defaults (production.env.example sets none), so a build-time setting in Parameter Store would NOT
-# reach these images: there is none today (web's API_INTERNAL_URL keeps its default, http://api:8000).
+# compose files' defaults and this script's environment (production.env.example sets none), so a build-time setting
+# in Parameter Store would NOT reach these images. Today: web's API_INTERNAL_URL keeps its default, http://api:8000,
+# and web's NEXT_PUBLIC_SITE_URL comes from the environment (deploy-staging.yml sets it) or compose.production.yaml's
+# default, the staging origin.
 set -euo pipefail
 
 TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$'
