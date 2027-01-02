@@ -182,6 +182,10 @@ commit releases pin (`devops/release/sources.env`), exported by `devops/demo/fet
 - **Open** `http://127.0.0.1:8000/health` (the Backend head serves `/docs` only with `DEBUG=true`). Port: `API_PORT`.
 - **Rebuild after a backend change** (`--build`): the image holds the code, not a live mount.
 - The API mounts the `artifacts` volume **read-only**: it serves the files the compile worker writes.
+- The API mounts the `models` volume **read-only** too, with `HF_HUB_OFFLINE=1`: in real LLM mode it embeds text in
+  the request (the registry gap check on `POST /design-runs` and on answers, registry search, publishing). With
+  `--profile worker` (or production) it starts after `model-init`; with `--profile api` alone it starts without
+  the model, and fake mode never needs it. See [Model cache](#model-cache).
 - **Logs rotate** for `web`, `api`, `worker` and `compile-worker`: Docker's json-file driver, at most 3 files of
   10 MB per container (`x-logging` in `compose.yaml`), so a long integration day can't fill the disk.
   `docker compose logs` and monitoring's `ai-metrics` read them as before. The one-shot services and the data
@@ -256,8 +260,9 @@ Shown by `integration-check.sh --kill` ([Evidence](#evidence)):
   `/run/secrets/openrouter_api_key` inside those containers. The images' entrypoint
   (`devops/docker/worker-entrypoint.sh`) exports it to the container's main process.
   - It's never in `.env`, `compose.yaml`, a host file or `docker inspect`; `demo.sh` refuses an `.env` with it.
-  - **Unset**, compose refuses to create `worker` and `api`. **Empty** gives no secret file: fake mode. The scripts export
-    it empty unless you choose live mode.
+  - **Unset**, compose refuses to create `worker` and `api`. **Empty** means fake mode, with no key: compose may still
+    create the secret file, empty (it does on the GitHub runner, and CI checks it is empty), and the entrypoint
+    exports only a non-empty key. The scripts export it empty unless you choose live mode.
   - **That's why `worker`'s root filesystem is writable** (Alertmanager's too, in monitoring): compose refuses an
     environment secret in a read-only container ("`file` is the sole supported option"), and a `file:` source
     would leave the key in a file on the host. The image's files belong to root, so the worker (uid 10001)
@@ -275,12 +280,14 @@ Shown by `integration-check.sh --kill` ([Evidence](#evidence)):
 ### LLM mode
 Fake by default everywhere in compose: `SKILLFORGE_PIPELINE=fake` (AI's FakePipeline, the canned examples in
 `ai/examples/`) and `SKILLFORGE_LLM_BACKEND=fake`. Live mode is `DEMO_LLM_MODE=live` with the key set (the
-scripts), or `SKILLFORGE_PIPELINE=real SKILLFORGE_LLM_BACKEND=openrouter` by hand. **Model calls cost money on
+scripts), or `SKILLFORGE_PIPELINE=real SKILLFORGE_LLM_BACKEND=litellm` by hand (AI accepts only `litellm` or
+`fake`). **Model calls cost money on
 the key**; the integration check refuses to run unless the worker logged FAKE.
 
-`SKILLFORGE_LLM_BACKEND` goes to the worker and to the api (same variable, same fake default): Backend
-screens a spec in the API at compile time (`POST /runs` -> AI-06 `core.analysis.screen_spec`). Only the
-worker gets `OPENROUTER_API_KEY`; the api never does, so in live mode the api's screen has no key.
+`SKILLFORGE_LLM_BACKEND` goes to the worker and to the api (same variable, same fake default): the api calls
+models itself, in the request (the analysis and safety screening on `POST /design-runs`, the spec screening on
+`POST /runs`), so in live mode both get `OPENROUTER_API_KEY`, as a secret ([Secrets](#secrets)). Both also embed
+with the local model ([Model cache](#model-cache)).
 
 ## The Python images
 `devops/docker/python.Dockerfile` builds every Python image from the repo root through an allow-list
@@ -314,12 +321,15 @@ worker gets `OPENROUTER_API_KEY`; the api never does, so in live mode the api's 
 - **Runs as** the non-root user `app` (uid 10001). No `.env`, venv or model is ever copied in.
 
 ### Model cache
-AI's retrieval embeds queries with a local model (`local/BAAI/bge-small-en-v1.5`, about 66 MB), pinned in
-`ai/core/llm/models.yaml` by repo, revision, file and sha256.
+AI's retrieval and the registry gap check embed text with a local model (`local/BAAI/bge-small-en-v1.5`, about
+66 MB), pinned in `ai/core/llm/models.yaml` by repo, revision, file and sha256.
 
 - **`model-init`** runs `python -m core.llm.local_embed download` into the `models` volume (`skillforge_models`,
   `SKILLFORGE_MODEL_CACHE=/models`). It's idempotent (a second run downloads nothing) and it's the only writer;
-  a file that doesn't match its sha256 makes it fail, and then no worker starts.
+  a file that doesn't match its sha256 makes it fail, and then neither the worker nor (with the worker profile
+  or in production) the api starts.
+- **Who reads it:** the `api` and the `worker`, read-only, with `HF_HUB_OFFLINE=1`: a missing model fails at
+  once and is never downloaded inside a request or a job.
 - **For Data Engineering:** when DE's workers join compose, they mount the same `models` volume read-only, with
   `HF_HUB_OFFLINE=1` and `SKILLFORGE_MODEL_CACHE=/models`.
 - **A new model pin** goes into a new folder in the same volume: run `model-init` again.

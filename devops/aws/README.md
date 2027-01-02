@@ -65,6 +65,12 @@ The instance is sized from measured memory, not from the compose limits (the wor
 | **Total** | **≈ 1.2–1.4 GiB** | |
 
 So a **2 GiB** instance holds the running stack with about 0.5 GiB to spare, plus a 2 GiB swap file for peaks.
+In **real** LLM mode the api and the worker each also load the embedding model (the api for the registry gap check,
+search and publishing; the worker for retrieval): about **+230 MiB per process** (measured locally on 2 Jan 2027,
+api RSS 110 -> 338 MiB after the first embedding), so about 0.45 GiB more than the fake-mode figures above, and
+nearly all of the spare. That is what the swap file is for. The first boot makes it (`swap_gb`,
+[user-data.sh](terraform/files/user-data.sh)), and every deploy and `status` prints the host's memory and swap
+(`deploy: memory: ... MiB, swap: ... MiB`), with a warning when there is none.
 Two things would not fit, and the design keeps both off the host:
 
 - **Building the images** (Next.js and the Python images) on a 2 GiB host next to the running stack. So the
@@ -608,7 +614,12 @@ if there is one. `terraform destroy` releases the Elastic IP, so the sslip.io na
   ECR repository means a new image name: add it to `images` in [terraform/locals.tf](terraform/locals.tf) (and it
   must start with `skillforge-`).
 - **Memory:** `free -m` and `docker stats --no-stream` in a session. Swapping all the time means 2 GiB is too small:
-  see "Which instance".
+  see "Which instance". The `status` action prints `deploy: memory: <n> MiB, swap: <n> MiB`; a deploy or `status` that
+  says `WARNING: no swap` means the first boot's swap file is missing. Make it by hand in a session, as root (the
+  same steps as user-data.sh, safe to run twice; no new AWS resource, no cost):
+  `swapon --show=NAME --noheadings | grep -qx /swapfile || { fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile; }`,
+  then `grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab`, then
+  `printf 'vm.swappiness=10\n' > /etc/sysctl.d/90-skillforge.conf && sysctl -p /etc/sysctl.d/90-skillforge.conf`.
 
 ## What this does not do, and what is not verified
 
