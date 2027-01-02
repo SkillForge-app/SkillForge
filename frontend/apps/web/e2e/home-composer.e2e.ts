@@ -1,5 +1,11 @@
 // P0-7 browser smoke: the home composer hands its text to /skills/new without the URL.
 import { expect, test } from "@playwright/test";
+import { setLocaleCookie } from "./locale";
+
+// P0-i18n: these checks read the Arabic text, so they run with the Arabic locale cookie.
+test.beforeEach(async ({ context, baseURL }) => {
+  await setLocaleCookie(context, baseURL, "ar");
+});
 
 const request = "عايز مساعد يراجع عقود السرية ويشرح البنود الخطيرة";
 

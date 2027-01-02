@@ -1,5 +1,11 @@
 // P0-6 browser smoke: the library match step. Production build, every /api/v1 call mocked.
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { setLocaleCookie } from "./locale";
+
+// P0-i18n: these checks read the Arabic text, so they run with the Arabic locale cookie.
+test.beforeEach(async ({ context, baseURL }) => {
+  await setLocaleCookie(context, baseURL, "ar");
+});
 
 const runId = "run-e2e";
 

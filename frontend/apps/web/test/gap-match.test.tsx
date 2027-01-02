@@ -1,6 +1,6 @@
 // P0-6: the library match step. The match page appears only with real candidates; with none,
 // or when the gap check is unavailable (503) or unusable (409), the run continues as a new skill.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "./render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { getRun, gapCheck, decide, router } = vi.hoisted(() => ({

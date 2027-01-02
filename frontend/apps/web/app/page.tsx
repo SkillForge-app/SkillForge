@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowUp,
   BookOpen,
-  ChevronLeft,
+  ChevronRight,
   FilePlus2,
   FolderOpen,
   LogOut,
@@ -25,52 +25,13 @@ import {
 import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
 import { authApi } from "@/lib/api/auth";
 import { saveDraftRequest } from "@/lib/skill-session";
+import LanguageToggle from "@/components/language-toggle";
 import { themeStorageKey } from "@/components/theme-script";
+import { useI18n } from "@/lib/i18n/client";
 
 const currentUserApi = authApi(createApiClient());
 
 type Theme = "light" | "dark";
-
-// Every user-facing string of this page, so it can move to an en/ar file later.
-const text = {
-  skipLink: "انتقل إلى المحتوى الرئيسي",
-  sidebar: "القائمة الرئيسية",
-  home: "SkillForge — الرئيسية",
-  expandSidebar: "توسيع القائمة",
-  collapseSidebar: "طي القائمة",
-  closeMenu: "إغلاق القائمة",
-  openMenu: "فتح القائمة",
-  newSkill: "إنشاء مهارة",
-  navigation: "التنقل",
-  mySkills: "مهاراتي",
-  library: "مكتبة المهارات",
-  account: "حسابك",
-  signOut: "تسجيل الخروج",
-  signIn: "تسجيل الدخول",
-  personalAccount: "حسابك الشخصي",
-  avatarFallback: "ع",
-  signedOutAvatar: "د",
-  workspace: "مساحة المهارات",
-  darkOn: "تفعيل الوضع الداكن",
-  lightOn: "تفعيل الوضع الفاتح",
-  darkTitle: "الوضع الداكن",
-  lightTitle: "الوضع الفاتح",
-  greeting: (name: string) => `أهلًا ${name || "بك"}،`,
-  question: "ما الذي تريد أن تصنعه؟",
-  description: "حوّل أفكارك إلى مهارات ذكية، خطوة بخطوة.",
-  promptLabel: "اكتب فكرتك",
-  promptPlaceholder: "صف المهارة التي تريد إنشاءها...",
-  promptHint: "هنكمّل في صفحة إنشاء المهارة",
-  send: "متابعة لإنشاء المهارة",
-  createStarter: "أريد إنشاء مهارة جديدة تساعدني على ",
-  suggestions: {
-    create: { title: "إنشاء مهارة جديدة", detail: "ابدأ من فكرتك" },
-    discover: { title: "اكتشاف مهارة", detail: "تصفّح المكتبة" },
-    improve: { title: "تحسين مهارة", detail: "طوّر ما لديك" },
-  },
-  privacy: "مساحتك خاصة. مهاراتك تبقى ملكك.",
-  footer: "SkillForge يساعدك على بناء مهاراتك الذكية",
-};
 
 const themeSubscribers = new Set<() => void>();
 
@@ -104,6 +65,7 @@ const suggestions = [
 
 export default function Home() {
   const router = useRouter();
+  const { t } = useI18n();
   const [displayName, setDisplayName] = useState("");
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [draft, setDraft] = useState("");
@@ -217,20 +179,25 @@ export default function Home() {
   }
 
   return (
-    <main className="app-shell" dir="rtl">
+    <main className="app-shell">
       <a className="skip-link" href="#home">
-        {text.skipLink}
+        {t("home.skipLink")}
       </a>
       <div
         ref={sidebarRef}
         id="app-sidebar"
         className={`sidebar ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${sidebarOpen ? "sidebar-mobile-open" : ""}`}
-        aria-label={text.sidebar}
+        aria-label={t("home.sidebar")}
         role={sidebarOpen ? "dialog" : "complementary"}
         aria-modal={sidebarOpen || undefined}
       >
         <div className="sidebar-top">
-          <a className="brand" href="#home" onClick={startNewChat} aria-label={text.home}>
+          <a
+            className="brand"
+            href="#home"
+            onClick={startNewChat}
+            aria-label={t("common.homeLabel")}
+          >
             <span className="brand-mark">
               <Sparkles size={18} strokeWidth={1.8} />
             </span>
@@ -241,15 +208,19 @@ export default function Home() {
           <button
             className="icon-button sidebar-toggle"
             onClick={() => setSidebarCollapsed((value) => !value)}
-            aria-label={sidebarCollapsed ? text.expandSidebar : text.collapseSidebar}
+            aria-label={sidebarCollapsed ? t("home.expandSidebar") : t("home.collapseSidebar")}
             aria-expanded={!sidebarCollapsed}
           >
-            {sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+            {sidebarCollapsed ? (
+              <PanelLeftOpen size={18} className="flip-rtl" />
+            ) : (
+              <PanelLeftClose size={18} className="flip-rtl" />
+            )}
           </button>
           <button
             className="icon-button mobile-close"
             onClick={closeMobileMenu}
-            aria-label={text.closeMenu}
+            aria-label={t("home.closeMenu")}
           >
             <X size={19} />
           </button>
@@ -257,21 +228,21 @@ export default function Home() {
 
         <Link className="new-skill-button" href="/skills/new">
           <Plus size={17} strokeWidth={1.8} />
-          <span>{text.newSkill}</span>
+          <span>{t("home.newSkill")}</span>
         </Link>
 
-        <nav className="primary-nav" id="primary-navigation" aria-label={text.navigation}>
+        <nav className="primary-nav" id="primary-navigation" aria-label={t("home.navigation")}>
           <Link className="nav-item" href="/skills/new">
             <WandSparkles size={17} />
-            <span>{text.newSkill}</span>
+            <span>{t("home.newSkill")}</span>
           </Link>
           <Link className="nav-item" href="/my/skills">
             <FolderOpen size={17} />
-            <span>{text.mySkills}</span>
+            <span>{t("home.mySkills")}</span>
           </Link>
           <Link className="nav-item" href="/library">
             <BookOpen size={17} />
-            <span>{text.library}</span>
+            <span>{t("home.library")}</span>
           </Link>
         </nav>
 
@@ -279,25 +250,25 @@ export default function Home() {
           {isAuthenticated ? (
             <div className="sidebar-authenticated-profile">
               <Link className="profile-button" href="/my/skills">
-                <span className="avatar">{displayName?.[0] ?? text.avatarFallback}</span>
+                <span className="avatar">{displayName?.[0] ?? t("home.avatarFallback")}</span>
                 <span className="profile-copy">
-                  <strong>{displayName || text.account}</strong>
-                  <small>{text.mySkills}</small>
+                  <strong>{displayName || t("home.account")}</strong>
+                  <small>{t("home.mySkills")}</small>
                 </span>
               </Link>
               <button className="profile-button" type="button" onClick={handleLogout}>
                 <LogOut size={17} />
                 <span className="profile-copy">
-                  <strong>{text.signOut}</strong>
+                  <strong>{t("home.signOut")}</strong>
                 </span>
               </button>
             </div>
           ) : (
             <Link className="profile-button" href="/auth/sign-in">
-              <span className="avatar">{text.signedOutAvatar}</span>
+              <span className="avatar">{t("home.signedOutAvatar")}</span>
               <span className="profile-copy">
-                <strong>{text.signIn}</strong>
-                <small>{text.personalAccount}</small>
+                <strong>{t("home.signIn")}</strong>
+                <small>{t("home.personalAccount")}</small>
               </span>
             </Link>
           )}
@@ -320,21 +291,22 @@ export default function Home() {
               ref={mobileMenuRef}
               className="icon-button mobile-menu"
               onClick={() => setSidebarOpen(true)}
-              aria-label={text.openMenu}
+              aria-label={t("home.openMenu")}
               aria-controls="app-sidebar"
               aria-expanded={sidebarOpen}
             >
               <Menu size={20} />
             </button>
-            <span className="workspace-label">{text.workspace}</span>
+            <span className="workspace-label">{t("home.workspace")}</span>
           </div>
           <div className="topbar-end">
+            <LanguageToggle />
             <button
               className="icon-button theme-toggle"
               onClick={toggleTheme}
-              aria-label={theme === "light" ? text.darkOn : text.lightOn}
+              aria-label={theme === "light" ? t("home.darkOn") : t("home.lightOn")}
               aria-pressed={theme === "dark"}
-              title={theme === "light" ? text.darkTitle : text.lightTitle}
+              title={theme === "light" ? t("home.darkTitle") : t("home.lightTitle")}
             >
               {theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
             </button>
@@ -347,15 +319,17 @@ export default function Home() {
               <Sparkles size={23} strokeWidth={1.5} />
             </div>
             <h1>
-              {text.greeting(displayName)}
+              {displayName
+                ? t("home.greetingNamed", { name: displayName })
+                : t("home.greetingAnonymous")}
               <br />
-              <span>{text.question}</span>
+              <span>{t("home.question")}</span>
             </h1>
-            <p className="welcome-description">{text.description}</p>
+            <p className="welcome-description">{t("home.description")}</p>
 
             <form className="composer" onSubmit={sendMessage}>
               <label className="sr-only" htmlFor="prompt">
-                {text.promptLabel}
+                {t("home.promptLabel")}
               </label>
               <textarea
                 id="prompt"
@@ -368,19 +342,19 @@ export default function Home() {
                     sendMessage();
                   }
                 }}
-                placeholder={text.promptPlaceholder}
+                placeholder={t("home.promptPlaceholder")}
                 maxLength={3900}
                 rows={2}
               />
               <div className="composer-footer">
                 <div className="composer-tools">
-                  <span className="composer-hint">{text.promptHint}</span>
+                  <span className="composer-hint">{t("home.promptHint")}</span>
                 </div>
                 <button
                   className={`send-button ${draft.trim() ? "send-ready" : ""}`}
                   type="submit"
                   disabled={!draft.trim()}
-                  aria-label={text.send}
+                  aria-label={t("home.send")}
                 >
                   <ArrowUp size={19} />
                 </button>
@@ -394,10 +368,10 @@ export default function Home() {
                       <Icon size={17} strokeWidth={1.7} />
                     </span>
                     <span className="suggestion-copy">
-                      <strong>{text.suggestions[id].title}</strong>
-                      <small>{text.suggestions[id].detail}</small>
+                      <strong>{t(`home.suggestions.${id}.title`)}</strong>
+                      <small>{t(`home.suggestions.${id}.detail`)}</small>
                     </span>
-                    <ChevronLeft className="suggestion-arrow" size={15} />
+                    <ChevronRight className="suggestion-arrow flip-rtl" size={15} />
                   </>
                 );
                 return href ? (
@@ -410,7 +384,7 @@ export default function Home() {
                     key={id}
                     type="button"
                     onClick={() => {
-                      setDraft(text.createStarter);
+                      setDraft(t("home.createStarter"));
                       inputRef.current?.focus();
                     }}
                   >
@@ -420,11 +394,11 @@ export default function Home() {
               })}
             </div>
             <p className="privacy-note">
-              <span className="privacy-dot" /> {text.privacy}
+              <span className="privacy-dot" /> {t("home.privacy")}
             </p>
           </div>
           <div className="welcome-footer">
-            <span>{text.footer}</span>
+            <span>{t("home.footer")}</span>
           </div>
         </div>
       </section>

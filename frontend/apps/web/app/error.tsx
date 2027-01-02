@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useI18n } from "@/lib/i18n/client";
 
 export default function Error({
   error,
@@ -9,27 +10,26 @@ export default function Error({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const { t } = useI18n();
   return (
-    <main className="route-state-page" dir="rtl">
+    <main className="route-state-page">
       <section className="route-state-card" role="alert">
         <span className="route-state-icon route-state-icon-error" aria-hidden="true">
           !
         </span>
-        <p className="route-state-eyebrow">حصلت مشكلة</p>
-        <h1>الصفحة ماقدرتش تكمل التحميل</h1>
-        <p className="route-state-description">
-          جرّب تاني. لو المشكلة مستمرة، ارجع للرئيسية وحاول تفتح الصفحة من جديد.
-        </p>
+        <p className="route-state-eyebrow">{t("routeStates.error.eyebrow")}</p>
+        <h1>{t("routeStates.error.title")}</h1>
+        <p className="route-state-description">{t("routeStates.error.description")}</p>
         {error.digest && (
           <p className="route-state-reference">
-            رمز الخطأ: <code>{error.digest}</code>
+            {t("routeStates.error.reference")} <code>{error.digest}</code>
           </p>
         )}
         <div className="route-state-actions">
           <button type="button" onClick={reset}>
-            حاول مرة تانية
+            {t("routeStates.error.retry")}
           </button>
-          <Link href="/">العودة للرئيسية</Link>
+          <Link href="/">{t("routeStates.error.home")}</Link>
         </div>
       </section>
     </main>

@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowRight, ChevronLeft, CircleHelp, LoaderCircle, Sparkles } from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleHelp, LoaderCircle, Sparkles } from "lucide-react";
 import AutoDir from "@/components/auto-dir";
+import LanguageToggle from "@/components/language-toggle";
 import SafetyBlockPanel, { useFocusWhenShown } from "@/components/safety-block-panel";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
 import { designRunsApi, type DesignRun } from "@/lib/api/design-runs";
@@ -14,31 +15,41 @@ import {
   describeApiError,
   errorLine,
   isBlock,
-  type ErrorText,
+  type ApiErrorInfo,
+  type ErrorContext,
 } from "@/lib/api/errors";
+import { useI18n } from "@/lib/i18n/client";
 
 const api = designRunsApi(createApiClient());
 type Question = DesignRun["questions"][number];
 type AnswerValue = string | null;
 
-const aboutLabels: Record<Question["about"], string> = {
-  audience: "الجمهور",
-  outputs: "المخرجات",
-  platforms: "المنصات",
-  scope: "النطاق",
-  tone: "النبرة",
-  constraints: "القيود",
-  domain: "المجال",
-};
+const aboutKeys = new Set<string>([
+  "audience",
+  "outputs",
+  "platforms",
+  "scope",
+  "tone",
+  "constraints",
+  "domain",
+] satisfies Question["about"][]);
 
 export default function QuestionsWizard({ requestId }: { requestId: string }) {
   const router = useRouter();
+  const { locale, t, plural } = useI18n();
   const [questions, setQuestions] = useState<Question[]>([]);
   const [answers, setAnswers] = useState<Record<string, AnswerValue>>({});
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
-  const [blocked, setBlocked] = useState<ErrorText | null>(null);
+  // Failures are kept as what failed, not as text, so their message follows a language switch.
+  const [failure, setFailure] = useState<{ info: ApiErrorInfo; context: ErrorContext } | null>(
+    null,
+  );
+  const blocked =
+    failure?.context === "answers" && isBlock(failure.info)
+      ? describeApiError(failure.info, "answers", { locale })
+      : null;
+  const error = failure && !blocked ? errorLine(failure.info, failure.context, { locale }) : "";
   const [failureCount, setFailureCount] = useState(0);
   const failureRef = useFocusWhenShown<HTMLDivElement>(error || blocked ? failureCount : 0);
 
@@ -53,7 +64,10 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
             router.replace("/auth/sign-in");
             return;
           }
-          setError(errorLine(classifyApiError(result.response, result.error), "load_questions"));
+          setFailure({
+            info: classifyApiError(result.response, result.error),
+            context: "load_questions",
+          });
           return;
         }
 
@@ -64,7 +78,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
         setQuestions(result.data.questions);
       } catch (loadError) {
         if (loadError instanceof DOMException && loadError.name === "AbortError") return;
-        setError(errorLine(classifyThrown(loadError), "load_questions"));
+        setFailure({ info: classifyThrown(loadError), context: "load_questions" });
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -76,8 +90,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
   async function submitAnswers() {
     if (submitting || questions.length === 0) return;
     setSubmitting(true);
-    setError("");
-    setBlocked(null);
+    setFailure(null);
     try {
       const result = await api.answer(requestId, {
         answers: questions.map((question) => ({
@@ -91,15 +104,16 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
           router.replace("/auth/sign-in");
           return;
         }
-        const info = classifyApiError(result.response, result.error, "answers");
-        if (isBlock(info)) setBlocked(describeApiError(info, "answers"));
-        else setError(errorLine(info, "answers"));
+        setFailure({
+          info: classifyApiError(result.response, result.error, "answers"),
+          context: "answers",
+        });
         setFailureCount((count) => count + 1);
         return;
       }
       router.replace(`/skills/jobs/${encodeURIComponent(requestId)}`);
     } catch (submitError) {
-      setError(errorLine(classifyThrown(submitError, "answers"), "answers"));
+      setFailure({ info: classifyThrown(submitError, "answers"), context: "answers" });
       setFailureCount((count) => count + 1);
     } finally {
       setSubmitting(false);
@@ -107,9 +121,9 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
   }
 
   return (
-    <main className="questions-page" dir="rtl">
+    <main className="questions-page">
       <header className="questions-topbar">
-        <Link className="questions-brand" href="/" aria-label="SkillForge — الرئيسية">
+        <Link className="questions-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="questions-brand-mark">
             <Sparkles size={18} strokeWidth={1.8} />
           </span>
@@ -117,27 +131,30 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
-        <Link className="questions-exit" href={`/skills/jobs/${encodeURIComponent(requestId)}`}>
-          <ArrowRight size={17} />
-          <span>العودة لحالة الطلب</span>
-        </Link>
+        <div className="topbar-actions">
+          <LanguageToggle />
+          <Link className="questions-exit" href={`/skills/jobs/${encodeURIComponent(requestId)}`}>
+            <ArrowLeft size={17} className="flip-rtl" />
+            <span>{t("questions.back")}</span>
+          </Link>
+        </div>
       </header>
 
       <section className="questions-main" aria-labelledby="questions-title">
         <div className="questions-preview-label">
           <CircleHelp size={15} />
-          أسئلة توضيح الطلب
+          {t("questions.label")}
         </div>
         {loading ? (
           <div className="questions-loading" role="status" aria-live="polite">
-            <LoaderCircle size={18} className="job-progress-spinner" /> بنحمّل الأسئلة من الطلب…
+            <LoaderCircle size={18} className="job-progress-spinner" /> {t("questions.loading")}
           </div>
         ) : questions.length > 0 ? (
           <>
-            <p className="questions-step-count">عدد الأسئلة: {questions.length}</p>
+            <p className="questions-step-count">{plural("questions.count", questions.length)}</p>
             <div className="questions-heading">
-              <h1 id="questions-title">خلّينا نوضح شوية تفاصيل</h1>
-              <p>الأسئلة دي جاية من طلبك. جاوب اللي تقدر عليه، وسيب السؤال فاضي لو عايز تتخطاه.</p>
+              <h1 id="questions-title">{t("questions.title")}</h1>
+              <p>{t("questions.intro")}</p>
             </div>
             <div className="questions-api-list">
               {questions.map((question, index) => (
@@ -145,10 +162,14 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                   <span className="question-card-number">{index + 1}</span>
                   <div className="question-card-copy">
                     <AutoDir as="h2">{question.text}</AutoDir>
-                    <AutoDir as="p">{aboutLabels[question.about] ?? question.about}</AutoDir>
+                    <AutoDir as="p">
+                      {aboutKeys.has(question.about)
+                        ? t(`questions.about.${question.about}`)
+                        : question.about}
+                    </AutoDir>
                   </div>
                   <label className="sr-only" htmlFor={`answer-${question.id}`}>
-                    إجابتك
+                    {t("questions.answerLabel")}
                   </label>
                   <textarea
                     id={`answer-${question.id}`}
@@ -160,7 +181,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                         [question.id]: event.target.value,
                       }))
                     }
-                    placeholder="اكتب إجابتك أو اتركه فارغًا للتخطي"
+                    placeholder={t("questions.answerPlaceholder")}
                     maxLength={500}
                     rows={3}
                   />
@@ -179,7 +200,7 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                 className="questions-back"
                 href={`/skills/jobs/${encodeURIComponent(requestId)}`}
               >
-                <ArrowRight size={16} /> حالة الطلب
+                <ArrowLeft size={16} className="flip-rtl" /> {t("questions.backToStatus")}
               </Link>
               <button
                 className="questions-continue"
@@ -188,31 +209,29 @@ export default function QuestionsWizard({ requestId }: { requestId: string }) {
                 disabled={submitting}
                 aria-busy={submitting}
               >
-                <span>{submitting ? "بنبعت الإجابات…" : "إرسال الإجابات"}</span>
+                <span>{submitting ? t("questions.submitting") : t("questions.submit")}</span>
                 {submitting ? (
                   <LoaderCircle size={17} className="job-progress-spinner" />
                 ) : (
-                  <ChevronLeft size={17} />
+                  <ChevronRight size={17} className="flip-rtl" />
                 )}
               </button>
             </div>
           </>
         ) : (
           <div className="questions-heading">
-            <h1 id="questions-title">مش قادرين نعرض الأسئلة</h1>
-            <p role={error ? "alert" : undefined}>
-              {error || "الطلب مفيهوش أسئلة محتاجة إجابة دلوقتي."}
-            </p>
+            <h1 id="questions-title">{t("questions.emptyTitle")}</h1>
+            <p role={error ? "alert" : undefined}>{error || t("questions.emptyIntro")}</p>
             <Link
               className="questions-continue"
               href={`/skills/jobs/${encodeURIComponent(requestId)}`}
             >
-              الرجوع للتقدم
+              {t("questions.backToProgress")}
             </Link>
           </div>
         )}
         <p className="questions-request-id">
-          معرّف الطلب: <span dir="ltr">{requestId}</span>
+          {t("questions.requestId")} <span dir="ltr">{requestId}</span>
         </p>
       </section>
     </main>

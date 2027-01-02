@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "./render";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The home page routes its composer with the App Router.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 
-import RootLayout from "@/app/layout";
 import Home from "@/app/page";
+import RootDocument from "@/components/root-document";
 import { themeScript, themeStorageKey } from "@/components/theme-script";
 
 const html = document.documentElement;
@@ -76,9 +76,9 @@ describe("theme script", () => {
 
   it("is in the <head> of every page, ahead of the content", () => {
     const markup = renderToStaticMarkup(
-      <RootLayout>
+      <RootDocument locale="en">
         <p>content</p>
-      </RootLayout>,
+      </RootDocument>,
     );
     const script = markup.indexOf(themeStorageKey);
     expect(script).toBeGreaterThan(markup.indexOf("<head>"));

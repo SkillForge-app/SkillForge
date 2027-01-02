@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "./render";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import ErrorState from "@/app/error";
