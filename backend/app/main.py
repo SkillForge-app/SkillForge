@@ -2,6 +2,7 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse, Response
+from backend.app.api.routes.admin import router as admin_router
 from backend.app.api.routes.ratings import router as ratings_router
 from backend.app.api.routes.registry import router as registry_router
 from pydantic import BaseModel
@@ -174,6 +175,8 @@ app.middleware("http")(observe_request)
 app.include_router(registry_router)
 
 app.include_router(ratings_router)
+
+app.include_router(admin_router)
 
 
 @app.get("/internal/load-test-safety", include_in_schema=False)
