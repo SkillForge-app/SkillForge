@@ -1,7 +1,7 @@
 from backend.app.services.registry_embeddings import embed_text, semantic_search
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,6 +24,11 @@ from backend.app.schemas.registry import (
     SkillResponse,
     SkillVersionCreate,
     SkillVersionResponse,
+)
+from backend.app.services.registry_package import (
+    RegistryPlatform,
+    build_registry_package,
+    package_filename,
 )
 from backend.app.services.registry import (
     create_skill,
@@ -232,6 +237,66 @@ def read_skill_version(
         raise HTTPException(404, "Skill version not found")
 
     return version
+
+
+@router.get(
+    "/skills/{skill_id}/versions/{version_number}/package",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Skill package ZIP archive for the platform",
+            "content": {
+                "application/zip": {
+                    "schema": {"type": "string", "format": "binary"},
+                },
+            },
+            "headers": {
+                "Content-Disposition": {
+                    "description": "Attachment filename",
+                    "schema": {"type": "string"},
+                },
+            },
+        },
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        404: {
+            "model": ErrorResponse,
+            "description": "Skill, version or platform package not found",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "Skill taken down, under moderation, or package unavailable",
+        },
+        410: {
+            "model": ErrorResponse,
+            "description": "Package removed by the retention policy",
+        },
+        422: {
+            "model": ValidationErrorResponse,
+            "description": "Invalid version number or platform",
+        },
+    },
+)
+def download_skill_package(
+    skill_id: UUID,
+    version_number: int = Path(..., ge=1, le=2147483647),
+    platform: RegistryPlatform = Query(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    skill, version, package = build_registry_package(
+        db, skill_id, version_number, platform, user
+    )
+
+    filename = package_filename(skill, version, platform)
+
+    return Response(
+        content=package.data,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 

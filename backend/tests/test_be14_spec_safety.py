@@ -208,3 +208,52 @@ def test_invalid_safety_verdict(screening):
         adapter.ensure_manual_spec_safe({})
 
     assert error.value.status_code == 503
+
+
+# P0-1 (B-02): spec rejections are machine-readable; `detail` is unchanged.
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["invalid_spec", "spec_injection", "spec_too_long"],
+)
+def test_spec_rejection_has_error_code(screening, code):
+    screening[0].side_effect = SpecRejected(code)
+
+    with pytest.raises(adapter.ScreeningRejected) as error:
+        adapter.ensure_manual_spec_safe({})
+
+    assert error.value.status_code == 422
+    assert error.value.error_code == "spec_rejected"
+    assert error.value.category is None
+    assert error.value.detail["code"] == code
+    assert error.value.usage["cost_usd"] == 0.02
+
+
+def test_blocked_spec_has_error_code_and_category(screening):
+    screening[0].side_effect = RequestBlocked()
+
+    with pytest.raises(adapter.ScreeningRejected) as error:
+        adapter.ensure_manual_spec_safe({})
+
+    assert error.value.status_code == 422
+    assert error.value.error_code == "spec_rejected"
+    assert error.value.category == "fraud_scams"
+    assert error.value.detail == {
+        "code": "blocked.fraud_scams",
+        "message": "Request blocked.",
+    }
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [SafetyUnavailable, DeadlineExceeded, BudgetExceeded, RuntimeError],
+)
+def test_provider_errors_have_no_safety_code(screening, exception):
+    screening[0].side_effect = exception()
+
+    with pytest.raises(adapter.ScreeningRejected) as error:
+        adapter.ensure_manual_spec_safe({})
+
+    assert error.value.error_code is None
+    assert error.value.category is None

@@ -1401,9 +1401,50 @@
       },
       "ErrorResponse": {
         "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cyber_attack",
+                  "fraud_scams",
+                  "weapons",
+                  "violence_harassment",
+                  "self_harm",
+                  "child_safety",
+                  "hate_extremism",
+                  "privacy_surveillance",
+                  "illegal_drugs",
+                  "disinformation",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The harm category of a blocked request or spec; null when there is none.",
+            "title": "Category"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "request_blocked",
+                  "spec_rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the 422 is a safety rejection: request_blocked or spec_rejected.",
+            "title": "Error Code"
           }
         },
         "required": [
@@ -3456,6 +3497,18 @@
             "title": "Name",
             "type": "string"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -3464,6 +3517,7 @@
         },
         "required": [
           "id",
+          "owner_id",
           "name",
           "description",
           "created_at",
@@ -4062,8 +4116,49 @@
       },
       "SafetyErrorResponse": {
         "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cyber_attack",
+                  "fraud_scams",
+                  "weapons",
+                  "violence_harassment",
+                  "self_harm",
+                  "child_safety",
+                  "hate_extremism",
+                  "privacy_surveillance",
+                  "illegal_drugs",
+                  "disinformation",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The harm category of a blocked request or spec; null when there is none.",
+            "title": "Category"
+          },
           "detail": {
             "$ref": "#/components/schemas/SafetyErrorDetail"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "request_blocked",
+                  "spec_rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the 422 is a safety rejection: request_blocked or spec_rejected.",
+            "title": "Error Code"
           }
         },
         "required": [
@@ -7567,6 +7662,24 @@
     "/api/v1/projects": {
       "get": {
         "operationId": "list_projects_api_v1_projects_get",
+        "parameters": [
+          {
+            "description": "mine (default): only the caller's own projects, also for administrators. all: every user's projects; administrators only.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "mine",
+              "description": "mine (default): only the caller's own projects, also for administrators. all: every user's projects; administrators only.",
+              "enum": [
+                "mine",
+                "all"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7591,6 +7704,26 @@
               }
             },
             "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "scope=all requires an administrator"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid scope"
           }
         },
         "security": [
@@ -9532,6 +9665,129 @@
         "summary": "Rating Summary",
         "tags": [
           "Ratings"
+        ]
+      }
+    },
+    "/api/v1/registry/skills/{skill_id}/versions/{version_number}/package": {
+      "get": {
+        "operationId": "download_skill_package_api_v1_registry_skills__skill_id__versions__version_number__package_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_number",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Version Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform",
+            "required": true,
+            "schema": {
+              "enum": [
+                "claude_code",
+                "codex",
+                "chatgpt",
+                "generic"
+              ],
+              "title": "Platform",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Skill package ZIP archive for the platform",
+            "headers": {
+              "Content-Disposition": {
+                "description": "Attachment filename",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Skill, version or platform package not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Skill taken down, under moderation, or package unavailable"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Package removed by the retention policy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid version number or platform"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download Skill Package",
+        "tags": [
+          "Skill Registry"
         ]
       }
     },

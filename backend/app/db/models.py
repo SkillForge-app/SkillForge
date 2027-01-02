@@ -1049,3 +1049,63 @@ class PackageDeletionReport(Base):
         nullable=False,
         server_default=text("now()"),
     )
+
+
+class SafetyBlockLog(Base):
+    """P0-1 (B-01): one row per request the safety screen blocked.
+
+    It holds only ids, the stage, the error code, the harm category and the
+    screen's usage: never the request text, the answers or any message. The ids
+    are plain UUIDs without foreign keys, as in moderation_audit_log, so the
+    record outlives a deleted project or run.
+    """
+
+    __tablename__ = "safety_block_log"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    design_run_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    stage: Mapped[str] = mapped_column(String(20), nullable=False)
+    error_code: Mapped[str] = mapped_column(String(30), nullable=False)
+    category: Mapped[str | None] = mapped_column(String(40))
+    calls: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"),
+    )
+    input_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"),
+    )
+    output_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"),
+    )
+    cost_usd: Mapped[float] = mapped_column(
+        Float, nullable=False, server_default=text("0"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "stage IN ('analyze', 'clarify')",
+            name="chk_safety_block_stage",
+        ),
+        CheckConstraint(
+            "error_code IN ('request_blocked', 'spec_rejected')",
+            name="chk_safety_block_error_code",
+        ),
+        CheckConstraint(
+            "calls >= 0 AND input_tokens >= 0 AND output_tokens >= 0",
+            name="chk_safety_block_counts",
+        ),
+        CheckConstraint(
+            "cost_usd >= 0 AND cost_usd < 'Infinity'::float8",
+            name="chk_safety_block_cost",
+        ),
+        Index("idx_safety_block_user_created", "user_id", "created_at"),
+        Index("idx_safety_block_project", "project_id"),
+    )

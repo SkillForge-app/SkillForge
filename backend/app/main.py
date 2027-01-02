@@ -13,11 +13,13 @@ from backend.app.api.routes.runs import router as runs_router
 from backend.app.api.routes.scorecards import router as scorecards_router
 from backend.app.api.routes.skill_requests import router as skill_requests_router
 from backend.app.api.routes.spec_versions import router as spec_versions_router
+from backend.app.api.safety_errors import screening_rejected_handler
 from backend.app.core.api_metrics import metrics_response
 from backend.app.core.config import settings
 from backend.app.core.logging_config import setup_logging
 from backend.app.core.observability_middleware import observe_request
 from backend.app.core.readiness import check_readiness
+from backend.app.pipeline.safety_adapter import ScreeningRejected
 from fastapi import FastAPI, Request
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
@@ -42,6 +44,9 @@ app = FastAPI(
     redoc_url="/redoc" if settings.DEBUG else None,
     openapi_url="/openapi.json" if settings.DEBUG else None,
 )
+
+# P0-1: safety rejections get {"detail", "error_code", "category"}.
+app.add_exception_handler(ScreeningRejected, screening_rejected_handler)
 
 
 DOCS_PATHS = {
