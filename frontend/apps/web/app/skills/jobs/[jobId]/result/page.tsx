@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Translated from "@/components/translated";
 import { LoaderCircle } from "lucide-react";
 import SkillResultView from "./result-view";
 
@@ -21,12 +22,14 @@ async function ResolvedResultPage({ params }: ResultPageProps) {
 
 function ResultPageFallback() {
   return (
-    <main className="skill-result-page" dir="rtl">
+    <main className="skill-result-page">
       <div className="skill-result-main" role="status" aria-live="polite">
         <span className="skill-result-status-icon skill-result-status-pending">
           <LoaderCircle size={23} aria-hidden="true" />
         </span>
-        <p className="skill-result-description">بنحمّل تفاصيل الطلب…</p>
+        <p className="skill-result-description">
+          <Translated k="result.loadingFallback" />
+        </p>
       </div>
     </main>
   );

@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Translated from "@/components/translated";
 import SkillReviewPage from "./review-page";
 
 type ReviewRouteProps = {
@@ -20,9 +21,9 @@ async function ResolvedReviewRoute({ params }: ReviewRouteProps) {
 
 function ReviewFallback() {
   return (
-    <main className="skill-review-page" dir="rtl">
+    <main className="skill-review-page">
       <div className="skill-review-loading" role="status" aria-live="polite">
-        بنحمّل بيانات المهارة...
+        <Translated k="review.loadingFallback" />
       </div>
     </main>
   );

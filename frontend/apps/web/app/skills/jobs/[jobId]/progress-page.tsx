@@ -266,7 +266,7 @@ export default function JobProgressPage({ jobId }: { jobId: string }) {
           <span className="job-progress-brand-mark">
             <Sparkles size={18} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>

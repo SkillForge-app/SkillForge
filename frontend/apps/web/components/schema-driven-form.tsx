@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 import AutoDir from "@/components/auto-dir";
+import { useI18n } from "@/lib/i18n/client";
 
 /** JSON Schema subset used by the AI-01 SkillSpec contract. */
 export type JsonSchema = {
@@ -107,6 +108,7 @@ function SchemaNode({
   required = false,
 }: SchemaNodeProps) {
   const id = useId();
+  const { t } = useI18n();
   const schema = resolveSchema(sourceSchema, rootSchema);
   const title = label ?? schema.title ?? pointerLabel(path);
   const fieldIssues = issues.filter((issue) => issue.path === path);
@@ -149,7 +151,7 @@ function SchemaNode({
     return (
       <fieldset className={`schema-form-object ${path === "" ? "schema-form-root" : ""}`}>
         {path === "" ? (
-          <legend className="sr-only">مواصفات المهارة</legend>
+          <legend className="sr-only">{t("schemaForm.rootLegend")}</legend>
         ) : (
           <legend>
             {title}
@@ -252,7 +254,11 @@ function SchemaNode({
                     schema={itemSchema}
                     value={item}
                     path={itemPath}
-                    label={schema.title ? `${schema.title} ${index + 1}` : `عنصر ${index + 1}`}
+                    label={
+                      schema.title
+                        ? `${schema.title} ${index + 1}`
+                        : t("schemaForm.item", { number: index + 1 })
+                    }
                     issues={childIssues}
                     onChange={onChange}
                   />
@@ -266,16 +272,16 @@ function SchemaNode({
                         items.filter((_, itemIndex) => itemIndex !== index),
                       )
                     }
-                    aria-label={`حذف ${title} ${index + 1}`}
+                    aria-label={t("schemaForm.removeLabel", { title, number: index + 1 })}
                   >
-                    حذف
+                    {t("schemaForm.remove")}
                   </button>
                 </div>
               );
             })}
           </div>
         ) : (
-          <p className="schema-form-empty">مفيش عناصر مضافة.</p>
+          <p className="schema-form-empty">{t("schemaForm.empty")}</p>
         )}
         <button
           className="schema-form-add"
@@ -283,7 +289,7 @@ function SchemaNode({
           disabled={atMax}
           onClick={() => onChange(path, [...items, createValue(itemSchema, rootSchema)])}
         >
-          + إضافة عنصر
+          {t("schemaForm.add")}
         </button>
         <IssueList issues={fieldIssues} id={issuesId} />
       </section>
@@ -317,7 +323,7 @@ function SchemaNode({
             )
           }
         >
-          <option value="">اختر قيمة</option>
+          <option value="">{t("schemaForm.choose")}</option>
           {schema.enum.map((option) => (
             <option value={String(option)} key={String(option)}>
               {String(option)}

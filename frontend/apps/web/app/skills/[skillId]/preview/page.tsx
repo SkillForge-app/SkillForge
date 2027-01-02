@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Translated from "@/components/translated";
 import SkillPackagePreview from "./preview-page";
 
 type PreviewRouteProps = {
@@ -20,9 +21,9 @@ async function ResolvedPreviewRoute({ params }: PreviewRouteProps) {
 
 function PreviewFallback() {
   return (
-    <main className="package-preview-page" dir="rtl">
+    <main className="package-preview-page">
       <div className="package-preview-loading" role="status" aria-live="polite">
-        بنحمّل ملفات المهارة...
+        <Translated k="preview.loadingFallback" />
       </div>
     </main>
   );

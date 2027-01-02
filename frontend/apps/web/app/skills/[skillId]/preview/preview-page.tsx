@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  ArrowRight,
+  ArrowLeft,
   Braces,
   Download,
   FileCode2,
@@ -14,49 +14,36 @@ import {
   LoaderCircle,
   Sparkles,
 } from "lucide-react";
+import LanguageToggle from "@/components/language-toggle";
 import { clearAccessToken, createApiClient } from "@/lib/api/client";
-import { classifyApiError, classifyThrown, errorLine } from "@/lib/api/errors";
+import { classifyApiError, classifyThrown, errorLine, type ApiErrorInfo } from "@/lib/api/errors";
 import { downloadRunZip, runsApi, type PackagePreview } from "@/lib/api/runs";
 import { platformLabel } from "@/lib/platforms";
+import { useI18n } from "@/lib/i18n/client";
 import { findDesignRunForCompilationRun } from "@/lib/skill-session";
 
 const client = createApiClient();
 const runs = runsApi(client);
 
-// Every user-facing string of this page, so it can move to an en/ar file later.
-const text = {
-  home: "SkillForge — الرئيسية",
-  backToResult: "العودة للنتيجة",
-  backToMySkills: "مهاراتي",
-  eyebrow: "معاينة ملفات المهارة",
-  title: "ملفات الحزمة الجاهزة",
-  leadEmpty: "راجع محتويات الحزمة قبل التنزيل.",
-  lead: (count: number, platform: string) =>
-    `${count === 1 ? "ملف واحد" : `${count} ملفات`} · ${platform}`,
-  platform: "المنصة",
-  loading: "جارٍ تحميل ملفات الحزمة…",
-  files: "ملفات الحزمة",
-  pickFile: "اختيار ملف",
-  viewer: "محتوى الملف المحدد",
-  bytes: (size: number) => `${size} بايت`,
-  noContent: "محتوى هذا الملف غير متاح للمعاينة. تقدر تنزّل الحزمة لعرضه.",
-  empty: "الحزمة لا تحتوي ملفات للمعاينة.",
-  checksum: "Checksum:",
-  install: "تعليمات التثبيت",
-  download: "تنزيل ZIP",
-};
-
-/** An error whose message is already the text to show. */
-class ShownError extends Error {}
+/** A failed preview call, classified. */
+class FailedLoad extends Error {
+  constructor(readonly info: ApiErrorInfo) {
+    super("preview load failed");
+  }
+}
 
 export default function SkillPackagePreview({ skillId }: { skillId: string }) {
   const router = useRouter();
+  const { locale, t, plural } = useI18n();
   const [preview, setPreview] = useState<PackagePreview | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
-  const [loadError, setLoadError] = useState("");
-  const [error, setError] = useState("");
+  // Failures are kept as what failed, not as text, so their message follows a language switch.
+  const [loadFailure, setLoadError] = useState<ApiErrorInfo | null>(null);
+  const [failure, setError] = useState<ApiErrorInfo | null>(null);
+  const loadError = loadFailure ? errorLine(loadFailure, "load_preview", { locale }) : "";
+  const error = failure ? errorLine(failure, "download", { locale }) : "";
   // The route id is a compilation run; the result page needs its design run.
   const [designRunId, setDesignRunId] = useState<string | null>(null);
 
@@ -73,18 +60,12 @@ export default function SkillPackagePreview({ skillId }: { skillId: string }) {
             router.replace("/auth/sign-in");
             return;
           }
-          throw new ShownError(
-            errorLine(classifyApiError(result.response, result.error), "load_preview"),
-          );
+          throw new FailedLoad(classifyApiError(result.response, result.error));
         }
         if (active) setPreview(result.data);
       } catch (caught) {
         if (!active || (caught instanceof DOMException && caught.name === "AbortError")) return;
-        setLoadError(
-          caught instanceof ShownError
-            ? caught.message
-            : errorLine(classifyThrown(caught), "load_preview"),
-        );
+        setLoadError(caught instanceof FailedLoad ? caught.info : classifyThrown(caught));
       } finally {
         if (active) {
           setLoading(false);
@@ -105,7 +86,7 @@ export default function SkillPackagePreview({ skillId }: { skillId: string }) {
 
   async function downloadPackage() {
     setDownloading(true);
-    setError("");
+    setError(null);
     try {
       await downloadRunZip(skillId);
     } catch (caught) {
@@ -114,7 +95,7 @@ export default function SkillPackagePreview({ skillId }: { skillId: string }) {
         clearAccessToken();
         router.replace("/auth/sign-in");
       } else {
-        setError(errorLine(info, "download"));
+        setError(info);
       }
     } finally {
       setDownloading(false);
@@ -124,34 +105,45 @@ export default function SkillPackagePreview({ skillId }: { skillId: string }) {
   const platform = preview ? platformLabel(preview.target_platform) : null;
 
   return (
-    <main className="package-preview-page" dir="rtl" aria-busy={loading}>
+    <main className="package-preview-page" aria-busy={loading}>
       <header className="package-preview-topbar">
-        <Link className="package-preview-brand" href="/" aria-label={text.home}>
+        <Link className="package-preview-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="package-preview-brand-mark">
             <Sparkles size={18} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
-        <Link
-          className="package-preview-back"
-          href={
-            designRunId ? `/skills/jobs/${encodeURIComponent(designRunId)}/result` : "/my/skills"
-          }
-        >
-          <ArrowRight size={17} /> {designRunId ? text.backToResult : text.backToMySkills}
-        </Link>
+        <div className="topbar-actions">
+          <LanguageToggle />
+          <Link
+            className="package-preview-back"
+            href={
+              designRunId ? `/skills/jobs/${encodeURIComponent(designRunId)}/result` : "/my/skills"
+            }
+          >
+            <ArrowLeft size={17} className="flip-rtl" />{" "}
+            {designRunId ? t("preview.backToResult") : t("preview.backToMySkills")}
+          </Link>
+        </div>
       </header>
 
       <section className="package-preview-main" aria-labelledby="package-preview-title">
         <div className="package-preview-heading">
           <div>
-            <span className="package-preview-eyebrow">{text.eyebrow}</span>
-            <h1 id="package-preview-title">{text.title}</h1>
-            <p>{preview && platform ? text.lead(preview.file_count, platform) : text.leadEmpty}</p>
+            <span className="package-preview-eyebrow">{t("preview.eyebrow")}</span>
+            <h1 id="package-preview-title">{t("preview.title")}</h1>
+            <p>
+              {preview && platform
+                ? t("preview.lead", {
+                    files: plural("preview.fileCount", preview.file_count),
+                    platform,
+                  })
+                : t("preview.leadEmpty")}
+            </p>
           </div>
-          <div className="package-platform-picker" role="group" aria-label={text.platform}>
+          <div className="package-platform-picker" role="group" aria-label={t("preview.platform")}>
             <span className="package-platform-active">
               {preview?.target_platform === "codex" ? <Braces size={15} /> : <Sparkles size={15} />}
               {platform ?? "—"}
@@ -161,7 +153,7 @@ export default function SkillPackagePreview({ skillId }: { skillId: string }) {
 
         {loading ? (
           <p className="package-preview-loading" role="status">
-            <LoaderCircle size={17} className="job-progress-spinner" /> {text.loading}
+            <LoaderCircle size={17} className="job-progress-spinner" /> {t("preview.loading")}
           </p>
         ) : loadError ? (
           <p className="package-preview-error" role="alert">
@@ -169,11 +161,11 @@ export default function SkillPackagePreview({ skillId }: { skillId: string }) {
           </p>
         ) : preview && selectedFile ? (
           <div className="package-preview-layout">
-            <aside className="package-file-sidebar" aria-label={text.files}>
+            <aside className="package-file-sidebar" aria-label={t("preview.files")}>
               <div className="package-file-sidebar-heading">
-                <FolderOpen size={16} /> {text.files}
+                <FolderOpen size={16} /> {t("preview.files")}
               </div>
-              <nav aria-label={text.pickFile}>
+              <nav aria-label={t("preview.pickFile")}>
                 {preview.files.map((file) => (
                   <button
                     key={file.path}
@@ -193,15 +185,15 @@ export default function SkillPackagePreview({ skillId }: { skillId: string }) {
               </nav>
             </aside>
 
-            <section className="package-file-viewer" aria-label={text.viewer}>
+            <section className="package-file-viewer" aria-label={t("preview.viewer")}>
               <div className="package-file-toolbar">
                 <strong dir="ltr">{selectedFile.path}</strong>
-                <span>{text.bytes(selectedFile.size_bytes)}</span>
+                <span>{plural("preview.bytes", selectedFile.size_bytes)}</span>
               </div>
               {selectedFile.content === null ? (
                 <div className="package-file-content">
                   <Info size={20} />
-                  <p>{text.noContent}</p>
+                  <p>{t("preview.noContent")}</p>
                 </div>
               ) : (
                 <div className="package-file-content package-file-content-raw">
@@ -214,7 +206,7 @@ export default function SkillPackagePreview({ skillId }: { skillId: string }) {
           </div>
         ) : (
           <p className="package-preview-error" role="status">
-            {text.empty}
+            {t("preview.empty")}
           </p>
         )}
 
@@ -225,14 +217,14 @@ export default function SkillPackagePreview({ skillId }: { skillId: string }) {
         )}
         <div className="package-preview-footer">
           <p>
-            {text.checksum} <strong dir="ltr">{selectedFile?.checksum ?? "—"}</strong>
+            {t("preview.checksum")} <strong dir="ltr">{selectedFile?.checksum ?? "—"}</strong>
           </p>
           <div>
             <Link
               className="package-install-button"
               href={`/skills/${encodeURIComponent(skillId)}/install`}
             >
-              {text.install}
+              {t("preview.install")}
             </Link>
             <button
               className="package-download-button"
@@ -246,7 +238,7 @@ export default function SkillPackagePreview({ skillId }: { skillId: string }) {
               ) : (
                 <Download size={16} />
               )}
-              {text.download}
+              {t("preview.download")}
             </button>
           </div>
         </div>

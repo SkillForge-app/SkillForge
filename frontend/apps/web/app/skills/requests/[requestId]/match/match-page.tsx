@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  ArrowRight,
+  ArrowLeft,
   Check,
   CircleAlert,
   Code2,
@@ -16,6 +16,7 @@ import {
   WandSparkles,
 } from "lucide-react";
 import AutoDir from "@/components/auto-dir";
+import LanguageToggle from "@/components/language-toggle";
 import SafetyBlockPanel from "@/components/safety-block-panel";
 import { clearAccessToken, createApiClient, getAccessToken } from "@/lib/api/client";
 import { designRunsApi, type GapDecision, type GapMatch } from "@/lib/api/design-runs";
@@ -25,9 +26,12 @@ import {
   describeApiError,
   errorLine,
   isBlock,
-  type ErrorText,
+  type ApiErrorInfo,
+  type ErrorContext,
 } from "@/lib/api/errors";
 import { generateNewSkill, resolveGapCheck, type GapOutcome } from "@/lib/gap-check";
+import { useI18n } from "@/lib/i18n/client";
+import { intlLocale } from "@/lib/i18n/config";
 import { platformLabel } from "@/lib/platforms";
 
 const api = designRunsApi(createApiClient());
@@ -36,51 +40,16 @@ const api = designRunsApi(createApiClient());
 const titleMax = 80;
 const summaryMax = 300;
 
-// Every user-facing string of this page, so it can move to an en/ar file later.
-const text = {
-  home: "SkillForge — الرئيسية",
-  exit: "الرجوع لحالة الطلب",
-  eyebrow: "مهارات من المكتبة",
-  title: "في مهارة في المكتبة ممكن تناسب طلبك",
-  intro: "استخدم مهارة منشورة زي ما هي، أو خصّص اسمها ووصفها، أو كمّل بإنشاء مهارة جديدة من وصفك.",
-  loading: "بندوّر في المكتبة على مهارة مشابهة…",
-  continuing: "مفيش مهارة قريبة كفاية، فهنكمّل بإنشاء مهارة جديدة…",
-  resultsOne: "لقينا مهارة ممكن تناسبك",
-  resultsMany: "لقينا كذا مهارة ممكن تناسبك",
-  resultsHintOne: "راجع وصف المهارة قبل ما تختار.",
-  resultsHintMany: "اختار المهارة الأقرب لاحتياجك.",
-  untitled: "مهارة من المكتبة",
-  noDescription: "مفيش وصف للمهارة دي.",
-  version: (number: number) => `v${number}`,
-  similarity: (percent: string) => `تشابه ${percent}`,
-  use: "استخدم المهارة دي",
-  using: "بنجهّز المهارة…",
-  customize: "خصّصها",
-  customizeTitle: "خصّص المهارة",
-  customizeHint: "غيّر الاسم والوصف. باقي المهارة زي ما هو في المكتبة.",
-  nameLabel: "الاسم",
-  summaryLabel: "الوصف",
-  required: "الاسم والوصف مطلوبين.",
-  saveCustomized: "احفظ واستخدم النسخة دي",
-  saving: "بنحفظ نسختك…",
-  cancel: "إلغاء",
-  newTitle: "عايز تبدأ من الصفر؟",
-  newHint: "كمّل بإنشاء مهارة جديدة من وصفك.",
-  createNew: "إنشاء مهارة جديدة",
-  creating: "بنبدأ إنشاء المهارة…",
-  errorTitle: "حصلت مشكلة",
-  retry: "حاول تاني",
-  requestId: "معرّف الطلب:",
-};
-
 type Phase =
   | { kind: "loading" }
   | { kind: "continuing" }
   | { kind: "candidates"; candidates: GapMatch[] }
-  | { kind: "error"; message: string };
+  | { kind: "error"; info: ApiErrorInfo; context: ErrorContext };
 
 type Busy = { action: GapDecision["action"]; versionId?: string } | null;
-type Failure = { block: true; text: ErrorText } | { block: false; message: string };
+// Failures are kept as what failed, not as text, so their message follows a language switch.
+// `panel` marks a decision the safety check blocked: it shows the safety panel, not a line.
+type Failure = { info: ApiErrorInfo; context: ErrorContext; panel: boolean };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -110,13 +79,13 @@ function readMatch(match: GapMatch) {
   };
 }
 
-const percentFormat = new Intl.NumberFormat("ar-EG", {
-  style: "percent",
-  maximumFractionDigits: 0,
-});
-
 export default function MatchPage({ requestId }: { requestId: string }) {
   const router = useRouter();
+  const { locale, t, plural } = useI18n();
+  const percentFormat = new Intl.NumberFormat(intlLocale[locale], {
+    style: "percent",
+    maximumFractionDigits: 0,
+  });
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<Busy>(null);
@@ -143,7 +112,7 @@ export default function MatchPage({ requestId }: { requestId: string }) {
         setPhase({ kind: "continuing" });
         return router.replace(progressPath);
       }
-      setPhase({ kind: "error", message: errorLine(outcome.info, outcome.context) });
+      setPhase({ kind: "error", info: outcome.info, context: outcome.context });
     }
 
     async function load() {
@@ -153,7 +122,7 @@ export default function MatchPage({ requestId }: { requestId: string }) {
         if (runResult.response.status === 401) return signOut();
         if (!runResult.response.ok || runResult.error || !runResult.data) {
           const info = classifyApiError(runResult.response, runResult.error, "load_status");
-          return setPhase({ kind: "error", message: errorLine(info, "load_status") });
+          return setPhase({ kind: "error", info, context: "load_status" });
         }
         // Only a run waiting for this decision has a match step; any other follows its job page.
         if (runResult.data.status !== "awaiting_decision") return router.replace(progressPath);
@@ -162,7 +131,8 @@ export default function MatchPage({ requestId }: { requestId: string }) {
         if (caught instanceof DOMException && caught.name === "AbortError") return;
         setPhase({
           kind: "error",
-          message: errorLine(classifyThrown(caught, "load_gap_check"), "load_gap_check"),
+          info: classifyThrown(caught, "load_gap_check"),
+          context: "load_gap_check",
         });
       }
     }
@@ -184,19 +154,12 @@ export default function MatchPage({ requestId }: { requestId: string }) {
       }
       if (!response.ok || error || !data) {
         const info = classifyApiError(response, error, "decision");
-        setFailure(
-          isBlock(info)
-            ? { block: true, text: describeApiError(info, "decision") }
-            : { block: false, message: errorLine(info, "decision") },
-        );
+        setFailure({ info, context: "decision", panel: isBlock(info) });
         return;
       }
       router.push(next);
     } catch (caught) {
-      setFailure({
-        block: false,
-        message: errorLine(classifyThrown(caught, "decision"), "decision"),
-      });
+      setFailure({ info: classifyThrown(caught, "decision"), context: "decision", panel: false });
     } finally {
       setBusy(null);
     }
@@ -212,7 +175,7 @@ export default function MatchPage({ requestId }: { requestId: string }) {
       clearAccessToken();
       router.replace("/auth/sign-in");
     } else if (outcome.kind === "error") {
-      setFailure({ block: false, message: errorLine(outcome.info, outcome.context) });
+      setFailure({ info: outcome.info, context: outcome.context, panel: false });
     } else {
       router.push(progressPath);
     }
@@ -248,47 +211,50 @@ export default function MatchPage({ requestId }: { requestId: string }) {
   }
 
   const candidates = phase.kind === "candidates" ? phase.candidates : [];
-  const many = candidates.length > 1;
+  const failureLine = failure ? errorLine(failure.info, failure.context, { locale }) : "";
 
   return (
-    <main className="match-page" dir="rtl">
+    <main className="match-page">
       <header className="match-topbar">
-        <Link className="match-brand" href="/" aria-label={text.home}>
+        <Link className="match-brand" href="/" aria-label={t("common.homeLabel")}>
           <span className="match-brand-mark">
             <Sparkles size={18} />
           </span>
-          <span>
+          <span dir="ltr">
             skillforge<span className="brand-period">.</span>
           </span>
         </Link>
-        <Link className="match-exit" href={progressPath}>
-          <ArrowRight size={17} />
-          <span>{text.exit}</span>
-        </Link>
+        <div className="topbar-actions">
+          <LanguageToggle />
+          <Link className="match-exit" href={progressPath}>
+            <ArrowLeft size={17} className="flip-rtl" />
+            <span>{t("match.exit")}</span>
+          </Link>
+        </div>
       </header>
 
       <section className="match-main" aria-labelledby="match-title">
         <div className="match-eyebrow">
-          <Layers3 size={15} /> {text.eyebrow}
+          <Layers3 size={15} /> {t("match.eyebrow")}
         </div>
 
         {phase.kind === "loading" || phase.kind === "continuing" ? (
           <>
-            <h1 id="match-title">{text.title}</h1>
+            <h1 id="match-title">{t("match.title")}</h1>
             <div className="match-loading" role="status" aria-live="polite">
               <LoaderCircle size={18} className="job-progress-spinner" />{" "}
-              {phase.kind === "loading" ? text.loading : text.continuing}
+              {phase.kind === "loading" ? t("match.loading") : t("match.continuing")}
             </div>
           </>
         ) : phase.kind === "error" ? (
           <>
-            <h1 id="match-title">{text.errorTitle}</h1>
+            <h1 id="match-title">{t("match.errorTitle")}</h1>
             <section className="match-empty-card" role="alert">
               <span className="match-empty-icon match-error-icon">
                 <CircleAlert size={22} />
               </span>
-              <p>{phase.message}</p>
-              {failure && !failure.block ? <p>{failure.message}</p> : null}
+              <p>{errorLine(phase.info, phase.context, { locale })}</p>
+              {failure && !failure.panel ? <p>{failureLine}</p> : null}
               <div className="match-empty-actions">
                 <button
                   className="match-secondary-action"
@@ -299,7 +265,7 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                     setAttempt((value) => value + 1);
                   }}
                 >
-                  <RefreshCw size={16} /> {text.retry}
+                  <RefreshCw size={16} /> {t("match.retry")}
                 </button>
                 <button
                   className="match-primary-action"
@@ -309,19 +275,19 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                   onClick={() => void createNew()}
                 >
                   <WandSparkles size={16} />{" "}
-                  {busy?.action === "generate" ? text.creating : text.createNew}
+                  {busy?.action === "generate" ? t("match.creating") : t("match.createNew")}
                 </button>
               </div>
             </section>
           </>
         ) : (
           <>
-            <h1 id="match-title">{text.title}</h1>
-            <p className="match-intro">{text.intro}</p>
+            <h1 id="match-title">{t("match.title")}</h1>
+            <p className="match-intro">{t("match.intro")}</p>
             <section className="match-results" aria-live="polite">
               <div className="match-results-heading">
-                <h2>{many ? text.resultsMany : text.resultsOne}</h2>
-                <p>{many ? text.resultsHintMany : text.resultsHintOne}</p>
+                <h2>{plural("match.results", candidates.length)}</h2>
+                <p>{plural("match.resultsHint", candidates.length)}</p>
               </div>
               <div className="match-skill-list">
                 {candidates.map((match) => {
@@ -340,21 +306,23 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                           {skill.title ? (
                             <AutoDir as="h3">{skill.title}</AutoDir>
                           ) : (
-                            <h3>{text.untitled}</h3>
+                            <h3>{t("match.untitled")}</h3>
                           )}
                           {match.version_number ? (
                             <span className="match-version" dir="ltr">
-                              {text.version(match.version_number)}
+                              {t("match.version", { number: match.version_number })}
                             </span>
                           ) : null}
                         </div>
                         {skill.summary ? (
                           <AutoDir as="p">{skill.summary}</AutoDir>
                         ) : (
-                          <p>{text.noDescription}</p>
+                          <p>{t("match.noDescription")}</p>
                         )}
                         <div className="match-skill-meta">
-                          <span>{text.similarity(percentFormat.format(match.score))}</span>
+                          <span>
+                            {t("match.similarity", { percent: percentFormat.format(match.score) })}
+                          </span>
                           {skill.platforms.map((platform) => (
                             <span key={platform}>{platform}</span>
                           ))}
@@ -367,11 +335,11 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                             className="match-customize"
                             onSubmit={(event) => submitCustomized(event, match)}
                             noValidate
-                            aria-label={text.customizeTitle}
+                            aria-label={t("match.customizeTitle")}
                           >
-                            <p>{text.customizeHint}</p>
+                            <p>{t("match.customizeHint")}</p>
                             <label>
-                              <span>{text.nameLabel}</span>
+                              <span>{t("match.nameLabel")}</span>
                               <input
                                 className="question-textarea"
                                 dir="auto"
@@ -385,7 +353,7 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                               />
                             </label>
                             <label>
-                              <span>{text.summaryLabel}</span>
+                              <span>{t("match.summaryLabel")}</span>
                               <textarea
                                 className="question-textarea"
                                 dir="auto"
@@ -404,7 +372,7 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                             </label>
                             {draftInvalid ? (
                               <p className="match-preview-notice" role="alert">
-                                {text.required}
+                                {t("match.required")}
                               </p>
                             ) : null}
                             <div className="match-card-actions">
@@ -414,7 +382,8 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                                 disabled={busy !== null}
                                 aria-busy={savingThis}
                               >
-                                <Check size={16} /> {savingThis ? text.saving : text.saveCustomized}
+                                <Check size={16} />{" "}
+                                {savingThis ? t("match.saving") : t("match.saveCustomized")}
                               </button>
                               <button
                                 className="match-secondary-action"
@@ -422,7 +391,7 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                                 disabled={busy !== null}
                                 onClick={() => setEditing(null)}
                               >
-                                {text.cancel}
+                                {t("match.cancel")}
                               </button>
                             </div>
                           </form>
@@ -444,7 +413,7 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                                 )
                               }
                             >
-                              <Check size={16} /> {usingThis ? text.using : text.use}
+                              <Check size={16} /> {usingThis ? t("match.using") : t("match.use")}
                             </button>
                             {skill.spec ? (
                               <button
@@ -453,7 +422,7 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                                 disabled={busy !== null}
                                 onClick={() => startCustomizing(match)}
                               >
-                                <FilePlus2 size={16} /> {text.customize}
+                                <FilePlus2 size={16} /> {t("match.customize")}
                               </button>
                             ) : null}
                           </div>
@@ -465,8 +434,8 @@ export default function MatchPage({ requestId }: { requestId: string }) {
               </div>
               <div className="match-new-skill">
                 <div>
-                  <strong>{text.newTitle}</strong>
-                  <p>{text.newHint}</p>
+                  <strong>{t("match.newTitle")}</strong>
+                  <p>{t("match.newHint")}</p>
                 </div>
                 <button
                   className="match-secondary-action"
@@ -476,22 +445,24 @@ export default function MatchPage({ requestId }: { requestId: string }) {
                   onClick={() => void createNew()}
                 >
                   <WandSparkles size={16} />{" "}
-                  {busy?.action === "generate" ? text.creating : text.createNew}
+                  {busy?.action === "generate" ? t("match.creating") : t("match.createNew")}
                 </button>
               </div>
             </section>
-            {failure?.block ? (
-              <SafetyBlockPanel text={failure.text} />
+            {failure?.panel ? (
+              <SafetyBlockPanel
+                text={describeApiError(failure.info, failure.context, { locale })}
+              />
             ) : failure ? (
               <p className="match-preview-notice" role="alert">
-                {failure.message}
+                {failureLine}
               </p>
             ) : null}
           </>
         )}
 
         <p className="match-request-id">
-          {text.requestId} <span dir="ltr">{requestId}</span>
+          {t("match.requestId")} <span dir="ltr">{requestId}</span>
         </p>
       </section>
     </main>

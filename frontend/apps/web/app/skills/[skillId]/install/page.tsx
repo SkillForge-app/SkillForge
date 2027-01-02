@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Translated from "@/components/translated";
 import InstallPage from "./install-page";
 
 type InstallRouteProps = {
@@ -20,9 +21,9 @@ async function ResolvedInstallRoute({ params }: InstallRouteProps) {
 
 function InstallFallback() {
   return (
-    <main className="skill-install-page" dir="rtl">
+    <main className="skill-install-page">
       <div className="skill-install-loading" role="status" aria-live="polite">
-        بنحمّل تعليمات التثبيت...
+        <Translated k="install.loadingFallback" />
       </div>
     </main>
   );

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "./render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { get, listVersions, ratingSummary, downloadRegistryPackage, router } = vi.hoisted(() => ({
@@ -244,6 +244,21 @@ describe("skill detail page", () => {
     render(<SkillDetailPage skillId="demo" />);
 
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/auth/sign-in"));
+  });
+
+  it("renders in English, and the arrow keys follow the left-to-right order (P0-i18n)", async () => {
+    render(<SkillDetailPage skillId="demo" />, { locale: "en" });
+
+    await screen.findByRole("heading", { level: 1, name: "Demo skill" });
+    expect(screen.getByLabelText("Available platforms")).toHaveTextContent("Claude Code");
+    const overview = screen.getByRole("tab", { name: "Overview" });
+    overview.focus();
+    fireEvent.keyDown(overview, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Versions" })).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Ratings" }));
+    expect(screen.getByText("3 ratings")).toBeInTheDocument();
+    expect(document.body.textContent?.replace("عربي", "")).not.toMatch(/[\u0600-\u06FF]/);
   });
 });
 

@@ -1,66 +1,45 @@
 import type { Metadata } from "next";
 import LegalPage from "@/components/legal-page";
 import { CookiePreferencesButton } from "@/components/cookie-consent";
+import { getI18n } from "@/lib/i18n/server";
 
-export const metadata: Metadata = {
-  title: "مسودة سياسة الخصوصية",
-  description: "مسودة داخلية عن معالجة البيانات في SkillForge، بانتظار مراجعة الفرق.",
-  alternates: { canonical: "/privacy" },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return {
+    title: t("privacy.metaTitle"),
+    description: t("privacy.metaDescription"),
+    alternates: { canonical: "/privacy" },
+  };
+}
 
-export default function PrivacyPage() {
+export default async function PrivacyPage() {
+  const { t } = await getI18n();
+  // The column name stays left-to-right inside the sentence, in both languages.
+  const [aiBefore, aiAfter] = t("privacy.aiBody").split("{field}");
   return (
-    <LegalPage title="سياسة الخصوصية" eyebrow="البيانات والخصوصية">
+    <LegalPage title={t("privacy.title")} eyebrow={t("privacy.eyebrow")}>
       <p>
-        <strong>مسودة للمراجعة الداخلية، وليست معتمدة للنشر.</strong> تفاصيل الحسابات وملفات
-        الارتباط ومدد الاحتفاظ والحذف ما زالت تحتاج إلى تأكيد الفرق.
+        <strong>{t("privacy.draftNotice")}</strong> {t("privacy.draftDetails")}
       </p>
 
-      <h2>طلباتك واستخدام الذكاء الاصطناعي</h2>
+      <h2>{t("privacy.aiHeading")}</h2>
       <p>
-        لمعالجة طلبك، يُرسل النص الذي تكتبه إلى OpenRouter، الذي يمرّره إلى نماذج Anthropic
-        المستخدمة في الخدمة. يخزّن Backend نص الطلب في سجل المهمة (
-        <span dir="ltr">design_runs.request_text</span>). لم تُعتمد مدة للاحتفاظ به أو آلية لحذفه
-        عند حذف الحساب أو المشروع؛ وحذف المشروع لا يحذف سجلات المهام وفق السلوك الحالي. يجب أن يحدد
-        Backend المدة وآلية الحذف قبل اعتماد هذه الصياغة للنشر. تجنّب إدخال معلومات شخصية أو سرية في
-        طلبك.
+        {aiBefore}
+        <span dir="ltr">design_runs.request_text</span>
+        {aiAfter}
       </p>
-      <p>
-        سجلات تطبيق الذكاء الاصطناعي الداخلية تحتوي بيانات وصفية عن التوقيت والتكلفة والأخطاء، ولا
-        تسجّل نص الطلب.
-      </p>
+      <p>{t("privacy.aiLogs")}</p>
 
-      <h2>التحليلات</h2>
-      <p>
-        مخطط أحداث التحليلات ما زال قيد الاعتماد. الأحداث لا تتضمن نص الطلب أو التعليقات، لكنها قد
-        تتضمن معرّفًا مستعارًا باسم actor_key مشتقًا باستخدام HMAC-SHA256 من معرّف داخلي للمستخدم.
-        لا يكفي هذا المعرّف وحده لمعرفة هوية المستخدم، لكن قد يستطيع Backend ربطه بالمستخدم باستخدام
-        معلومات الربط التي لديه. مخطط الأحداث ومدة الاحتفاظ وآلية حذف أحداث المستخدم لم تُعتمد بعد؛
-        لذلك لا نذكر لها مدة احتفاظ في هذه المسودة.
-      </p>
+      <h2>{t("privacy.analyticsHeading")}</h2>
+      <p>{t("privacy.analyticsBody")}</p>
 
-      <h2>الاستضافة والمراقبة</h2>
-      <p>
-        تحتفظ Prometheus بمقاييس تشغيلية لمدة 8 أيام أو حتى 1 GB، أيهما يحدث أولًا، ولا تحتوي هذه
-        المقاييس على بيانات مستخدمين. تتضمن تنبيهات Telegram اسم التنبيه ودرجته وملخصه والخدمة أو
-        الدور ورابط دليل التشغيل فقط، من دون بيانات مستخدمين أو محتوى الطلبات؛ وتُخزَّن الرسائل لدى
-        Telegram وفق سياستها. لا تُجمع سجلات الويب مركزيًا؛ تبقى في Docker على الجهاز مع تدوير 10 MB
-        × 3 ملفات لكل خدمة، وتُحذف عند حذف Codespace.
-      </p>
+      <h2>{t("privacy.hostingHeading")}</h2>
+      <p>{t("privacy.hostingBody")}</p>
 
-      <h2>المصادر والاحتفاظ بالبيانات</h2>
-      <p>
-        مدد 30 يومًا لصفحات HTML الخام و90 يومًا لصفوف المستندات القديمة هي مدد مستهدفة في سياسة
-        البيانات، وليست تأكيدًا بأن الحذف الآلي يعمل في كل الحالات. قد تستغرق دورة حياة ملفات HTML
-        حتى 35 يومًا، وقد تؤدي استعادة نسخة احتياطية إلى إعادة ضبط عمر الملف. لذلك لا نَعِد بحدوث
-        الحذف في موعد محدد قبل التحقق من الجدولة الفعلية وسلوك الاستعادة.
-      </p>
-      <h2>الحسابات وملفات الارتباط والحذف</h2>
-      <p>
-        نحفظ اختيار ملفات الارتباط الاختيارية محليًا في مساحة تخزين المتصفح. تفاصيل ملفات الارتباط
-        الخاصة بالحساب وبيانات الحساب ومدة الاحتفاظ بها وآلية حذفها ما زالت بانتظار تأكيد Backend.
-        لا تتضمن هذه المسودة وعدًا بحذف بيانات الحساب.
-      </p>
+      <h2>{t("privacy.sourcesHeading")}</h2>
+      <p>{t("privacy.sourcesBody")}</p>
+      <h2>{t("privacy.accountsHeading")}</h2>
+      <p>{t("privacy.accountsBody")}</p>
       <CookiePreferencesButton />
     </LegalPage>
   );

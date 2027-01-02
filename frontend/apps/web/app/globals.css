@@ -4577,7 +4577,6 @@
   min-height: 100vh;
   background: var(--canvas);
   color: var(--text-primary);
-  direction: rtl;
 }
 
 .my-skills-topbar {
@@ -4737,7 +4736,7 @@
 }
 
 .my-skills-filter select {
-  text-align: left;
+  text-align: end;
 }
 
 .my-skills-results-heading {
@@ -4987,7 +4986,6 @@
   min-height: 100vh;
   background: var(--canvas);
   color: var(--text-primary);
-  direction: rtl;
 }
 
 .skill-detail-topbar {
@@ -5943,4 +5941,8 @@
 .language-toggle:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
+}
+/* The legal pages: brand at the start, the language toggle at the end. */
+.legal-header {
+  justify-content: space-between;
 }

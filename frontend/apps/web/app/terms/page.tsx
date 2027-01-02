@@ -1,29 +1,25 @@
 import type { Metadata } from "next";
 import LegalPage from "@/components/legal-page";
+import { getI18n } from "@/lib/i18n/server";
 
-export const metadata: Metadata = {
-  title: "شروط الاستخدام",
-  description: "شروط استخدام منصة SkillForge.",
-  alternates: { canonical: "/terms" },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return {
+    title: t("terms.metaTitle"),
+    description: t("terms.metaDescription"),
+    alternates: { canonical: "/terms" },
+  };
+}
 
-export default function TermsPage() {
+export default async function TermsPage() {
+  const { t } = await getI18n();
   return (
-    <LegalPage title="شروط الاستخدام" eyebrow="شروط المنصة">
-      <p>
-        باستخدامك SkillForge، توافق على استخدام المنصة بشكل مشروع والمسؤولية عن المحتوى الذي تنشئه
-        أو ترفعه.
-      </p>
-      <h2>الاستخدام المقبول</h2>
-      <p>
-        لا يجوز إساءة استخدام الخدمة أو محاولة الوصول غير المصرح به أو استخدام ناتجها لانتهاك حقوق
-        الآخرين.
-      </p>
-      <h2>المحتوى والملكية</h2>
-      <p>
-        تظل ملكية المستخدم لمادته محفوظة وفق العقد الذي يُحدد لاحقًا، مع منح المنصة الحقوق التشغيلية
-        اللازمة لتقديم الخدمة.
-      </p>
+    <LegalPage title={t("terms.title")} eyebrow={t("terms.eyebrow")}>
+      <p>{t("terms.intro")}</p>
+      <h2>{t("terms.acceptableHeading")}</h2>
+      <p>{t("terms.acceptableBody")}</p>
+      <h2>{t("terms.ownershipHeading")}</h2>
+      <p>{t("terms.ownershipBody")}</p>
     </LegalPage>
   );
 }
