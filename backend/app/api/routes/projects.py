@@ -1,6 +1,7 @@
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -58,14 +59,40 @@ def create_project(
     return project
 
 
-@router.get("", response_model=list[ProjectResponse])
+@router.get(
+    "",
+    response_model=list[ProjectResponse],
+    responses={
+        403: {
+            "model": ErrorResponse,
+            "description": "scope=all requires an administrator",
+        },
+        422: {
+            "model": ValidationErrorResponse,
+            "description": "Invalid scope",
+        },
+    },
+)
 def list_projects(
+    scope: Literal["mine", "all"] = Query(
+        "mine",
+        description=(
+            "mine (default): only the caller's own projects, also for administrators. "
+            "all: every user's projects; administrators only."
+        ),
+    ),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[Project]:
     query = db.query(Project)
 
-    if user.role != "admin":
+    if scope == "all":
+        if user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Administrator access required for scope=all",
+            )
+    else:
         query = query.filter(Project.owner_id == user.id)
 
     return query.order_by(Project.created_at.desc()).all()

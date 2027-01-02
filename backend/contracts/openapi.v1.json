@@ -1520,6 +1520,18 @@
             "title": "Name",
             "type": "string"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -1528,6 +1540,7 @@
         },
         "required": [
           "id",
+          "owner_id",
           "name",
           "description",
           "created_at",
@@ -4862,6 +4875,24 @@
     "/api/v1/projects": {
       "get": {
         "operationId": "list_projects_api_v1_projects_get",
+        "parameters": [
+          {
+            "description": "mine (default): only the caller's own projects, also for administrators. all: every user's projects; administrators only.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "mine",
+              "description": "mine (default): only the caller's own projects, also for administrators. all: every user's projects; administrators only.",
+              "enum": [
+                "mine",
+                "all"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4886,6 +4917,26 @@
               }
             },
             "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "scope=all requires an administrator"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid scope"
           }
         },
         "security": [
