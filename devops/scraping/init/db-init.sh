@@ -8,6 +8,8 @@
 #   SELECT, INSERT, UPDATE, DELETE on the knowledge TABLES listed in `crawler_access` (what DE's crawler, pipeline,
 #     daily jobs and remove-url write), SELECT on the knowledge VIEWS listed there;
 #   USAGE, SELECT on a sequence only when a listed table owns it (none today);
+#   EXECUTE on the knowledge FUNCTIONS listed in `crawler_functions`: those Data Engineering revokes from PUBLIC
+#     because only the pipeline's role may call them (record_document_version, data/db/schema-draft.sql);
 #   USAGE on schema public, for pgvector only (see "public" below).
 # A table or view in knowledge that is NOT listed gets nothing: a new table Data Engineering adds stays closed to
 # the crawler until DevOps lists it here (on DE's request). Data Engineering's quarantine tables are named in
@@ -57,6 +59,14 @@ INSERT INTO crawler_never VALUES
     ('quarantine_reviews'),
     ('chunk_quarantine'),
     ('quarantine_findings');
+
+-- Knowledge functions the crawler may run although DE revoked EXECUTE from PUBLIC ("grant EXECUTE to the pipeline's
+-- role", data/db/schema-draft.sql). pipeline/process.py calls record_document_version() for every fetched page:
+-- without it every page fails with "permission denied for function record_document_version". Every overload of a
+-- listed name is granted; every other knowledge function gets nothing from this file (PUBLIC's default aside).
+CREATE TEMP TABLE crawler_functions (proname text PRIMARY KEY);
+INSERT INTO crawler_functions VALUES
+    ('record_document_version');
 
 DO $$
 DECLARE
@@ -136,6 +146,14 @@ JOIN pg_class t ON t.oid = d.refobjid
 JOIN crawler_access l ON l.relname = t.relname AND l.access = 'write'
 WHERE s.relkind = 'S' AND t.relnamespace = 'knowledge'::regnamespace
 \gexec
+-- Functions: the ones listed, from scratch (an EXECUTE given to the role by hand or by an older file goes first).
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA knowledge FROM skillforge_crawler;
+SELECT format('GRANT EXECUTE ON FUNCTION %s TO skillforge_crawler', p.oid::regprocedure)
+FROM pg_proc p
+JOIN crawler_functions f ON f.proname = p.proname
+WHERE p.pronamespace = 'knowledge'::regnamespace AND p.prokind = 'f'
+ORDER BY 1
+\gexec
 -- The quarantine tables, by name, once more: nothing on them, even if a table of that name was granted by hand.
 SELECT format('REVOKE ALL ON TABLE knowledge.%I FROM skillforge_crawler', n.relname)
 FROM crawler_never n
@@ -163,6 +181,15 @@ SELECT 'scraping-db-init: WARNING: knowledge.' || l.relname || ' is listed but d
 FROM crawler_access l
 WHERE to_regclass(format('knowledge.%I', l.relname)) IS NULL
 ORDER BY l.relname;
+SELECT 'scraping-db-init: function ' || p.oid::regprocedure::text || ': '
+       || CASE WHEN has_function_privilege('skillforge_crawler', p.oid, 'EXECUTE') THEN 'execute' ELSE 'nothing' END
+FROM pg_proc p JOIN crawler_functions f ON f.proname = p.proname
+WHERE p.pronamespace = 'knowledge'::regnamespace
+ORDER BY 1;
+SELECT 'scraping-db-init: WARNING: function knowledge.' || f.proname || ' is listed but does not exist'
+FROM crawler_functions f
+WHERE NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'knowledge'::regnamespace AND p.proname = f.proname)
+ORDER BY 1;
 SELECT 'scraping-db-init: schema public: '
        || concat_ws(',', CASE WHEN has_schema_privilege('skillforge_crawler', 'public', 'USAGE') THEN 'usage' END,
                          CASE WHEN has_schema_privilege('skillforge_crawler', 'public', 'CREATE') THEN 'create' END)

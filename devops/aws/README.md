@@ -410,7 +410,7 @@ Actions → Variables → New repository variable**.
 
 ```bash
 cd ~/SkillForge
-bash devops/aws/secrets.sh                      # the 8 generated secrets (existing ones are kept)
+bash devops/aws/secrets.sh                      # the 9 generated secrets (existing ones are kept)
 bash devops/aws/secrets.sh --set TUNNEL_TOKEN   # tunnel mode only: paste the token from step 5 (hidden)
 bash devops/aws/secrets.sh --list               # names and dates only
 
@@ -436,10 +436,10 @@ terraform apply /tmp/skillforge.tfplan
 terraform output web_url files_url     # the site's two URLs
 ```
 
-Read the plan before applying: 50 resources in either mode, all named `skillforge-staging*` or
+Read the plan before applying: 51 resources in either mode, all named `skillforge-staging*` or
 `skillforge-*`, plus the account setting "EBS encryption by default". The security group has one ingress rule,
-TCP 443 from anywhere, in sslip mode, and none in tunnel mode. Seven of the 50 are the backup bucket and its
-settings ([Backups](#backups)).
+TCP 443 from anywhere, in sslip mode, and none in tunnel mode. Seven of the 51 are the backup bucket and its
+settings ([Backups](#backups)); one is the kb-ingest document ([Knowledge-base ingest](#knowledge-base-ingest)).
 
 ### 7. Check the host
 
@@ -501,6 +501,7 @@ deploy: Caddy is up, the web container isn't yet). The certificate takes up to a
 | Restore from a backup | [staging-restore.md](../runbooks/staging-restore.md) |
 | Save credits | **EC2 → Stop instance** when nobody uses staging (compute stops; the volume and the Elastic IP are still billed, about $6/month). Start it again before a deploy; the address and the URLs stay the same |
 | Change the ingress mode | [Switching to tunnel mode](#switching-to-tunnel-mode-once-there-is-a-domain) |
+| Load the knowledge base | **Actions → kb-ingest → Run workflow** (from main): a dry run first, then `apply` ([Knowledge-base ingest](#knowledge-base-ingest)) |
 
 ### Rotating a secret
 
@@ -508,7 +509,66 @@ deploy: Caddy is up, the web container isn't yet). The certificate takes up to a
 `AI_READER_PASSWORD`, because PostgreSQL keeps them in its volume: change them in the database first (`\password`,
 as in step 8), then in Parameter Store, then deploy. `TUNNEL_TOKEN` (tunnel mode): after changing it, restart the
 service in a session (`sudo systemctl restart skillforge-cloudflared`). `OPENROUTER_API_KEY`: see
-[LLM mode](#llm-mode), "A new key".
+[LLM mode](#llm-mode), "A new key". `CRAWLER_DB_PASSWORD`: `--set` it, run deploy-staging `status` (it writes production.env), then kb-ingest
+`crawler-role` with `apply`, which sets the new password on the role.
+
+## Knowledge-base ingest
+
+**Actions → kb-ingest → Run workflow** (from main; the `staging` environment's reviewers approve each run) loads the
+knowledge base the worker's retrieval reads (`knowledge.knowledge_chunks`) with Data Engineering's ingest, on the
+host, without exposing the database or handing a `DATABASE_URL` to anyone. Each run is a **dry run unless `apply`
+is ticked**. There are two commands, and nothing else can be run:
+
+| command | What it runs on the host | Dry run | apply |
+|---|---|---|---|
+| `crawler-role` | the release's `devops/scraping/init/db-init.sh` as the database owner: `skillforge_crawler` with DE's knowledge tables only, its password from `CRAWLER_DB_PASSWORD` | says whether the role exists and whether it can log in | creates or refreshes the role and its grants |
+| `kb-sources` | `python -m skillforge_data.seed_knowledge --remove [--apply]`, then `python -m skillforge_data.ingest --manifest data/seed/kb-sources.tsv --pipeline-version kb-2027-01 --limit N`, as `skillforge_crawler` | reads the manifest, the deny list and `active_config`, and runs the seed's own dry run (rolled back): nothing is fetched or written | removes the starter seed, runs the ingest, and loads the seed again only if nothing is visible afterwards |
+
+**Why the starter seed is removed first.** `knowledge.active_config` holds one chunk config, and the chunk config
+includes the pipeline version: the seed's (`ai-fixture-passages-1`, #230) is not the ingest's (`kb-2027-01`), so
+with the seed in place the ingest refuses (exit 2), and crawled rows would never be shown. The embedding model,
+`embedding_version` and AI's extract fingerprint are the same for both (AI's retrieval config). The seed's
+`--remove` deletes only the fixture's own sources, and the run refuses first if any manifest URL is a seed page, so
+a crawled row is never deleted; the run also fails (exit 5) if there are fewer crawled sources afterwards. Once
+crawled rows are visible, deploy.sh's `--if-empty` seed does nothing. If an apply leaves nothing visible at all
+(every page failed, say), the starter set is loaded again (`reseeded=1`).
+
+**Where it runs.** The SSM document `skillforge-staging-kb-ingest` ([terraform/ssm.tf](terraform/ssm.tf),
+[files/kb-ingest-command.sh](terraform/files/kb-ingest-command.sh), [files/kb-ingest-steps.py](terraform/files/kb-ingest-steps.py)):
+
+- as `skillforge`, under deploy.sh's own lock, so a deploy and an ingest never overlap;
+- only when the running release has `data/skillforge_data/ingest.py`, `seed_knowledge.py` and `data/seed/kb-sources.tsv`
+  (kb-sources), and the host has at least 400 MiB available and 1200 MiB with the free swap;
+- in ONE one-off container of the image the running worker uses (AI's code), with the `models` volume and the
+  release's `data/` read-only, as uid 10001, read-only root, no capabilities, **1 GiB and no swap, 1 CPU at the lowest
+  weight, the highest OOM score** (the kernel kills it, not the site), stopped after 45 minutes;
+- on a network made for the run, with only postgres on it (alias `postgres`), removed at the end: the crawl reaches
+  the internet and the database, but not the api, redis, the object store or the web app. `crawler-role`'s network
+  is internal;
+- with the deny list from the volume `skillforge_scraping-deny-list` (remove-url's, `compose.scraping.yaml`),
+  read-only, as `SKILLFORGE_DENY_LIST=/var/lib/skillforge/deny/deny-list.txt`. **If the volume does not exist yet it
+  is created empty** (an empty list means "nothing removed"), with compose's labels, and the run prints
+  `deny_list_volume=created_empty`; a volume without its `deny-list.txt` is refused;
+- with `DATABASE_URL` built on the host from `production.env`'s `CRAWLER_DB_PASSWORD`, in a mode-600 env file: never
+  printed, never on a command line.
+
+**What the log shows.** The workflow's log and summary get only `key=value` lines for listed keys: counts (manifest
+`urls`, `domains`, `deny_listed`; the `seed_chunks`, `crawl_sources`, `crawl_chunks` and `visible_chunks` before and
+after; DE's `pages_*`, `documents`, `chunks`, `embeddings`), timings (`seconds_*`) and fixed words (`status`,
+`active_config`). Skipped = `pages_unchanged + pages_duplicate + pages_rejected`; denied = `deny_listed`
+(`pages_blocked` counts robots.txt and the deny list together). Page text, URLs, errors and the containers' logs stay
+in the SSM command's output in AWS and in `~skillforge/skillforge/logs/kb-ingest-<time>.log` (mode 600).
+
+**Exit codes** (the workflow says which): 0 done (a dry run passed, or the ingest ended `succeeded` or `partial`);
+1 a step failed; 2 `active_config` is another config, nothing removed or fetched; 3 refused before anything changed
+(the release, the lock, memory, the password or role, the deny list, a seed page in the manifest); 4 stopped after
+45 minutes (rows written before that stay); 5 fewer crawled sources than before (must never happen: look first).
+
+**Once, before the first run** (CloudShell, as in step 6; the PR that added this has the exact commands):
+`bash devops/aws/secrets.sh` (makes `CRAWLER_DB_PASSWORD`), `bash devops/aws/bootstrap.sh` (the role may send the
+new document), `terraform apply` (creates it), deploy-staging `status` (writes `production.env` with the password),
+then kb-ingest `crawler-role` dry run and `apply`. Then `kb-sources`: a dry run, `apply` with limit 5, read the
+counts, then a bigger limit.
 
 ## Backups
 

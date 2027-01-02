@@ -51,8 +51,8 @@ jobs:
         run: terraform -chdir="${TF_DIR}" test
       - name: shellcheck
         run: shellcheck devops/aws/*.sh devops/aws/terraform/files/*.sh
-      - name: The host helper compiles
-        run: python3 -m py_compile devops/aws/terraform/files/skillforge-aws.py
+      - name: The host helpers compile
+        run: python3 -m py_compile devops/aws/terraform/files/skillforge-aws.py devops/aws/terraform/files/kb-ingest-steps.py
       # deploy-staging's own "Check out the release tag" script (taken from the workflow, not a copy), then the
       # sources step build-images.sh runs in that checkout, on a real tag whose backend/ and frontend/ come from its
       # sources.env. The first real deploy (v0.1.0-rc.2, run 52547411250) failed here: the checkout had no origin

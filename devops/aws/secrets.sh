@@ -9,7 +9,9 @@
 #
 # Generated (production.env.example leaves them empty): POSTGRES_PASSWORD, JWT_SECRET_KEY, SESSION_SECRET_KEY,
 # AI_READER_PASSWORD, S3_ACCESS_KEY, S3_SECRET_KEY, S3_LEDGER_ACCESS_KEY, S3_LEDGER_SECRET_KEY. Each one is
-# generated on its own, so JWT_SECRET_KEY and SESSION_SECRET_KEY differ, as Backend requires.
+# generated on its own, so JWT_SECRET_KEY and SESSION_SECRET_KEY differ, as Backend requires. Also
+# CRAWLER_DB_PASSWORD, skillforge_crawler's (hex: db-init.sh takes letters and digits only), which only the kb-ingest
+# workflow reads: the role gets it when kb-ingest crawler-role runs with apply (README.md, "Knowledge-base ingest").
 # Typed with --set: TUNNEL_TOKEN (Cloudflare's tunnel token; it is cloudflared's, not production.env's) and
 # OPENROUTER_API_KEY, which `llm-mode.sh real` asks for when it is missing (only a real-mode deploy puts it on the host).
 #
@@ -22,7 +24,7 @@ REGION=eu-north-1
 ENV_PATH=/skillforge/staging/env
 TUNNEL_PARAM=/skillforge/staging/cloudflared/TUNNEL_TOKEN
 GENERATED=(POSTGRES_PASSWORD JWT_SECRET_KEY SESSION_SECRET_KEY AI_READER_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY
-  S3_LEDGER_ACCESS_KEY S3_LEDGER_SECRET_KEY)
+  S3_LEDGER_ACCESS_KEY S3_LEDGER_SECRET_KEY CRAWLER_DB_PASSWORD)
 
 say() { printf 'secrets: %s\n' "$*"; }
 die() { printf 'secrets: ERROR: %s\n' "$*" >&2; exit 1; }
@@ -78,7 +80,7 @@ case "${1:-}" in
     [[ "${name}" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "usage: secrets.sh --set NAME (TUNNEL_TOKEN, OPENROUTER_API_KEY, ...)"
     param="$(param_name "${name}")"
     case "${name}" in
-      POSTGRES_PASSWORD | AI_READER_PASSWORD)
+      POSTGRES_PASSWORD | AI_READER_PASSWORD | CRAWLER_DB_PASSWORD)
         exists "${param}" && say "WARNING: PostgreSQL keeps ${name} in its volume: change it there too (README.md, Rotating a secret)"
         ;;
     esac
