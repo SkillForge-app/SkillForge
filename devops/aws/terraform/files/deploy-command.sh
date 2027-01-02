@@ -4,13 +4,15 @@
 #
 #   vX.Y.Z | vX.Y.Z-rc.N   deploy that tag        rollback   deploy.sh rollback        status   deploy.sh status
 #
-# It (0) has skillforge-backup (which the document installed just before) write the daily backup timer, (1) writes
+# It (0) has skillforge-backup (which the document installed just before) write the daily backup timer and the
+# hourly storage purge timer (README.md, Backups and Storage purge), (1) writes
 # ~skillforge/skillforge/production.env from every parameter under SKILLFORGE_ENV_PATH (mode 600, values never
 # printed; the OpenRouter key only in real LLM mode), (2) logs the skillforge user in to ECR for this run only, and
 # (3) runs THE TAG'S OWN devops/deploy/deploy.sh as skillforge, pulling the images (SKILLFORGE_DEPLOY_REGISTRY)
 # instead of building them.
 # deploy.sh's exit code is this script's, so SSM reports it: 0 deployed, 1 refused, 2 rolled back, 3 needs a person.
-# `status` then also prints the daily backup's state (skillforge-backup status): the last run, upload and error.
+# `status` then also prints the daily backup's state (skillforge-backup status): the last run, upload and error,
+# and the storage purge's `purge:` lines.
 #
 # Never use two opening braces in this file: SSM would substitute them (ssm.tf checks).
 set -euo pipefail
@@ -37,7 +39,7 @@ esac
 # Not a reason to refuse a deploy: a failure here is printed, and the deploy goes on.
 if [ -n "${SKILLFORGE_BACKUP_BUCKET:-}" ] && [ -x /usr/local/sbin/skillforge-backup ]; then
   skillforge-backup install "${SKILLFORGE_BACKUP_BUCKET}" \
-    || say "WARNING: the daily backup timer could not be installed (above); there are no scheduled backups"
+    || say "WARNING: the backup and purge timers could not be installed (above); there are no scheduled backups"
 fi
 
 HOME_DIR="$(getent passwd "${USER_NAME}" | cut -d: -f6)"

@@ -11,6 +11,8 @@
 #   skillforge-backup compose ARGS...    as skillforge: docker compose on the running release, as deploy.sh runs it
 #   skillforge-backup status             root, from the deploy document's `status`: the timer, the last run, the
 #                                        last upload, a newer error, the newest archive on the host; on stdout
+#   skillforge-backup purge              as skillforge, from the hourly purge timer: Backend's storage purge (P2-6)
+#                                        in the running api container; skipped while deploy.sh's lock is held
 #
 # The backup and the restore are OPS-12's own scripts (devops/backup/backup.sh and restore.sh) from the RUNNING
 # release's checkout, ~skillforge/skillforge/releases/<tag>/, unchanged. They expect a repository root with a .env, so
@@ -173,12 +175,41 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+  # P2-6: project and account deletes queue files (package objects, artifact folders) the API could not remove
+  # at once; the purge retries them. Installed with the backup, by the same deploy document run.
+  write_unit /etc/systemd/system/skillforge-storage-purge.service << EOF
+[Unit]
+Description=SkillForge staging: remove the files project and account deletes queued (devops/aws/README.md, Storage purge)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=${USER_NAME}
+ExecStart=/usr/local/sbin/skillforge-backup purge
+TimeoutStartSec=30min
+Nice=10
+NoNewPrivileges=yes
+EOF
+  write_unit /etc/systemd/system/skillforge-storage-purge.timer << 'EOF'
+[Unit]
+Description=Remove queued SkillForge files every hour (devops/aws/README.md, Storage purge)
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
   if [ "${CHANGED}" = yes ]; then
     systemctl daemon-reload
-    say "backup timer: written (bucket ${bucket})"
+    say "backup and purge timers: written (bucket ${bucket})"
   fi
-  systemctl enable --quiet --now skillforge-backup.timer
+  systemctl enable --quiet --now skillforge-backup.timer skillforge-storage-purge.timer
   say "backup timer: on, next run $(systemctl show skillforge-backup.timer --property NextElapseUSecRealtime --value)"
+  say "purge timer: on, next run $(systemctl show skillforge-storage-purge.timer --property NextElapseUSecRealtime --value)"
 }
 
 # ---------------------------------------------------------------- run (skillforge, from the timer)
@@ -391,16 +422,40 @@ cmd_status() {
   if [ "${put_at}" -eq 0 ] || [ $(($(date +%s) - put_at)) -gt "${STALE_AFTER}" ]; then
     echo "backup: WARNING: no upload in the last $((STALE_AFTER / 3600)) hours (journalctl -u skillforge-backup; devops/runbooks/staging-restore.md)"
   fi
+  purge_status
+}
+
+# The storage purge's timer and its last run (since the last boot), as `purge:` lines.
+purge_status() {
+  local enabled next started result code
+  if ! systemctl cat skillforge-storage-purge.timer > /dev/null 2>&1; then
+    echo "purge: NO TIMER on this host: queued files are not retried (the deploy document installs it)"
+    return 0
+  fi
+  enabled="$(systemctl is-enabled skillforge-storage-purge.timer 2> /dev/null || true)"
+  next="$(systemctl show skillforge-storage-purge.timer --property NextElapseUSecRealtime --value 2> /dev/null || true)"
+  echo "purge: timer ${enabled:-unknown}, next run ${next:-not scheduled}"
+  started="$(systemctl show skillforge-storage-purge.service --property ExecMainStartTimestamp --value --timestamp=unix 2> /dev/null || true)"
+  if [[ "${started}" =~ ^@[0-9]+$ ]]; then
+    result="$(systemctl show skillforge-storage-purge.service --property Result --value 2> /dev/null || true)"
+    code="$(systemctl show skillforge-storage-purge.service --property ExecMainStatus --value 2> /dev/null || true)"
+    if [ "${result}" = success ]; then
+      echo "purge: last run $(date -u -d "${started}" '+%F %T UTC') ($(ago "${started#@}")): ok"
+    else
+      echo "purge: last run $(date -u -d "${started}" '+%F %T UTC') ($(ago "${started#@}")): FAILED (${result:-unknown}, exit ${code:-?}; journalctl -u skillforge-storage-purge)"
+    fi
+  else
+    echo "purge: no run since the host last started"
+  fi
 }
 
 # ---------------------------------------------------------------- compose (skillforge)
 
-cmd_compose() {
-  local tag rel
+# run_compose <tag> ARGS...: docker compose on that release, as deploy.sh runs it. DIR must be set (as_skillforge).
+run_compose() {
+  local tag="$1" rel
   local -a files
-  as_skillforge compose
-  tag="$(current_tag)"
-  [ -n "${tag}" ] || die "nothing is deployed here"
+  shift
   rel="${DIR}/releases/${tag}"
   compose_env "${tag}"
   files=(-f "${rel}/compose.yaml" -f "${rel}/devops/deploy/compose.production.yaml")
@@ -411,11 +466,55 @@ cmd_compose() {
     "${files[@]}" --profile production "$@"
 }
 
+cmd_compose() {
+  local tag
+  as_skillforge compose
+  tag="$(current_tag)"
+  [ -n "${tag}" ] || die "nothing is deployed here"
+  run_compose "${tag}" "$@"
+}
+
+# ---------------------------------------------------------------- purge (skillforge, from the purge timer)
+
+# Backend's `python -m backend.app.services.storage_purge` (P2-6) in the running api container: it removes the
+# package objects and artifact folders that project and account deletes queued and the API could not remove at
+# once. Exit 0: all due files removed (or nothing to do). Exit 1: some failed; they stay queued for the next run.
+# It never takes deploy.sh's lock (a deploy that found it would be refused): while a deploy or a backup holds it,
+# this run is skipped.
+cmd_purge() {
+  local tag rc=0
+  as_skillforge purge
+  tag="$(current_tag)"
+  if [ -z "${tag}" ]; then
+    say "nothing is deployed here yet: nothing to purge"
+    return 0
+  fi
+  if [ -d "${DIR}/state/lock" ]; then
+    say "a deploy or a backup holds ${DIR}/state/lock: purge skipped, the next run tries again"
+    return 0
+  fi
+  if [ -z "$(run_compose "${tag}" ps --status running --quiet api 2> /dev/null)" ]; then
+    die "api of ${tag} is not running: nothing purged"
+  fi
+  if ! run_compose "${tag}" exec -T api python -c 'import backend.app.services.storage_purge' > /dev/null 2>&1; then
+    say "${tag}'s Backend has no storage purge (it predates P2-6): nothing to do"
+    return 0
+  fi
+  run_compose "${tag}" exec -T api python -m backend.app.services.storage_purge || rc=$?
+  case "${rc}" in
+    0) say "purge: done (${tag})" ;;
+    1) say "ERROR: some queued files could not be removed; they stay queued for the next run" ;;
+    *) say "ERROR: the storage purge exited ${rc}" ;;
+  esac
+  return "${rc}"
+}
+
 case "${1:-}" in
   install) shift && cmd_install "$@" ;;
   run) shift && cmd_run "$@" ;;
   restore) shift && cmd_restore "$@" ;;
   compose) shift && cmd_compose "$@" ;;
   status) shift && cmd_status ;;
+  purge) shift && cmd_purge ;;
   *) sed -n '2,15p' "$0" >&2 && exit 2 ;;
 esac
